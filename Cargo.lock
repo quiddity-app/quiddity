@@ -5153,6 +5153,7 @@ dependencies = [
  "proptest",
  "quiddity-core",
  "serde",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
