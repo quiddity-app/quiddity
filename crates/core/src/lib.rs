@@ -14,6 +14,7 @@ mod asset;
 mod audit;
 mod check;
 mod consistency;
+pub mod contact;
 mod content;
 mod cut;
 mod day;

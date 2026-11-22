@@ -14,6 +14,7 @@ use quiddity_syntax::{
     Link, MetaProperty, Query, Value, format_link, normalise_name, parse_query, ref_items,
 };
 
+use crate::contact::ContactMapping;
 use crate::{Day, Flag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +177,8 @@ pub struct PropertySchema {
     /// to. With `##date-for(#class(Sermon))` on `on-date`, a sermon was
     /// preached on the day its `on-date` says.
     pub date_for: Option<Query>,
+    /// `##contact`: the field of a contact the property's values fill.
+    pub contact: Option<ContactMapping>,
 }
 
 impl Default for PropertySchema {
@@ -202,6 +205,7 @@ impl PropertySchema {
             symmetric: false,
             through: None,
             date_for: None,
+            contact: None,
         }
     }
 
@@ -311,6 +315,16 @@ impl PropertySchema {
                     self.through = Some(p.to_owned());
                     None
                 }
+                (Meta::Contact, Some(p)) => match ContactMapping::parse(p) {
+                    Some(mapping) => {
+                        self.contact = Some(mapping);
+                        None
+                    }
+                    None => Some(
+                        "expected a contact field, such as phone, email:work or address:home"
+                            .to_owned(),
+                    ),
+                },
             };
             flags.extend(problem.map(|message| Flag::BadMeta {
                 key: m.key.clone(),
@@ -360,6 +374,7 @@ enum Meta {
     Symmetric,
     Through,
     DateFor,
+    Contact,
 }
 
 const META: &[(&str, Meta)] = &[
@@ -373,6 +388,7 @@ const META: &[(&str, Meta)] = &[
     ("symmetric", Meta::Symmetric),
     ("through", Meta::Through),
     ("date-for", Meta::DateFor),
+    ("contact", Meta::Contact),
 ];
 
 /// How `##value-type` is spelt.
