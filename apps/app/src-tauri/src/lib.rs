@@ -741,7 +741,8 @@ pub fn run() {
     drop(init_logging(level));
     let builder = tauri::Builder::default()
         // Opens links from the text of a block in the system's browser.
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_quiddity_contacts::init());
     // Updates replace the running binary, which a phone doesn't allow.
     #[cfg(desktop)]
     let builder = builder

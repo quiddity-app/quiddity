@@ -5127,6 +5127,7 @@ dependencies = [
  "tauri-plugin-background-sync",
  "tauri-plugin-connectivity",
  "tauri-plugin-opener",
+ "tauri-plugin-quiddity-contacts",
  "tauri-plugin-updater",
  "tempfile",
  "thiserror 2.0.24",
@@ -6776,6 +6777,19 @@ dependencies = [
  "url",
  "windows",
  "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-quiddity-contacts"
+version = "0.1.0"
+dependencies = [
+ "quiddity-contacts",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]

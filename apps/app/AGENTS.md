@@ -150,7 +150,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   about too many transitive versions to pin by hand.
   Sonar's rule that asks for locking is switched off.
   **Robolectric's `android-all` jars are fetched by Gradle, not by Robolectric**
-  (`plugins/robolectric.gradle.kts`, applied by both plugins), because its own
+  (`plugins/robolectric.gradle.kts`, applied by each plugin), because its own
   downloader is rate-limited by Maven Central and isn't cached. Add the SDK to
   the script's list when a test asks for another one (and the newest one
   Robolectric has, which every test loads, when Robolectric moves on), and take the version
@@ -264,6 +264,9 @@ holds its own replica and answers its own queries (see `apps/ui` and
   shadow) and not from the plain master. `scripts/icons.sh` replaces the one
   Tauri made from the master with it, so don't copy the `.icns` from a bare
   `tauri icon` run.
+- **`plugins/contacts` is the phone's contacts** (a Tauri plugin with an Android
+  library: see its `AGENTS.md`). It is a workspace member like the app, and is
+  all `Unavailable` off Android.
 - **Don't run `cargo generate-lockfile`** here: it re-resolves everything.
   Let cargo add only what a new dependency needs.
 

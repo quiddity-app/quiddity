@@ -57,11 +57,7 @@ impl Store for Phone {
             .collect())
     }
 
-    fn put(
-        &mut self,
-        row: Option<&str>,
-        contact: &Contact,
-    ) -> std::result::Result<String, Infallible> {
+    fn put(&mut self, row: Option<&str>, contact: &Contact) -> std::result::Result<(), Infallible> {
         let name = row.map_or_else(
             || {
                 self.next += 1;
@@ -71,7 +67,7 @@ impl Store for Phone {
         );
         self.log.push(format!("put {name}"));
         self.rows.insert(
-            name.clone(),
+            name,
             Row {
                 held: contact.clone(),
                 shown: contact.clone(),
@@ -79,7 +75,7 @@ impl Store for Phone {
                 deleted: false,
             },
         );
-        Ok(name)
+        Ok(())
     }
 
     fn remove(&mut self, row: &str) -> std::result::Result<(), Infallible> {
