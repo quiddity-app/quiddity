@@ -10,12 +10,13 @@
 use std::collections::HashMap;
 
 use quiddity_core::{BlockId, Graph, Index};
+use serde::{Deserialize, Serialize};
 
 use crate::model::{Contact, Entry, contact_of, contacts};
 use crate::write::{apply, forget};
 
 /// A row of the store, which was edited, made or deleted since it was last put.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edited {
     /// The store's own name for the row.
     pub row: String,
@@ -31,26 +32,31 @@ pub struct Edited {
 }
 
 /// A row of the store, as it was handed over.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     pub row: String,
     pub contact: Contact,
 }
 
 /// Somebody's copy of the contacts.
+///
+/// Its user can edit it while it is being reconciled. A row is named as it was
+/// read, and a store whose rows can change meanwhile fails a write to one that
+/// has, rather than lose an edit that nothing has read. The next [`reconcile`]
+/// takes the edit in.
 pub trait Store {
     type Error: std::error::Error;
 
     /// The rows that were edited, made or deleted since they were last put.
     fn edited(&mut self) -> Result<Vec<Edited>, Self::Error>;
 
-    /// Every row that was handed over, and as what.
+    /// Every row that was handed over, and as what. Fails if one has been
+    /// edited since [`Store::edited`] was asked.
     fn held(&mut self) -> Result<Vec<Held>, Self::Error>;
 
     /// Makes a row, or replaces `row`, with `contact`: the row is no longer
-    /// edited, and `contact` is what it was handed over as. Returns the
-    /// row's name.
-    fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<String, Self::Error>;
+    /// edited, and `contact` is what it was handed over as.
+    fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Self::Error>;
 
     /// Removes a row.
     fn remove(&mut self, row: &str) -> Result<(), Self::Error>;

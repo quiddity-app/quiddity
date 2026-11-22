@@ -1,0 +1,360 @@
+package uk.co.aylett.quiddity.contacts
+
+import android.accounts.Account
+import android.accounts.AccountManager
+import android.app.Application
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.provider.ContactsContract
+import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.Organization
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.CommonDataKinds.Photo
+import android.provider.ContactsContract.CommonDataKinds.StructuredName
+import android.provider.ContactsContract.Data
+import android.provider.ContactsContract.RawContacts
+import android.provider.ContactsContract.Settings
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PhoneBookTest {
+    private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val resolver = app.contentResolver
+    private val book = PhoneBook(app)
+    private lateinit var system: SystemContacts
+
+    private val jane = contact(
+        "jane",
+        "Jane Doe",
+        Triple("phone", "mobile", "07700 900123"),
+        Triple("phone", null, "0131 496 0000"),
+    )
+
+    @Before
+    fun giveThePhoneContacts() {
+        system = Robolectric.setupContentProvider(SystemContacts::class.java, ContactsContract.AUTHORITY)
+    }
+
+    /** Hands over a new contact, and gives the row it is in. */
+    private fun put(contact: JSONObject): String {
+        book.put(null, contact)
+        val held = book.held().let { rows -> List(rows.length()) { rows.getJSONObject(it) } }
+        return held.single { it.getJSONObject("contact").getString("id") == contact.getString("id") }.getString("row")
+    }
+
+    /** The raw contact a row is, whatever has become of it since. */
+    private fun raw(row: String) = row.substringBefore(':')
+
+    // What the user does, in a contacts app: none of it as a sync adapter.
+
+    private fun add(row: String, mimeType: String, vararg values: Pair<String, Any>) {
+        val data = ContentValues().apply {
+            put(Data.RAW_CONTACT_ID, raw(row).toLong())
+            put(Data.MIMETYPE, mimeType)
+            for ((column, value) in values) {
+                if (value is ByteArray) put(column, value) else put(column, value.toString())
+            }
+        }
+        resolver.insert(Data.CONTENT_URI, data)
+    }
+
+    private fun addPhoto(row: String) = add(row, Photo.CONTENT_ITEM_TYPE, Photo.PHOTO to byteArrayOf(1, 2, 3))
+
+    private fun changeNumber(from: String, to: String) {
+        val changed = resolver.update(
+            Data.CONTENT_URI,
+            ContentValues().apply { put(Phone.NUMBER, to) },
+            "${Data.MIMETYPE}=? AND ${Phone.NUMBER}=?",
+            arrayOf(Phone.CONTENT_ITEM_TYPE, from),
+        )
+        assertEquals(1, changed)
+    }
+
+    private fun make(accountType: String): String {
+        val account = ContentValues().apply {
+            put(RawContacts.ACCOUNT_NAME, PhoneBook.ACCOUNT_NAME)
+            put(RawContacts.ACCOUNT_TYPE, accountType)
+        }
+        return ContentUris.parseId(resolver.insert(RawContacts.CONTENT_URI, account)!!).toString()
+    }
+
+    private fun delete(row: String) = resolver.delete(RawContacts.CONTENT_URI, "${RawContacts._ID}=?", arrayOf(raw(row)))
+
+    // What is on the phone.
+
+    private fun edited(): List<JSONObject> = book.edited().let { rows -> List(rows.length()) { rows.getJSONObject(it) } }
+
+    /** Each row of one kind of data, as the values of [columns]. */
+    private fun data(mimeType: String, vararg columns: String): List<List<String?>> =
+        resolver.query(Data.CONTENT_URI, columns, "${Data.MIMETYPE}=?", arrayOf(mimeType), Data._ID)!!.use {
+            buildList { while (it.moveToNext()) add(columns.indices.map(it::getString)) }
+        }
+
+    @Test
+    fun whatIsPutIsHeldAndIsNoEdit() {
+        val row = put(jane)
+
+        assertEquals(listOf(mapOf("row" to row, "contact" to plain(jane))), plain(book.held()))
+        assertEquals(emptyList<JSONObject>(), edited())
+    }
+
+    /**
+     * Everything the graph can say of a contact comes back as it went. A photo
+     * marks it edited without changing any of it, so a difference here is an
+     * edit the user never made, written to their graph.
+     */
+    @Test
+    fun aContactIsReadAsItWasPut() {
+        val everything = contact(
+            "jane",
+            "Jane Doe",
+            Triple("phone", "mobile", "07700 900123"),
+            Triple("phone", "ski lodge", "0131 496 0000"),
+            Triple("email", "work", "jane@example.com"),
+            Triple("address", "home", "1 High Street\nEdinburgh"),
+            Triple("nickname", null, "JD"),
+            Triple("website", null, "https://example.com"),
+            Triple("note", null, "Met at the lodge"),
+            Triple("birthday", null, "1980-03-01"),
+            Triple("organisation", null, "Acme"),
+            Triple("job-title", null, "Engineer"),
+        )
+        val row = put(everything)
+        addPhoto(row)
+
+        val edit = edited().single()
+
+        assertEquals(plain(everything), plain(edit.get("contact")))
+        assertEquals(plain(everything), plain(edit.get("base")))
+    }
+
+    /** The two versions a merge needs: what the graph handed over, and what the user made of it. */
+    @Test
+    fun anEditComesWithWhatItWasMadeTo() {
+        val row = put(jane)
+        changeNumber("07700 900123", "07700 900456")
+
+        val edit = edited().single()
+
+        assertEquals(raw(row), raw(edit.getString("row")))
+        assertEquals("jane", edit.getString("id"))
+        assertFalse(edit.getBoolean("deleted"))
+        assertEquals(plain(jane), plain(edit.get("base")))
+        val now = contact(
+            "jane",
+            "Jane Doe",
+            Triple("phone", "mobile", "07700 900456"),
+            Triple("phone", null, "0131 496 0000"),
+        )
+        assertEquals(plain(now), plain(edit.get("contact")))
+    }
+
+    @Test
+    fun puttingTheMergeBackReplacesTheContactAndSettlesTheEdit() {
+        val row = put(jane)
+        val other = put(contact("john", "John Roe", Triple("phone", null, "0141 496 0000")))
+        changeNumber("07700 900123", "07700 900456")
+        addPhoto(row)
+        val merged = contact("jane", "Jane Smith", Triple("phone", "work", "07700 900456"))
+
+        book.put(edited().single().getString("row"), merged)
+
+        assertEquals(emptyList<JSONObject>(), edited())
+        assertEquals(plain(merged), plain(book.held().getJSONObject(0).get("contact")))
+        assertEquals(
+            listOf(listOf(raw(other), "0141 496 0000"), listOf(raw(row), "07700 900456")),
+            data(Phone.CONTENT_ITEM_TYPE, Data.RAW_CONTACT_ID, Phone.NUMBER),
+        )
+        assertEquals("what the graph can't hold stays", 1, data(Photo.CONTENT_ITEM_TYPE, Data._ID).size)
+    }
+
+    @Test
+    fun aContactMadeOnThePhoneIsNobodysUntilItIsPut() {
+        val row = make(PhoneBook.ACCOUNT_TYPE)
+        add(row, StructuredName.CONTENT_ITEM_TYPE, StructuredName.DISPLAY_NAME to "Jane Doe")
+
+        val made = edited().single()
+
+        assertTrue(made.isNull("id"))
+        assertTrue(made.isNull("base"))
+        assertEquals(plain(contact("", "Jane Doe")), plain(made.get("contact")))
+        assertEquals("it was never handed over", 0, book.held().length())
+
+        book.put(made.getString("row"), contact("new", "Jane Doe"))
+        addPhoto(row)
+        assertEquals("new", edited().single().getString("id"))
+    }
+
+    @Test
+    fun aContactDeletedOnThePhoneIsAnEditUntilItIsRemoved() {
+        val row = put(jane)
+        delete(row)
+
+        val gone = edited().single()
+
+        assertTrue(gone.getBoolean("deleted"))
+        assertEquals("jane", gone.getString("id"))
+        assertEquals(plain(jane), plain(gone.get("base")))
+        assertEquals(plain(contact("jane", "")), plain(gone.get("contact")))
+        assertEquals(0, book.held().length())
+
+        book.remove(gone.getString("row"))
+        assertEquals(emptyList<JSONObject>(), edited())
+    }
+
+    /** The graph's side of the contact changed too, and it is kept. */
+    @Test
+    fun puttingADeletedContactBringsItBack() {
+        val row = put(jane)
+        delete(row)
+
+        book.put(edited().single().getString("row"), jane)
+
+        assertEquals(emptyList<JSONObject>(), edited())
+        assertEquals(1, book.held().length())
+    }
+
+    @Test
+    fun removingAContactLeavesTheOthers() {
+        val row = put(jane)
+        val other = put(contact("john", "John Roe"))
+
+        book.remove(row)
+
+        assertEquals(other, book.held().getJSONObject(0).getString("row"))
+        assertEquals(1, book.held().length())
+        assertEquals("removed for good, not for us to hear of", emptyList<JSONObject>(), edited())
+    }
+
+    /** Made after the contacts were read, which nothing would hear of again if it were written over. */
+    @Test
+    fun anEditThatHasNotBeenReadIsNotWrittenOver() {
+        put(jane)
+        changeNumber("07700 900123", "07700 900456")
+        val read = edited().single().getString("row")
+        changeNumber("07700 900456", "07700 900789")
+
+        assertThrows(Exception::class.java) { book.put(read, jane) }
+        assertThrows(Exception::class.java) { book.remove(read) }
+
+        val now = edited().single().getJSONObject("contact").getJSONArray("entries").getJSONObject(0)
+        assertEquals("07700 900789", now.getString("value"))
+    }
+
+    /** Between the edits being asked for and the rest: its row would be put to as if it had none. */
+    @Test
+    fun aContactWithAnEditIsNotHeldAsItWasPut() {
+        put(jane)
+        changeNumber("07700 900123", "07700 900456")
+
+        assertThrows(IllegalStateException::class.java) { book.held() }
+    }
+
+    /** Empty would be the user having deleted everything. */
+    @Test
+    fun contactsThatCannotBeReadAreNotEmpty() {
+        addPhoto(put(jane))
+        system.crashed = true
+
+        assertThrows(IllegalStateException::class.java) { book.edited() }
+        assertThrows(IllegalStateException::class.java) { book.held() }
+    }
+
+    @Test
+    fun onlyTheBirthdayIsReplacedOfAContactsDates() {
+        val row = put(contact("jane", "Jane Doe", Triple("birthday", null, "1980-03-01")))
+        add(row, Event.CONTENT_ITEM_TYPE, Event.START_DATE to "2010-06-05", Event.TYPE to Event.TYPE_ANNIVERSARY)
+
+        val merged = contact("jane", "Jane Doe", Triple("birthday", null, "1980-03-02"))
+        book.put(edited().single().getString("row"), merged)
+
+        assertEquals(
+            listOf(
+                listOf("2010-06-05", Event.TYPE_ANNIVERSARY.toString()),
+                listOf("1980-03-02", Event.TYPE_BIRTHDAY.toString()),
+            ),
+            data(Event.CONTENT_ITEM_TYPE, Event.START_DATE, Event.TYPE),
+        )
+    }
+
+    @Test
+    fun anotherAccountsContactsAreNotOurs() {
+        make("com.example")
+
+        assertEquals(emptyList<JSONObject>(), edited())
+    }
+
+    @Test
+    fun companiesAndTitlesArePairedInOrder() {
+        book.put(
+            null,
+            contact(
+                "jane",
+                "Jane Doe",
+                Triple("organisation", null, "Acme"),
+                Triple("organisation", null, "Globex"),
+                Triple("job-title", null, "Engineer"),
+            ),
+        )
+
+        assertEquals(
+            listOf(listOf("Acme", "Engineer"), listOf("Globex", null)),
+            data(Organization.CONTENT_ITEM_TYPE, Organization.COMPANY, Organization.TITLE),
+        )
+    }
+
+    @Test
+    fun whatTheGraphHasNoFieldForIsNotRead() {
+        val row = put(jane)
+        add(row, Event.CONTENT_ITEM_TYPE, Event.START_DATE to "2010-06-05", Event.TYPE to Event.TYPE_ANNIVERSARY)
+        add(row, Phone.CONTENT_ITEM_TYPE, Phone.NUMBER to " ", Phone.TYPE to Phone.TYPE_HOME)
+
+        assertEquals(plain(jane), plain(edited().single().get("contact")))
+    }
+
+    /** Better an edit with nothing to merge against than every contact unreadable. */
+    @Test
+    fun aDamagedRecordOfWhatWasPutIsAsIfThereWereNone() {
+        val row = put(jane)
+        val damaged = ContentValues().apply { put(RawContacts.SYNC1, "{") }
+        resolver.update(RawContacts.CONTENT_URI, damaged, "${RawContacts._ID}=?", arrayOf(raw(row)))
+
+        assertTrue(edited().single().isNull("base"))
+        assertEquals(0, book.held().length())
+    }
+
+    @Test
+    fun turningContactsOnMakesAnAccountWhoseContactsShow() {
+        val account = Account(PhoneBook.ACCOUNT_NAME, PhoneBook.ACCOUNT_TYPE)
+        assertFalse(book.enabled())
+
+        // Again, as after the account was removed in the system's settings.
+        repeat(2) { book.enable() }
+
+        assertTrue(book.enabled())
+        assertEquals(listOf(account), AccountManager.get(app).accounts.toList())
+        assertEquals("or they can't be edited", 1, ContentResolver.getIsSyncable(account, ContactsContract.AUTHORITY))
+        val shown = resolver.query(Settings.CONTENT_URI, arrayOf(Settings.UNGROUPED_VISIBLE), null, null, null)!!
+        shown.use {
+            assertEquals(1, it.count)
+            it.moveToFirst()
+            assertEquals(1, it.getInt(0))
+        }
+
+        book.disable()
+        assertFalse(book.enabled())
+    }
+}
