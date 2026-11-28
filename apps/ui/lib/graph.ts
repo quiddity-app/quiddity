@@ -1,6 +1,6 @@
 import init, { Replica, mergeVersions } from './wasm/quiddity_wasm';
 import { debounce } from './debounce';
-import { share } from './share';
+import { Handed } from './share';
 import { wasmReady } from './wasm-ready';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
@@ -112,15 +112,17 @@ export function today(): string {
  * updates a moment later, so nothing the user types waits on IPC.
  *
  * A read made again after an edit gives back, for each part of the answer that
- * the edit didn't change, the object it gave before (`share`), so a view can
+ * the edit didn't change, the object it gave before, however long ago
+ * (`Handed`), so a view can
  * tell that a block is the same block and not draw it again.
  */
 export class Graph {
   private revision = 0;
   private readonly listeners = new Set<() => void>();
   private cache = new Map<string, unknown>();
-  /** What was read before the last edit, for the next read to share with. */
-  private previous = new Map<string, unknown>();
+  /** What was last handed out for each read, however long ago, for the next
+   * to share with. */
+  private readonly handed = new Handed();
   private pushed: Uint8Array;
   /** Blocks typed in since the last push, and whether anything else changed. */
   private typed = new Set<string>();
@@ -180,17 +182,15 @@ export class Graph {
     }
   }
 
-  /** Forgets what has been read, keeping it for the next read to share with. */
+  /** Forgets what has been read. `handed` remembers what each read gave, for
+   * the next to share with. */
   private invalidate() {
-    if (this.cache.size > 0) {
-      this.previous = this.cache;
-    }
     this.cache = new Map();
   }
 
   private read<T>(key: string, read: () => unknown): T {
     if (!this.cache.has(key)) {
-      this.cache.set(key, share(this.previous.get(key), read()));
+      this.cache.set(key, this.handed.share(key, read()));
     }
     return this.cache.get(key) as T;
   }

@@ -39,3 +39,36 @@ export function share<T>(previous: unknown, next: T): T {
   }
   return next;
 }
+
+/**
+ * What was last handed out for each key, held weakly. A read is `share`d with
+ * the answer before it, however long ago that was: an answer that wasn't asked
+ * for during one edit's gap is still the one a view may be holding, and an
+ * equal one made afresh would draw it all again. Weakly, so that an answer
+ * nothing holds any more (a page that was left) is forgotten rather than kept
+ * for the life of the session: with nobody to compare identity, there's
+ * nothing to keep.
+ */
+export class Handed {
+  private readonly last = new Map<string, WeakRef<object>>();
+  /** Drops a key whose answer was collected, unless it has a newer one. */
+  private readonly collected = new FinalizationRegistry<string>((key) => {
+    if (this.last.get(key)?.deref() === undefined) {
+      this.last.delete(key);
+    }
+  });
+
+  /** `next`, as `share` makes it against what `key` was last given. */
+  share<T>(key: string, next: T): T {
+    const previous = this.last.get(key)?.deref();
+    const shared = share(previous, next);
+    if (typeof shared !== 'object' || shared === null) {
+      // Equal primitives are already the same, so there is nothing to keep.
+      this.last.delete(key);
+    } else if (shared !== previous) {
+      this.last.set(key, new WeakRef(shared));
+      this.collected.register(shared, key);
+    }
+    return shared;
+  }
+}
