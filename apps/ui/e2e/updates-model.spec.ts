@@ -105,6 +105,14 @@ test('the menu can ask for the About page', () => {
   expect(parseMenuCommand('go:/about/')).toBeNull();
 });
 
+test('the menu can ask for Settings, as Preferences', () => {
+  expect(parseMenuCommand('preferences')).toEqual({
+    kind: 'go',
+    path: '/settings/',
+  });
+  expect(parseMenuCommand('preference')).toBeNull();
+});
+
 test('the menu can ask for a check', () => {
   expect(parseMenuCommand('check-for-updates')).toEqual({
     kind: 'check-for-updates',

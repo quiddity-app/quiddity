@@ -11,15 +11,17 @@ async function linkToNowhere(page: import('@playwright/test').Page) {
 
 async function openStats(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
   await page
-    .getByRole('menuitem', { name: 'Stats and debug', exact: true })
+    .locator('main')
+    .getByRole('link', { name: 'Stats and debug', exact: true })
     .click();
   await expect(
     page.getByRole('heading', { name: 'Stats and debug', level: 1 }),
   ).toBeVisible();
 }
 
-test('the Stats and debug page is in the More menu and counts the graph', async ({
+test('the Stats and debug page is reached from Settings and counts the graph', async ({
   page,
 }) => {
   await page.goto('/');

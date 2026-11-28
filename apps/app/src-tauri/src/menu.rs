@@ -1,14 +1,15 @@
 //! The macOS menu bar: Delete Entity in the File menu, and a Go menu beside it
-//! that goes to the app's entrypoints, and an About item that opens the About
-//! page in place of the system's panel, which has no room for the licences
-//! the app must carry. The rest is Tauri's default menu, so nothing the app
+//! that goes to the app's entrypoints, a Preferences item that opens the
+//! Settings page (Mac users look for it there), and an About item that opens
+//! the About page in place of the system's panel, which has no room for the
+//! licences the app must carry. The rest is Tauri's default menu, so nothing the app
 //! already had is lost.
 //!
 //! The menu is only a way of asking: it tells the page what was chosen, on the
 //! `menu` event, and the page does it (`apps/ui/lib/menu.ts`), since the page
 //! knows which entity is open and does the navigating and the deleting. The
 //! event's payload is the item's ID: `delete-entity`, `check-for-updates`, `about`,
-//! or `go:` and a path.
+//! `preferences`, or `go:` and a path.
 
 use tauri::AppHandle;
 #[cfg(target_os = "macos")]
@@ -17,10 +18,11 @@ use tracing::warn;
 /// The Go menu: each entrypoint's title and path. The paths are those in
 /// `entrypoints` in `apps/ui/lib/nav.ts`, which a test holds this to.
 #[cfg(any(target_os = "macos", test))]
-const GO: [(&str, &str); 5] = [
+const GO: [(&str, &str); 6] = [
     ("Journals", "/journals/"),
     ("All Entities", "/all/"),
     ("Graph", "/graph/"),
+    ("Settings", "/settings/"),
     ("Devices", "/devices/"),
     ("Stats and Debug", "/stats/"),
 ];
@@ -33,6 +35,11 @@ const CHECK_FOR_UPDATES: &str = "check-for-updates";
 
 #[cfg(target_os = "macos")]
 const ABOUT: &str = "about";
+
+/// The app menu's Preferences…, which opens Settings. It is not the Go menu's
+/// entry for it, since an ID must name one item.
+#[cfg(target_os = "macos")]
+const PREFERENCES: &str = "preferences";
 
 /// Says whether an entity is open, which is when Delete Entity can be chosen.
 /// There is no menu to change anywhere but macOS.
@@ -59,7 +66,7 @@ mod native {
     use tauri::{AppHandle, Emitter, Manager, Wry};
     use tracing::warn;
 
-    use super::{ABOUT, CHECK_FOR_UPDATES, DELETE_ENTITY, GO};
+    use super::{ABOUT, CHECK_FOR_UPDATES, DELETE_ENTITY, GO, PREFERENCES};
 
     /// The File menu's Delete Entity, kept to enable and disable it.
     pub struct DeleteEntity(pub MenuItem<Wry>);
@@ -115,6 +122,12 @@ mod native {
                 None::<&str>,
             )?;
             app_menu.insert(&check, 1)?;
+            // Tauri's menu is About, a separator, Services…: Preferences goes
+            // after that separator, with one of its own below, as on a Mac.
+            let preferences =
+                MenuItem::with_id(app, PREFERENCES, "Preferences…", true, Some("CmdOrCtrl+,"))?;
+            app_menu.insert(&preferences, 3)?;
+            app_menu.insert(&PredefinedMenuItem::separator(app)?, 4)?;
         }
 
         let entries = GO
@@ -138,7 +151,11 @@ mod native {
     /// Passes what was chosen on to the page.
     pub fn on_event(app: &AppHandle, event: MenuEvent) {
         let id = event.id().as_ref();
-        if (id == DELETE_ENTITY || id == CHECK_FOR_UPDATES || id == ABOUT || id.starts_with("go:"))
+        if (id == DELETE_ENTITY
+            || id == CHECK_FOR_UPDATES
+            || id == ABOUT
+            || id == PREFERENCES
+            || id.starts_with("go:"))
             && let Err(error) = app.emit_to("main", "menu", id)
         {
             warn!(%error, id, "couldn't tell the page what was chosen");

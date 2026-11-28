@@ -3,12 +3,14 @@ import { expect, test } from './fixtures';
 const mine = 'f00d'.repeat(16);
 const theirs = 'ab12'.repeat(16);
 
-test("the Devices page is in the More menu and shows this device's ID", async ({
+test("the Devices page is reached from Settings and shows this device's ID", async ({
   page,
 }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'More' }).click();
-  await page.getByRole('menuitem', { name: 'Devices', exact: true }).click();
+  await page.goto('/settings/');
+  await page
+    .locator('main')
+    .getByRole('link', { name: 'Devices', exact: true })
+    .click();
   await expect(
     page.getByRole('heading', { name: 'Devices', level: 1 }),
   ).toBeVisible();

@@ -174,7 +174,9 @@ holds its own replica and answers its own queries (see `apps/ui` and
 - **The macOS menu bar** (`menu.rs`) is Tauri's default with Delete Entity
   added to File, a Go menu after it, and the app menu's About replaced by one
   that emits `about`, which the UI turns into going to `/about/` (the system's
-  panel can't hold the licences). If the first item isn't an About, it is left
+  panel can't hold the licences), and a Preferences… (Cmd-,) after it that emits
+  `preferences`, which the UI turns into going to `/settings/` (its own ID, not
+  the Go menu's `go:/settings/`, since an ID must name one item). If the first item isn't an About, it is left
   alone. It only emits the item's ID on the
   `menu` event; the UI does the work, since it knows what is open. Delete
   Entity has no shortcut on purpose: Cmd-Backspace is "delete to the start of
