@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { share } from '../lib/share';
+import { Handed, share } from '../lib/share';
 
 // No page needed: this is `share` on its own, in Node.
 
@@ -100,4 +100,29 @@ test('a key that comes or goes makes a new object, and a kind that changes is ta
   expect(share([1], { a: 1 })).toEqual({ a: 1 });
   expect(share(1n, 1n)).toBe(1n);
   expect(share(undefined, { a: 1 })).toEqual({ a: 1 });
+});
+
+test('what was handed out is shared with however long ago it was', () => {
+  const handed = new Handed();
+  const a = handed.share('a', { text: 'x', blocks: [{ id: '1' }] });
+  const b = handed.share('b', { text: 'y' });
+  // Other reads come and go between: nothing is kept per generation.
+  for (let i = 0; i < 5; i++) {
+    handed.share('a', { text: 'x', blocks: [{ id: '1' }] });
+  }
+  expect(handed.share('b', { text: 'y' })).toBe(b);
+  const changed = handed.share('a', { text: 'x', blocks: [{ id: '2' }] });
+  expect(changed).not.toBe(a);
+  expect(changed).toEqual({ text: 'x', blocks: [{ id: '2' }] });
+  expect(handed.share('a', { text: 'x', blocks: [{ id: '2' }] })).toBe(changed);
+});
+
+test('keys are independent, and primitives pass through', () => {
+  const handed = new Handed();
+  const a = handed.share('a', { n: 1 });
+  expect(handed.share('b', { n: 1 })).not.toBe(a);
+  expect(handed.share('a', 3)).toBe(3);
+  expect(handed.share('a', { n: 1 })).toEqual({ n: 1 });
+  expect(handed.share('a', null)).toBeNull();
+  expect(handed.share('c', undefined)).toBeUndefined();
 });

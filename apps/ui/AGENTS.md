@@ -13,7 +13,9 @@ the current entity in the middle, open secondaries on the right.
 - **`lib/graph.ts` is the one place that touches the replica.** Reads are kept
   until the next edit (every edit clears the cache), so what a component reads
   is stable between edits. **A read made again gives back the objects it gave
-  before for whatever the edit didn't change** (`lib/share.ts`), so `memo` on a
+  before for whatever the edit didn't change, however many edits ago it was
+  last read** (`Handed` in `lib/share.ts`, which holds each key's last answer
+  weakly, so what nothing shows any more is forgotten), so `memo` on a
   block can hold; a read that isn't one of the graph's own (a `Map` made in the
   selector) is made afresh each time. **Typing notifies subscribers after a
   pause, and no later than a second after the first of a run that doesn't stop;
