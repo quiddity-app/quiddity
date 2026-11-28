@@ -9,6 +9,6 @@
 - Android
 	- `mise run android` generates the project (`apps/app/src-tauri/gen/android`, which isn't committed, because it holds nothing of ours but the launcher icons `tauri icon` writes into it) and runs the app on a connected device or an emulator.
 	- It needs the Android SDK and NDK (`NDK_HOME`), Java 17 or later and the four Android Rust targets: `aarch64-linux-android`, `armv7-linux-androideabi`, `i686-linux-android` and `x86_64-linux-android`. `scripts/doctor.sh` doesn't check them.
-	- iOS is planned, not built. An IPA needs `tauri ios init` and `tauri ios build` on macOS with an Apple developer team and certificates, which the repository has none of.
+	- There is no iOS build and none is intended: it would need macOS and an Apple developer team and certificates, which nobody working on Quiddity has.
 - Browser tests need Playwright's Chromium. [[Testing]]
 - `next dev` writes its own agent instructions into `AGENTS.md` when it notices an AI agent. `agentRules: false` in the Next config stops that, because the file is written by hand.

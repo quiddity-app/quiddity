@@ -9,7 +9,7 @@
 	- **Not saved**: the other device's ID is trusted until the app closes, and is not recorded, since a device that has joined nothing has no graph to record it in. If the app closes before the graph arrives, the waiting screen comes back on the next start, and the ID is added again. The graph's own list of devices makes it last, once the graph is here. [[Device list]]
 - Not built
 	- Joining by scanning a QR code or typing a short code, which would replace pasting two long IDs. [[Design]]
-	- Starting a new graph on a device that already has one, or moving a device from one graph to another. Today the way off a graph is to start again from [[Recovery]].
+	- Moving a device from one graph to another. A device that has a graph can make another, empty or to be synced into, from the graph menu ([[Several graphs]]), and is made a fresh one by [[Recovery]].
 - How it works
 	- A device with no graph on disk is not given one. The shell's `setup` leaves it unopened and remembers where the graph will go (`FirstRun`), and the UI asks (`first_run`) before anything else, as it does for a problem opening the graph. [[The shell]]
 	- `start_graph` takes `new` or `join`, and refuses where a graph exists, so nothing is ever replaced. `new` is `Session::create` with `blank` false; `join` is the same with `blank` true, a blank replica with no history. [[Recovery]] and the graph picker's *sync* option ([[Several graphs]]) use the same blank start, so a graph made from the picker to sync shows the same waiting screen. [[quiddity-node]]

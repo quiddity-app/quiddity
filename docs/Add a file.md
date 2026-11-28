@@ -9,5 +9,4 @@
 - What is in the graph
 	- The block's first line is `##blob(hash, type, size, name)`: the file's hash, type, size and name. It isn't for typing, and the block shows the file in its place. [[Built-in properties]]
 	- A file is a block of the page, not an entity: it has no page, isn't in All entities and can't be linked to by name. It can have children, like any block. [[Block]]
-- Not built yet
-	- Removing a file's bytes when nothing refers to them any more is done by `quiddity-node gc`, on a node; the app never does it. [[Binaries]]
+- Removing a file's bytes when nothing refers to them any more is done by `quiddity-node gc`, on a node; the app never does it. [[Binaries]]

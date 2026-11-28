@@ -31,9 +31,3 @@
 	- The builds are unsigned. One job, `sign`, signs the update bundles and the APK, and is the only job that runs in the `release` environment, where the private keys are kept: `TAURI_SIGNING_PRIVATE_KEY` (and its password), `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. So nothing else can read them, and the environment's protection rules, required reviewers say, ask for one approval however many builds there are. The environment must allow the release's tag (`v*`) to deploy to it.
 	- `UPDATER_PUBKEY` is not in the environment but a plain repository variable, because the builds embed it and they don't run there. It is a public key.
 	- The macOS and Windows installers are not signed or notarised. Those need an Apple developer account and a code-signing certificate, which the repository has none of. If they're added, sign before the `assets` job: packslip records digests, and any later change to a file fails verification.
-- Not tried yet
-	- The update feed, for the same reason: see [[Updates]].
-	- None of this has run: there has been no release. The first is the real test, and a pre-release tag (`v0.1.0-rc.1`) is the way to make it.
-	- packslip reads each archive's platform from its file name, and these use Rust target triples. If it doesn't understand them, pass `release.toml` or flags to describe the artifacts. Whether `bin: quiddity-node` finds `quiddity-node.exe` inside the Windows archives is untested too.
-	- With immutable releases turned on in the repository, a published release's assets can't be added to, and this workflow would fail on its first upload. It would have to build against a draft and publish it last.
-	- Nothing installs Quiddity through mise yet: that is `mise use packslip:github.com/quiddity-app/quiddity`, once a release has been made.
