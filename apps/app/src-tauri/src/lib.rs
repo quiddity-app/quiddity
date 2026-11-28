@@ -210,33 +210,13 @@ async fn subscribe_updates(
 }
 
 /// Tells the network the device may have moved: the page is shown again, after
-/// the screen was off or the app in the background. A phone's sockets and relay
-/// connection don't survive that, and iroh can't see it happen on every
-/// system (Android's network changes aren't visible to native code), so without
-/// this it dials on a dead socket until it gives up. It also starts the
-/// dialler's waits again (`Peer::retry_now`), so a device that was out of reach
-/// is tried now. It does no harm when nothing changed, and nothing when the
-/// network is off.
+/// the screen was off or the app in the background, or the browser says it is
+/// online (`process::Live::network_changed` says why that matters). On Android
+/// the native connectivity callback (`plugins/connectivity`) says the same
+/// without the page, which a backgrounded app's may not run.
 #[tauri::command]
-async fn network_changed(app: tauri::AppHandle, running: State<'_, Running>) -> Result<(), Error> {
-    let endpoint = running
-        .tasks()
-        .endpoint
-        .lock()
-        .expect("endpoint lock poisoned")
-        .clone();
-    if let Some(endpoint) = endpoint {
-        endpoint.network_change().await;
-    }
-    // A device that was out of reach is dialled now, not when its delay (which
-    // grows to a day) is over. There is no session before a graph is chosen.
-    if let Some(session) = app.try_state::<Mutex<Session>>() {
-        session
-            .lock()
-            .expect("session lock poisoned")
-            .peer()
-            .retry_now();
-    }
+async fn network_changed() -> Result<(), Error> {
+    process::network_changed().await;
     Ok(())
 }
 
@@ -521,6 +501,8 @@ pub fn run() {
     // Syncs in the background, and holds the process while a sync is unfinished.
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_background_sync::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_connectivity::init());
     // The menu bar only tells the page what was chosen.
     #[cfg(target_os = "macos")]
     let builder = builder.on_menu_event(menu::on_event);

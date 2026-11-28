@@ -1,12 +1,13 @@
-//! What the Android plugin (`plugins/background-sync`) calls in this library,
-//! through JNI. **A thin shim**: it turns strings and numbers into what
+//! What the Android plugins (`plugins/background-sync` and
+//! `plugins/connectivity`) call in this library, through JNI. **A thin shim**: it turns strings and numbers into what
 //! `background.rs` takes and back, and the logic is there, where it is tested.
 //! It needs a JVM to run, so nothing here is, but it is compiled by the tests
 //! on any platform (`lib.rs`), so that a change that breaks it fails there and
 //! not first in the release build.
 //!
-//! The names are the plugin's package and class (`uk.co.aylett.quiddity.sync`,
-//! `Native`): change one and the other, or the call fails to link at run time.
+//! The names are each plugin's package and class (`uk.co.aylett.quiddity.sync`
+//! and `uk.co.aylett.quiddity.connectivity`, each with a `Native`): change one
+//! and the other, or the call fails to link at run time.
 //!
 //! A run in a process that has no window installs no JNI context for iroh to
 //! read the system's DNS from: iroh falls back to its own nameservers (its
@@ -25,7 +26,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint};
 use tauri::Manager;
 
-use crate::background;
+use crate::{background, process};
 
 /// Warns if Tauri keeps the app's data and configuration anywhere but where a
 /// background run, which has no Tauri to ask, looks (`background::android_dir`):
@@ -102,4 +103,19 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_outstanding<'local
     _class: JClass<'local>,
 ) -> jboolean {
     jboolean::from(catch_unwind(background::outstanding).unwrap_or(false))
+}
+
+/// The device's network may have changed (`process::network_changed`): the
+/// connectivity plugin says so when Android's default network is a new one or
+/// has new addresses. It returns at once, since the system calls it on a thread
+/// it needs back, and the endpoint's rebinding is async.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_networkChanged<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    // A panic must not unwind into the JVM.
+    drop(catch_unwind(|| {
+        tauri::async_runtime::spawn(process::network_changed());
+    }));
 }

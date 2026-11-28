@@ -116,9 +116,26 @@ holds its own replica and answers its own queries (see `apps/ui` and
   Kotlin (`createDebugUnitTestCoverageReport`, read by the `sonarcloud` job).
   **The plugin's dependencies are locked** (`android/gradle.lockfile`) and CI
   checks it is current: after changing a dependency, refresh it with
-  `./gradlew :tauri-plugin-background-sync:dependencies --write-locks` from
-  `src-tauri/gen/android`. Don't add `failOnNonReproducibleResolution()`: Gradle
+  `./gradlew :tauri-plugin-background-sync:dependencies :tauri-plugin-connectivity:dependencies --write-locks` from
+  `src-tauri/gen/android` (each plugin has its own). Don't add `failOnNonReproducibleResolution()`: Gradle
   refuses it beside locking.
+- **The connectivity plugin (`plugins/connectivity`, Kotlin) tells the network
+  when Android's default network changes** (`docs/Background.md`), through
+  `Native.networkChanged`, which `android.rs` exports as
+  `Java_uk_co_aylett_quiddity_connectivity_Native_networkChanged` and which does
+  what the `network_changed` command does without the page
+  (`process::network_changed`: the endpoint's `network_change` and
+  `Peer::retry_now`). **Its watch belongs to the process, not the activity**
+  (`Connectivity.start` is once; nothing stops it): the network outlives the
+  activity, so the watching must. **The decision is `ChangeFilter`**, which has
+  no Android in it and is tested on its own (it compiles and runs under plain
+  `kotlinc` and JUnit); `NetworkWatcher` only turns the system's callbacks into
+  its plain values, and a test calls the callback by hand. The same rules as the
+  other plugin apply: the Kotlin never calls `Native` except through
+  `Connectivity.backend`, and the plugin's dependencies are locked (below).
+  **None of it has run on a device**, and the tests of the classes that use
+  Android had not been run when this was written, only CI's `android` job runs
+  them.
 - **Changes from other devices reach the UI on a channel.**
   `subscribe_updates` takes a `Channel` and sends raw bytes: the graph's
   updates since what the UI is known to have (`Session::ui_updates`). That

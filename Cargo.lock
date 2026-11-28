@@ -5074,6 +5074,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-background-sync",
+ "tauri-plugin-connectivity",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tempfile",
@@ -6652,6 +6653,14 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-background-sync"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-connectivity"
 version = "0.1.0"
 dependencies = [
  "tauri",

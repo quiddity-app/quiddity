@@ -22,6 +22,39 @@ pub struct Live {
     pub running: Running,
 }
 
+impl Live {
+    /// Tells the session's network that the device's may have changed, and
+    /// starts the dialler's waits again. A phone's sockets and relay
+    /// connection don't survive the screen being off, or a move from wifi to
+    /// mobile data, and iroh can't see that on Android (its network changes
+    /// aren't visible to native code), so without this it dials on a dead
+    /// socket until it gives up. The dialler's waits grow to a day
+    /// (`Peer::retry_now`), so a device that was out of reach is tried now and
+    /// not then. It does no harm when nothing changed, and does nothing for a
+    /// network that is off.
+    pub async fn network_changed(&self) {
+        let endpoint = self
+            .running
+            .tasks()
+            .endpoint
+            .lock()
+            .expect("endpoint lock poisoned")
+            .clone();
+        if let Some(endpoint) = endpoint {
+            endpoint.network_change().await;
+        }
+        self.session.peer().retry_now();
+    }
+}
+
+/// [`Live::network_changed`] for the live session, if there is one: there is
+/// none before a graph is chosen, or in a process a background run has ended.
+pub async fn network_changed() {
+    if let Some(live) = any() {
+        live.network_changed().await;
+    }
+}
+
 /// The live session, and whether a window has taken it. One a background run
 /// started and no window has taken is the run's to stop when it is done; once
 /// a window has it, it is the window's, and stopping it would leave the window
@@ -147,5 +180,25 @@ mod tests {
         assert!(take_for(&b).is_some());
         assert!(release().is_none());
         assert!(look_for(&b).is_some());
+    }
+
+    /// There is nothing to observe of a network that may have changed (the
+    /// endpoint rebinds, the dialler's waits start again), so this is that
+    /// telling one that isn't there, or isn't up, neither fails nor waits.
+    #[tokio::test]
+    async fn telling_the_network_it_changed_needs_neither_a_session_nor_an_endpoint() {
+        let _alone = TESTING.lock().await;
+        forget();
+        tokio::time::timeout(std::time::Duration::from_secs(5), network_changed())
+            .await
+            .expect("nothing held: nothing to wait for");
+
+        let dir = tempfile::tempdir().unwrap();
+        let held = live(&dir.path().join("a"));
+        hold(held.clone());
+        tokio::time::timeout(std::time::Duration::from_secs(5), network_changed())
+            .await
+            .expect("a session whose network isn't up");
+        forget();
     }
 }
