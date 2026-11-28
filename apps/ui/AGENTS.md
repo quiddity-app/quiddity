@@ -122,7 +122,7 @@ graph records no devices (`quiddity-view` tests them).
 A cloud with a coloured dot, left of the search button
 (`components/sync-indicator.tsx`), a button that opens a non-modal pop-up of
 details (Escape or a press elsewhere closes it) with a link to the Devices
-page, which is in the More menu rather than the sidebar. **A backend may
+page, which is reached through Settings rather than the sidebar. **A backend may
 have `subscribeStatus`**, which tells the page how this device stands as a
 `SyncDetails`: the `state` (`alone`,
 `offline`, `behind`, `synced` or `present`; `docs/Sync status.md`) and what it
@@ -137,10 +137,14 @@ check both, and that the colours differ.
 
 ## More menu
 
-`components/more-menu.tsx`, right of search in the action strip: Devices (the
-entrypoints with `in: "menu"` in `lib/nav.ts`, the one list the sidebar and the
-app's Go menu share), Delete Entity for the main pane's entity
-(`docs/Menus.md`) and, last, About, a plain link to `/about/`
+`components/more-menu.tsx`, right of search in the action strip: Settings
+(the entrypoints with `in: "menu"` in `lib/nav.ts`, the one list the sidebar and the
+app's Go menu share) and Delete Entity for the main pane's entity
+(`docs/Menus.md`). **`/settings/` (`components/settings.tsx`) is the
+one place the menu leads for the app itself**: it links the entrypoints with
+`in: "settings"` (Devices, Stats and debug) and About, so a new page of that
+kind goes in `nav.ts` and gets a line in `purposes`, not a menu item. It needs no
+graph and is drawn at export time, as About is. About is a plain link to `/about/`
 (`components/about.tsx`). That page fetches `licenses.json`, which
 `scripts/licenses.mjs` writes into `public/` (`dev` and `build` run it through
 `pnpm ui notices`) and which is not committed (`docs/Licences.md`).
@@ -165,7 +169,7 @@ app's Go menu share), Delete Entity for the main pane's entity
 
 ## Stats and debug
 
-`/stats/` (`components/stats.tsx`, in the More menu with Devices) shows
+`/stats/` (`components/stats.tsx`, linked from Settings with Devices) shows
 `graph.stats()` (counts, and a table of the virtual entities with their incoming
 links) and the result of `graph.check()` (`docs/Stats and debug.md`).
 

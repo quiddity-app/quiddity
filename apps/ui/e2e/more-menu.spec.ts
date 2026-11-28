@@ -1,6 +1,6 @@
 import { expect, openEntity, test } from './fixtures';
 
-test('the More menu holds Devices, which is no longer in the sidebar', async ({
+test('the More menu leads to Settings, which is not in the sidebar', async ({
   page,
 }) => {
   await page.goto('/');
@@ -8,7 +8,7 @@ test('the More menu holds Devices, which is no longer in the sidebar', async ({
     page.getByRole('link', { name: 'Journals', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('link', { name: 'Devices', exact: true }),
+    page.getByRole('link', { name: 'Settings', exact: true }),
   ).toHaveCount(0);
 
   const more = page.getByRole('button', { name: 'More' });
@@ -20,11 +20,38 @@ test('the More menu holds Devices, which is no longer in the sidebar', async ({
   await expect(more).toBeFocused();
 
   await more.click();
-  await page.getByRole('menuitem', { name: 'Devices', exact: true }).click();
+  // The pages about the app are behind it, not in the menu itself.
+  for (const name of ['Devices', 'Stats and debug', 'About']) {
+    await expect(page.getByRole('menuitem', { name, exact: true })).toHaveCount(
+      0,
+    );
+  }
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
   await expect(
-    page.getByRole('heading', { name: 'Devices', level: 1 }),
+    page.getByRole('heading', { name: 'Settings', level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('Settings links to About, Devices and Stats and debug', async ({
+  page,
+}) => {
+  await page.goto('/settings/');
+  const main = page.locator('main');
+  for (const [link, heading] of [
+    ['About', 'About Quiddity'],
+    ['Devices', 'Devices'],
+    ['Stats and debug', 'Stats and debug'],
+  ]) {
+    await main.getByRole('link', { name: link, exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: heading, level: 1 }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(
+      page.getByRole('heading', { name: 'Settings', level: 1 }),
+    ).toBeVisible();
+  }
 });
 
 test('the More menu sits to the right of search', async ({ page }) => {

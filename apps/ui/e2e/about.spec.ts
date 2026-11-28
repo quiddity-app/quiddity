@@ -1,19 +1,18 @@
 import { expect, test } from './fixtures';
 
-test('About is the last item in the More menu, and shows what Quiddity is built from', async ({
+test('About is reached from Settings, and shows what Quiddity is built from', async ({
   page,
 }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'More' }).click();
-  const items = page.getByRole('menuitem');
-  await expect(items.last()).toHaveText('About');
-  await items.last().click();
+  await page.goto('/settings/');
+  await page
+    .locator('main')
+    .getByRole('link', { name: 'About', exact: true })
+    .click();
 
   await expect(
     page.getByRole('heading', { name: 'About Quiddity', level: 1 }),
   ).toBeVisible();
   await expect(page.getByText('Apache License 2.0')).toBeVisible();
-  await expect(page.getByRole('menu')).toHaveCount(0);
 
   // The list is what `scripts/licenses.mjs` wrote when the UI was built.
   const count = page.getByText(/^\d+ of \d+ packages$/);

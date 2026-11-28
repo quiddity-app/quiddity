@@ -13,7 +13,7 @@ import { Button, iconButtonClass } from './ui';
 import type { EntityId } from '@/lib/model';
 
 import { listenToMenu, setEntityOpen } from '@/lib/menu';
-import { ABOUT_PATH, entrypoints } from '@/lib/nav';
+import { entrypoints } from '@/lib/nav';
 import { checkForUpdateNow, useUpdates } from '@/lib/updates';
 import { useGraph, useRead } from '@/lib/use-graph';
 
@@ -24,8 +24,8 @@ const itemClass =
 
 /**
  * The three-dot menu to the right of search: the entrypoints that aren't in
- * the sidebar, what can be done to the entity in the main pane, and About,
- * last, which is where the licences are. Deleting
+ * the sidebar (Settings, which leads to About, Devices and the rest) and
+ * what can be done to the entity in the main pane. Deleting
  * asks first, and is also what Delete Entity in the app's File menu does, so
  * the native menu's commands are heard here too.
  */
@@ -179,16 +179,6 @@ export function MoreMenu() {
           >
             Delete Entity
           </button>
-          <Link
-            href={ABOUT_PATH}
-            role="menuitem"
-            className={`${itemClass} mt-1 border-t border-border`}
-            onClick={() => {
-              setOpen(false);
-            }}
-          >
-            About
-          </Link>
         </div>
       )}
       {asking !== null && (

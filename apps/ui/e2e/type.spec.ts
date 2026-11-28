@@ -8,6 +8,7 @@ import { expect, test } from './fixtures';
 // and an eighth times, with the same space under a title everywhere.
 for (const [path, name, sections] of [
   ['/all/', 'All entities', false],
+  ['/settings/', 'Settings', true],
   ['/devices/', 'Devices', true],
   ['/journals/', 'Journals', true],
   ['/stats/', 'Stats and debug', true],

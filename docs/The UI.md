@@ -2,7 +2,7 @@
 	- Every page's text size and width adapt, whether an entity, the journals, [[All entities]] or Devices: the size is `calc(1.25rem + max(0.325cqw, 0.325lvh))` and the column is at most 50rem wide for reading (more for forms and tables). Titles and headings scale with it, a title at one and a half times the text and a section's heading at one and an eighth.
 	- Above the main pane is an action strip, with the Search button (Cmd/Ctrl-K) and, to its right, the More menu. [[Search]] [[Menus]]
 - What shows where
-	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, [[All entities]], and the [[Graph view]]. Devices, where another device is added, is in the More menu instead. [[Add a device]] [[Menus]] The action strip also holds a cloud with a coloured dot, which says how this device stands with the others. [[Sync status]]
+	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, [[All entities]], and the [[Graph view]]. The More menu's Settings page leads to the rest, such as Devices, where another device is added. [[Settings page]] [[Add a device]] [[Menus]] The action strip also holds a cloud with a coloured dot, which says how this device stands with the others. [[Sync status]]
 	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side.
 	- Open secondaries on the right, each its own card.
 - Back and forward
