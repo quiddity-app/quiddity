@@ -1,10 +1,10 @@
-- The desktop app can update itself from the releases [[Releases]] publishes, using [[tauri-plugin-updater]]. It is built and untested against a real release: there has been none. A user needs to do nothing until one exists, and Android has no in-app update.
+- The desktop app can update itself from the releases [[Releases]] publishes, using [[tauri-plugin-updater]]. Android has no in-app update.
 - What the user sees
 	- **Check for Updates** asks again whenever the user wants. In the More menu it is above Delete Entity, and on macOS the app menu has it too, straight after About. It says **Checking for updates…** beside search, then either shows the Update button or says **Up to date** or **Couldn't check for updates** for a few seconds. Windows and Linux have no menu bar, so the More menu is where it is there. It isn't offered in a browser, or on Android. [[Menus]]
 	- When the app opens it asks the release feed whether there is a newer version. If there is, an **Update to X.Y.Z** button appears above the page, beside search, with the release's notes as its tooltip. Nothing is downloaded or installed until it is pressed.
 	- Pressing it downloads the update, checks its signature, installs it and restarts the app. If that fails the button says so and can be pressed again.
 	- A browser tab and the published site show nothing: they are always the latest build.
-	- Having no release yet, or no network, is the same as nothing newer: the check fails quietly.
+	- Having no network is the same as nothing newer: the check fails quietly.
 - How it works
 	- `apps/app/src-tauri/src/updates.rs` has three commands: `updates_supported` says whether this is a platform that can update itself, which is how the UI knows to offer a check. The others: `check_for_update` asks the feed and keeps what it found; `install_update` installs that and restarts. [[The shell]] never installs what the UI hasn't asked for. Neither mobile platform lets an app replace itself, so there the commands say there is nothing to install.
 	- The feed is `latest.json` on the latest release: `https://github.com/quiddity-app/quiddity/releases/latest/download/latest.json`. GitHub's "latest" skips pre-releases, so a `v1.2.3-rc.1` isn't offered to anyone.
@@ -16,6 +16,5 @@
 	- `tauri.conf.json` has an empty `pubkey`: the plugin won't start without the setting, and the release supplies the real one with `--config`. Builds of anything else (CI) therefore can't install an update, and don't create the update bundles.
 	- **Losing the private key strands every installed app**: nothing signed with another key will be accepted, and the apps would have to be reinstalled by hand. Keep it somewhere that isn't only the repository's secrets.
 	- Both ways of asking share one check in the UI (`lib/updates.ts`), which joins one already under way. The check made when the app opens stays quiet about finding nothing and about failing; one the user asked for says either.
-- Not tried yet
-	- No release has been made, so the feed, the bundle names `updater-manifest.mjs` expects (Tauri's `_amd64`, `_x64` and `_arm64` forms) and the install itself are untested. A pre-release tag cannot test the update, since the feed ignores it: the first real check is a second release, installed over the first.
+- Testing
 	- The notice has no browser test: it draws nothing outside the app.

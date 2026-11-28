@@ -34,5 +34,5 @@ favourite:: true
 	- [[Add a device]]: share the graph with another computer, or with a node that keeps a copy.
 	- [[Recovery]]: what to do if the app can't open the graph on a device.
 	- How syncing works is described for developers under [[Sync]].
-- [[Updates]]: the desktop app offers a new release when it opens, once there is one.
-- Running it: there is no release yet, though [[Releases]] describes how one is made, so for now it is built from source. [[Running the app]]
+- [[Updates]]: the desktop app offers a new release when it opens.
+- Running it: install a release, which [[Releases]] describes how to make, or build it from source. [[Running the app]]

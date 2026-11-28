@@ -27,13 +27,12 @@
 - Open questions
 	- **Unsynced edits on eviction.** Planned answer: a device that comes back rebases its edits onto the others' latest, merging three ways from the newest commit they share, and eviction is by how much has happened rather than by time. [[History]]
 	- **Encryption at rest on the headless node.** Is the user's own node trusted with plaintext, or should it eventually run "blind" and store only encrypted snapshots?
-	- **Identity.** A device key that is never used directly, a graph ID in the graph and a node ID per replica, written as checksummed, prefixed tokens that secret scanning can find. [[Identity]] [[Copied graphs]]
 	- **Concurrent edits to one property value.** Since properties are text, two devices editing the same value offline get a character-level merge. Is that acceptable, or should the UI notice a value that changed on both sides and ask?
-- Designed but not built yet. This page was written before the code, and these parts of it are still to come.
-	- Storage as a snapshot plus an update log, with indexes and full-text search in SQLite. [[Storage]]
-	- Binaries in a content-addressed store. [[Binaries]]
+- Not built yet
+	- Indexes and full-text search kept in SQLite tables. [[Storage]]
 	- Migrations by version lenses. [[Versioning]]
-	- Pairing by QR code, and revoking a device. [[Device list]]
+	- Pairing by QR code, and revoking a device for good. [[Device list]]
 	- An offer to merge entities with the same name, and narrowing an ambiguous link in place from its disambiguation page. [[Links]] [[Duplicates]] [[Disambiguation]]
-	- Editing aids driven by the schema, such as a date picker and autocomplete for references, which write Markdown into the text. [[Properties]]
-	- Mobile builds, cursors in [[Presence]], [[Queries]] anywhere but meta-properties, table and board views by type, and a plugin API.
+	- Editing aids driven by the schema, such as a date picker, which write Markdown into the text. [[Properties]]
+	- Cursors in [[Presence]], [[Queries]] anywhere but meta-properties, table and board views by type, and a plugin API.
+	- iOS. Nobody working on Quiddity has the means to build or test it, so nothing here is written for it. [[Running the app]]

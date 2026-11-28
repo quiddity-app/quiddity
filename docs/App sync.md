@@ -13,7 +13,7 @@
 	- The screen going off suspends the app, and its sockets and relay connection with it. iroh can detect a network change by itself on many systems, but not on Android, so the UI says so when the page is shown again, and when the browser fires `online` (`network_changed`) and the shell tells the endpoint, which rebinds and finds its relay again. It also starts the dialler's waits again (`Peer::retry_now`), so a device that was out of reach is dialled now and not when its delay, which grows to a day, is over. Calling it when nothing changed does no harm. [[Device list]] [[Background]]
 	- What the page does as it hides is the other half: it lets go of its block so held typing is sent first. [[Publish gate]]
 - Not yet
-	- Presence is not shown. Other devices' open blocks are known to the shell and not drawn. [[Presence]]
+	- Which block another device has open is not drawn. The shell knows it, and the UI shows only that someone is here. [[Presence]] [[Sync status]]
 - The cloud beside the search button shows how this device stands with the others. [[Sync status]]
     - The shell works out the state and sends it on a channel (`subscribe_status`) each time it changes. The UI keeps the latest and draws it. A build with nothing to sync with, such as the published site, draws nothing.
 - Letting two devices meet is done from the Devices page, which calls these.

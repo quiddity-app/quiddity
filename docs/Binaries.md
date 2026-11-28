@@ -1,7 +1,7 @@
 - Files kept in a graph: images, PDFs and the like. They can be added, shown, moved between devices, exported and deleted when nothing refers to them; what is left is listed under Not built yet. [[Design]]
 - Decided
 	- A binary is a block, a blob: its first line is `##blob(hash, mime, size, name)` and any text after it is its caption. It is not an entity and has no page of its own: it sits in the page it was added to. Nothing about it is stored outside its text, as for everything else. [[Built-in properties]] [[Design]]
-	- The bytes live in an [[iroh-blobs]] store, not in the [[Loro]] document, and travel on iroh-blobs' own protocol. [[iroh]]
+	- The bytes live in the graph's file, not in the [[Loro]] document, and are served to other devices on [[iroh-blobs]]' own protocol. [[iroh]] [[Storage]]
 	- Every device keeps every blob. Options per device, to fetch on demand or to cap the cache on a phone, can come later.
 	- The UI gets bytes through a [[Tauri]] command and shows them from object URLs. The published site has no store, so it shows a placeholder.
 	- An export writes blobs to `assets/`, named `<blake3>.<ext>`, and the Markdown refers to them by that path. [[Export and import]]

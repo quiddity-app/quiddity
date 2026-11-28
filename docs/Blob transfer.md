@@ -17,4 +17,4 @@
 	- `quiddity-node serve` opens the store in the graph's directory, so the headless node keeps every blob. [[Storage]]
 - Not built yet
 	- `quiddity-node sync`, which syncs with one device and stops, does not fetch blobs.
-	- Per-device options to fetch on demand or to cap the cache, for a phone. Removing blobs nothing refers to. [[Compaction]]
+	- Per-device options to fetch on demand or to cap the cache, for a phone. Collecting blobs nothing refers to is `quiddity-node gc`, not the app. [[Binaries]]

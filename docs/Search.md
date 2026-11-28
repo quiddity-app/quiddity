@@ -14,4 +14,3 @@
 	- Page aliases in the full-text search, which has none: titles and aliases are found by [[Title matching]].
 	- An actions facet, which needs a registry of commands.
 	- Ranking across sections, with embeddings and a model for which result matters most. Each facet's scores only mean anything beside its own.
-	- Settings and sync status in the action strip, beside Search.
