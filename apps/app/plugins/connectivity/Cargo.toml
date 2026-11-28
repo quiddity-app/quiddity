@@ -1,0 +1,20 @@
+[package]
+name = "tauri-plugin-connectivity"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/quiddity-app/quiddity"
+rust-version.workspace = true
+publish = false
+description = "Tells Quiddity's network when Android's default network changes, so a device that was out of reach is dialled again at once."
+# Tauri's build helpers find a plugin's Android project through this.
+links = "tauri-plugin-connectivity"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = "2"
+
+[lints]
+workspace = true
