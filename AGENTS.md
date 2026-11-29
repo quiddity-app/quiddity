@@ -26,6 +26,19 @@ British English, in code, comments, docs and commit messages. Comments
 explain what isn't obvious from the code; doc comments say what a thing is
 for.
 
+## Code
+
+- **An enum, not a `bool`, for a flag a function takes.** `f(true, false)`
+  says nothing at the call site, and two flags can be swapped without the
+  compiler noticing. Define a small enum for each (`Typing::Held`, not
+  `held: bool`), so that calls read and mix-ups don't compile. A function
+  with more than one flag takes more than one enum, never several bools.
+  The enum is usually private, sits beside the function, and derives `Debug`
+  and, if it is compared, `PartialEq`, and nothing more: read it with `==`,
+  `if let` or `match` rather than `matches!`. Don't add conversions or
+  methods to it unless several callers need them. A lone
+  `bool` that is the answer to a question (`is_empty`, `holds`) is fine.
+
 ## Documentation
 
 `docs/` is a graph in Quiddity's own format, and CI publishes it to GitHub

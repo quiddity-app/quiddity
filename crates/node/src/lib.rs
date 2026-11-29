@@ -843,8 +843,19 @@ impl Peer {
             .filter(|r| !r.focus.is_empty())
             .count();
         let connected = connected_devices(&links, &ours);
+        let roster = if listed > 0 {
+            Roster::Others
+        } else {
+            Roster::OnlyUs
+        };
+        let typing = if held > 0 { Typing::Held } else { Typing::Sent };
+        let attention = if watching > 0 {
+            Attention::Watched
+        } else {
+            Attention::Unwatched
+        };
         SyncDetails {
-            state: classify(listed > 0, &theirs, &ours, held > 0, watching > 0),
+            state: classify(roster, &theirs, &ours, typing, attention),
             listed,
             connected,
             held,
@@ -1200,6 +1211,27 @@ impl SyncState {
     }
 }
 
+/// Whether the graph lists devices besides this one, connected or not.
+#[derive(Debug, PartialEq)]
+enum Roster {
+    Others,
+    OnlyUs,
+}
+
+/// Whether typing is held back until someone can see it.
+#[derive(Debug, PartialEq)]
+enum Typing {
+    Held,
+    Sent,
+}
+
+/// Whether another device has a block open.
+#[derive(Debug, PartialEq)]
+enum Attention {
+    Watched,
+    Unwatched,
+}
+
 /// [`SyncState`] from what is known: whether the graph lists other devices,
 /// what each connected peer is known to have, what this device has, whether
 /// typing is held back, and whether another device has a block open.
@@ -1208,22 +1240,21 @@ impl SyncState {
 /// purpose. It is not "the versions differ": saving records this device in
 /// the graph without sending it, so they would differ for ever.
 fn classify(
-    others_listed: bool,
+    roster: Roster,
     theirs: &[Version],
     ours: &Version,
-    held: bool,
-    watched: bool,
+    typing: Typing,
+    attention: Attention,
 ) -> SyncState {
     if theirs.is_empty() {
-        return if others_listed {
-            SyncState::Offline
-        } else {
-            SyncState::Alone
+        return match roster {
+            Roster::Others => SyncState::Offline,
+            Roster::OnlyUs => SyncState::Alone,
         };
     }
-    if held || theirs.iter().any(|v| !ours.includes(v)) {
+    if typing == Typing::Held || theirs.iter().any(|v| !ours.includes(v)) {
         SyncState::Behind
-    } else if watched {
+    } else if attention == Attention::Watched {
         SyncState::Present
     } else {
         SyncState::Synced
@@ -1637,51 +1668,52 @@ mod tests {
     fn the_state_follows_who_is_listed_connected_and_missing() {
         let ours = version_of("ours");
         let theirs = version_of("theirs");
-        let state = |others_listed, links: &[Version], held, watched| {
-            classify(others_listed, links, &ours, held, watched)
+        use {Attention::*, Roster::*, Typing::*};
+        let state = |roster, links: &[Version], typing, attention| {
+            classify(roster, links, &ours, typing, attention)
         };
 
         // Nobody connected: whether anyone is listed is all there is to say.
-        assert_eq!(state(false, &[], false, false), SyncState::Alone);
-        assert_eq!(state(true, &[], false, false), SyncState::Offline);
-        assert_eq!(state(true, &[], true, true), SyncState::Offline);
+        assert_eq!(state(OnlyUs, &[], Sent, Unwatched), SyncState::Alone);
+        assert_eq!(state(Others, &[], Sent, Unwatched), SyncState::Offline);
+        assert_eq!(state(Others, &[], Held, Watched), SyncState::Offline);
 
         // Connected, with nothing outstanding. Who is listed no longer matters.
         assert_eq!(
-            state(false, std::slice::from_ref(&ours), false, false),
+            state(OnlyUs, std::slice::from_ref(&ours), Sent, Unwatched),
             SyncState::Synced
         );
         // A peer with less than we have isn't out of date: the rest is on its
         // way, or is only our record of having saved.
         assert_eq!(
-            state(true, &[Version::default()], false, false),
+            state(Others, &[Version::default()], Sent, Unwatched),
             SyncState::Synced
         );
 
         // A peer with something we lack: we are behind, whichever else.
         assert_eq!(
-            state(true, std::slice::from_ref(&theirs), false, false),
+            state(Others, std::slice::from_ref(&theirs), Sent, Unwatched),
             SyncState::Behind
         );
         assert_eq!(
-            state(true, &[ours.clone(), theirs.clone()], false, false),
+            state(Others, &[ours.clone(), theirs.clone()], Sent, Unwatched),
             SyncState::Behind,
             "one is enough"
         );
         // Typing held back is behind as well.
         assert_eq!(
-            state(true, std::slice::from_ref(&ours), true, false),
+            state(Others, std::slice::from_ref(&ours), Held, Unwatched),
             SyncState::Behind
         );
 
         // Someone else is here, if nothing is outstanding.
         assert_eq!(
-            state(true, std::slice::from_ref(&ours), false, true),
+            state(Others, std::slice::from_ref(&ours), Sent, Watched),
             SyncState::Present
         );
-        assert_eq!(state(true, &[theirs], false, true), SyncState::Behind);
+        assert_eq!(state(Others, &[theirs], Sent, Watched), SyncState::Behind);
         assert_eq!(
-            state(true, std::slice::from_ref(&ours), true, true),
+            state(Others, std::slice::from_ref(&ours), Held, Watched),
             SyncState::Behind
         );
     }
