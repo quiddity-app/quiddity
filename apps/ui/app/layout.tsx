@@ -9,6 +9,7 @@ import '@fontsource/ibm-plex-sans/latin-600.css';
 import './globals.css';
 import { Skeleton } from '@/components/boundary';
 import { ClientOnly } from '@/components/client-only';
+import { DocumentTitle } from '@/components/document-title';
 import { GraphSwitcher } from '@/components/graph-switcher';
 import { HistoryKeys } from '@/components/history-keys';
 import { Joining } from '@/components/joining';
@@ -64,6 +65,7 @@ export default function RootLayout({
           <Welcome />
           <Joining />
           <Suspense fallback={null}>
+            <DocumentTitle />
             <UndoKeys />
             <HistoryKeys />
             <ScrollRestore />

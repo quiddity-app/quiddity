@@ -4,8 +4,7 @@
 //!
 //! They are the page's own ground, `--surface` in `apps/ui/app/globals.css`,
 //! chosen by the system's theme as the page chooses by
-//! `prefers-color-scheme`. A test holds them to the stylesheet. The title bar
-//! isn't ours to colour: the system draws it, in the same theme.
+//! `prefers-color-scheme`. A test holds them to the stylesheet.
 
 use tauri::window::Color;
 use tauri::{Theme, WebviewWindow, WindowEvent};
