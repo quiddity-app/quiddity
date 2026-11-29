@@ -16,8 +16,11 @@
 	- The `packslip` job downloads the node's archives from the release, so what it signs is what was published, and signs a manifest of their digests with the workflow's identity through Sigstore. There is no key to keep. It runs with only `contents: read`; a later job, with `contents: write`, uploads `packslip.sigstore.json`.
 	- Consumers hold each release to the workflow that signed the first one they saw, so every release must come from `release.yml`. Renaming or moving it would look like a change of signer.
 	- Only the node is in the manifest (its glibc and musl archives): packslip installs archives of binaries, and never picks an installer such as `.deb`, `.dmg` or `.msi`.
-- No caches
-	- Nothing in the workflow restores a cache, not Rust's, and not the one `setup-node` would make for pnpm: a release builds from clean, so that a poisoned cache entry can't reach the published files. The zizmor and jactionlint checks insist on it for any workflow triggered by a release. Releases are slower than CI for it.
+- Almost no caches
+	- Nothing in the workflow restores a cache, not Rust's, and not the one `setup-node` would make for pnpm: a release builds from clean, so that a poisoned cache entry can't reach the published files. Releases are slower than CI for it.
+	- The one exception is the Android build's downloaded Gradle dependencies (`caches/modules-2`), restored read-only from what `main`'s CI saved, because Maven Central rate-limits a build that fetches them all ([[Testing]]). Nothing is saved from a release, and none of Gradle's own output (compiled build scripts, transformed jars, the build cache) is restored.
+	- **Those files are not checked against anything.** The plugins' dependency versions are locked, but a lock holds versions, not checksums, and there is no `verification-metadata.xml`: a poisoned entry in `main`'s cache would be used as it stands. What is trusted is that only `main`'s CI writes it, and pull requests only read. This was accepted for the rate limits; Gradle's dependency verification is what would close it.
+	- zizmor's `cache-poisoning` check only accepts `cache-disabled: true`, so the step carries an inline ignore, with the reason beside it. jactionlint's check was not run against this one when it was written.
 - How it is built
 	- The UI is built once, in the first job, and every app embeds it; the platform jobs skip `beforeBuildCommand`.
 	- The musl nodes are built on their own job, natively on an x64 and an arm64 runner with `musl-tools`, and checked to be static and to report the release's version.
