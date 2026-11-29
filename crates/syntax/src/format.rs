@@ -17,6 +17,17 @@ pub fn format_key(key: &str) -> String {
     if is_bare_key(key) {
         key.to_owned()
     } else {
+        bracket_key(key)
+    }
+}
+
+/// Brackets a key, `[[key]]`. One ending in a backslash gets a space before
+/// the `]]`, which the backslash would otherwise escape; reading a bracketed
+/// key trims it.
+fn bracket_key(key: &str) -> String {
+    if key.ends_with('\\') {
+        format!("[[{key} ]]")
+    } else {
         format!("[[{key}]]")
     }
 }
@@ -50,7 +61,7 @@ pub fn format_property_line(key: &str, value: Option<&Value>) -> String {
     let key = if is_line_key(key) {
         key.to_owned()
     } else {
-        format!("[[{key}]]")
+        bracket_key(key)
     };
     match value {
         Some(v) => format!("{key}:: {}", format_in(v, Context::Line)),
@@ -190,9 +201,24 @@ fn qualifier_value(qualifier: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse_property_line;
 
     fn text(s: &str) -> Value {
         Value::Text(s.to_owned())
+    }
+
+    #[test]
+    fn key_ending_in_a_backslash_keeps_its_brackets() {
+        // `[[k\]]` reads as the start of a link when a later `]]` closes it,
+        // so the line stopped being a property.
+        let key = "k(\\|\\ \\&j\\\\!\\";
+        let value = text("see ]]: x");
+        let line = format_property_line(key, Some(&value));
+        assert_eq!(
+            parse_property_line(&line),
+            Some((key.to_owned(), Some(value)))
+        );
+        assert_eq!(parse_block(&format_tag(key)).properties[0].key, key);
     }
 
     // Round trips are property-tested in tests/round_trip.rs; these pin down
