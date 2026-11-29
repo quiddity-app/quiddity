@@ -9,7 +9,7 @@ import { ErrorLine, Page, pageTitle, sectionTitle } from './ui';
 
 import type { EntityRef } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useGraph, useRead } from '@/lib/use-graph';
 
 const PAGE = 5;
 
@@ -34,7 +34,13 @@ function Day({ day }: Readonly<{ day: EntityRef }>) {
 }
 
 function Days() {
+  const graph = useGraph();
   const days = useRead((g) => g.journals());
+  // The app may have been left open since yesterday, so today's page is made
+  // when the journals are opened, if it isn't there.
+  useEffect(() => {
+    graph.refreshToday();
+  }, [graph]);
   const [shown, setShown] = useState(PAGE);
   const more = useRef<HTMLDivElement>(null);
   const hasMore = shown < days.length;

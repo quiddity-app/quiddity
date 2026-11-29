@@ -139,12 +139,17 @@ mod queries {
     fn journals_run_newest_first_from_today() {
         let v = view_with(|g| {
             let index = Index::build(g).unwrap();
-            for date in [
-                today().checked_sub(5.days()).unwrap(),
-                today().checked_sub(1.day()).unwrap(),
-                today().checked_add(1.day()).unwrap(),
+            for (date, words) in [
+                (today().checked_sub(5.days()).unwrap(), true),
+                // Nothing written, so not listed.
+                (today().checked_sub(1.day()).unwrap(), false),
+                // Not yet, however much is written.
+                (today().checked_add(1.day()).unwrap(), true),
             ] {
-                quiddity_core::ensure_journal(g, &index, date).unwrap();
+                let day = quiddity_core::ensure_journal(g, &index, date).unwrap();
+                if words {
+                    note(g, day, "something happened");
+                }
             }
             g.create_entity("Not a journal", &[]).unwrap();
         });
@@ -155,18 +160,73 @@ mod queries {
                 .map(|e| e.title)
                 .collect()
         };
-        assert_eq!(
-            titles(&v),
-            ["2026-10-21", "2026-10-25"]
-                .map(str::to_owned)
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-        );
+        assert_eq!(titles(&v), ["2026-10-21"]);
         let made = v.ensure_journal(today()).unwrap();
         assert_eq!(made.title, "2026-10-26");
-        assert_eq!(titles(&v), ["2026-10-26", "2026-10-25", "2026-10-21"]);
+        assert_eq!(titles(&v), ["2026-10-26", "2026-10-21"], "today's is empty");
         assert_eq!(v.ensure_journal(today()).unwrap(), made, "created once");
+    }
+
+    /// A day is linked to like any other name, and written to as a journal:
+    /// it is made then, not by being read or followed.
+    #[test]
+    fn a_link_to_a_day_is_a_journal_once_written_to() {
+        let (v, _, _) = page(&["Due on [[2026-12-25]], after [[2026-10-01]]"]);
+        let before = v.entities().unwrap().len();
+        let christmas = v.entity("~2026-12-25").unwrap();
+        assert!(!christmas.renamable, "it will be a journal");
+        assert_eq!(v.entities().unwrap().len(), before, "reading makes nothing");
+        assert!(matches!(
+            v.rename_entity("~2026-12-25", "Christmas"),
+            Err(Error::NotRenamable(_))
+        ));
+        assert_eq!(v.entities().unwrap().len(), before, "refusing made nothing");
+
+        v.create_block("~2026-12-25", None, "wrap presents")
+            .unwrap();
+        v.create_block("~2026-10-01", None, "").unwrap();
+        let made = v.entity("~2026-12-25").unwrap();
+        assert_eq!(made.title, "2026-12-25");
+        assert_eq!(
+            texts(&made.blocks),
+            ["##journal(2026-12-25)", "wrap presents"]
+        );
+        let day: Date = "2026-12-25".parse().unwrap();
+        let index = v.index().unwrap();
+        assert_eq!(
+            index.journal(day).map(|id| id.to_string()),
+            Some(made.id.clone()),
+            "identified by its day"
+        );
+        drop(index);
+        // The future is left out; the past is there once it has words.
+        let listed = |v: &View| -> Vec<String> {
+            v.journals(today())
+                .unwrap()
+                .into_iter()
+                .map(|e| e.title)
+                .collect()
+        };
+        assert_eq!(listed(&v), Vec::<String>::new());
+        let past = v.entity("~2026-10-01").unwrap();
+        v.create_block(&past.id, None, "back then").unwrap();
+        assert_eq!(listed(&v), ["2026-10-01"]);
+    }
+
+    /// Writing to a day twice makes one journal, not a page for each write.
+    #[test]
+    fn writing_to_a_day_twice_makes_one_journal() {
+        let (v, _, _) = page(&["On [[2026-12-25]]"]);
+        let made = v.create_block("~2026-12-25", None, "one").unwrap();
+        let again = v.create_block("~2026-12-25", None, "two").unwrap();
+        assert_ne!(made, again);
+        let days: Vec<_> = v
+            .entities()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.title == "2026-12-25")
+            .collect();
+        assert_eq!(days.len(), 1);
     }
 
     #[test]

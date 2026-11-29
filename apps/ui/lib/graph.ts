@@ -109,9 +109,11 @@ export function today(): string {
 /** The reads that say which entities there are, what they are called and
  * what decides that: not what is written in their blocks. Typing in an
  * ordinary block can't change them (`spliceText` says when), and the list of
- * every entity is the dearest thing to read again. */
+ * every entity is the dearest thing to read again. `journals` isn't one: it
+ * leaves out an earlier day with nothing written in it, so typing the first
+ * words into one changes it. */
 const aboutEntities = (key: string) =>
-  ['entities', 'favourites', 'journals', 'start', 'devices'].includes(key) ||
+  ['entities', 'favourites', 'start', 'devices'].includes(key) ||
   key.startsWith('m:');
 
 /**
@@ -553,6 +555,23 @@ export class Graph {
       this.edited(undefined);
     }
     return day;
+  }
+
+  /** Makes today's page if there isn't one, for a page left open past
+   * midnight: the journals call it when they are opened, so a new day's page
+   * is made the first time it is wanted. Like `begin`, it isn't the user's
+   * doing, so making one forgets what could be undone (an undo would otherwise
+   * delete a page they never asked for). Nothing is touched when today's page
+   * is there, or in a replica that has joined nothing. */
+  refreshToday() {
+    if (this.replica.isBlank()) {
+      return;
+    }
+    const before = this.replica.version();
+    this.ensureToday();
+    if (!sameBytes(before, this.replica.version())) {
+      this.replica.clearUndo();
+    }
   }
 
   clearUndo() {

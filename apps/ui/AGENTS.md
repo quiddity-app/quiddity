@@ -19,12 +19,13 @@ the current entity in the middle, open secondaries on the right.
   block can hold; a read that isn't one of the graph's own (a `Map` made in the
   selector) is made afresh each time. **`spliceText` says whether the typing kept every entity as it was** (an
   ordinary block, with the same links as before): the reads that only list
-  entities (`entities`, `favourites`, `journals`, `start`, `devices`, link
+  entities (`entities`, `favourites`, `start`, `devices`, link
   matches) are then kept rather than asked again, which for the sidebar is
   every entity's title crossing out of WASM after every pause. A read that
   says what is *in* blocks is always asked again. A new read that only says
   which entities there are belongs in `aboutEntities` (`lib/graph.ts`); any
-  other must not be. **Typing notifies subscribers after a
+  other must not be (`journals` isn't: it leaves out a day with nothing written
+  in it). **Typing notifies subscribers after a
   pause, and no later than a second after the first of a run that doesn't stop;
   structure changes notify at once**, so a block isn't rebuilt per keystroke;
   `settle()` delivers a pending notification, and runs before a block stops
