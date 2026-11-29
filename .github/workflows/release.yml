@@ -4,8 +4,10 @@ name: Release
 # tag, attaches it to the release, attests it, and signs the release manifest
 # that jdx's packslip reads. See docs/Releases.md.
 #
-# Nothing here restores a cache: a poisoned entry could end up in the published
-# binaries, so a release builds from clean and is slower than CI for it.
+# Nothing here restores a cache but the Android build's downloaded
+# dependencies, read-only and from what `main` saved: a poisoned entry could
+# end up in the published binaries, so a release builds from clean and is
+# slower than CI for it, bar that one. See docs/Releases.md.
 
 on:
   release:
@@ -265,6 +267,17 @@ jobs:
       with:
         distribution: temurin
         java-version: 25
+    # Only the downloaded dependencies (`caches/modules-2`) are restored, and
+    # nothing is saved: not the compiled build scripts, transformed jars or
+    # build cache, which are Gradle's own output and not what a repository
+    # served. Maven Central rate-limits a build that fetches them all, so this
+    # is worth the one cache. Nothing checks the restored files against a
+    # checksum (there is no `verification-metadata.xml`), so what is trusted is
+    # `main`'s CI, the only thing that writes the cache.
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1 # zizmor: ignore[cache-poisoning]
+      with:
+        cache-read-only: true
+        gradle-home-cache-includes: caches/modules-2
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
       with:
