@@ -177,7 +177,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   the page's own ground, so a dark window doesn't open with a flash of white,
   repainted on `ThemeChanged`. The two colours are `--surface` in
   `apps/ui/app/globals.css`, and a test reads the stylesheet and fails if they
-  drift. The title bar is the system's; its text is the UI's, through `core:window:allow-set-title` in `capabilities/default.json` (see `apps/ui`).
+  drift. On macOS the title bar is drawn over the page (`titleBarStyle: "Overlay"` in `tauri.conf.json`, which other platforms ignore): the UI keeps the top clear and drags the window by a strip of its own, which is why `capabilities/default.json` allows `core:window:allow-start-dragging` and `-toggle-maximize`. **That overlay was written on Linux and not run on a Mac.** Elsewhere the title bar is the system's. Its text is the UI's, through `core:window:allow-set-title` (see `apps/ui`).
 - **The macOS menu bar** (`menu.rs`) is Tauri's default with Delete Entity
   added to File, a Go menu after it, and the app menu's About replaced by one
   that emits `about`, which the UI turns into going to `/about/` (the system's

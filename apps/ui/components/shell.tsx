@@ -14,7 +14,8 @@ import { iconButtonClass } from './ui';
  * something is open.
  *
  * The page is drawn edge to edge (`viewportFit` in layout.tsx), so under a
- * status bar or a gesture bar the shell pads itself by the safe-area insets.
+ * status bar, a gesture bar or the title bar of a macOS window the shell pads
+ * itself by the safe-area insets (`--inset-top` has the title bar in it).
  * The two fixed panes sit outside that padding, so they pad themselves while
  * they are fixed.
  */
@@ -37,9 +38,9 @@ export function Shell({
   const [drawer, setDrawer] = useState(false);
   const pane = 'bg-surface-pane';
   return (
-    <div className="relative flex h-dvh overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+    <div className="relative flex h-dvh overflow-hidden pt-(--inset-top) pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
       <aside
-        className={`${pane} fixed inset-y-0 left-0 z-(--z-drawer) flex w-64 shrink-0 flex-col border-r border-border motion-safe:transition-transform md:static md:translate-x-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] ${
+        className={`${pane} fixed inset-y-0 left-0 z-(--z-drawer) flex w-64 shrink-0 flex-col border-r border-border motion-safe:transition-transform md:static md:translate-x-0 max-md:pt-(--inset-top) max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] ${
           drawer ? 'translate-x-0' : '-translate-x-full'
         }`}
         onClick={() => {
@@ -85,7 +86,7 @@ export function Shell({
         </main>
       </div>
       <aside
-        className={`${pane} fixed inset-y-0 right-0 z-(--z-pane) flex w-[min(100%,24rem)] shrink-0 flex-col border-l border-border shadow-overlay empty:hidden lg:static lg:w-96 lg:shadow-none max-lg:pt-[env(safe-area-inset-top)] max-lg:pr-[env(safe-area-inset-right)] max-lg:pb-[env(safe-area-inset-bottom)]`}
+        className={`${pane} fixed inset-y-0 right-0 z-(--z-pane) flex w-[min(100%,24rem)] shrink-0 flex-col border-l border-border shadow-overlay empty:hidden lg:static lg:w-96 lg:shadow-none max-lg:pt-(--inset-top) max-lg:pr-[env(safe-area-inset-right)] max-lg:pb-[env(safe-area-inset-bottom)]`}
       >
         {right}
       </aside>

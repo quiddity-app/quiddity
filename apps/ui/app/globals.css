@@ -46,6 +46,19 @@
   --z-scrim: 20;
   --z-drawer: 30;
   --z-overlay: 40;
+
+  /*
+   * What the top of the page keeps clear: a status bar or notch (the page is
+   * drawn edge to edge), and on macOS the title bar the window draws over the
+   * page (`TitlebarOverlay` sets the attribute). The larger of the two, since
+   * a webview may report the title bar as a safe area as well.
+   */
+  --titlebar-inset: 0px;
+  --inset-top: max(env(safe-area-inset-top), var(--titlebar-inset));
+}
+
+:root[data-titlebar='overlay'] {
+  --titlebar-inset: 28px;
 }
 
 @media (prefers-color-scheme: dark) {
