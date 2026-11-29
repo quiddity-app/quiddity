@@ -1123,7 +1123,7 @@ impl Peer {
                     if changed.is_err() {
                         return Ok(());
                     }
-                    if let Some(message) = session.flush(graph)? {
+                    if let Some(message) = session.flush(graph, Timestamp::now())? {
                         write(&mut send, &message).await?;
                     }
                     self.note_sync(&link, &session);

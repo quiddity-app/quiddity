@@ -22,6 +22,6 @@ fuzz_target!(|bytes: &[u8]| {
         };
         assert_eq!(Message::decode(&message.encode()).as_ref(), Ok(&message));
         let _ = session.receive(&graph, message, jiff::Timestamp::UNIX_EPOCH);
-        let _ = session.flush(&graph);
+        let _ = session.flush(&graph, jiff::Timestamp::UNIX_EPOCH);
     }
 });

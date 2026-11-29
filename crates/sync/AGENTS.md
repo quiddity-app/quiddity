@@ -27,8 +27,13 @@ The sync protocol, independent of transport: a `Session` per connection,
   taken by a replica that has reached where it starts (`Graph::start_of`),
   since anything else would import nothing, silently.
 - **The session vouches** for a peer it hasn't heard of (see core's
-  `vouch_for`), if it has anything to give. That's why `receive` takes the
-  time. A blank replica doesn't.
+  `vouch_for`), if it has anything to give. That's why `receive` and `flush`
+  take the time. A blank replica doesn't at the hello, **but does in `flush`,
+  once it has something to send a peer that has nothing**, before it sends:
+  a relay that was blank when a newcomer connected and was given the graph by
+  another peer since is the only device that will ever hear of the newcomer,
+  and without the record a device compacting history leaves it behind.
+  The record is made before the export, so it goes with the content.
 - **Presence is not in the graph.** `Presence` (`presence.rs`) is ephemeral
   and kept apart so it leaves no history. Each device owns a `Record` (blocks
   open, devices connected to), ordered by (epoch, seq) so a restart outranks

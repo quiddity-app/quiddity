@@ -9,7 +9,7 @@
 	- A side that can't read the other's schema stops there, so a device that is behind never imports data it doesn't understand. [[Versioning]]
 	- So does a side whose graph has an ID that differs from the other's. Nothing is exchanged and no device is vouched for, since merging two graphs would also merge their device lists, and make each one's devices trusted by the other. A side that has no ID is not refused: a blank replica is joining, and a graph from before graphs had IDs may be the one that has since been given one. [[Identity]]
 	- So does a side that is behind where the other's history starts. [[Compaction]]
-	- Otherwise it vouches for the other if it hasn't heard of it, and sends the updates the other is missing, or a snapshot to a blank peer it can't bring up to date with updates.
+	- Otherwise it vouches for the other if it hasn't heard of it (or, for a side that was blank at the hello, when it first has something to send a peer that has nothing), and sends the updates the other is missing, or a snapshot to a blank peer it can't bring up to date with updates.
 	- From then on each side sends new updates whenever its graph changes, whether by local edits or by updates from another peer. So live editing syncs character by character, and a device in the middle relays.
 		- Each session tracks what its peer has, including what the peer sent, so nothing is sent twice or echoed back.
 		- Typing that nobody else can see is held back until the edit is over. [[Publish gate]]

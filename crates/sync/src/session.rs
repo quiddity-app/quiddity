@@ -150,7 +150,7 @@ impl Session {
                 debug!(%device, "syncing");
                 self.state = State::Syncing;
                 self.theirs = version;
-                Ok(self.flush(graph)?.into_iter().collect())
+                Ok(self.flush(graph, now)?.into_iter().collect())
             }
             // Presence is a device's business, not a session's: the caller
             // routes it between connections.
@@ -191,9 +191,25 @@ impl Session {
     /// this replica can't bring the peer up to date with updates (a blank
     /// peer, or one this replica has compacted past since the hello). Call
     /// after the graph changes.
-    pub fn flush(&mut self, graph: &Graph) -> Result<Option<Message>, Error> {
+    ///
+    /// A peer that has nothing is vouched for (at `now`) before it is sent
+    /// anything, if it hasn't been already. The hello does that when this
+    /// replica has something to give, but a replica that was blank then, and
+    /// has since been given its content by another peer, is passing it on to
+    /// a newcomer that nobody else will list: it would hold nothing back from
+    /// a device compacting history.
+    pub fn flush(&mut self, graph: &Graph, now: Timestamp) -> Result<Option<Message>, Error> {
+        if self.state != State::Syncing {
+            return Ok(None);
+        }
+        if self.theirs == Version::default()
+            && graph.version() != Version::default()
+            && let Some(peer) = &self.peer
+        {
+            graph.vouch_for(peer, &self.theirs, now)?;
+        }
         let ours = graph.version();
-        if self.state != State::Syncing || self.theirs.includes(&ours) {
+        if self.theirs.includes(&ours) {
             return Ok(None);
         }
         let message = if graph.can_update(&self.theirs) {
@@ -246,6 +262,71 @@ mod tests {
         (compacted, behind)
     }
 
+    /// A replica that was blank at the hello and has been given its content
+    /// since, by another peer, lists the newcomer before it passes the content
+    /// on, and the list goes with it. Nobody else knows the newcomer is
+    /// there, so nothing else would stop a device compacting past it.
+    #[test]
+    fn a_relay_vouches_for_a_newcomer_when_it_first_has_something_to_give() -> Result<(), Error> {
+        let (relay, newcomer) = (Graph::blank(), Graph::blank());
+        let mut session = Session::new("relay");
+        session.receive(&relay, hello(newcomer.schema_version(), &newcomer), now())?;
+        assert_eq!(session.state(), &State::Syncing);
+        assert!(session.flush(&relay, now())?.is_none(), "nothing to give");
+        assert!(
+            relay.devices().is_empty(),
+            "nothing listed while it has none"
+        );
+
+        let origin = Graph::new();
+        origin.create_block(None, None, "content")?;
+        origin.commit();
+        relay.import(&origin.snapshot()?)?;
+        let Some(Message::Updates(updates)) = session.flush(&relay, now())? else {
+            panic!("a relay with all its history sends updates");
+        };
+        let listed = |graph: &Graph| {
+            graph
+                .devices()
+                .into_iter()
+                .map(|d| (d.id, d.stored))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&relay), [("peer".to_owned(), Version::default())]);
+        newcomer.import(&updates)?;
+        assert_eq!(
+            listed(&newcomer),
+            listed(&relay),
+            "the record goes with the content"
+        );
+        assert!(
+            session.flush(&relay, now())?.is_none(),
+            "and the peer has it all"
+        );
+        Ok(())
+    }
+
+    /// Only a peer that has nothing is vouched for when sending: one that has
+    /// something has recorded itself, or been vouched for by whoever gave it
+    /// its content.
+    #[test]
+    fn a_peer_with_content_is_not_vouched_for_by_sending() -> Result<(), Error> {
+        let (relay, peer) = (Graph::blank(), Graph::new());
+        peer.create_block(None, None, "theirs")?;
+        peer.commit();
+        let mut session = Session::new("relay");
+        session.receive(&relay, hello(peer.schema_version(), &peer), now())?;
+        assert_eq!(session.state(), &State::Syncing);
+
+        let origin = Graph::new();
+        origin.create_block(None, None, "ours")?;
+        origin.commit();
+        relay.import(&origin.snapshot()?)?;
+        assert!(session.flush(&relay, now())?.is_some());
+        assert!(relay.devices().is_empty());
+        Ok(())
+    }
+
     #[test]
     fn refuses_a_schema_it_cannot_read() -> Result<(), Error> {
         let graph = Graph::new();
@@ -260,7 +341,7 @@ mod tests {
         );
         // Nothing goes either way.
         graph.create_block(None, None, "local")?;
-        assert!(session.flush(&graph)?.is_none());
+        assert!(session.flush(&graph, now())?.is_none());
         session.receive(&graph, Message::Updates(updates_from_elsewhere()), now())?;
         assert_eq!(graph.roots().len(), 1);
         Ok(())
@@ -308,7 +389,7 @@ mod tests {
         // Nor does it vouch for the peer, which would list it as holding ours.
         assert!(ours.devices().is_empty());
         ours.create_block(None, None, "more")?;
-        assert!(session.flush(&ours)?.is_none());
+        assert!(session.flush(&ours, now())?.is_none());
         session.receive(&ours, Message::Updates(updates_from_elsewhere()), now())?;
         assert_eq!(ours.roots().len(), 2);
         Ok(())
@@ -429,7 +510,7 @@ mod tests {
 
         // Sending them what we have adds to it.
         graph.create_block(None, None, "ours")?;
-        assert!(session.flush(&graph)?.is_some());
+        assert!(session.flush(&graph, now())?.is_some());
         assert!(session.theirs().includes(&graph.version()));
         assert!(session.theirs().includes(&other.version()));
         Ok(())
@@ -486,7 +567,7 @@ mod tests {
             now(),
         )?;
         assert_eq!(ahead.state(), &State::PeerBehind);
-        assert!(ahead.flush(&compacted)?.is_none());
+        assert!(ahead.flush(&compacted, now())?.is_none());
 
         let mut stranded = Session::new("behind");
         stranded.receive(
@@ -495,7 +576,7 @@ mod tests {
             now(),
         )?;
         assert_eq!(stranded.state(), &State::Behind);
-        assert!(stranded.flush(&behind)?.is_none());
+        assert!(stranded.flush(&behind, now())?.is_none());
         let roots = behind.roots().len();
         stranded.receive(&behind, Message::Updates(compacted.snapshot()?), now())?;
         assert_eq!(behind.roots().len(), roots);
@@ -520,7 +601,7 @@ mod tests {
 
         compacted.create_block(None, None, "after joining")?;
         compacted.commit();
-        let Some(next) = ahead.flush(&compacted)? else {
+        let Some(next) = ahead.flush(&compacted, now())? else {
             panic!("nothing sent")
         };
         assert!(matches!(next, Message::Updates(_)));
