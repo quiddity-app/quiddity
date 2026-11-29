@@ -44,6 +44,7 @@
 		- **Leaving a block that was not changed is not an edit** (`commitBlock`): it cleared everything read, told every view and marked the push as structure, which the shell must not hold back, for the sake of nothing.
 		- **The sidebar and the references are read after the urgent render** (`useDeferredRead`). Recents asked for every entity's title to look up a few, and the references scan every block, on every edit.
 		- **Search, the All entities filter and link completion** do their work after the keystroke has been drawn. [[Search]] [[All entities]] [[Editing]]
+	- **Typing in an ordinary block no longer reads the list of entities again.** Each notification after typing cleared every read, so the sidebar's `entities()` (3,150 titles out of WASM, then compared with the last) was made again after every pause. `spliceText` now says whether the typing kept every entity as it was, which it did if the block is ordinary and has the same links as before, and then the reads that only list entities are kept. Typing in a link's name, a properties block or a title says no, as before. [[quiddity-view]]
 	- Measured in headless Chromium with the CPU slowed four times, on the graph above (3,150 pages, 38,000 blocks, as a snapshot) with a page of 300 blocks, from the key event's own time to the next paint, so that time spent waiting behind other work counts. Medians, before and after
 		- | | before | after |
 		  |---|---|---|

@@ -117,13 +117,48 @@ impl View {
     /// Replaces `len` UTF-16 units of a block's text from `pos` with `insert`.
     ///
     /// Typing between two calls to [`View::end_typing`] is one undo step.
-    pub fn splice_text(&self, id: &str, pos: usize, len: usize, insert: &str) -> Result<()> {
+    ///
+    /// Says whether the edit kept every entity as it was (see
+    /// `keeps_entities`), so that a caller holding the list of them,
+    /// or what is found by their names and properties, knows it is still
+    /// true. False is always safe.
+    pub fn splice_text(&self, id: &str, pos: usize, len: usize, insert: &str) -> Result<bool> {
         let block = self.block_id(id)?;
         if !self.typing.replace(true) {
             self.graph.begin_undo_group()?;
         }
         let result = self.graph.splice_text(block, pos, len, insert);
-        self.edited_by(result.map_err(Error::from), Change::Text(block))
+        let keeps = result.is_ok() && self.keeps_entities(block);
+        self.edited_by(
+            result.map(|()| keeps).map_err(Error::from),
+            Change::Text(block),
+        )
+    }
+
+    /// Whether `block`'s text now, against what the corpus last read, leaves
+    /// every entity as it was. That is the question [`Index::text_edit_keeps_entities`]
+    /// answers, but asked without bringing the index up to date: it is for
+    /// every keystroke, and the index is built again lazily after a pause. So
+    /// it is false whenever the corpus doesn't hold the block where the index
+    /// last saw it.
+    ///
+    /// The corpus's text may be older than the last edit, which is the
+    /// text the answers a view holds were made from: an edit that keeps
+    /// entities from there leaves them as they were then, whatever came between.
+    fn keeps_entities(&self, block: BlockId) -> bool {
+        let corpus = self.corpus.borrow();
+        if corpus.all || corpus.restructured {
+            return false;
+        }
+        let Some(&at) = corpus.at.get(&block) else {
+            return false;
+        };
+        let Ok(new) = self.graph.text(block) else {
+            return false;
+        };
+        self.index
+            .borrow()
+            .text_edit_keeps_entities(block, &corpus.blocks[at].text, &new)
     }
 
     /// Creates a block under `parent` at `index`, or at the end. A `parent`

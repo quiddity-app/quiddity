@@ -208,6 +208,15 @@ fn note_text() -> impl Strategy<Value = String> {
     vec(part, 0..4).prop_map(|parts| parts.concat())
 }
 
+/// Every entity's name, and every name that is linked to with no entity: what
+/// a list of entities is made of.
+fn entity_names(index: &Index) -> (Vec<String>, Vec<String>) {
+    (
+        index.entities().map(|e| e.name.clone()).collect(),
+        index.mentions().map(|(name, _)| name.to_owned()).collect(),
+    )
+}
+
 proptest! {
     /// Updating the index for an edited block gives exactly what building it
     /// again would, backlinks in the same order.
@@ -243,9 +252,14 @@ proptest! {
             let old = graph.text(block).unwrap();
             graph.set_text(block, text).unwrap();
             graph.commit();
+            let keeps = index.text_edit_keeps_entities(block, &old, text);
+            let entities_before = entity_names(&index);
             prop_assert!(index.update_text(block, &old, text), "an ordinary block can be updated");
 
             let fresh = Index::build(&graph).unwrap();
+            if keeps {
+                prop_assert_eq!(&entities_before, &entity_names(&fresh), "an edit that keeps entities");
+            }
             for &entity in ids.iter().chain([&page]) {
                 prop_assert_eq!(index.backlinks(entity), fresh.backlinks(entity), "backlinks of {}", entity);
             }
@@ -591,4 +605,59 @@ fn an_undefined_key_ends_when_an_entity_is_named_for_it() {
         0,
         "two of a name are ambiguous, which is not undefined"
     );
+}
+
+/// An edit keeps entities when the block is ordinary and names the same
+/// things before and after, whatever else it says.
+#[test]
+fn text_edits_that_keep_entities() {
+    let graph = Graph::new();
+    let jane = graph.create_entity("Jane", &[]).unwrap();
+    let props = graph.create_block(Some(jane), Some(0), "kind:: a").unwrap();
+    let note = graph
+        .create_block(Some(jane), None, "see [[Jane]] and [[Nobody]]")
+        .unwrap();
+    let referred = graph
+        .create_block(Some(jane), None, "quotable\n##id(abc)")
+        .unwrap();
+    graph.commit();
+    let index = Index::build(&graph).unwrap();
+    let unseen = graph.create_block(Some(jane), None, "new").unwrap();
+    let keeps = |block, old, new| index.text_edit_keeps_entities(block, old, new);
+
+    // Words around the links, and what is said in a link's qualifiers.
+    assert!(keeps(
+        note,
+        "see [[Jane]] and [[Nobody]]",
+        "see [[Jane]] and more [[Nobody]]"
+    ));
+    assert!(keeps(
+        note,
+        "see [[Jane]] and [[Nobody]]",
+        "see [[Jane]] and [[Nobody]]\n##id"
+    ));
+    assert!(keeps(note, "see [[Jane#kind(a)]]", "see [[Jane#kind(b)]]"));
+    // Links made, lost or changed, qualified or not, are not: a qualified link
+    // makes no virtual entity, so one that gains its qualifiers loses one.
+    assert!(!keeps(note, "see [[Nobody]]", "see [[Nobody#kind(a)]]"));
+    assert!(!keeps(note, "see [[Jane]]", "see [[Jan]]"));
+    assert!(!keeps(note, "see [[Jane]]", "see"));
+    assert!(!keeps(note, "see", "see [[Jane]]"));
+    assert!(!keeps(note, "see [[Jane]]", "see [[Jane]] #tag"));
+    // The first written is a virtual entity's name, so case, order and number matter.
+    assert!(!keeps(note, "[[Nobody]]", "[[nobody]]"));
+    assert!(!keeps(note, "[[Jane]] [[Nobody]]", "[[Nobody]] [[Jane]]"));
+    assert!(!keeps(note, "see [[Jane]]", "see [[Jane]] [[Jane]]"));
+    // What `update_text` declines isn't kept.
+    assert!(!keeps(jane, "Jane", "Janet"));
+    assert!(!keeps(props, "kind:: a", "kind:: ab"));
+    assert!(!keeps(note, "see", "kind:: b"));
+    assert!(!keeps(note, "kind:: b", "see"));
+    assert!(!keeps(
+        referred,
+        "quotable\n##id(abc)",
+        "quotable\n##id(abc) more"
+    ));
+    // A block the index has never seen.
+    assert!(!keeps(unseen, "new", "newer"));
 }
