@@ -100,7 +100,7 @@ impl Network {
         for c in &mut self.connections {
             for side in 0..2 {
                 if c.ends[side] == device
-                    && let Some(m) = c.sessions[side].flush(graph).unwrap()
+                    && let Some(m) = c.sessions[side].flush(graph, now()).unwrap()
                 {
                     c.pipes[1 - side].send(&m);
                 }
@@ -297,7 +297,7 @@ proptest! {
         for c in &mut net.connections {
             for side in 0..2 {
                 prop_assert_eq!(c.sessions[side].state(), &State::Syncing);
-                prop_assert!(c.sessions[side].flush(&net.devices[c.ends[side]]).unwrap().is_none());
+                prop_assert!(c.sessions[side].flush(&net.devices[c.ends[side]], now()).unwrap().is_none());
             }
         }
     }
