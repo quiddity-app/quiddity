@@ -110,6 +110,7 @@ graph, then `location.replace('/')`: the replica is of the old graph. The name
 dialog is a portal into `body`, because the left pane is transformed and would
 otherwise contain `fixed`. `useMenu` (`components/use-menu.ts`) is the keyboard and pointer handling the
 More menu shares with it. The memory backend plays a library with `?graphs`,
+read when the graph loads (the picker asks later, and `/` has redirected and lost the query by then, which made `e2e/graphs.spec.ts` fail about one run in two hundred under load) and
 kept in `sessionStorage` over the reload, and records requests in
 `__quiddityRemote.graphRequests`, for `e2e/graphs.spec.ts`.
 
