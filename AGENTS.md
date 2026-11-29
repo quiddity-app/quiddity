@@ -142,6 +142,12 @@ sends a mutant into a loop, check for the fast failure first.
   `wasm32-unknown-unknown` target and a `wasm-bindgen` CLI of exactly the
   version `crates/wasm` pins (`mise install` gets both). Browser tests need
   Playwright's Chromium: see [apps/ui](apps/ui/AGENTS.md).
+- `mise install` leaves out the tools marked `lazy` in `mise.toml` (Node,
+  pnpm, `jj`, `pinact`, `jactionlint`, `shellcheck`): they are installed the
+  first time you run one, or all at once by `mise install --include-lazy`. The
+  Cargo extensions (`cargo mutants`, `cargo fuzz`, `cargo llvm-cov`) are installed
+  by default, so they can't be lazy: mbx hides mise's shims from the subcommands
+  cargo starts, so nothing would trigger the install (see [mise](docs/mise.md)).
 - `cargo mutants` copies the source tree, build output included: delete
   `target` first, or use `-j 1`, if the disk is small.
 

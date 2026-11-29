@@ -1,13 +1,15 @@
 # Dev tooling for working on quiddity itself.
 [tools]
-rust = { version = "1.100.0", profile = "default", targets = "wasm32-unknown-unknown" }
-node = "22"
-pnpm = "12.21.0"
-jj = "0.47.1"
-pinact = "5.0.2"
+# mr_boxington runs cargo through mbx, a shared compilation cache; it needs mr-boxington.
+rust = { version = "1.100.0", profile = "default", targets = "wasm32-unknown-unknown", mr_boxington = true }
+mr-boxington = "1.31.0"
+# `lazy` tools are left by a bare `mise install` and installed on first use.
+node = { version = "22", lazy = true }
+pnpm = { version = "12.21.0", lazy = true }
+jj = { version = "0.47.1", lazy = true }
+pinact = { version = "5.0.2", lazy = true }
 # Must match the wasm-bindgen crate, which crates/wasm pins.
 "cargo:wasm-bindgen-cli" = "0.2.130"
-emsdk = "6.0.13"
 # What CI and the testing in AGENTS.md run. cargo-binstall makes mise fetch
 # these prebuilt rather than compile them.
 cargo-binstall = "1.28.0"
@@ -15,8 +17,8 @@ cargo-binstall = "1.28.0"
 "cargo:cargo-llvm-cov" = "0.9.2"
 "cargo:cargo-mutants" = "27.1.0"
 "cargo:cargo-fuzz" = "0.13.2"
-jactionlint = "v2.6.0"
-shellcheck = "0.11.0"
+jactionlint = { version = "v2.6.0", lazy = true }
+shellcheck = { version = "0.11.0", lazy = true }
 
 # `mise run <task>`; `mise tasks` lists them. `mise trust` once in a fresh
 # checkout, so that mise will read this file.
