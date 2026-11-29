@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -47,17 +48,19 @@ class BackgroundSyncPluginTest {
         assertEquals(1, jobs.size)
     }
 
-    @Suppress("DEPRECATION")
     @Test
     fun holdsTheProcessWhenTheUserLeavesWithASyncOutstanding() {
         val (plugin, _) = plugin()
+        // Only handed over, not set up: the plugin doesn't use it, and setting
+        // an AppCompatActivity up needs an AppCompat theme.
+        val leaving = Robolectric.buildActivity(AppCompatActivity::class.java).get()
 
         Sync.backend = FakeBackend(isOutstanding = { false })
-        plugin.onPause()
+        plugin.onPause(leaving)
         assertNull(shadowOf(app).nextStartedService)
 
         Sync.backend = FakeBackend(isOutstanding = { true })
-        plugin.onPause()
+        plugin.onPause(leaving)
         assertEquals(
             SyncHoldService::class.java.name,
             shadowOf(app).nextStartedService.component?.className,
