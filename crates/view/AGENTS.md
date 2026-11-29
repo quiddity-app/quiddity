@@ -33,6 +33,15 @@ of the graph; nothing here knows about JavaScript or Tauri.
   every text. Saying too little leaves a stale text in every answer, so when
   unsure use `edited`, which says `Anything`. The `revisions` property test
   compares a long-lived view with a fresh one after random edits.
+- **`splice_text` says whether it kept every entity as it was**, for a caller
+  that holds the list of them: an ordinary block (what `Index::update_text`
+  accepts) with the same links without qualifiers, as written and in order,
+  as the corpus last read it. Those are what make a virtual entity and what
+  it is called. It is worked out from the corpus and the index as they are,
+  without bringing either up to date (that is lazy, and would be per
+  keystroke), so it is false when the corpus is stale in structure, and false
+  is always safe. The `revisions` property test checks that a list read before
+  typing that said yes is still the list after.
 - **Typing in an ordinary block updates the index where it is** (`Index::update_text`,
   see `quiddity-core`); nothing else does. The corpus keeps a `Log` of what has
   changed since the index last looked: the first text of each block edited, or

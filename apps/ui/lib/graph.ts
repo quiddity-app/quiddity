@@ -106,6 +106,14 @@ export function today(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** The reads that say which entities there are, what they are called and
+ * what decides that: not what is written in their blocks. Typing in an
+ * ordinary block can't change them (`spliceText` says when), and the list of
+ * every entity is the dearest thing to read again. */
+const aboutEntities = (key: string) =>
+  ['entities', 'favourites', 'journals', 'start', 'devices'].includes(key) ||
+  key.startsWith('m:');
+
 /**
  * The UI's replica of the graph. Reads are answered locally and kept until the
  * next edit; edits apply locally, tell subscribers, and go to the shell as
@@ -182,10 +190,20 @@ export class Graph {
     }
   }
 
-  /** Forgets what has been read. `handed` remembers what each read gave, for
-   * the next to share with. */
-  private invalidate() {
-    this.cache = new Map();
+  /** Forgets what has been read, except, if `entitiesKept`, what only says
+   * which entities there are and what they are called, which typing that
+   * kept them leaves true. `handed` remembers what each read gave, for the
+   * next to share with. */
+  private invalidate(entitiesKept = false) {
+    const kept = new Map<string, unknown>();
+    if (entitiesKept) {
+      for (const [key, value] of this.cache) {
+        if (aboutEntities(key)) {
+          kept.set(key, value);
+        }
+      }
+    }
+    this.cache = kept;
   }
 
   private read<T>(key: string, read: () => unknown): T {
@@ -379,11 +397,11 @@ export class Graph {
 
   /** Records an edit. Typing notifies after a pause, so a view of the block
    * being typed in isn't rebuilt per keystroke; structure notifies at once. */
-  private edited<T>(result: T, typing = false): T {
+  private edited<T>(result: T, typing = false, entitiesKept = false): T {
     if (!typing) {
       this.structural = true;
     }
-    this.invalidate();
+    this.invalidate(entitiesKept);
     this.pushSoon.call();
     if (typing) {
       this.typingNotice.call();
@@ -394,11 +412,11 @@ export class Graph {
   }
 
   spliceText(id: string, pos: number, len: number, insert: string) {
-    this.replica.spliceText(id, pos, len, insert);
+    const entitiesKept = this.replica.spliceText(id, pos, len, insert);
     this.typed.add(id);
     clearTimeout(this.typingTimer);
     this.typingTimer = setTimeout(() => this.replica.endTyping(), TYPING_MS);
-    this.edited(undefined, true);
+    this.edited(undefined, true, entitiesKept);
   }
 
   /** Undoes the latest step of the user's own edits. False if there is none. */

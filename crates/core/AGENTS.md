@@ -76,6 +76,11 @@ outline text format.
   list of backlinks in document order (`position`), which is what a fresh build
   gives, so a test compares them as vectors. If the index starts to depend on
   prose, this must decline it.
+  `Index::text_edit_keeps_entities` asks the same question of an edit without
+  doing it, and adds that the block's links without qualifiers (tags and inline
+  properties are links) are the same as written and in order: a qualified link
+  makes no virtual entity, and the first written name is a virtual entity's
+  title, so each of those can change which entities there are.
 - Loro loads a container's state on first use, so the first read of a graph
   just loaded from a snapshot is slower than the ones after it. Measure the
   second.

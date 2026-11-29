@@ -3613,19 +3613,85 @@ mod revisions {
         assert_eq!(v.block_text(&linking).unwrap(), "xy");
     }
 
+    /// Typing says whether the entities are as they were, from what has
+    /// been read, without reading anything to find out.
+    #[test]
+    fn typing_says_whether_it_kept_the_entities() {
+        let (v, page, notes) = page(&["alpha [[Nowhere]]", "beta"]);
+        v.entities().unwrap();
+        let (linking, plain) = (&notes[0], &notes[1]);
+        let before = v.work();
+        // Words in an ordinary block, however often.
+        assert!(v.splice_text(plain, 0, 0, "x").unwrap());
+        assert!(v.splice_text(plain, 1, 0, "y").unwrap());
+        assert!(v.splice_text(linking, 0, 0, "x").unwrap());
+        // A link made, in progress, and gone: each is a different set of names.
+        assert!(!v.splice_text(plain, 2, 0, " [[Beta]]").unwrap());
+        assert!(
+            !v.splice_text(plain, 7, 0, "!").unwrap(),
+            "the link isn't read until it is asked for"
+        );
+        assert_eq!(v.work(), before, "nothing was read or built to say so");
+        // A name is a root's text, which entities are made of.
+        assert!(!v.splice_text(&page, 0, 0, "x").unwrap());
+        // After a read the text it read is the one compared with.
+        v.entities().unwrap();
+        assert!(v.splice_text(plain, 0, 0, "z").unwrap());
+        // Structure ends it until the corpus is read again, whether it says
+        // only that blocks were made or moved, or that anything may have changed.
+        v.entities().unwrap();
+        v.create_block(&page, Some(0), "made").unwrap();
+        assert!(!v.splice_text(plain, 0, 0, "w").unwrap());
+        v.entities().unwrap();
+        assert!(v.splice_text(plain, 0, 0, "v").unwrap());
+        v.changed();
+        assert!(!v.splice_text(plain, 0, 0, "u").unwrap());
+        v.entities().unwrap();
+        v.split(plain, 1).unwrap();
+        assert!(!v.splice_text(plain, 0, 0, "t").unwrap());
+    }
+
+    /// An edit that fails changes nothing, so says nothing was kept.
+    #[test]
+    fn a_failed_splice_keeps_nothing() {
+        let (v, _, notes) = page(&["alpha"]);
+        v.entities().unwrap();
+        assert!(v.splice_text(&notes[0], 99, 0, "x").is_err());
+        assert!(v.splice_text("not a block", 0, 0, "x").is_err());
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(48))]
 
         #[test]
         fn a_view_edited_for_a_while_agrees_with_a_fresh_one(steps in vec(step(), 1..25)) {
             let v = start();
+            // The entities as last read, while nothing but typing that kept
+            // them has happened since: what a list held by a caller still says.
+            let mut known = None;
             for step in &steps {
                 let blocks: Vec<String> =
                     v.graph().blocks().into_iter().map(|b| b.to_string()).collect();
                 let pick = |i: &Index| blocks[i.index(blocks.len())].clone();
+                if !matches!(step, Step::Type(..) | Step::Look) {
+                    known = None;
+                }
                 // An edit that doesn't apply changes nothing, which is fine.
                 match step {
-                    Step::Type(i, w) => { drop(v.splice_text(&pick(i), 0, 0, w)); }
+                    Step::Type(i, w) => {
+                        if v.splice_text(&pick(i), 0, 0, w).unwrap_or(false) {
+                            if let Some(before) = &known {
+                                prop_assert_eq!(
+                                    before,
+                                    &v.entities().unwrap(),
+                                    "typing that kept the entities, in {:?}",
+                                    steps
+                                );
+                            }
+                        } else {
+                            known = None;
+                        }
+                    }
                     Step::Create(i, w) => { drop(v.create_block(&pick(i), None, w)); }
                     Step::Split(i) => { drop(v.split(&pick(i), 0)); }
                     Step::Indent(i) => { drop(v.indent(&pick(i))); }
@@ -3645,6 +3711,7 @@ mod revisions {
                 if matches!(step, Step::Look) {
                     let fresh = fresh_of(&v);
                     prop_assert_eq!(answers(&v), answers(&fresh), "after {:?}", step);
+                    known = Some(v.entities().unwrap());
                     let check = v.check().unwrap();
                     prop_assert_eq!(check.faults(), 0, "{:?} after {:?}", check.integrity, step);
                 }

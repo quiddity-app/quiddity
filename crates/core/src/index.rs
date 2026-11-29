@@ -472,20 +472,9 @@ impl Index {
     /// The blocks must be where they were when the index was built: it relies
     /// on that for their order.
     pub fn update_text(&mut self, block: BlockId, old: &str, new: &str) -> bool {
-        let known = self.root_of.get(&block).is_some_and(|&root| root != block);
-        let properties_block = |text| parse_properties_block(text).is_some();
-        // A blob is listed by what its first line says.
-        let blob = |text: &str| crate::Asset::in_block(text).is_some();
-        if !known || properties_block(old) || properties_block(new) || blob(old) || blob(new) {
+        let Some((old, new)) = self.ordinary_edit(block, old, new) else {
             return false;
-        }
-        let (old, new) = (read_block(old, false), read_block(new, false));
-        if [&old, &new]
-            .iter()
-            .any(|read| crate::ref_id::of(&read.block.meta).is_some())
-        {
-            return false;
-        }
+        };
 
         // Where this block's backlinks go: after those of blocks before it.
         let at = self.position[&block];
@@ -526,6 +515,52 @@ impl Index {
             }
         }
         true
+    }
+
+    /// What an edit of an ordinary block's text from `old` to `new` reads as,
+    /// or `None` for the edits [`Index::update_text`] declines.
+    fn ordinary_edit(&self, block: BlockId, old: &str, new: &str) -> Option<(Read, Read)> {
+        let known = self.root_of.get(&block).is_some_and(|&root| root != block);
+        let properties_block = |text| parse_properties_block(text).is_some();
+        // A blob is listed by what its first line says.
+        let blob = |text: &str| crate::Asset::in_block(text).is_some();
+        if !known || properties_block(old) || properties_block(new) || blob(old) || blob(new) {
+            return None;
+        }
+        let (old, new) = (read_block(old, false), read_block(new, false));
+        if [&old, &new]
+            .iter()
+            .any(|read| crate::ref_id::of(&read.block.meta).is_some())
+        {
+            return None;
+        }
+        Some((old, new))
+    }
+
+    /// Whether an edit of a block's text from `old` to `new` leaves every
+    /// entity as it was: which there are, their names and properties, and so
+    /// what lists of them say. It is an ordinary block that [`update_text`]
+    /// can take, and it has the same links without qualifiers, as written and
+    /// in the same order, before and after (tags and inline properties are
+    /// links). Only those can make a virtual entity for a name nobody has, and
+    /// the first written is what it is called, so none is made, lost or
+    /// renamed. What the block says, and so its backlinks, the words it counts
+    /// and what is found in it, can change.
+    ///
+    /// [`update_text`]: Index::update_text
+    #[must_use]
+    pub fn text_edit_keeps_entities(&self, block: BlockId, old: &str, new: &str) -> bool {
+        let Some((old, new)) = self.ordinary_edit(block, old, new) else {
+            return false;
+        };
+        let written = |read: &Read| -> Vec<String> {
+            read.links
+                .iter()
+                .filter(|l| l.qualifiers.is_empty())
+                .map(|l| l.name.trim().to_owned())
+                .collect()
+        };
+        written(&old) == written(&new)
     }
 
     /// Reads each property entity's meta-properties over the built-in

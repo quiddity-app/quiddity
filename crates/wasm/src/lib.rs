@@ -257,6 +257,8 @@ impl Replica {
     }
 
     /// Replaces `len` UTF-16 units of a block's text from `pos` with `insert`.
+    /// True if that left every entity as it was, so that the list of them and
+    /// what depends only on their names and properties is still true.
     #[wasm_bindgen(js_name = spliceText)]
     pub fn splice_text(
         &self,
@@ -264,7 +266,7 @@ impl Replica {
         pos: usize,
         len: usize,
         insert: &str,
-    ) -> Result<(), JsError> {
+    ) -> Result<bool, JsError> {
         Ok(self.view.splice_text(id, pos, len, insert)?)
     }
 
