@@ -184,6 +184,9 @@ let damaged: string | false | undefined;
 
 export const memoryBackend: Backend = {
   async load() {
+    // `?graphs` is read now, while the page still has it: the picker asks
+    // later, and by then `/` may have redirected and lost the query.
+    library();
     // Making a replica needs the WASM, which starts up beside this.
     await wasmReady();
     // `?blank` is a device that has joined nothing yet.
