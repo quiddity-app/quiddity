@@ -102,7 +102,10 @@ value is `None` here and `null` in JavaScript (the wasm layer sets that).
   nothing would identify with the day. So it isn't renamable, and
   `rename_entity` refuses it before making anything. `journals(today)` lists
   today's and earlier days that have words (`written`, as `connections` counts
-  them), never a day to come.
+  them), never a day to come. `journal_days()` lists every day with words, to
+  come or not, for the calendar to undim; `journal_day(id)` says which day a page
+  is the journal of (a link to a day nobody has written to included) and answers
+  `None`, not an error, for an ID it doesn't know.
 - Reading order is depth first; "the block before" a block is the previous one
   in that order, which for a first child is its parent.
 

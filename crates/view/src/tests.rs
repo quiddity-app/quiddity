@@ -167,6 +167,53 @@ mod queries {
         assert_eq!(v.ensure_journal(today()).unwrap(), made, "created once");
     }
 
+    /// The days a calendar undims: those with words, wherever they fall.
+    #[test]
+    fn the_days_with_something_written_are_listed_oldest_first() {
+        let v = view_with(|g| {
+            let index = Index::build(g).unwrap();
+            for (days_ago, words) in [(-3, true), (0, true), (1, false), (9, true)] {
+                let date = today().checked_sub(days_ago.days()).unwrap();
+                let day = quiddity_core::ensure_journal(g, &index, date).unwrap();
+                if words {
+                    note(g, day, "something happened");
+                }
+            }
+            let page = g.create_entity("Not a journal", &[]).unwrap();
+            note(g, page, "words");
+        });
+        assert_eq!(
+            v.journal_days().unwrap(),
+            ["2026-10-17", "2026-10-26", "2026-10-29"]
+        );
+    }
+
+    /// A journal knows its day, and so does a link to a day nobody has
+    /// written to; nothing else does.
+    #[test]
+    fn a_journal_and_a_day_to_be_written_know_their_day() {
+        let (v, page, _) = page(&["On [[2026-12-25]] and [[Elsewhere]]"]);
+        let made = v.ensure_journal(today()).unwrap();
+        assert_eq!(
+            v.journal_day(&made.id).unwrap().as_deref(),
+            Some("2026-10-26")
+        );
+        assert_eq!(
+            v.journal_day("~2026-12-25").unwrap().as_deref(),
+            Some("2026-12-25")
+        );
+        assert_eq!(v.journal_day("~elsewhere").unwrap(), None);
+        assert_eq!(v.journal_day(&page).unwrap(), None);
+        // Once written to, the same ID answers for the journal it became.
+        v.create_block("~2026-12-25", None, "wrap").unwrap();
+        assert_eq!(
+            v.journal_day("~2026-12-25").unwrap().as_deref(),
+            Some("2026-12-25")
+        );
+        assert_eq!(v.journal_day("nonsense").unwrap(), None);
+        assert_eq!(v.journal_day("~nobody links to this").unwrap(), None);
+    }
+
     /// A day is linked to like any other name, and written to as a journal:
     /// it is made then, not by being read or followed.
     #[test]

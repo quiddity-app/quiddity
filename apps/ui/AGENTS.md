@@ -178,6 +178,30 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as the More menu's item does; the item is shown once the shell has said it `updates_supported`, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
   the sidebar's links do, so it drops the side pane.
 
+## Journal picker
+
+`components/journal-picker.tsx`: a month of days (`lib/calendar.ts`, tested in Node
+by `e2e/calendar-model.spec.ts`) for the journals page and a journal, shown by
+`usePlace` (`graph.journalDay(main)`, or `/journals/`).
+
+- **Where it goes is measured, never a breakpoint.** `JournalMargin` is
+  positioned over the main pane (`Shell`'s `margin`) and checks whether the
+  page's `article` leaves the calendar's own width and an em either side
+  (`useRoomFor`, from `ResizeObserver`s and a `MutationObserver`, since a page is
+  swapped without the pane changing size). It tells `lib/journal-room.ts`, which
+  `JournalButton` in the strip reads: it draws nothing while the margin has the
+  calendar. With no room the margin is still drawn, `invisible`, so there is
+  something to measure. **Don't write a width or a breakpoint into either**: the
+  calendar's columns are as wide as the widest day.
+- **Choosing a day makes its journal** (`graph.ensureJournal`), then navigates as
+  search does (`noteFollowed`). A day is dimmed when it isn't in `journalDays()`,
+  which is days with words, and a dimmed day is as choosable as any other.
+- It sits in `ClientOnly` and a `Region` that draws nothing if it fails: it is in
+  the layout, so a page that has just gone must not take the app with it.
+  `journal_day` answers null for an ID it doesn't know for that reason.
+- Class names are found by Tailwind only where they are spelled out: don't build
+  one from a constant.
+
 ## Stats and debug
 
 `/stats/` (`components/stats.tsx`, linked from Settings with Devices) shows

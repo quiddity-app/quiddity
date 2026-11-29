@@ -23,6 +23,7 @@ export function Shell({
   left,
   right,
   actions,
+  margin,
   title,
   children,
 }: Readonly<{
@@ -30,6 +31,9 @@ export function Shell({
   right: ReactNode;
   /** The strip's controls, at its right-hand end. */
   actions: ReactNode;
+  /** Drawn over the main pane's top left (it is positioned against the pane,
+   * the `main` beside it). It decides for itself whether the page leaves room. */
+  margin: ReactNode;
   /** What names the graph, at the head of the left pane and, where that is a
    * drawer, in the strip. */
   title: ReactNode;
@@ -81,9 +85,12 @@ export function Shell({
             {actions}
           </div>
         </div>
-        <main className="min-h-0 flex-1 overflow-y-auto pb-[var(--edit-toolbar-space,0px)] scroll-pb-[var(--edit-toolbar-space,0px)]">
-          {children}
-        </main>
+        <div className="relative min-h-0 flex-1">
+          <main className="h-full overflow-y-auto pb-[var(--edit-toolbar-space,0px)] scroll-pb-[var(--edit-toolbar-space,0px)]">
+            {children}
+          </main>
+          {margin}
+        </div>
       </div>
       <aside
         className={`${pane} fixed inset-y-0 right-0 z-(--z-pane) flex w-[min(100%,24rem)] shrink-0 flex-col border-l border-border shadow-overlay empty:hidden lg:static lg:w-96 lg:shadow-none max-lg:pt-(--inset-top) max-lg:pr-[env(safe-area-inset-right)] max-lg:pb-[env(safe-area-inset-bottom)]`}
