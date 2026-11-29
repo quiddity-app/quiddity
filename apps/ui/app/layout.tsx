@@ -22,6 +22,7 @@ import { ScrollRestore } from '@/components/scroll-restore';
 import { Search } from '@/components/search';
 import { SyncIndicator } from '@/components/sync-indicator';
 import { Shell } from '@/components/shell';
+import { TitlebarOverlay } from '@/components/titlebar-overlay';
 import { UndoKeys } from '@/components/undo-keys';
 import { UpdateNotice } from '@/components/update-notice';
 import { Welcome } from '@/components/welcome';
@@ -66,6 +67,7 @@ export default function RootLayout({
           <Joining />
           <Suspense fallback={null}>
             <DocumentTitle />
+            <TitlebarOverlay />
             <UndoKeys />
             <HistoryKeys />
             <ScrollRestore />
