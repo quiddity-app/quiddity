@@ -101,6 +101,7 @@ fn main() {
     timed("entities()", || view.entities().unwrap());
     timed("summaries()", || view.summaries().unwrap());
     timed("connections()", || view.connections().unwrap());
+    timed("journal_days()", || view.journal_days().unwrap());
     timed("journals()", || {
         view.journals("2030-01-01".parse().unwrap()).unwrap()
     });

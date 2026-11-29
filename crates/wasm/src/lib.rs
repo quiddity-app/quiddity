@@ -179,10 +179,22 @@ impl Replica {
         js(&self.view.journals(date(today)?)?)
     }
 
-    /// The journal page for `today`, created if there isn't one.
+    /// The journal page for `day` (`YYYY-MM-DD`), created if there isn't one.
     #[wasm_bindgen(js_name = ensureJournal)]
-    pub fn ensure_journal(&self, today: &str) -> Result<JsValue, JsError> {
-        js(&self.view.ensure_journal(date(today)?)?)
+    pub fn ensure_journal(&self, day: &str) -> Result<JsValue, JsError> {
+        js(&self.view.ensure_journal(date(day)?)?)
+    }
+
+    /// The days with a journal that has something written in it, oldest first.
+    #[wasm_bindgen(js_name = journalDays)]
+    pub fn journal_days(&self) -> Result<JsValue, JsError> {
+        js(&self.view.journal_days()?)
+    }
+
+    /// The day `id` is the journal of, or null.
+    #[wasm_bindgen(js_name = journalDay)]
+    pub fn journal_day(&self, id: &str) -> Result<JsValue, JsError> {
+        js(&self.view.journal_day(id)?)
     }
 
     pub fn entity(&self, id: &str) -> Result<JsValue, JsError> {

@@ -13,6 +13,7 @@ import { DocumentTitle } from '@/components/document-title';
 import { GraphSwitcher } from '@/components/graph-switcher';
 import { HistoryKeys } from '@/components/history-keys';
 import { Joining } from '@/components/joining';
+import { JournalButton, JournalMargin } from '@/components/journal-picker';
 import { Recovery } from '@/components/recovery';
 import { LinkStatus } from '@/components/link-status';
 import { LeftSidebar } from '@/components/left-sidebar';
@@ -85,6 +86,7 @@ export default function RootLayout({
             <ClientOnly>
               {/* Each waits alone: search takes Ctrl-K before the graph has loaded. */}
               <UpdateNotice />
+              <JournalButton />
               <Suspense fallback={null}>
                 <SyncIndicator />
               </Suspense>
@@ -94,6 +96,11 @@ export default function RootLayout({
               <Suspense fallback={null}>
                 <MoreMenu />
               </Suspense>
+            </ClientOnly>
+          }
+          margin={
+            <ClientOnly>
+              <JournalMargin />
             </ClientOnly>
           }
           left={

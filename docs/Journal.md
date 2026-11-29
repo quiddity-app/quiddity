@@ -11,6 +11,10 @@ alias:: journals
 - A journal is identified by its date.
 	- It can't be renamed, since that would make it a different day. [[Renaming]]
 	- If two devices each make the same day's journal before they sync, the two are merged into one. [[Duplicates]]
+- A calendar picks a day.
+	- On the journals page and on a journal, a month of days sits at the top left of the main pane when the page leaves room beside its column, and otherwise behind a calendar button in the action strip. Which it is depends on the room, not on a width written down: the calendar is as wide as its content and the page's column is wherever the pane puts it, so a side pane opening or the window narrowing moves it from one to the other. [[The UI]]
+	- A day with nothing written in it is dimmed, today is underlined and the day being read is marked. Any day can be chosen, dimmed or not, past or to come: choosing one makes its journal if there isn't one, and opens it. It is an edit of yours, so it can be undone. [[Undo]]
+	- Arrow keys move between days, Page Up and Page Down between months, and only one day is in the tab order, as a grid's are.
 - Any day can have a journal, past or future, made by linking to it.
 	- `[[2026-12-25]]` is a link like any other: with no such page it goes to an empty page of that name, and nothing is made until you write to it. Writing makes the day's journal, with its `##journal` line, rather than a plain page that happens to be named for the day. [[Links]]
 	- That is what stops a second page for the day: only a journal is identified by its date, so a plain page named `2026-12-25` would never be merged with it. A day that is written to is shown in the journals once it is today or has passed, and not before.

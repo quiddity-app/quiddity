@@ -231,6 +231,14 @@ export class Graph {
   start = () => this.read<Start>('start', () => this.replica.start());
   journals = () =>
     this.read<EntityRef[]>('journals', () => this.replica.journals(today()));
+  /** The days with a journal that has something written in it, oldest
+   * first. Typing can change it, so it is asked again after an edit. */
+  journalDays = () =>
+    this.read<string[]>('journalDays', () => this.replica.journalDays());
+  /** The day `id` is the journal of, or null: a journal, or a link to a day
+   * nobody has written to. */
+  journalDay = (id: EntityId) =>
+    this.read<string | null>(`jd:${id}`, () => this.replica.journalDay(id));
   references = (id: EntityId) =>
     this.read<Reference[]>(`r:${id}`, () => this.replica.references(id));
   /** The entities a link matches, for choosing between them when it is
@@ -548,13 +556,18 @@ export class Graph {
     );
   }
 
-  ensureToday(): EntityRef {
+  /** The journal page for `day` (`YYYY-MM-DD`), made if there isn't one. */
+  ensureJournal(day: string): EntityRef {
     const before = this.replica.version();
-    const day = this.replica.ensureJournal(today()) as EntityRef;
+    const page = this.replica.ensureJournal(day) as EntityRef;
     if (!sameBytes(before, this.replica.version())) {
       this.edited(undefined);
     }
-    return day;
+    return page;
+  }
+
+  ensureToday(): EntityRef {
+    return this.ensureJournal(today());
   }
 
   /** Makes today's page if there isn't one, for a page left open past

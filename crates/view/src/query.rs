@@ -988,13 +988,56 @@ impl View {
             .collect())
     }
 
-    /// The journal page for `today`, created if there isn't one.
-    pub fn ensure_journal(&self, today: Date) -> Result<EntityRef> {
-        let existing = self.index()?.journal(today);
+    /// The days that have a journal with something written in it, as
+    /// `YYYY-MM-DD`, oldest first: past or to come, since a day that has been
+    /// written to is worth finding wherever it falls. A journal with nothing
+    /// in it, or a day with none, is left out.
+    pub fn journal_days(&self) -> Result<Vec<String>> {
+        let written = self.written()?;
+        let index = self.index()?;
+        let mut days: Vec<Date> = index
+            .entities()
+            .filter_map(|e| match e.identity() {
+                Some(Identity::Journal(date)) if written.contains(&e.id.to_string()) => Some(date),
+                _ => None,
+            })
+            .collect();
+        days.sort();
+        days.dedup();
+        Ok(days.into_iter().map(|d| d.to_string()).collect())
+    }
+
+    /// The day `id` is the journal of, if it is one: a journal, or a name that
+    /// is a day and has no page yet, which writing to makes a journal. An ID
+    /// that is no entity's is of no day, rather than an error: the UI asks
+    /// about whatever page is open, which can be one that has just gone.
+    pub fn journal_day(&self, id: &str) -> Result<Option<String>> {
+        let entity = match self.named(id) {
+            Ok(Some(Named::Virtual(v))) => {
+                return Ok(crate::virtual_entity::day_of(&v.title).map(|d| d.to_string()));
+            }
+            Ok(Some(Named::Real(entity))) => entity,
+            Ok(None) => match self.entity_id(id) {
+                Ok(entity) => entity,
+                Err(_) => return Ok(None),
+            },
+            Err(_) => return Ok(None),
+        };
+        let index = self.index()?;
+        Ok(index
+            .entity(index.canonical(entity))
+            .and_then(quiddity_core::EntityInfo::identity)
+            .map(|Identity::Journal(day)| day.to_string()))
+    }
+
+    /// The journal page for `day`, created if there isn't one: today's, when
+    /// the app opens, or any other that someone asks for.
+    pub fn ensure_journal(&self, day: Date) -> Result<EntityRef> {
+        let existing = self.index()?.journal(day);
         let id = if let Some(id) = existing {
             id
         } else {
-            let id = ensure_journal(&self.graph, &*self.index()?, today)?;
+            let id = ensure_journal(&self.graph, &*self.index()?, day)?;
             self.graph.commit();
             self.changed();
             id
