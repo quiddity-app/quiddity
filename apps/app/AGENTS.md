@@ -119,6 +119,13 @@ holds its own replica and answers its own queries (see `apps/ui` and
   `./gradlew :tauri-plugin-background-sync:dependencies :tauri-plugin-connectivity:dependencies --write-locks` from
   `src-tauri/gen/android` (each plugin has its own). Don't add `failOnNonReproducibleResolution()`: Gradle
   refuses it beside locking.
+  **Robolectric's `android-all` jars are fetched by Gradle, not by Robolectric**
+  (`plugins/robolectric.gradle.kts`, applied by both plugins), because its own
+  downloader is rate-limited by Maven Central and isn't cached. Add the SDK to
+  the script's list when a test asks for another one (and the newest one
+  Robolectric has, which every test loads, when Robolectric moves on), and take the version
+  suffix from `DefaultSdkProvider` when Robolectric moves on (it is `i7` for
+  4.14.1, not the `i4` in Robolectric's own blog post).
 - **The connectivity plugin (`plugins/connectivity`, Kotlin) tells the network
   when Android's default network changes** (`docs/Background.md`), through
   `Native.networkChanged`, which `android.rs` exports as

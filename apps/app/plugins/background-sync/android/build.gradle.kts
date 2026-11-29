@@ -82,6 +82,9 @@ configurations.configureEach {
     }
 }
 
+// The Android jars Robolectric loads, fetched through Gradle: see the script.
+apply(from = "../../robolectric.gradle.kts")
+
 dependencies {
     implementation("androidx.core:core-ktx:1.9.0")
     implementation("androidx.work:work-runtime:2.9.1")
