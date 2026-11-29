@@ -187,15 +187,6 @@ jobs:
     # directory is missing. Empty is enough for fmt, clippy and the tests.
     - run: mkdir -p apps/ui/out
     - working-directory: apps/app/src-tauri
-      env:
-        # mbx 1.29 runs build scripts through a `#!/bin/sh` wrapper, and dash
-        # (Ubuntu's sh) drops environment variables whose names aren't valid
-        # identifiers. tauri passes its core permissions to tauri-build as
-        # DEP_TAURI_CORE:PATH__... and the like, so with the wrapper they go
-        # missing and generate_context! fails with SetPermissionNotFound. Run
-        # build scripts directly; compilation is still cached. Drop this once
-        # mbx stops using sh for the wrapper.
-        MBX_BUILD_SCRIPT_EXECUTION: 0
       run: |
         cargo fmt --check
         cargo clippy --all-targets --locked -- -D warnings
@@ -211,6 +202,14 @@ jobs:
     # nothing more. The Android SDK and NDK are on the runner.
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      # mbx's C compiler shims hide the NDK compiler's name, which is where
+      # cc-rs reads the API level from, so it passes an unversioned
+      # `--target=aarch64-linux-android` that the NDK's headers refuse
+      # ("Unversioned target triples are not supported", from ring's build
+      # script). Without them cc-rs finds the versioned clang itself. The C
+      # compiles go uncached; they are a small part of the build.
+      MBX_CC: 0
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -226,13 +225,16 @@ jobs:
     # Only main writes it; a pull request restores and never saves, so it
     # can't plant an entry that a later run trusts.
     - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-    # Not cached by mbx: Tauri runs cargo from Gradle, and what it does with
-    # cross builds isn't something to find out here.
+    # Tauri runs cargo from Gradle, which inherits PATH from this step, so
+    # mbx's cargo shim is what it finds. The cache is the job's own: the
+    # aarch64 build shares no compilations with the host builds of `test` or
+    # `app` (and the host-side build scripts and proc macros are built without
+    # `-D warnings` under `--target`, so they differ too), and two jobs saving
+    # one key would only keep whichever finished first.
     - uses: $/.github/actions/setup
       with:
         tools: cargo-binstall rust node pnpm
         node: true
-        mbx: "false"
     - run: rustup target add aarch64-linux-android
     - run: pnpm install --frozen-lockfile --filter @quiddity/app...
     # tauri's generate_context! embeds the UI's build and fails if its
