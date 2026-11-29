@@ -2,6 +2,7 @@ package uk.co.aylett.quiddity.sync
 
 import android.app.Activity
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Plugin
 
@@ -16,7 +17,7 @@ class BackgroundSyncPlugin(private val activity: Activity) : Plugin(activity) {
         SyncScheduler.schedule(activity.applicationContext)
     }
 
-    override fun onPause() {
+    override fun onPause(activity: AppCompatActivity) {
         SyncHoldService.holdIfOutstanding(activity.applicationContext)
     }
 }
