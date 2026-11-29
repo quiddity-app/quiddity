@@ -82,6 +82,9 @@ configurations.configureEach {
     }
 }
 
+// The Android jars Robolectric loads, fetched through Gradle: see the script.
+apply(from = "../../robolectric.gradle.kts")
+
 // The test libraries' versions, in one place. `gradle.lockfile` is what pins
 // what they resolve to.
 val junitVersion = "4.13.2"
