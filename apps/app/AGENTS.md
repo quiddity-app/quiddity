@@ -170,7 +170,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   the page's own ground, so a dark window doesn't open with a flash of white,
   repainted on `ThemeChanged`. The two colours are `--surface` in
   `apps/ui/app/globals.css`, and a test reads the stylesheet and fails if they
-  drift. The title bar is the system's and isn't set here.
+  drift. The title bar is the system's; its text is the UI's, through `core:window:allow-set-title` in `capabilities/default.json` (see `apps/ui`).
 - **The macOS menu bar** (`menu.rs`) is Tauri's default with Delete Entity
   added to File, a Go menu after it, and the app menu's About replaced by one
   that emits `about`, which the UI turns into going to `/about/` (the system's
