@@ -6,10 +6,15 @@ alias:: journals
 	- Importing a file from `journals/`, named `2026-10-25.md` or [[Logseq]]'s `2026_10_25.md`, adds the line unless it has one. An export from before it keeps its old lines, with the new one added. [[Export and import]]
 - The journals are home.
 	- The app opens on today's journal, with earlier days below it as you scroll, unless the graph's `home` setting names somewhere else. It is the first entrypoint on the left. [[The UI]] [[Graph settings]]
-	- Today's journal is made when the app starts, if there isn't one. That isn't an edit of yours, so it isn't on the undo stack. [[Undo]]
+	- Today's journal is made when the app starts, and again when the journals are opened, if there isn't one: an app left open overnight gets the new day's page the first time you look. That isn't an edit of yours, so it isn't on the undo stack, and making one forgets what could be undone before it. [[Undo]]
+	- Only days worth reading are listed. Days to come aren't, however much is written in them, and nor is an earlier day with nothing written in it (a properties block alone doesn't count). Today's always is, so there is somewhere to write.
 - A journal is identified by its date.
 	- It can't be renamed, since that would make it a different day. [[Renaming]]
 	- If two devices each make the same day's journal before they sync, the two are merged into one. [[Duplicates]]
+- Any day can have a journal, past or future, made by linking to it.
+	- `[[2026-12-25]]` is a link like any other: with no such page it goes to an empty page of that name, and nothing is made until you write to it. Writing makes the day's journal, with its `##journal` line, rather than a plain page that happens to be named for the day. [[Links]]
+	- That is what stops a second page for the day: only a journal is identified by its date, so a plain page named `2026-12-25` would never be merged with it. A day that is written to is shown in the journals once it is today or has passed, and not before.
+	- Such a page can't be renamed, since it will be a journal. [[Renaming]]
 - A date is a link to its journal.
 	- A property whose `##value-type` is `date` shows each day it holds as a link to that day's journal, if there is one: `born:: 2026-10-20` goes to the page for the 20th. A day with no journal stays plain text, since nothing makes one until it is wanted. [[Built-in properties]]
 	- The other way round, a link to a journal is that journal's day, so `born:: [[2026-10-20]]` is a date and isn't flagged as a mismatch. A link to anything else still is.

@@ -235,7 +235,12 @@ impl View {
         self.structural();
         // A name nobody has made is renamed by making it first, so its old
         // name is kept as an alias like any other, and links to it still work.
-        let entity = if crate::virtual_entity::name_of(id).is_some() {
+        let entity = if let Some(name) = crate::virtual_entity::name_of(id) {
+            // A day would be made as a journal, which can't be renamed, so
+            // refuse before making it.
+            if crate::virtual_entity::day_of(name).is_some() {
+                return Err(Error::NotRenamable(id.to_owned()));
+            }
             let made = self.entity_to_write(id)?;
             // The index has to see the entity before it can be asked about it.
             self.changed();

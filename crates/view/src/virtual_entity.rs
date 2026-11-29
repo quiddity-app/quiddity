@@ -14,8 +14,9 @@
 
 use std::collections::BTreeSet;
 
-use quiddity_core::BlockId;
+use jiff::civil::Date;
 use quiddity_core::syntax::normalise_name;
+use quiddity_core::{BlockId, ensure_journal};
 
 use crate::{Error, Result, View};
 
@@ -25,6 +26,12 @@ const PREFIX: char = '~';
 /// The ID of the virtual entity for `name`.
 pub(crate) fn id_of(name: &str) -> String {
     format!("{PREFIX}{}", normalise_name(name))
+}
+
+/// The day a name is written as (`2026-10-25`), if it is one. A link to such a
+/// name that no entity has is a journal waiting to be written to.
+pub(crate) fn day_of(name: &str) -> Option<Date> {
+    name.trim().parse().ok()
 }
 
 /// The name an ID is for, if it is a virtual entity's.
@@ -105,7 +112,13 @@ impl View {
         match self.named(id)? {
             None => self.entity_id(id),
             Some(Named::Real(entity)) => Ok(entity),
-            Some(Named::Virtual(v)) => Ok(self.graph.create_block(None, None, &v.title)?),
+            Some(Named::Virtual(v)) => match day_of(&v.title) {
+                // A day is written to as a journal, not as a page that happens
+                // to be named for one: only a journal is identified by its
+                // date, so a plain page would be a second page for the day.
+                Some(day) => Ok(ensure_journal(&self.graph, &*self.index()?, day)?),
+                None => Ok(self.graph.create_block(None, None, &v.title)?),
+            },
         }
     }
 

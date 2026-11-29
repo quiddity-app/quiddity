@@ -97,6 +97,12 @@ value is `None` here and `null` in JavaScript (the wasm layer sets that).
   rename would make them a different entity (and `Entity::renamable` says so,
   for the UI). Everything else, a property entity included, keeps its old name
   as an alias; see `quiddity-core`.
+- **A virtual entity named for a day is made as that day's journal**
+  (`entity_to_write`, through `ensure_journal`), never as a plain page, which
+  nothing would identify with the day. So it isn't renamable, and
+  `rename_entity` refuses it before making anything. `journals(today)` lists
+  today's and earlier days that have words (`written`, as `connections` counts
+  them), never a day to come.
 - Reading order is depth first; "the block before" a block is the previous one
   in that order, which for a first child is its parent.
 

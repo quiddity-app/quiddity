@@ -752,24 +752,7 @@ impl View {
                 .map(|e| e.id.to_string())
                 .collect()
         };
-        // The entities with a block of words that isn't a properties block.
-        let written: BTreeSet<String> = {
-            let index = self.index()?;
-            let corpus = self.corpus()?;
-            let mut current = None;
-            let mut written = BTreeSet::new();
-            for scanned in corpus.iter() {
-                if scanned.parent.is_none() {
-                    current = Some(index.canonical(scanned.id));
-                } else if let Some(entity) = current
-                    && !is_properties_block(&scanned.text)
-                    && scanned.text.split_whitespace().next().is_some()
-                {
-                    written.insert(entity.to_string());
-                }
-            }
-            written
-        };
+        let written = self.written()?;
         // A name nobody has made isn't in the index: it isn't a journal, and
         // it is empty.
         let nodes = self
@@ -959,13 +942,39 @@ impl View {
         })
     }
 
-    /// Journal pages from `today` back, newest first.
+    /// The entities with a block of words that isn't a properties block.
+    fn written(&self) -> Result<BTreeSet<String>> {
+        let index = self.index()?;
+        let corpus = self.corpus()?;
+        let mut current = None;
+        let mut written = BTreeSet::new();
+        for scanned in corpus.iter() {
+            if scanned.parent.is_none() {
+                current = Some(index.canonical(scanned.id));
+            } else if let Some(entity) = current
+                && !is_properties_block(&scanned.text)
+                && scanned.text.split_whitespace().next().is_some()
+            {
+                written.insert(entity.to_string());
+            }
+        }
+        Ok(written)
+    }
+
+    /// Journal pages from `today` back, newest first. A day to come isn't
+    /// listed, since it is only there to be linked to, and nor is an earlier
+    /// day with nothing written in it: today's is always there, to write in.
     pub fn journals(&self, today: Date) -> Result<Vec<EntityRef>> {
+        let written = self.written()?;
         let index = self.index()?;
         let mut days: Vec<_> = index
             .entities()
             .filter_map(|e| match e.identity() {
-                Some(Identity::Journal(date)) if date <= today => Some((date, e)),
+                Some(Identity::Journal(date))
+                    if date <= today && (date == today || written.contains(&e.id.to_string())) =>
+                {
+                    Some((date, e))
+                }
                 _ => None,
             })
             .collect();
@@ -1000,8 +1009,9 @@ impl View {
             Some(Named::Virtual(v)) => {
                 return Ok(Entity {
                     id: v.id,
+                    // A day is a journal when it is written to.
+                    renamable: crate::virtual_entity::day_of(&v.title).is_none(),
                     title: v.title,
-                    renamable: true,
                     blocks: Vec::new(),
                     links: BTreeMap::new(),
                     inherited: Vec::new(),
