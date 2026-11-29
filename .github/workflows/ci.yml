@@ -35,8 +35,6 @@ jobs:
       with:
         persist-credentials: false
     - uses: $/.github/actions/setup
-      with:
-        tools: cargo-binstall rust
     - run: cargo fmt --all --check
     - run: cargo clippy --all-targets --locked -- -D warnings
     - run: cargo doc --no-deps --locked
@@ -51,8 +49,6 @@ jobs:
       with:
         persist-credentials: false
     - uses: $/.github/actions/setup
-      with:
-        tools: cargo-binstall rust cargo:cargo-nextest
     - run: cargo nextest run --locked --profile ci
     - run: cargo test --doc --locked
 
@@ -65,7 +61,6 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        tools: node
         mbx: "false"
     - run: node --test scripts/*.test.mjs
 
@@ -81,7 +76,6 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust node pnpm cargo:wasm-bindgen-cli
         node: true
     - run: pnpm install --frozen-lockfile
     - run: pnpm ui typecheck
@@ -98,7 +92,6 @@ jobs:
     # it needs the wasm-bindgen CLI that mise.toml pins to the crate's version.
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust node pnpm cargo:wasm-bindgen-cli
         node: true
     - run: pnpm install --frozen-lockfile
     - run: pnpm ui build
@@ -142,7 +135,6 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust node pnpm cargo:wasm-bindgen-cli
         node: true
     - run: pnpm install --frozen-lockfile
     # The device's key goes in a directory of its own, not the runner's.
@@ -181,8 +173,6 @@ jobs:
         sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
-      with:
-        tools: cargo-binstall rust
     # tauri's generate_context! embeds the UI's build and fails if its
     # directory is missing. Empty is enough for fmt, clippy and the tests.
     - run: mkdir -p apps/ui/out
@@ -233,7 +223,6 @@ jobs:
     # one key would only keep whichever finished first.
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust node pnpm
         node: true
     - run: rustup target add aarch64-linux-android
     - run: pnpm install --frozen-lockfile --filter @quiddity/app...
@@ -312,13 +301,14 @@ jobs:
           push) range="${BEFORE}..HEAD" ;;
         esac
         echo "targets=$(node scripts/fuzz-targets.mjs "$range")" >> "$GITHUB_OUTPUT"
-    # cargo-mutants only mutates the lines a diff changes in Rust files.
+    # cargo-mutants only mutates the lines a diff changes in Rust files. A change
+    # to this workflow counts too, so that one to how the job runs is tried.
     - id: rust
       if: github.event_name == 'pull_request'
       env:
         BASE_REF: ${{ github.base_ref }}
       run: |
-        if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -q '\.rs$'; then
+        if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -qE '\.rs$|^\.github/workflows/ci\.yml$'; then
           echo "changed=true" >> "$GITHUB_OUTPUT"
         else
           echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -343,7 +333,6 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust cargo:cargo-nextest cargo:cargo-mutants
         # The same test builds as the test job's, so the same cache.
         cache: test
     - run: git diff "origin/${GITHUB_BASE_REF}..." > pr.diff
@@ -378,7 +367,6 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        tools: cargo-binstall rust cargo:cargo-fuzz
         mbx: "false"
     - run: rustup toolchain install "${FUZZ_TOOLCHAIN}" --profile minimal
     # mbx bypasses almost every compilation under cargo-fuzz's sanitizer flags,
@@ -396,9 +384,16 @@ jobs:
       env:
         MATRIX_TARGET: ${{ matrix.target }}
     # The prebuilt cargo-fuzz otherwise targets musl, which isn't installed.
+    #
+    # mise's cargo wrapper (mbx) is taken off PATH first: cargo-fuzz runs `cargo
+    # build` itself, which would find the wrapper again, and the wrapper pins the
+    # stable toolchain over the `+nightly` this job needs ("the option `Z` is
+    # only accepted on the nightly compiler"). This job has no use for mbx, as
+    # above.
     - env:
         MATRIX_TARGET: ${{ matrix.target }}
-      run: >-
+      run: |
+        PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -v '/command-wrappers/' | paste -sd:)
         cargo "+${FUZZ_TOOLCHAIN}" fuzz run --target x86_64-unknown-linux-gnu "${MATRIX_TARGET}" "fuzz/corpus/${MATRIX_TARGET}" "fuzz/seeds/${MATRIX_TARGET}" -- -max_total_time=60
     - if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -428,8 +423,6 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
     - uses: $/.github/actions/setup
-      with:
-        tools: cargo-binstall rust cargo:cargo-nextest cargo:cargo-llvm-cov
     - run: rustup component add llvm-tools
     # nextest, as the test job runs it; doctests aren't instrumented.
     - run: cargo llvm-cov nextest --locked --profile ci --lcov --output-path lcov.info

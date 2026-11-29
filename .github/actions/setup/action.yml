@@ -1,10 +1,7 @@
 name: Set up the toolchain
-description: Installs a job's tools from mise.toml and routes cargo through mr boxington, so its builds are cached.
+description: Installs the tools in mise.toml (those marked lazy on first use) and routes cargo through mr boxington, so its builds are cached.
 
 inputs:
-  tools:
-    description: The mise tools to install; the rest of mise.toml is left alone.
-    required: true
   node:
     description: Whether the job needs Node and pnpm ("true" or "false").
     default: "false"
@@ -22,8 +19,6 @@ runs:
   using: composite
   steps:
   - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-    with:
-      install_args: ${{ inputs.tools }}
   - if: inputs.node == 'true'
     uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
     with:
