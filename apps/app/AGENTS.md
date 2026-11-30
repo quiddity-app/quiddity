@@ -150,6 +150,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   UI that asks for the snapshot again has started over, so it replaces the
   version. Saving records the device in the graph, so each push is followed by
   a small update of just that record.
+- **A push that can't be saved is still sent on** (`Session::apply`): the graph in memory has it, so other devices hear it, and the page gets the error and retries, which saves it. It is also in the network log.
 - **Each push saves the updates since the last**, appended to the file's update
   log in one SQLite transaction; the snapshot is only rewritten when the log
   would pass half its size (see `crates/node/AGENTS.md`). The UI pushes a few hundred

@@ -311,13 +311,17 @@ impl Session {
         // The UI made them, so it has them.
         self.ui().merge(&Graph::version_of_updates(updates)?);
         self.peer.tidy()?;
-        self.store.save(graph)?;
+        let saved = self.store.save(graph);
+        // The graph in memory has the edit whether or not the disk does, so
+        // the other devices hear it either way: a disk that won't take a
+        // write must not also keep this device's edits to itself.
         if typed.is_empty() {
             self.peer.changed();
         }
         for block in typed {
             self.peer.edited(block.as_str());
         }
+        saved?;
         Ok(())
     }
 
@@ -547,6 +551,42 @@ mod tests {
                 .graph()
                 .entity_name(page)
                 .is_ok_and(|n| n == "Typed in the UI")
+        })
+        .await;
+
+        connection.abort();
+        server.shutdown().await.unwrap();
+    }
+
+    /// A save that fails is the page's error to retry, but the edit is in the
+    /// graph and the other devices get it all the same.
+    #[tokio::test]
+    async fn an_edit_that_could_not_be_saved_still_reaches_other_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = open(dir.path()).unwrap();
+        let (server, guest, connection) = joined(&session).await;
+        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let before = ui.version();
+        let page = ui
+            .create_entity("Typed while the disk failed", &[])
+            .unwrap();
+        ui.commit();
+
+        // Take the file's place with a directory, which SQLite can't open.
+        let file = dir.path().join("graph.quiddity");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+
+        assert!(
+            session
+                .apply(&ui.updates_since(&before).unwrap(), &[])
+                .is_err()
+        );
+        wait_for("the edit to arrive", || {
+            guest
+                .graph()
+                .entity_name(page)
+                .is_ok_and(|n| n == "Typed while the disk failed")
         })
         .await;
 
