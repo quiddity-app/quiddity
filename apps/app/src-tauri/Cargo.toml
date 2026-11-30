@@ -35,6 +35,9 @@ tauri-plugin-updater = "2"
 # The calls the Android plugins make (`src/android.rs`), and the plugins themselves.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+# Android keeps nothing a process writes to stderr: this is how tracing reaches
+# logcat, where `adb logcat -s Quiddity` reads it.
+tracing-android = "0.2"
 tauri-plugin-background-sync = { path = "../plugins/background-sync" }
 tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 
