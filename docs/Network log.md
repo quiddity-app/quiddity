@@ -5,6 +5,7 @@
 		- **Another graph**: the two devices hold graphs that were never one, so nothing is exchanged. The side that reads the other's hello first says both graphs' IDs; the other is told by the close and says only that.
 		- A connection that ended, and why: the other device closed it on purpose (with its reason), the connection was lost (a phone that slept or left the network), or something went wrong in what was said.
 		- A device starting and stopping syncing, and, from the app, whether it joined the network and as which ID.
+		- **A save that failed**, whether the saver's (`saving failed: …`) or the page's changes being refused or not kept (`couldn't save the page's changes: …`). These say nothing of a connection: the cloud can be green while nothing is being saved, and the page's own console is not somewhere a phone's owner can read.
 	- It holds device IDs and the reasons connections ended, and nothing from the graph. The oldest events are dropped after two hundred, and it is gone when the app closes.
 	- Reading it
 		- Two devices that never connect, with a *refused* on one side: the refusing device does not list the other. Both must add each other's ID. [[Add a device]]
