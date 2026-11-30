@@ -1660,6 +1660,9 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
             })();
             if let Err(e) = saved {
                 error!(error = %e, "saving failed");
+                // Where a phone's owner can see it: the log is not kept
+                // anywhere else they can read.
+                peer.record(Level::Problem, None, format!("saving failed: {e}"));
             }
         }
     });

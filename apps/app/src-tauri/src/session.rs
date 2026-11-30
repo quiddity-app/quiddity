@@ -12,10 +12,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use quiddity_core::{Graph, Version};
+use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, Peer, SyncState};
 use serde::{Deserialize, Serialize};
+use tracing::error;
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
 /// other device), `offline` (others, none connected), `behind` (connected, and
@@ -286,7 +288,24 @@ impl Session {
     /// Those edits are sent only to a device that has the block open, or once
     /// the typing is over (see `Peer::edited`). With none, whatever changed is
     /// sent at once.
+    ///
+    /// A failure is also kept in the network log, since the UI only logs it to
+    /// a console that a phone's owner never sees: otherwise the cloud stays
+    /// green while nothing is being saved.
     pub fn apply(&self, updates: &[u8], typed: &[String]) -> Result<(), Error> {
+        let applied = self.apply_updates(updates, typed);
+        if let Err(e) = &applied {
+            error!(error = %e, "couldn't apply the page's changes");
+            self.peer.record(
+                Level::Problem,
+                None,
+                format!("couldn't save the page's changes: {e}"),
+            );
+        }
+        applied
+    }
+
+    fn apply_updates(&self, updates: &[u8], typed: &[String]) -> Result<(), Error> {
         let graph = self.peer.graph();
         graph.import(updates)?;
         // The UI made them, so it has them.
@@ -450,6 +469,15 @@ mod tests {
         let before = session.snapshot().unwrap();
         assert!(session.apply(b"not an update", &[]).is_err());
         assert_eq!(session.snapshot().unwrap(), before);
+        // The cloud can't tell the person this, so the network log does.
+        let events = session.peer().events();
+        let failed = events.last().expect("the failure was not recorded");
+        assert_eq!(failed.level, Level::Problem);
+        assert!(
+            failed
+                .message
+                .starts_with("couldn't save the page's changes")
+        );
     }
 
     fn local() -> Option<SocketAddr> {
@@ -679,11 +707,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = open(&dir.path().join("graph")).unwrap();
         assert!(session.sync_details().log.is_empty());
-        session.peer().record(
-            quiddity_node::events::Level::Problem,
-            Some("them"),
-            "no".to_owned(),
-        );
+        session
+            .peer()
+            .record(Level::Problem, Some("them"), "no".to_owned());
         let details = session.sync_details();
         assert_eq!(details.device, session.device_id().unwrap());
         let [event] = details.log.as_slice() else {
