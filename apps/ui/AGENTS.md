@@ -136,7 +136,7 @@ A cloud with a coloured dot, left of the search button
 details (Escape or a press elsewhere closes it) with a link to the Devices
 page, which is reached through Settings rather than the sidebar. **A backend may
 have `subscribeStatus`**, which tells the page how this device stands as a
-`SyncDetails`: the `state` (`alone`,
+`SyncDetails`: The `state` (`alone`,
 `offline`, `behind`, `synced` or `present`; `docs/Sync status.md`) and what it
 rests on (connected devices, listed devices, blocks held back, devices here).
 `SyncFacts` draws those, in the pop-up and on Stats and debug. The graph
@@ -146,6 +146,7 @@ the published site, which can't say, shows none. The memory backend says
 `window.__quiddityRemote.setStatus(state, details?)`, the rest defaulting to nothing, for `e2e/sync-status.spec.ts`. **Each
 state has a label, which is its accessible name, and a colour**; the tests
 check both, and that the colours differ.
+**A `saveProblem` replaces the label and colour** (`data-saving="failed"`; `data-state` is still the connection's) and adds a Saving row to `SyncFacts`, since a connection that is up says nothing of whether anything is kept. The memory backend defaults it to null.
 
 ## More menu
 

@@ -40,6 +40,9 @@ export interface SyncDetails {
   device: string;
   /** What the network has lately done, oldest first. */
   log: SyncEvent[];
+  /** Why the graph couldn't be saved the last time it was tried, or null.
+   * A connection that is up says nothing of whether anything is kept. */
+  saveProblem: string | null;
 }
 
 /** One thing the network did: a connection made, refused or ended. */

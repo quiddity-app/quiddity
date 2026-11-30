@@ -5,6 +5,7 @@
 	- **Behind**: connected, but this device is missing something a peer is known to have, or has typing held back that its peers do not have yet. (yellow)
 	- **Present**: connected and nothing outstanding, and another device has a block open. (blue)
 	- **Synced**: connected and nothing outstanding. (green)
+- **A failed save outranks all of them.** If the last attempt to save the graph failed (the saver's, or a push from the page), the cloud says so in red and the pop-up gives the reason, whatever the connection is doing: a green dot over a disk that won't take writes is the worst thing it could say. It clears when a save works. `data-saving` on the button is `failed` or `ok`, and the state's own `data-state` is unchanged. `Peer::set_save_problem` sets it, and `SyncDetails::save_problem` carries it. [[Network log]]
 - Behind comes before present, so a device never claims company while it is out of date.
 - What "up to date" means is narrower than "the versions are equal".
 	- Saving records this device in the graph and does not send it, so the versions of two devices would differ for ever after the first save. Behind is only about what this device lacks or is holding back on purpose.

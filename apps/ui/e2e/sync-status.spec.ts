@@ -130,3 +130,35 @@ test('Escape and a press elsewhere close the details', async ({ page }) => {
   await page.getByRole('heading', { level: 1 }).first().click({ force: true });
   await expect(details).toBeHidden();
 });
+
+test('a save that failed outranks the connection, and says why', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const indicator = page.getByRole('button', { name: /^Sync:/ });
+  await expect(indicator).toHaveAttribute('data-saving', 'ok');
+
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('synced', {
+      saveProblem: 'database is locked',
+    });
+  });
+  await expect(indicator).toHaveAttribute('data-saving', 'failed');
+  await expect(indicator).toHaveAccessibleName(
+    "Sync: Couldn't save changes on this device",
+  );
+  // It is still connected and up to date, which is what made it misleading.
+  await expect(indicator).toHaveAttribute('data-state', 'synced');
+  await indicator.click();
+  await expect(
+    page.getByRole('dialog', { name: 'Sync details' }),
+  ).toContainText('Failed: database is locked');
+
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('synced');
+  });
+  await expect(indicator).toHaveAttribute('data-saving', 'ok');
+  await expect(indicator).toHaveAccessibleName(
+    'Sync: Connected and up to date',
+  );
+});

@@ -182,6 +182,8 @@ struct Inner {
     trust_changes: watch::Sender<u64>,
     /// Bumped whenever the graph changes, so that it is saved.
     changes: watch::Sender<u64>,
+    /// Why the last attempt to save the graph failed, until one succeeds.
+    save_problem: Mutex<Option<String>>,
     /// Bumped when the changes so far are to be sent, so every connection
     /// flushes. It follows `changes` except while edits are held back.
     publish: watch::Sender<u64>,
@@ -325,6 +327,7 @@ impl Peer {
                 trusted: Mutex::new(HashSet::new()),
                 trust_changes: watch::Sender::new(0),
                 changes: watch::Sender::new(0),
+                save_problem: Mutex::new(None),
             }),
         }
     }
@@ -360,6 +363,26 @@ impl Peer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .all()
+    }
+
+    /// Says whether the graph could be saved: `None` once it was, and why not
+    /// if it couldn't, which [`Peer::sync_details`] carries until the next
+    /// save works. Whoever is watching the status is told when it changes,
+    /// since a connection that is up says nothing of whether anything is kept.
+    pub fn set_save_problem(&self, problem: Option<String>) {
+        let changed = {
+            let mut current = self
+                .inner
+                .save_problem
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let changed = *current != problem;
+            *current = problem;
+            changed
+        };
+        if changed {
+            bump(&self.inner.status_changes);
+        }
     }
 
     /// Keeps `message` in [`Peer::events`], and tells whoever is watching the
@@ -1018,6 +1041,12 @@ impl Peer {
             connected,
             held,
             watching,
+            save_problem: self
+                .inner
+                .save_problem
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
         }
     }
 
@@ -1348,6 +1377,9 @@ pub struct SyncDetails {
     pub held: usize,
     /// Connected devices, or devices they relay for, with a block open.
     pub watching: usize,
+    /// Why the graph couldn't be saved the last time it was tried, if that
+    /// is so: a connection that is up says nothing of it.
+    pub save_problem: Option<String>,
 }
 
 /// A device this one is connected to.
@@ -1658,6 +1690,7 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
                 peer.record_tier()?;
                 Ok(())
             })();
+            peer.set_save_problem(saved.as_ref().err().map(ToString::to_string));
             if let Err(e) = saved {
                 error!(error = %e, "saving failed");
                 // Where a phone's owner can see it: the log is not kept
