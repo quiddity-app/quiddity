@@ -10,7 +10,11 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  reporter: process.env.CI ? [['list'], ['github']] : 'list',
+  // The JSON report is what CI turns into SonarCloud's test results
+  // (scripts/sonar-tests.mjs).
+  reporter: process.env.CI
+    ? [['list'], ['github'], ['json', { outputFile: 'playwright-report.json' }]]
+    : 'list',
   use: { trace: 'retain-on-failure' },
   webServer: [
     {

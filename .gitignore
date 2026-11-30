@@ -165,3 +165,4 @@ apps/ui/public/licenses.json
 
 # macOS Finder metadata
 .DS_Store
+apps/ui/playwright-report.json

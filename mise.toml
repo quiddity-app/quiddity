@@ -136,7 +136,7 @@ depends = ["setup"]
 run = "node scripts/licenses.mjs"
 
 [tasks."test:scripts"]
-description = "Test the scripts in scripts/ (the journal roll-up, the fuzz target filter)"
+description = "Test the scripts in scripts/ (the journal roll-up, the fuzz target filter, the Sonar test report)"
 run = "node --test scripts/*.test.mjs"
 
 [tasks.check]
