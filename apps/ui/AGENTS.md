@@ -39,6 +39,7 @@ the current entity in the middle, open secondaries on the right.
   the person did has been drawn and drops for what they do next. The sidebar
   and the references use it. `useRead` is for what must be right in the render
   that follows an edit (the page itself).
+- **A push the shell doesn't answer in 15 seconds is taken as failed and retried** (`withTimeout`, `lib/timeout.ts`, in `Graph.flush`). Pushes are chained, so one that never returned (a webview the OS froze mid-call) would hold up every later edit for good while the cloud stayed green. Pushing again is safe: the shell imports what it has already. Not covered by a page test, since it would take the 15 seconds; `e2e/timeout.spec.ts` tests the timeout alone.
 - **Backends** (`backend-tauri.ts`, `backend-memory.ts`) are chosen at runtime.
   A backend may `subscribe` to what other devices change: the shell sends it
   on a channel and `Graph.receive` imports it and tells views at once, without
