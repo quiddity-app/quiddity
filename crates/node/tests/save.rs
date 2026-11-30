@@ -116,5 +116,36 @@ async fn a_save_that_fails_is_in_the_network_log() {
         .await
         .expect("the failure was never recorded");
     assert_eq!(event.level, Level::Problem);
+    // The cloud's state says so too: the connection is no evidence of a save.
+    assert!(peer.sync_details().save_problem.is_some());
     saver.abort();
+}
+
+#[test]
+fn watchers_hear_when_saving_starts_or_stops_failing_and_only_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path(), Keyring::new(dir.path()));
+    let peer = Peer::new(
+        store.init(false).unwrap(),
+        Allowed::Only(HashSet::new()),
+        "device",
+    );
+    let mut status = peer.subscribe_status();
+    status.mark_unchanged();
+
+    peer.set_save_problem(Some("disk full".to_owned()));
+    assert!(status.has_changed().unwrap());
+    assert_eq!(
+        peer.sync_details().save_problem.as_deref(),
+        Some("disk full")
+    );
+
+    // The same trouble again is nothing new to say.
+    status.mark_unchanged();
+    peer.set_save_problem(Some("disk full".to_owned()));
+    assert!(!status.has_changed().unwrap());
+
+    peer.set_save_problem(None);
+    assert!(status.has_changed().unwrap());
+    assert_eq!(peer.sync_details().save_problem, None);
 }

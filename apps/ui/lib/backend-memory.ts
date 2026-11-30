@@ -306,6 +306,7 @@ export const memoryBackend: Backend = {
         watching: 0,
         device: 'this-device',
         log: [],
+        saveProblem: null,
         ...details,
       });
     };

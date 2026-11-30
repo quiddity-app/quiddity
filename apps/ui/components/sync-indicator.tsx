@@ -67,7 +67,7 @@ function ShortId({ id }: Readonly<{ id: string }>) {
  * Stats and debug page.
  */
 export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
-  const { connected, listed, held, watching } = details;
+  const { connected, listed, held, watching, saveProblem } = details;
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt>Connected</dt>
@@ -98,6 +98,14 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
       <dd className="tabular-nums">{held}</dd>
       <dt title="Devices with a block open.">Here now</dt>
       <dd className="tabular-nums">{watching}</dd>
+      {saveProblem === null ? null : (
+        <>
+          <dt title="Whether this device is keeping the graph on disk.">
+            Saving
+          </dt>
+          <dd className="text-danger">Failed: {saveProblem}</dd>
+        </>
+      )}
     </dl>
   );
 }
@@ -154,7 +162,16 @@ export function SyncIndicator() {
     return null;
   }
   const { state } = details;
-  const { label, dot, about } = states[state];
+  // Whatever the connection says, nothing being kept comes first.
+  const failing = details.saveProblem !== null;
+  const { label, dot, about } = failing
+    ? {
+        label: "Couldn't save changes on this device",
+        dot: 'bg-danger',
+        about:
+          'The graph could not be written to disk, so changes may be lost if the app closes. Other devices may still receive them while it is open.',
+      }
+    : states[state];
   return (
     <div className="relative">
       <button
@@ -166,6 +183,7 @@ export function SyncIndicator() {
         aria-controls={open ? `${id}-details` : undefined}
         title={label}
         data-state={state}
+        data-saving={failing ? 'failed' : 'ok'}
         onClick={() => {
           setOpen((o) => !o);
         }}

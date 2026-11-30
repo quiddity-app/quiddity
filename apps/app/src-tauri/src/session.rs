@@ -33,6 +33,10 @@ pub struct SyncDetails {
     pub held: usize,
     /// Devices with a block open.
     pub watching: usize,
+    /// Why the graph couldn't be saved, if the last try failed: the cloud
+    /// can be green while nothing is being kept.
+    #[serde(rename = "saveProblem")]
+    pub save_problem: Option<String>,
     /// This device's own ID, which the others must list.
     pub device: String,
     /// What the network has lately done, oldest first: for working out why
@@ -312,6 +316,8 @@ impl Session {
         self.ui().merge(&Graph::version_of_updates(updates)?);
         self.peer.tidy()?;
         let saved = self.store.save(graph);
+        self.peer
+            .set_save_problem(saved.as_ref().err().map(ToString::to_string));
         // The graph in memory has the edit whether or not the disk does, so
         // the other devices hear it either way: a disk that won't take a
         // write must not also keep this device's edits to itself.
@@ -354,6 +360,7 @@ impl Session {
                 .collect(),
             held: details.held,
             watching: details.watching,
+            save_problem: details.save_problem,
             device: self.peer.device().to_owned(),
             log: self
                 .peer
@@ -592,6 +599,34 @@ mod tests {
 
         connection.abort();
         server.shutdown().await.unwrap();
+    }
+
+    /// The cloud says so when nothing is being kept, and stops saying so once
+    /// something is.
+    #[test]
+    fn a_save_that_fails_is_in_the_sync_details_until_one_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = open(dir.path()).unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let push = |name: &str| {
+            let before = ui.version();
+            ui.create_entity(name, &[]).unwrap();
+            ui.commit();
+            session.apply(&ui.updates_since(&before).unwrap(), &[])
+        };
+        assert_eq!(session.sync_details().save_problem, None);
+
+        let file = dir.path().join("graph.quiddity");
+        let kept = dir.path().join("kept");
+        std::fs::rename(&file, &kept).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(push("Lost").is_err());
+        assert!(session.sync_details().save_problem.is_some());
+
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&kept, &file).unwrap();
+        push("Kept").unwrap();
+        assert_eq!(session.sync_details().save_problem, None);
     }
 
     /// An edit pushed as typing in a block nobody else has open waits; it goes
