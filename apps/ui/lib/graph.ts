@@ -1,6 +1,7 @@
 import init, { Replica, mergeVersions } from './wasm/quiddity_wasm';
 import { debounce } from './debounce';
 import { Handed } from './share';
+import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
@@ -95,6 +96,9 @@ const TYPING_MS = 800;
 const PUSH_MS = 300;
 const PUSH_MAX_MS = 1000;
 const RETRY_MS = 2000;
+/** A push that hasn't been answered by now is taken as failed and tried again,
+ * since one that never returns would hold up every push behind it. */
+const PUSH_TIMEOUT_MS = 15_000;
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
@@ -606,7 +610,11 @@ export class Graph {
       this.typed.clear();
       this.structural = false;
       try {
-        await this.backend.push(this.replica.exportUpdates(this.pushed), typed);
+        await withTimeout(
+          this.backend.push(this.replica.exportUpdates(this.pushed), typed),
+          PUSH_TIMEOUT_MS,
+          'the shell',
+        );
         this.pushed = version;
       } catch (error) {
         console.error("Couldn't save to the shell; will retry", error);
