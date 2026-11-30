@@ -66,7 +66,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   devices the graph lists and saves a moment after any change. It never
   blocks startup: a failure is logged and the app runs without sync.
   `QUIDDITY_NO_SYNC` turns it off and `QUIDDITY_LOCAL` keeps it to one
-  address. `QUIDDITY_LOG` sets the log level (default warnings).
+  address. `QUIDDITY_LOG` sets the log level (default warnings); **on Android tracing goes to logcat, tag `Quiddity`** (`init_logging`, `tracing-android`), since stderr is discarded there. That path compiles only for Android, so only CI's `android` job builds it.
   **`Session::keep_blobs` must come before `serve`**: `serve` offers and
   fetches blobs only if the peer already has a store, and nothing says so if
   it doesn't. A store that won't open is logged as a warning and the app

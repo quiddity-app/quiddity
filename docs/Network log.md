@@ -1,4 +1,4 @@
-- The network log is what a device has lately done on the network, kept in memory so that [[Stats and debug]] can show it. A phone has nowhere to read the app's log, and what stops two devices syncing is mostly not an error, so it is not logged at the default level either. [[Sync]]
+- The network log is what a device has lately done on the network, kept in memory so that [[Stats and debug]] can show it. A phone's app log is only readable over `adb logcat -s Quiddity`, and what stops two devices syncing is mostly not an error, so it is not logged at the default level either. [[Sync]]
 	- What it records, each with the device it was about
 		- Dialling a device, and a connection that could not be made, with the reason (timed out, unreachable).
 		- A connection accepted, and one **refused** because the device is neither listed in the graph nor let in for now. [[Device list]]
@@ -12,4 +12,5 @@
 		- *Another graph* on either side: one device made its own graph when it first ran, instead of joining the other's. They will not merge. The second device should have chosen Join when it first started. [[First run]]
 		- Only *couldn't connect*: neither can reach the other, so check that both are online and the app is open on the phone.
 - How it works
+	- On Android tracing goes to logcat under the tag `Quiddity`, at the level `QUIDDITY_LOG` names (warnings by default), because Android discards what a process writes to stderr. Anywhere else it goes to stderr.
 	- `Peer::record` adds an event, which also tells whoever watches the status, so the page updates; `Peer::events` reads them. They are in the app's `SyncDetails` as `log`, beside `device`, this device's ID. [[quiddity-node]] [[App sync]]

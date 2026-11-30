@@ -479,6 +479,35 @@ fn library(app: &tauri::App) -> Result<Library, Box<dyn std::error::Error>> {
     ))
 }
 
+/// Where tracing goes: stderr, except on Android, which discards it, so there
+/// it goes to logcat under the tag `Quiddity`. Refused if a logger is already
+/// installed, as it is when the entry point runs again in a live process.
+fn init_logging(
+    level: tracing::level_filters::LevelFilter,
+) -> Result<(), tracing_subscriber::util::TryInitError> {
+    #[cfg(target_os = "android")]
+    {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        // A failure to reach logcat leaves the app with no log, which is no
+        // reason to stop it.
+        let logcat = tracing_android::layer("Quiddity").ok();
+        tracing_subscriber::registry()
+            .with(logcat.map(|layer| layer.with_filter(level)))
+            .try_init()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_writer(std::io::stderr)
+            .finish()
+            .try_init()
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(
     clippy::exit,
@@ -492,12 +521,7 @@ pub fn run() {
         .unwrap_or(tracing::level_filters::LevelFilter::WARN);
     // The entry point can run again in a process that goes on (see
     // `process.rs`), and a second logger would be refused: keep the first.
-    drop(
-        tracing_subscriber::fmt()
-            .with_max_level(level)
-            .with_writer(std::io::stderr)
-            .try_init(),
-    );
+    drop(init_logging(level));
     let builder = tauri::Builder::default()
         // Opens links from the text of a block in the system's browser.
         .plugin(tauri_plugin_opener::init());
