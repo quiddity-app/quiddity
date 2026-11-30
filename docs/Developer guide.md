@@ -17,6 +17,7 @@ favourite:: true
 - Between devices
 	- [[Sync]]: the protocol, over [[iroh]].
 	- [[Device list]]: who may connect.
+	- [[Availability tiers]]: who dials whom, so that the devices that are usually on are the ones everything meets at.
 	- [[Identity]]: device keys, graph IDs and node IDs, built in part. [[Copied graphs]]: noticing that a graph was copied.
 	- [[App sync]]: how the desktop app joins in.
 	- [[Presence]]: who is here, and which blocks they have open.

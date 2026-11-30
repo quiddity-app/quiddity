@@ -1,0 +1,24 @@
+- Who dials whom, so that devices that are usually awake are the ones everything meets at. Each device says how available it is, and dials the most available devices it can find, and none below its own. [[Device list]]
+- The tiers
+	- From most to least available: always on (a headless `quiddity-node`), on mains (a desktop or laptop), on battery, and a phone.
+	- A device's tier is the one its build says, and doesn't follow the power. The headless node is always on, the desktop app is on mains even when it is on its battery, and the Android app is a phone, charging or not: a phone on a charger is asleep and can't be dialled all the same. Battery is in the enum for when a build can tell; nothing sets it yet.
+	- It is `AvailabilityTier` in `quiddity-core`, ordered, so a more available tier compares greater. It is stored as a name (`always`, `mains`, `battery`, `phone`), so that adding a tier later is not a migration, and a name this build doesn't know reads as no tier.
+- Where it is kept
+	- Beside the device's record in the graph's device list, as `tier`, so every device learns every other's. Each device writes only its own, so entries never conflict. [[Device list]] [[Compaction]]
+	- `Peer::set_tier` says what it is, and `save_on_change` records it after each save, since a device is listed by saving. It writes only when what is there differs, so it adds nothing to the history on later saves.
+	- It lags like anything that syncs: a device that is away says nothing of a change. That doesn't matter while the tier is fixed for the build.
+- Who is dialled
+	- A device dials every device in the highest tier it knows of, and only moves down to the next tier once none in a tier could be reached, until it has tried its own. It never dials a tier below its own, since those devices dial it.
+	- So most of the time everyone only dials the always-on nodes, which, their own tier being the first they try, dial each other. With none online, the desktops meet each other and the phones dial them. With only one tier online, that tier dials itself, so it still syncs.
+	- A device whose tier isn't known is taken to be in the highest: a replica that has only just been told of the device it will join through knows nothing of it, and must dial it at once. It costs one failed attempt at worst.
+	- Unreachable means a dial that failed, so a device that is off holds back the tiers below it only for as long as one attempt takes (10 s). A connection that is up, or an attempt that is still going, holds them back.
+	- Devices keep to the same retries as before: a device in a higher tier that couldn't be reached is dialled again after the delay, and if it comes back the connection is made. The connection to a lower tier that was made meanwhile isn't dropped.
+	- Losing the last connection starts the tiers again from the top, with every delay back to its shortest, so what it would have been dialling first is tried first and the lower tiers wait on it. That is what already happens for the device that went, extended to the ones above it. The delays start again, but nothing is dialled sooner than the shortest, so a device that connects and then closes can't be dialled in a loop. A connection that ends while others are up changes nothing.
+	- `Peer::retry_now` (a change of network, the app coming back) starts the tiers again too, and dials at once.
+	- Two devices in one tier that dial each other at once may both succeed, and hold two connections. That works, and sends everything twice, as it always has.
+- How it is built
+	- The rules are in `crates/node/src/tiers.rs` as functions of what is known about each device (`tier_dialled`, `may_dial`), tested on their own against the rule as it is told: descend from the top, and stop at the first tier with a device that isn't unavailable.
+	- `Peer::dial_listed` keeps what they read: the tier each wanted device is dialled as, and the devices that couldn't be reached. Each device still has its own task with its own delay, which waits its turn (`wait_for_turn`) before its first attempt of each round.
+- Not built
+	- A tier that follows the power: a laptop moving between mains and battery, and a device that moves tier starting the tiers again. The tier is fixed for the build, so it never moves.
+	- Hearing a device's tier in the handshake, so that a change reaches the others without a sync of the graph.

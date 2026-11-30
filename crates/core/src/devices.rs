@@ -13,6 +13,46 @@ const DEVICES: &str = "devices";
 const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";
+const TIER: &str = "tier";
+
+/// How reliably a device can be reached, which decides who dials whom: a
+/// device dials the highest tier it can find, and only down to its own. The
+/// tiers are ordered, so that a higher one compares greater.
+///
+/// A device's tier is chosen by the build it runs in (a headless node is
+/// always on, a desktop app is on mains) and doesn't follow the battery, for
+/// now. Each device writes its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AvailabilityTier {
+    /// Asleep much of the time, and not to be dialled: a phone, whether or not
+    /// it is charging.
+    Phone,
+    /// A laptop or desktop running on its battery.
+    Battery,
+    /// A laptop or desktop on mains power.
+    Mains,
+    /// A standalone node, which runs continually.
+    Always,
+}
+
+impl AvailabilityTier {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Phone => "phone",
+            Self::Battery => "battery",
+            Self::Mains => "mains",
+            Self::Always => "always",
+        }
+    }
+
+    /// The tier called `name`, if this build knows one: a later build may add
+    /// tiers, which an earlier one reads as none recorded.
+    fn from_name(name: &str) -> Option<Self> {
+        [Self::Phone, Self::Battery, Self::Mains, Self::Always]
+            .into_iter()
+            .find(|tier| tier.name() == name)
+    }
+}
 
 /// A device as it last recorded itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +65,9 @@ pub struct Device {
     /// What a person calls it, if anyone has said. The ID says which device
     /// it is; this says which one that is to somebody reading the list.
     pub name: Option<String>,
+    /// How available it says it is, if it has said: a device that predates
+    /// tiers, or one this build can't read the tier of, has none.
+    pub tier: Option<AvailabilityTier>,
 }
 
 impl Graph {
@@ -85,6 +128,26 @@ impl Graph {
         Ok(true)
     }
 
+    /// Records that the device `id` is in `tier`, unless it already says so, so
+    /// that a device calling this on every save adds nothing to the history.
+    /// Returns whether it wrote anything, which is not the case for a device
+    /// that hasn't recorded itself yet: it has no entry to say it in, and
+    /// makes none, since an entry with no record of what it stored would be read
+    /// as no device at all.
+    pub fn record_tier(&self, id: &str, tier: AvailabilityTier) -> Result<bool> {
+        let Some(ValueOrContainer::Container(Container::Map(entry))) =
+            self.doc().get_map(DEVICES).get(id)
+        else {
+            return Ok(false);
+        };
+        if tier_of(&entry) == Some(tier) {
+            return Ok(false);
+        }
+        entry.insert(TIER, tier.name())?;
+        self.commit();
+        Ok(true)
+    }
+
     /// Takes the device `id` out of the list, which also stops it holding
     /// compaction back and, since the list says who may connect, stops it
     /// connecting. Returns whether it was listed.
@@ -131,6 +194,7 @@ impl Graph {
                     stored,
                     seen,
                     name,
+                    tier: tier_of(&entry),
                 });
             }
         });
@@ -168,6 +232,7 @@ impl Graph {
             stored: stored.clone(),
             seen: now,
             name: None,
+            tier: None,
         });
         self.compaction_point_of(devices, now, active)
     }
@@ -191,6 +256,15 @@ impl Graph {
             return None;
         }
         stored.into_iter().reduce(|a, b| a.meet(&b))
+    }
+}
+
+fn tier_of(entry: &loro::LoroMap) -> Option<AvailabilityTier> {
+    match entry.get(TIER) {
+        Some(ValueOrContainer::Value(LoroValue::String(name))) => {
+            AvailabilityTier::from_name(&name)
+        }
+        _ => None,
     }
 }
 
@@ -222,12 +296,14 @@ mod tests {
                     stored: vouched,
                     seen: at("2026-10-02T00:00Z"),
                     name: None,
+                    tier: None,
                 },
                 Device {
                     id: "new".into(),
                     stored: Version::default(),
                     seen: at("2026-10-01T00:00Z"),
                     name: None,
+                    tier: None,
                 },
             ]
         );
@@ -330,6 +406,65 @@ mod tests {
 
         assert!(graph.name_device("me", " ")?);
         assert_eq!(graph.devices()[0].name, None);
+        Ok(())
+    }
+
+    /// A more available tier compares greater, which is what makes a device
+    /// dial the highest first and only down to its own.
+    #[test]
+    fn tiers_run_from_phone_up_to_always() {
+        let tiers = [
+            AvailabilityTier::Phone,
+            AvailabilityTier::Battery,
+            AvailabilityTier::Mains,
+            AvailabilityTier::Always,
+        ];
+        assert!(tiers.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// A tier is kept beside the record and survives it being made again.
+    /// Writing the one already there adds nothing to the history, so a device
+    /// can say it on every save, and one that hasn't recorded itself has
+    /// nothing to say it in.
+    #[test]
+    fn a_tier_is_written_only_when_it_changes() -> Result<()> {
+        let graph = Graph::new();
+        assert!(!graph.record_tier("me", AvailabilityTier::Mains)?);
+        assert!(graph.devices().is_empty(), "a tier doesn't list a device");
+
+        graph.record_stored("me", at("2026-10-02T00:00Z"))?;
+        assert_eq!(graph.devices()[0].tier, None);
+        for tier in [
+            AvailabilityTier::Mains,
+            AvailabilityTier::Always,
+            AvailabilityTier::Phone,
+            AvailabilityTier::Battery,
+        ] {
+            assert!(graph.record_tier("me", tier)?);
+            let version = graph.version();
+            assert!(!graph.record_tier("me", tier)?);
+            assert_eq!(graph.version(), version, "nothing new for the same tier");
+            graph.record_stored("me", at("2026-10-03T00:00Z"))?;
+            assert_eq!(graph.devices()[0].tier, Some(tier));
+        }
+        Ok(())
+    }
+
+    /// A tier this build doesn't know, such as one a later build adds, reads as
+    /// none recorded rather than hiding the device.
+    #[test]
+    fn a_tier_that_cant_be_read_is_none() -> Result<()> {
+        let graph = Graph::new();
+        graph.record_stored("me", at("2026-10-02T00:00Z"))?;
+        let Some(ValueOrContainer::Container(Container::Map(entry))) =
+            graph.doc().get_map(DEVICES).get("me")
+        else {
+            panic!("the device is listed");
+        };
+        entry.insert(TIER, "hovercraft")?;
+        assert_eq!(graph.devices()[0].tier, None);
+        entry.insert(TIER, 3)?;
+        assert_eq!(graph.devices()[0].tier, None);
         Ok(())
     }
 

@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use clap_verbosity_flag::{Verbosity, WarnLevel};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use quiddity_core::files::{decode_page_names, discard_export, export_dir, import_dir};
-use quiddity_core::{Graph, Index, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
@@ -392,6 +392,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             };
             let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
             peer.set_blobs(Blobs::open(store.dir()).await?);
+            // A node is the reason to run this: always on.
+            peer.set_tier(AvailabilityTier::Always);
             let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
             let endpoint = server.endpoint();
             match net.local {

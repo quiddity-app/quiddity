@@ -22,6 +22,7 @@ pub mod legacy_blobs;
 mod link_new;
 pub mod places;
 pub mod store;
+mod tiers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -37,7 +38,7 @@ use iroh::endpoint::{
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use jiff::Timestamp;
-use quiddity_core::{Graph, Index, Version, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Graph, Index, Version, merge_duplicates};
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
 };
@@ -186,6 +187,14 @@ struct Inner {
     publish: watch::Sender<u64>,
     gate: Mutex<Gate>,
     dialling: Mutex<Dialling>,
+    /// Which devices are dialled before which: see [`Peer::set_tier`].
+    tiering: Mutex<Tiering>,
+    /// Bumped when `tiering` changes, or a device comes or goes, so dialling
+    /// tasks that are waiting their turn look again.
+    tiering_changes: watch::Sender<u64>,
+    /// Bumped to start the waits between dialling attempts again from the
+    /// shortest, without dialling any sooner than that: see [`Peer::restart_tiers`].
+    delay_resets: watch::Sender<u64>,
     /// Bumped when any device's connection ends, so dialling tasks look at
     /// their own device's epoch.
     link_changes: watch::Sender<u64>,
@@ -216,6 +225,19 @@ struct Gate {
     /// When they are sent regardless: `idle` after the latest edit.
     deadline: Option<tokio::time::Instant>,
     idle: Duration,
+}
+
+/// What decides who is dialled first: see [`tiers`].
+#[derive(Debug, Default)]
+struct Tiering {
+    /// This device's own tier, if it has been told it: see [`Peer::set_tier`].
+    own: Option<AvailabilityTier>,
+    /// The devices being dialled, with the tier each is dialled as. Those
+    /// below `own` aren't among them.
+    dialled: BTreeMap<String, AvailabilityTier>,
+    /// The devices dialled, since tiering was last started again, that
+    /// couldn't be reached.
+    unreachable: BTreeSet<String>,
 }
 
 /// How a peer dials: how long it waits between attempts, at first and at
@@ -291,6 +313,9 @@ impl Peer {
                     max: REDIAL_MAX,
                     handshake: HANDSHAKE,
                 }),
+                tiering: Mutex::new(Tiering::default()),
+                tiering_changes: watch::Sender::new(0),
+                delay_resets: watch::Sender::new(0),
                 redial_resets: watch::Sender::new(0),
                 gate_changes: watch::Sender::new(0),
                 publish: watch::Sender::new(0),
@@ -391,8 +416,100 @@ impl Peer {
     /// as the network. `dial_listed` calls it when the endpoint's addresses
     /// change; a platform that can see the network change and iroh can't (as
     /// on Android) should call it too.
+    ///
+    /// It starts the tiers again too (see [`Peer::set_tier`]): every device
+    /// is tried afresh from the highest tier down.
     pub fn retry_now(&self) {
+        self.tiering().unreachable.clear();
+        bump(&self.inner.tiering_changes);
         bump(&self.inner.redial_resets);
+    }
+
+    /// Which tier this device is in, for as long as the build it runs in
+    /// says: a headless node is [`AvailabilityTier::Always`], a desktop app
+    /// is [`AvailabilityTier::Mains`], a phone [`AvailabilityTier::Phone`]. It
+    /// is recorded in the graph, so other devices can tell, and it decides who
+    /// this one dials: the highest tier it can reach, only down to its own,
+    /// every device of a tier at once, and the next tier down only once none of
+    /// them could be reached (see [`Peer::dial_listed`]).
+    ///
+    /// A device that is never told is taken to be in the highest tier, which is
+    /// to say that it dials only the highest, and devices that haven't said
+    /// which they are in.
+    pub fn set_tier(&self, tier: AvailabilityTier) {
+        self.tiering().own = Some(tier);
+        // A device that has saved before is listed, and says so now. One
+        // that hasn't says so after its first save (see `save_on_change`).
+        if let Err(e) = self.record_tier() {
+            warn!(error = %e, "couldn't record the device's tier");
+        }
+        // So that it is saved, and the dialler picks it up.
+        bump(&self.inner.changes);
+    }
+
+    /// Records this device's tier in the graph, if it has one and the graph
+    /// doesn't already say so, and sends the edit on. It is for after a save,
+    /// since a device is first listed by saving. Returns whether it changed
+    /// anything.
+    pub fn record_tier(&self) -> Result<bool, quiddity_core::Error> {
+        let Some(tier) = self.tiering().own else {
+            return Ok(false);
+        };
+        let recorded = self.graph().record_tier(self.device(), tier)?;
+        if recorded {
+            self.changed();
+        }
+        Ok(recorded)
+    }
+
+    fn tiering(&self) -> MutexGuard<'_, Tiering> {
+        self.inner
+            .tiering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts again from the highest tier, and the waits between attempts at
+    /// the shortest, as when this device's last connection is lost: the ones it
+    /// would have gone back to first are tried first, and the rest wait for them.
+    /// Unlike [`Peer::retry_now`] it dials no sooner than the shortest wait, so
+    /// a device that connects and then closes can't be dialled in a loop.
+    fn restart_tiers(&self) {
+        self.tiering().unreachable.clear();
+        bump(&self.inner.tiering_changes);
+        bump(&self.inner.delay_resets);
+    }
+
+    /// Whether `device` may be dialled yet: every device of a higher tier has
+    /// been tried and couldn't be reached. A device this isn't dialling, or
+    /// one that is connected, isn't held back by its own tier.
+    fn may_dial(&self, device: &str) -> bool {
+        // Copied, so that the two locks are never held together.
+        let linked: BTreeSet<String> = self.presence().links.keys().cloned().collect();
+        let tiering = self.tiering();
+        let Some(&tier) = tiering.dialled.get(device) else {
+            return false;
+        };
+        tiers::may_dial(tier, &tiering.dialled, |other| {
+            tiering.unreachable.contains(other) && !linked.contains(other)
+        })
+    }
+
+    /// Waits until `device` may be dialled, or until it has connected to us.
+    async fn wait_for_turn(&self, device: &str, changes: &mut watch::Receiver<u64>) {
+        loop {
+            if self.presence().links.contains_key(device) || self.may_dial(device) {
+                return;
+            }
+            // The sender is in `self`, so this doesn't fail.
+            drop(changes.changed().await);
+        }
+    }
+
+    /// Says that `device` was dialled and couldn't be reached.
+    fn unreachable(&self, device: &str) {
+        self.tiering().unreachable.insert(device.to_owned());
+        bump(&self.inner.tiering_changes);
     }
 
     fn dialling(&self) -> MutexGuard<'_, Dialling> {
@@ -441,25 +558,48 @@ impl Peer {
             // for now. A replica that has joined nothing lists no one, and
             // would wait for ever to be dialled by a device that may be asleep
             // or on a network that can't reach this one.
-            let mut wanted: Vec<String> =
-                self.graph().devices().into_iter().map(|d| d.id).collect();
-            wanted.extend(self.trusted_devices().iter().map(ToString::to_string));
+            let mut wanted: BTreeMap<String, Option<AvailabilityTier>> = self
+                .trusted_devices()
+                .iter()
+                .map(|device| (device.to_string(), None))
+                .collect();
+            wanted.extend(self.graph().devices().into_iter().map(|d| (d.id, d.tier)));
+            // The tier each is dialled as, those below this device's own left
+            // out: they dial it.
+            let own = self.tiering().own.unwrap_or(AvailabilityTier::Always);
+            let tiers: BTreeMap<String, AvailabilityTier> = wanted
+                .into_iter()
+                // A name that isn't an endpoint ID can't be dialled, so
+                // mustn't hold back the tiers below it either.
+                .filter(|(device, _)| {
+                    *device != self.inner.device && device.parse::<EndpointId>().is_ok()
+                })
+                .filter_map(|(device, theirs)| {
+                    tiers::tier_dialled(own, theirs).map(|tier| (device, tier))
+                })
+                .collect();
+            {
+                let mut tiering = self.tiering();
+                if tiering.dialled != tiers {
+                    tiering.dialled.clone_from(&tiers);
+                    bump(&self.inner.tiering_changes);
+                }
+            }
             // Stop dialling a device that is no longer wanted, such as one
             // that has been removed from the list. A device that comes back is
             // started afresh below.
             dialling.retain(|device, task| {
-                let keep = wanted.contains(device);
+                let keep = tiers.contains_key(device);
                 if !keep {
                     task.abort();
                 }
                 keep
             });
-            for device in wanted {
-                // A name that isn't an endpoint ID can't be dialled.
+            for device in tiers.into_keys() {
                 let Ok(id) = device.parse::<EndpointId>() else {
                     continue;
                 };
-                if device == self.inner.device || dialling.contains_key(&device) {
+                if dialling.contains_key(&device) {
                     continue;
                 }
                 let (peer, endpoint, address) =
@@ -496,6 +636,8 @@ impl Peer {
         let Dialling { min, max, .. } = *self.dialling();
         let mut delay = min;
         let mut resets = self.inner.redial_resets.subscribe();
+        let mut delay_resets = self.inner.delay_resets.subscribe();
+        let mut tiering_changes = self.inner.tiering_changes.subscribe();
         let mut link_changes = self.inner.link_changes.subscribe();
         let epoch = || {
             self.presence()
@@ -506,13 +648,24 @@ impl Peer {
         };
         let mut seen = epoch();
         loop {
+            // A device in a lower tier waits for the higher ones, which, if
+            // they can't be reached, are what makes this one's turn.
+            if !self.presence().links.contains_key(device) {
+                self.wait_for_turn(device, &mut tiering_changes).await;
+            }
             if !self.presence().links.contains_key(device) {
                 debug!(device, "dialling");
                 self.record(Level::Info, Some(device), "dialling".to_owned());
+                let before = epoch();
                 // Failing to reach a device is routine, such as when it is
                 // off: say so for someone looking, and try again.
                 if let Err(e) = self.connect(endpoint, address(id), None).await {
                     debug!(device, error = %e, "connection ended");
+                    // Unless it was a connection that came and went: that
+                    // device was there, and is tried again in its turn.
+                    if epoch() == before {
+                        self.unreachable(device);
+                    }
                 }
             }
             // A connection to the device ending, whoever dialled it, starts the
@@ -541,6 +694,11 @@ impl Peer {
                         }
                         _ = resets.changed() => {
                             delay = min;
+                            break;
+                        }
+                        _ = delay_resets.changed() => {
+                            delay = min;
+                            wait_again = true;
                             break;
                         }
                         _ = link_changes.changed() => {
@@ -951,6 +1109,10 @@ impl Peer {
         *state.links.entry(device.to_owned()).or_default() += 1;
         state.presence.connect(device);
         drop(state);
+        // Reached: no longer one that wasn't, and the tiers below it may be
+        // held back by it.
+        self.tiering().unreachable.remove(device);
+        bump(&self.inner.tiering_changes);
         self.presence_changed();
     }
 
@@ -971,8 +1133,15 @@ impl Peer {
             // what the one that has gone was told: start it afresh.
             state.presence.connect(device);
         }
+        let alone = state.links.is_empty();
         drop(state);
         bump(&self.inner.link_changes);
+        // Syncing with nobody: go back to the highest tier, as for reaching the
+        // device that has gone, and so the ones above it, which it was
+        // chosen over.
+        if alone {
+            self.restart_tiers();
+        }
         self.presence_changed();
     }
 
@@ -1484,6 +1653,9 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
             let saved = (|| -> Result<(), Box<dyn std::error::Error>> {
                 peer.tidy()?;
                 store.save(peer.graph())?;
+                // After the save, which is what lists this device. Recording
+                // changes the graph, so there is another save, once.
+                peer.record_tier()?;
                 Ok(())
             })();
             if let Err(e) = saved {
@@ -1564,6 +1736,90 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    fn unreachable_devices(peer: &Peer) -> Vec<String> {
+        peer.tiering().unreachable.iter().cloned().collect()
+    }
+
+    /// Losing the last connection starts the tiers again, and the waits
+    /// between attempts; losing one of several does not.
+    #[test]
+    fn losing_the_last_link_starts_the_tiers_again() {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        peer.unreachable("a");
+        peer.unreachable("b");
+        peer.connected("c");
+        peer.connected("d");
+        let resets = peer.inner.delay_resets.subscribe();
+
+        peer.disconnected("c");
+        assert_eq!(unreachable_devices(&peer), ["a", "b"]);
+        assert!(!resets.has_changed().unwrap(), "one link is still up");
+
+        peer.disconnected("d");
+        assert!(unreachable_devices(&peer).is_empty());
+        assert!(resets.has_changed().unwrap());
+    }
+
+    /// A device that is reached is no longer one that couldn't be, and a retry
+    /// forgets which ones couldn't be.
+    #[test]
+    fn reaching_a_device_or_retrying_forgets_that_it_couldnt_be_reached() {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        peer.unreachable("a");
+        peer.unreachable("b");
+        peer.connected("a");
+        assert_eq!(unreachable_devices(&peer), ["b"]);
+        peer.retry_now();
+        assert!(unreachable_devices(&peer).is_empty());
+    }
+
+    /// A device is held back until every higher tier has been tried and failed,
+    /// and a higher device that is connected has not failed, however it was
+    /// last dialled.
+    #[test]
+    fn a_device_waits_for_the_tiers_above_it() {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        peer.tiering().dialled = BTreeMap::from([
+            ("node".to_owned(), AvailabilityTier::Always),
+            ("laptop".to_owned(), AvailabilityTier::Mains),
+            ("tablet".to_owned(), AvailabilityTier::Mains),
+        ]);
+        assert!(peer.may_dial("node"));
+        assert!(!peer.may_dial("laptop"), "the node hasn't been tried");
+
+        peer.unreachable("node");
+        assert!(peer.may_dial("laptop"));
+        assert!(peer.may_dial("tablet"), "tiers don't hold themselves back");
+
+        // It dialled out and failed, but came in at the same time.
+        peer.connected("node");
+        peer.unreachable("node");
+        assert!(!peer.may_dial("laptop"));
+        assert!(!peer.may_dial("stranger"), "one that isn't being dialled");
+    }
+
+    /// A device's tier is recorded once it is listed, which saving does, and
+    /// only if it has been told one.
+    #[test]
+    fn the_tier_is_recorded_once_the_device_is_listed() -> Result<(), quiddity_core::Error> {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        assert!(!peer.record_tier()?, "it hasn't been told a tier");
+        peer.set_tier(AvailabilityTier::Mains);
+        assert!(!peer.record_tier()?, "it isn't listed yet");
+
+        peer.graph()
+            .record_stored("me", "2026-11-30T00:00:00Z".parse().unwrap())?;
+        let saved = peer.subscribe();
+        assert!(peer.record_tier()?);
+        assert!(saved.has_changed().unwrap(), "so that it is saved");
+        assert_eq!(
+            peer.graph().devices()[0].tier,
+            Some(AvailabilityTier::Mains)
+        );
+        assert!(!peer.record_tier()?, "once is enough");
+        Ok(())
+    }
 
     #[test]
     fn known_addresses_are_read_from_id_equals_address() {

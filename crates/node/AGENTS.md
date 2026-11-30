@@ -185,6 +185,25 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   lasts, so a connection coming up needs no count). That is a presence link
   ending, not the QUIC handshake, so a device that accepts and closes before
   its hello still backs off.
+- **Dialling is by `AvailabilityTier`** (`tiers.rs`, `docs/Availability tiers.md`).
+  `dial_listed` works out the tier each wanted device is dialled as
+  (`tier_dialled`: no tier recorded counts as `Always`, and tiers below this
+  device's own are not dialled at all) into `Tiering::dialled`, and each
+  device's task waits its turn (`wait_for_turn`, `may_dial`) until every device
+  in a higher tier is in `Tiering::unreachable` and not linked. **A device is
+  unreachable only if a dial failed with no link coming and going meanwhile**
+  (`keep_connected` compares `link_epochs`), never because its session ended.
+  **`unreachable` is cleared by `retry_now` and by `restart_tiers`, which
+  `disconnected` calls when the last link goes.** `restart_tiers` resets the
+  delays through `delay_resets` and does *not* dial at once, unlike `retry_now`:
+  a device that connects, says hello and closes (behind, or another graph)
+  would otherwise be dialled in a loop. Never hold the `presence` and `tiering`
+  locks together (`may_dial` copies the links first). The device's tier is set
+  by whoever starts the peer (`set_tier`: the CLI says `Always`, the app
+  `Mains`, or `Phone` on mobile), recorded by `record_tier` after each save
+  (a device is listed by its first save) and only when it differs, so it adds
+  nothing to the history. A `Peer` never told a tier dials as `Always`, which
+  with no tiers recorded anywhere is the old behaviour: everyone.
 - **`serve` and `save_on_change` are the library's, shared by the CLI and
   the app shell.** `serve` binds the endpoint, runs the router and (unless
   `local`) the dialler; dropping the `Server` stops the dialler, and

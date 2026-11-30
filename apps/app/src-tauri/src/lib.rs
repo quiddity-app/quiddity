@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use quiddity_core::AvailabilityTier;
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use serde::Serialize;
@@ -382,6 +383,13 @@ fn start_network(session: &Session, running: &Running) {
         Err(_) => HashMap::default(),
     };
     let (peer, store) = (session.peer().clone(), session.store().clone());
+    // A desktop app counts as on mains even when it is on its battery, and a
+    // phone as asleep even when it is charging: the build says, not the power.
+    peer.set_tier(if cfg!(mobile) {
+        AvailabilityTier::Phone
+    } else {
+        AvailabilityTier::Mains
+    });
     let (stop, stopped) = oneshot::channel();
     let slot = Arc::clone(&running.tasks().endpoint);
     let task = tauri::async_runtime::spawn(async move {
