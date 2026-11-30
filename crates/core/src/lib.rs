@@ -33,7 +33,7 @@ pub mod tags;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use check::Flag;
-pub use devices::Device;
+pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use error::{Error, Result};
 pub use graph::{BlockId, Graph, SCHEMA_VERSION, Scanned, Version};

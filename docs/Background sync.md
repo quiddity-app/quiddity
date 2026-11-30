@@ -1,6 +1,6 @@
 - Syncing while the app isn't open, which on a phone means being woken by the system for a few minutes at a time. Built for Android. [[Background]]
 - What it is for
-	- Finishing a sync that is under way when the user leaves the app, and an occasional sync of a phone that hasn't been opened, so that it isn't far behind when it is. The phone is not a peer that others can count on reaching: the always-on devices are the desktops. [[App sync]]
+	- Finishing a sync that is under way when the user leaves the app, and an occasional sync of a phone that hasn't been opened, so that it isn't far behind when it is. The phone is not a peer that others can count on reaching: the always-on devices are the desktops. [[App sync]] That is the phone's tier, so it dials the others and nothing dials it. [[Availability tiers]]
 - The parts, in the order they were built
 	- `Peer::settled(timeout)` waits until the device is alone, synced or present, or the time is up, and says which. It settles when *any* listed device is connected and has nothing this one lacks, not every device, since most are asleep. [[Sync status]]
 	- The shell's live session is kept for the life of the process, so that a background run and the app share one graph and one endpoint. [[The shell]]

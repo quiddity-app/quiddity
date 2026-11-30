@@ -11,7 +11,7 @@ use iroh::endpoint::{Connection, presets};
 use iroh::protocol::Router;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, RelayMode};
-use quiddity_core::{BlockId, Graph, Index, ensure_journal};
+use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, ensure_journal};
 use quiddity_node::events::Level;
 use quiddity_node::{ALPN, Allowed, ConnectedDevice, Peer, SyncState};
 
@@ -1313,4 +1313,207 @@ async fn serve_at_dials_listed_devices_where_they_are_known() {
 
     served.shutdown().await.unwrap();
     guest_router.shutdown().await.unwrap();
+}
+
+/// A blank device that lets `home` in, listed in `home` as being in `tier`,
+/// and listening on localhost. Its key is returned for starting it again.
+async fn tiered(
+    home: &Peer,
+    home_router: &Router,
+    tier: AvailabilityTier,
+) -> (Peer, Router, EndpointAddr) {
+    let key = iroh::SecretKey::generate();
+    let id = key.public().to_string();
+    home.allow(&id).unwrap();
+    assert!(home.graph().record_tier(&id, tier).unwrap());
+    let peer = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([home_router.endpoint().id()])),
+        id,
+    );
+    let (endpoint, addr) = bind(&key).await;
+    let router = Router::builder(endpoint).accept(ALPN, peer.clone()).spawn();
+    (peer, router, addr)
+}
+
+/// A device in `tier` that isn't there: dialling it fails.
+fn absent(home: &Peer, tier: AvailabilityTier) -> EndpointAddr {
+    let id = iroh::SecretKey::generate().public();
+    home.allow(&id.to_string()).unwrap();
+    assert!(home.graph().record_tier(&id.to_string(), tier).unwrap());
+    EndpointAddr::new(id)
+}
+
+/// A device dials the highest tier it can reach, and no other: not the tiers
+/// below it, while a higher one is connected, and never those below its own.
+#[tokio::test]
+async fn only_the_highest_reachable_tier_is_dialled() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Battery);
+    let (always, always_router, always_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+    let (mains, mains_router, mains_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    let (battery, battery_router, battery_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Battery).await;
+    let (phone, phone_router, phone_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Phone).await;
+
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    home.set_handshake_timeout(Duration::from_millis(500));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![
+            always_addr,
+            mains_addr,
+            battery_addr,
+            phone_addr,
+        ])),
+    );
+    converged(&[&home, &always]).await;
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for (name, peer) in [("mains", &mains), ("battery", &battery), ("phone", &phone)] {
+        assert!(peer.graph().roots().is_empty(), "{name} wasn't dialled");
+    }
+
+    dialler.abort();
+    for router in [
+        home_router,
+        always_router,
+        mains_router,
+        battery_router,
+        phone_router,
+    ] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// With nothing in the highest tier reachable, the next is dialled, every
+/// device in it, and the highest is still tried again: if it comes back it
+/// is connected to as well, and the tier below goes on as it was.
+#[tokio::test]
+async fn an_unreachable_tier_lets_the_next_one_through_and_is_still_retried() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let node_key = iroh::SecretKey::generate();
+    let node_id = node_key.public().to_string();
+    home.allow(&node_id).unwrap();
+    assert!(
+        home.graph()
+            .record_tier(&node_id, AvailabilityTier::Always)
+            .unwrap()
+    );
+    let node = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([home_router.endpoint().id()])),
+        node_id,
+    );
+    let (mains, mains_router, mains_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    let (other, other_router, other_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    let (phone, phone_router, phone_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Phone).await;
+
+    // The node isn't there to be found, until it is.
+    let addresses = Arc::new(Mutex::new(vec![
+        EndpointAddr::new(node_key.public()),
+        mains_addr,
+        other_addr,
+        phone_addr,
+    ]));
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    home.set_handshake_timeout(Duration::from_millis(500));
+    let dialler = dialler(&home, &home_router, Arc::clone(&addresses));
+    converged(&[&home, &mains, &other]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        phone.graph().roots().is_empty(),
+        "the tier below wasn't dialled"
+    );
+
+    let (node_endpoint, node_addr) = bind(&node_key).await;
+    addresses.lock().unwrap()[0] = node_addr;
+    let node_router = Router::builder(node_endpoint)
+        .accept(ALPN, node.clone())
+        .spawn();
+    converged(&[&home, &node]).await;
+
+    dialler.abort();
+    for router in [
+        home_router,
+        node_router,
+        mains_router,
+        other_router,
+        phone_router,
+    ] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// Peers at one tier that can't reach anything higher dial each other, so
+/// that a lone tier still syncs.
+#[tokio::test]
+async fn devices_in_the_same_tier_dial_each_other() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Mains);
+    let (other, other_router, other_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    let dialler = dialler(&home, &home_router, Arc::new(Mutex::new(vec![other_addr])));
+    converged(&[&home, &other]).await;
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    other_router.shutdown().await.unwrap();
+}
+
+/// A device in a tier that isn't there costs the tiers below it one failed
+/// attempt, not a wait that grows with it: they are dialled as soon as it fails.
+#[tokio::test]
+async fn a_tier_that_isnt_there_is_passed_over_quickly() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let gone = absent(&home, AvailabilityTier::Always);
+    let (mains, mains_router, mains_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    home.set_handshake_timeout(Duration::from_millis(500));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![gone, mains_addr])),
+    );
+    tokio::time::timeout(Duration::from_secs(2), converged(&[&home, &mains]))
+        .await
+        .expect("the tier below was left waiting");
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    mains_router.shutdown().await.unwrap();
+}
+
+/// A device below this one's own tier is left to dial in, even when there is
+/// nothing above it to dial instead.
+#[tokio::test]
+async fn devices_below_our_own_tier_are_never_dialled() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Mains);
+    let (phone, phone_router, phone_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Phone).await;
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    let dialler = dialler(&home, &home_router, Arc::new(Mutex::new(vec![phone_addr])));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(phone.graph().roots().is_empty(), "the phone was dialled");
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    phone_router.shutdown().await.unwrap();
 }
