@@ -18,6 +18,13 @@ inputs:
 runs:
   using: composite
   steps:
+  # A lazy tool's first run (setup-node's `pnpm store path`, say) installs it
+  # through the shim, and without this mise re-resolves every tool for every
+  # platform over the network first, which fails whenever one lookup does
+  # (`bundle is not valid JSON` for mr-boxington's Sigstore bundle). The
+  # lockfile already says what to install.
+  - shell: bash
+    run: echo "MISE_LOCKED=1" >> "$GITHUB_ENV" # zizmor: ignore[github-env]
   - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
   - if: inputs.node == 'true'
     uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
