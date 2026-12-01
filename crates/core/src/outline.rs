@@ -50,13 +50,18 @@ pub struct OutlineBlock {
 /// The outline of an entity in the graph.
 pub fn outline_of(graph: &Graph, entity: BlockId) -> Result<Outline> {
     // The properties block goes in the file's header, which can't hold
-    // children, and which is trimmed of blank lines at either end when read.
-    // One that has children, or blank lines at either end of its text, is
-    // written as the first bullet instead, and reads back as the same graph.
+    // children, which is trimmed of blank lines at either end when read, and
+    // which ends at the first bullet. One that has children, blank lines at
+    // either end of its text, or a line that looks like a bullet is written as
+    // the first bullet instead, and reads back as the same graph.
     let props = graph
         .properties_block(entity)?
         .filter(|&p| graph.children(p).is_empty())
-        .filter(|&p| graph.text(p).is_ok_and(|t| !has_blank_edge(&t)));
+        .filter(|&p| {
+            graph
+                .text(p)
+                .is_ok_and(|t| !has_blank_edge(&t) && !has_bullet_line(&t))
+        });
     let blocks = graph
         .children(entity)
         .into_iter()
@@ -77,6 +82,11 @@ fn has_blank_edge(text: &str) -> bool {
     let first = lines.next().unwrap_or("");
     let last = lines.next_back().unwrap_or(first);
     first.trim().is_empty() || last.trim().is_empty()
+}
+
+/// Whether any line of `text` would end the file's header when read back.
+fn has_bullet_line(text: &str) -> bool {
+    text.split('\n').any(|l| bullet(l, Indent::Tabs).is_some())
 }
 
 fn outline_block(graph: &Graph, block: BlockId) -> Result<OutlineBlock> {
@@ -454,6 +464,18 @@ mod tests {
     #[test]
     fn a_properties_block_with_blank_edges_is_written_as_a_bullet() {
         for text in ["a:: b\n", "\na:: b", "\r\nc:: d", "a:: b\n\r"] {
+            let graph = Graph::new();
+            let entity = graph.create_block(None, None, "Page").unwrap();
+            graph.create_block(Some(entity), None, text).unwrap();
+            let outline = parse_outline(&export_entity(&graph, entity).unwrap(), Indent::Tabs);
+            assert_eq!(outline.properties, None, "{text:?}");
+            assert_eq!(outline.blocks, vec![block(text, vec![])], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_properties_block_with_a_bullet_like_line_is_written_as_a_bullet() {
+        for text in [" c::\r\n- \t--:[", "a:: b\n-", "a:: b\n\t- c"] {
             let graph = Graph::new();
             let entity = graph.create_block(None, None, "Page").unwrap();
             graph.create_block(Some(entity), None, text).unwrap();
