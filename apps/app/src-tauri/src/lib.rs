@@ -206,7 +206,7 @@ async fn subscribe_updates(
             }
         }
     });
-    running.tasks().others.push(task);
+    running::replace(&mut running.tasks().updates, task);
     Ok(())
 }
 
@@ -245,7 +245,7 @@ async fn subscribe_status(
             }
         }
     });
-    running.tasks().others.push(task);
+    running::replace(&mut running.tasks().status, task);
     Ok(())
 }
 
