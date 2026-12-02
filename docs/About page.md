@@ -3,6 +3,9 @@
 - It says what Quiddity is (free software, under the Apache License 2.0, with a link to its source) and lists everything it is built from, as the open source licences ask: [[Licences]] says what that includes and how the list is made.
 	- Each package is a line with its name, version and licence. Opening it shows its licence text and a link to where it came from.
 	- The filter narrows the list by name or licence, one word at a time.
+- Under the title it says what Quiddity is in a line, then which build this is, with the licence, a link to the source, links to this documentation (the published site, [[GitHub Pages]]) and the issue tracker, and a copyright line naming Andrew Aylett.
+	- **The version** is shown in the apps only. The app reports it (Tauri's `getVersion`, which a release stamps through `--config`: [[Releases]]) because the UI is built once for every app, before the stamp, and can't carry the number. A browser tab and the published site have no app to ask.
+	- **The commit** is baked into the UI at build time (`NEXT_PUBLIC_QUIDDITY_COMMIT`, from `GITHUB_SHA` in CI and `git rev-parse` otherwise), so it is there in a browser and on the published site too, as "Build abc1234"; in the app it follows the version. A build with neither says nothing.
 - The list is `licenses.json`, fetched when the page opens, so the page is the same in the desktop app, on a phone and on the published site. If it can't be loaded the page says so.
 - On macOS the app menu's About Quiddity opens it too, in place of the system's panel. Windows and Linux have no menu bar, so the More menu, and the Settings page it opens, is the way there.
 - [[Developer guide]]

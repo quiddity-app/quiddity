@@ -11,6 +11,7 @@ import {
   sectionTitle,
 } from './ui';
 
+import { appVersion } from '@/lib/app-version';
 import { openExternal } from '@/lib/open-external';
 
 /** One dependency, as `scripts/licenses.mjs` writes it. `texts` index into `Notices.texts`. */
@@ -30,6 +31,10 @@ interface Notices {
 }
 
 const SOURCE = 'https://github.com/quiddity-app/quiddity';
+const DOCS = 'https://quiddity-app.github.io/quiddity/';
+
+/** The commit this UI was built from, if the build knew it (`next.config.ts`). */
+const COMMIT = process.env.NEXT_PUBLIC_QUIDDITY_COMMIT ?? '';
 
 /**
  * What the app is, who made it and what it is built from. The open source
@@ -41,6 +46,19 @@ export function About() {
   const [notices, setNotices] = useState<Notices | null>(null);
   const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState('');
+  const [version, setVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    void appVersion().then((found) => {
+      if (current) {
+        setVersion(found);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -74,23 +92,25 @@ export function About() {
     );
   }, [notices, filter]);
 
+  const line = versionLine(version, COMMIT);
+
   return (
     <Page width="text">
       <h1 className={pageTitle}>About Quiddity</h1>
       <p className="mb-2">
-        Quiddity is free software under the Apache License 2.0. Its source is at{' '}
-        <a
-          href={SOURCE}
-          className={linkClass}
-          onClick={(e) => {
-            e.preventDefault();
-            void openExternal(SOURCE);
-          }}
-        >
-          github.com/quiddity-app/quiddity
-        </a>
-        .
+        Quiddity is local-first, multiplayer note-taking: a second brain that
+        lives on your own devices and syncs between them.
       </p>
+      {line !== '' && <p className="mb-2 text-ink-secondary">{line}</p>}
+      <p className="mb-2">
+        Quiddity is free software under the Apache License 2.0. Its source is at{' '}
+        <External href={SOURCE}>github.com/quiddity-app/quiddity</External>.
+      </p>
+      <p className="mb-2">
+        Read the <External href={DOCS}>documentation</External>, or{' '}
+        <External href={`${SOURCE}/issues`}>report a problem</External>.
+      </p>
+      <p className="mb-2 text-ink-secondary">Copyright © Andrew Aylett.</p>
       <p className="mb-8">
         It is built on the work of the people behind the open source software
         below, and is grateful to them. Each part is under its own licence,
@@ -139,6 +159,35 @@ export function About() {
         )}
       </section>
     </Page>
+  );
+}
+
+/** What the page says of this build: the app's version, the commit, or neither. */
+function versionLine(version: string | null, commit: string): string {
+  if (version === null) {
+    return commit === '' ? '' : `Build ${commit}`;
+  }
+  return commit === ''
+    ? `Version ${version}`
+    : `Version ${version} (${commit})`;
+}
+
+/** A link out of the app: the system's browser in the app, a new tab elsewhere. */
+function External({
+  href,
+  children,
+}: Readonly<{ href: string; children: React.ReactNode }>) {
+  return (
+    <a
+      href={href}
+      className={linkClass}
+      onClick={(e) => {
+        e.preventDefault();
+        void openExternal(href);
+      }}
+    >
+      {children}
+    </a>
   );
 }
 

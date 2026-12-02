@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -35,6 +36,23 @@ if (graph) {
   names = readFileSync(namesFile, 'utf8').split('\n').filter(Boolean);
 }
 
+// The commit the About page names. CI says it; a local build asks git, and a
+// tree with no git history says nothing rather than failing the build.
+function commit(): string {
+  const sha = process.env.GITHUB_SHA;
+  if (sha) {
+    return sha.slice(0, 7);
+  }
+  try {
+    return execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
 const config: NextConfig = {
   output: 'export',
   trailingSlash: true,
@@ -53,6 +71,7 @@ const config: NextConfig = {
     // Replaced at build time, so the static backend is left out of the app.
     NEXT_PUBLIC_QUIDDITY_STATIC_GRAPH: graph ? '1' : '',
     NEXT_PUBLIC_QUIDDITY_BASE_PATH: basePath,
+    NEXT_PUBLIC_QUIDDITY_COMMIT: commit(),
     // Which entities have a page by name; empty, so nothing is, in the app.
     NEXT_PUBLIC_QUIDDITY_PAGE_NAMES: graph ? JSON.stringify(names) : '',
   },
