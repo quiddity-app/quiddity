@@ -8,6 +8,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use quiddity_core::schema::ValueType;
 use quiddity_core::syntax::{PropertyStyle, format_value, normalise_name};
 use serde::Serialize;
 
@@ -88,6 +89,13 @@ impl View {
         });
         hits.truncate(limit);
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
+    }
+
+    /// Whether the property `key` holds references to entities, so that what
+    /// follows `key::` is completed with pages and not with earlier values: a
+    /// value such as a spouse is rarely given twice.
+    pub fn property_takes_refs(&self, key: &str) -> Result<bool> {
+        Ok(self.index()?.schema(key).value_type == ValueType::Ref)
     }
 
     /// The values already given to the property `key`, to offer for what has

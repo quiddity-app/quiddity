@@ -45,6 +45,20 @@ test('a value is completed from the values the key already has', async ({
   await expect(editor(page)).toContainText('merges:: without coordination');
 });
 
+test('a reference property is completed with pages, written as links', async ({
+  page,
+}) => {
+  await editProperties(page);
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('type:: ir');
+  const option = page.getByRole('listbox').getByRole('option', {
+    name: /^iroh/,
+  });
+  await expect(option).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(editor(page)).toContainText('type:: [[iroh]]');
+});
+
 test('Enter in a properties block starts a line, and on an empty last line starts the body', async ({
   page,
 }) => {

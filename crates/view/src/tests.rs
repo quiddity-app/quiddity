@@ -2226,6 +2226,22 @@ mod completion {
         assert!(values(&v, "nothing", "").is_empty());
         assert_eq!(v.property_values("status", "", 1).unwrap().len(), 1);
     }
+
+    /// A key takes references if its schema says so, built in (`type`) or by
+    /// its property entity; the value-type of other keys is text.
+    #[test]
+    fn a_reference_key_is_completed_with_pages_not_values() {
+        let v = view_with(|g| {
+            let spouse = g.create_entity("spouse", &[]).unwrap();
+            note(g, spouse, "##value-type(ref)");
+            let a = g.create_entity("A", &[]).unwrap();
+            note(g, a, "spouse:: [[B]]\nstatus:: open");
+        });
+        assert!(v.property_takes_refs("spouse").unwrap());
+        assert!(v.property_takes_refs("Type").unwrap(), "built in");
+        assert!(!v.property_takes_refs("status").unwrap());
+        assert!(!v.property_takes_refs("nothing").unwrap());
+    }
 }
 
 mod connections {
