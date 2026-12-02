@@ -18,7 +18,10 @@ pub struct Tasks {
     /// Tells the network task to close its endpoint.
     pub stop: Option<oneshot::Sender<()>>,
     pub network: Option<JoinHandle<()>>,
-    pub others: Vec<JoinHandle<()>>,
+    /// What the UI hears from other devices, and how this device stands. Each
+    /// is the page's own, so a new page's replaces the last's: see `replace`.
+    pub updates: Option<JoinHandle<()>>,
+    pub status: Option<JoinHandle<()>>,
     /// The network's endpoint while it is up, for `network_changed`. Shared
     /// with the network task, which fills it and empties it, so that a graph
     /// switched away from leaves nothing behind to be told.
@@ -33,7 +36,7 @@ impl Running {
     /// Stops the session's tasks, and waits for the network to close.
     pub async fn stop(&self) {
         let tasks = std::mem::take(&mut *self.tasks());
-        for task in &tasks.others {
+        for task in [&tasks.updates, &tasks.status].into_iter().flatten() {
             task.abort();
         }
         if let Some(stop) = tasks.stop {
@@ -43,5 +46,52 @@ impl Running {
         if let Some(network) = tasks.network {
             drop(network.await);
         }
+    }
+}
+
+/// Puts `task` in `slot` and stops what was there.
+///
+/// A page that reloads leaves its subscriptions behind: Tauri's `Channel::send`
+/// goes on succeeding for a callback the page no longer has (the console says
+/// `Couldn't find callback id`), so a task can't tell that its page has gone.
+/// A dead page's task that went on would take what other devices changed, count
+/// it as delivered, and leave the live page's task nothing to send.
+pub fn replace(slot: &mut Option<JoinHandle<()>>, task: JoinHandle<()>) {
+    if let Some(old) = slot.replace(task) {
+        old.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// A task that never ends, and a signal that fires when it is dropped.
+    fn forever() -> (JoinHandle<()>, oneshot::Receiver<()>) {
+        let (guard, dropped) = oneshot::channel::<()>();
+        let task = tauri::async_runtime::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        });
+        (task, dropped)
+    }
+
+    #[tokio::test]
+    async fn a_new_subscription_stops_the_one_before() {
+        let mut slot = None;
+        let (old, old_dropped) = forever();
+        replace(&mut slot, old);
+        let (new, mut new_dropped) = forever();
+        replace(&mut slot, new);
+        assert!(
+            timeout(Duration::from_secs(5), old_dropped).await.is_ok(),
+            "the old subscription still runs"
+        );
+        assert!(new_dropped.try_recv().is_err(), "the new one was stopped");
+        assert!(slot.is_some());
     }
 }

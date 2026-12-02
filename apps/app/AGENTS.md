@@ -150,6 +150,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   UI that asks for the snapshot again has started over, so it replaces the
   version. Saving records the device in the graph, so each push is followed by
   a small update of just that record.
+- **A page's subscriptions replace the last page's** (`running::replace`): `subscribe_updates` and `subscribe_status` each keep one task, and a new one stops the old. A reloaded webview leaves its channels behind, and `Channel::send` goes on succeeding for them (the console says `Couldn't find callback id`), so a task can't tell its page has gone. The old page's updates task would take what other devices changed, mark it as the UI's (`Session::ui_updates` has one version for all), and send it nowhere.
 - **A push that can't be saved is still sent on** (`Session::apply`): the graph in memory has it, so other devices hear it, and the page gets the error and retries, which saves it. It is also in the network log.
 - **Each push saves the updates since the last**, appended to the file's update
   log in one SQLite transaction; the snapshot is only rewritten when the log
