@@ -147,6 +147,7 @@ the published site, which can't say, shows none. The memory backend says
 state has a label, which is its accessible name, and a colour**; the tests
 check both, and that the colours differ.
 **A `saveProblem` replaces the label and colour** (`data-saving="failed"`; `data-state` is still the connection's) and adds a Saving row to `SyncFacts`, since a connection that is up says nothing of whether anything is kept. The memory backend defaults it to null.
+**A push that fails or times out outranks both** (`data-sending="failed"`, from `Graph.getPushProblem`, set in `Graph.flush` and cleared by the next push that gets through): the shell's status can't say an edit never reached it. The memory backend's `__quiddityRemote.pushFailure` makes pushes fail, for `e2e/sync-status.spec.ts`.
 
 ## More menu
 

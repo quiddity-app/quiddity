@@ -50,6 +50,8 @@ declare global {
       focus: string[];
       /** What each push said it was typing in. */
       typed: string[][];
+      /** Makes every push fail with this message; null lets them through. */
+      pushFailure: string | null;
       /** How many times the page said the network may have changed. */
       networkChanges: number;
       /** The devices the page asked to let in. */

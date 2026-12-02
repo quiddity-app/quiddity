@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { editBlock, expect, openEntity, test } from './fixtures';
 
 const states = [
   ['alone', 'No other devices to sync with'],
@@ -161,4 +161,44 @@ test('a save that failed outranks the connection, and says why', async ({
   await expect(indicator).toHaveAccessibleName(
     'Sync: Connected and up to date',
   );
+});
+
+test.describe('edits the shell never gets', () => {
+  test.use({ allowedErrors: [/Couldn't save to the shell/] });
+
+  test('a push that fails turns the cloud red, and says so until one gets through', async ({
+    page,
+  }) => {
+    await openEntity(page, 'Loro');
+    const indicator = page.getByRole('button', { name: /^Sync:/ });
+    await expect(indicator).toHaveAttribute('data-sending', 'ok');
+
+    // The shell's own state stays "alone", as it would: it hears nothing.
+    await page.evaluate(() => {
+      window.__quiddityRemote!.pushFailure = 'the shell went away';
+    });
+    await editBlock(
+      page,
+      'A CRDT library. Documents are movable trees of text.',
+    );
+    await page.keyboard.press('End');
+    await page.keyboard.type(' More.');
+    await expect(indicator).toHaveAttribute('data-sending', 'failed');
+    await expect(indicator).toHaveAttribute('data-state', 'alone');
+    await expect(indicator).toHaveAccessibleName(
+      "Sync: Changes aren't reaching this device's app",
+    );
+    await indicator.click();
+    await expect(
+      page.getByRole('dialog', { name: 'Sync details' }),
+    ).toContainText('the shell went away');
+
+    // It retries by itself, so the cloud recovers once a push is let through.
+    await page.evaluate(() => {
+      window.__quiddityRemote!.pushFailure = null;
+    });
+    await expect(indicator).toHaveAttribute('data-sending', 'ok', {
+      timeout: 10_000,
+    });
+  });
 });

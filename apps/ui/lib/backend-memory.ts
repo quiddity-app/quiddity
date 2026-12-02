@@ -120,6 +120,9 @@ interface Remote {
   focus: string[];
   /** What each push said it was typing in. */
   typed: string[][];
+  /** Makes every push fail with this message, as a shell that can't be
+   * reached would; null lets them through. */
+  pushFailure: string | null;
   /** How many times the page said the network may have changed. */
   networkChanges: number;
   /** The devices the page asked to let in. */
@@ -273,6 +276,10 @@ export const memoryBackend: Backend = {
   // Nothing outlives the page: this is for looking at the UI. What the
   // shell would be told is kept for tests to read.
   async push(_updates, typed) {
+    const { pushFailure } = remote();
+    if (pushFailure !== null) {
+      throw new Error(pushFailure);
+    }
     remote().typed.push(typed);
   },
   async focus(blocks) {
@@ -361,6 +368,7 @@ function remote(): Remote {
     kept: [],
     focus: [],
     typed: [],
+    pushFailure: null,
     networkChanges: 0,
     allowed: [],
     recovered: [],

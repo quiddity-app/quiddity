@@ -289,6 +289,23 @@ export class Graph {
   /** How this device stands with the others, once the backend has said. */
   getStatus = () => this.status;
 
+  private pushProblem: string | null = null;
+
+  /** For `useSyncExternalStore`: why the shell isn't getting this page's
+   * edits, or null while it is. The shell's own status can't say: it never
+   * hears of an edit that didn't arrive, so its cloud stays green. */
+  getPushProblem = () => this.pushProblem;
+
+  private setPushProblem(problem: string | null) {
+    if (this.pushProblem === problem) {
+      return;
+    }
+    this.pushProblem = problem;
+    for (const l of this.statusListeners) {
+      l();
+    }
+  }
+
   setStatus(status: SyncDetails) {
     if (JSON.stringify(this.status) === JSON.stringify(status)) {
       return;
@@ -618,8 +635,12 @@ export class Graph {
           'the shell',
         );
         this.pushed = version;
+        this.setPushProblem(null);
       } catch (error) {
         console.error("Couldn't save to the shell; will retry", error);
+        this.setPushProblem(
+          error instanceof Error ? error.message : String(error),
+        );
         for (const id of typed) {
           this.typed.add(id);
         }
