@@ -333,6 +333,8 @@ export function BlockEditor({
               keys: (query, limit) => graph.propertyKeys(query, limit),
               values: (key, query, limit) =>
                 graph.propertyValues(key, query, limit),
+              takesRefs: (key) => graph.propertyTakesRefs(key),
+              pages: (query, limit) => graph.searchTitles(query, limit),
               active: () => isProperties.current,
             }),
           ),

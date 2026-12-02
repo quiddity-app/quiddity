@@ -275,7 +275,9 @@ are the keys entities write in properties blocks (once for each entity however
 often it writes one, most used first) plus property entities with `##` lines,
 ranked by `fuzzy_match` on the **lowercased** query (a capital in a query must
 start a word, which suits titles and not keys); `property_values` are the values
-written for a key, as written, containing what was typed. Both read the index, so
+written for a key, as written, containing what was typed, except that a key
+that `property_takes_refs` (a `ref` schema) is completed by the UI with
+`search_titles` instead, since its values are rarely repeated. All read the index, so
 they are whole-graph work per keystroke; the UI doesn't cache them.
 
 ## Search

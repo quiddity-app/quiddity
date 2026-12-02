@@ -211,6 +211,12 @@ impl Replica {
         js(&self.view.property_keys(query, limit)?)
     }
 
+    /// Whether `key` holds references, so its values are completed with pages.
+    #[wasm_bindgen(js_name = propertyTakesRefs)]
+    pub fn property_takes_refs(&self, key: &str) -> Result<bool, JsError> {
+        Ok(self.view.property_takes_refs(key)?)
+    }
+
     /// The values already given to `key`, to offer for what is typed after it.
     #[wasm_bindgen(js_name = propertyValues)]
     pub fn property_values(

@@ -263,6 +263,8 @@ export class Graph {
   propertyKeys = (query: string, limit: number) =>
     this.replica.propertyKeys(query, limit) as KeyHit[];
 
+  propertyTakesRefs = (key: string) => this.replica.propertyTakesRefs(key);
+
   propertyValues = (key: string, query: string, limit: number) =>
     this.replica.propertyValues(key, query, limit) as ValueHit[];
 
