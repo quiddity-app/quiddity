@@ -13,6 +13,13 @@ test('About is reached from Settings, and shows what Quiddity is built from', as
     page.getByRole('heading', { name: 'About Quiddity', level: 1 }),
   ).toBeVisible();
   await expect(page.getByText('Apache License 2.0')).toBeVisible();
+  await expect(page.getByText(/^Copyright ©/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'documentation' })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'report a problem' }),
+  ).toBeVisible();
+  // A browser has no app to ask for a version, but the build knows its commit.
+  await expect(page.getByText(/^Build [\da-f]{7}$/)).toBeVisible();
 
   // The list is what `scripts/licenses.mjs` wrote when the UI was built.
   const count = page.getByText(/^\d+ of \d+ packages$/);
