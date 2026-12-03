@@ -1,0 +1,17 @@
+alias:: [release channel, update channel]
+- A release channel is which releases the desktop app offers to install: **Stable** or **Unstable**. It is a setting on the [[Settings page]], and a [[Releases]] publish feeds both. Part of [[Updates]].
+- What the user sees
+	- **Stable** offers production releases only: `v1.2.3`, not `v1.2.3-rc.1` or `v0.1.0-alpha.8`.
+	- **Unstable** offers every release, pre-releases included, as soon as it is published. A production release is offered here too, when it is the newest.
+	- Someone who hasn't chosen follows the channel their installed version came from: a pre-release (`0.1.0-alpha.8`) follows Unstable, and a production release follows Stable. Following Stable from an alpha would find nothing until the first production release exists, and say it couldn't check.
+	- Changing it forgets any update the other channel found and looks again at once. Nothing is installed until the user asks.
+	- Switching from Unstable to Stable doesn't go back: the updater only offers a version newer than the one installed, so someone on an alpha stays on it until Stable has something newer, which a production release of the same number is.
+	- The choice is kept on this device, in the webview's local storage. There is no setting on Android or in a browser, which have no in-app update.
+- How it works
+	- The UI says the channel with every `check_for_update` (`stable` or `unstable`, the `Channel` in `apps/app/src-tauri/src/updates.rs`), so [[The shell]] keeps no setting. `apps/ui/lib/update-channel.ts` has the choice and the default.
+	- Stable is the feed in `tauri.conf.json`: `releases/latest/download/latest.json`, and GitHub's "latest" is never a pre-release.
+	- Unstable is `releases/download/unstable/latest.json`, which GitHub has no better way to give: nothing says "the newest release of any kind". The `assets` job in `release.yml` copies each release's `latest.json` to a release tagged `unstable`, creating it as a pre-release the first time, but only when the release is the newest, so re-running an old release's workflow doesn't wind the feed back. The `unstable` release has nothing to download and its tag isn't a version, so [[packslip]]'s consumers never see it.
+	- The workflow's token starts no workflow, so making the `unstable` release doesn't run `release.yml` again.
+	- Apps built before this had only the stable feed, so one of them on an alpha says it couldn't check until it is reinstalled by hand from a release.
+- Not built
+	- A channel between the two (release candidates but not alphas).

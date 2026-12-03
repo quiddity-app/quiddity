@@ -3,6 +3,7 @@
 import Link from 'next/link';
 
 import { Button, linkClass, Page, pageTitle, sectionTitle } from './ui';
+import { UpdateChannel } from './update-channel';
 
 import { ABOUT_PATH, entrypoints } from '@/lib/nav';
 import { checkForUpdateNow, useUpdates } from '@/lib/updates';
@@ -49,7 +50,7 @@ export function Settings() {
   return (
     <Page width="text">
       <h1 className={pageTitle}>Settings</h1>
-      <p className="mb-8 text-ink-muted">There are no settings yet.</p>
+      <UpdateChannel />
       {sections.map(({ id, title, pages }) => (
         <section key={id} aria-labelledby={id} className="mb-8">
           <h2 id={id} className={sectionTitle}>

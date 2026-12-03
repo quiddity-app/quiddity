@@ -187,6 +187,7 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   whether an entity is open (`set_entity_open`) so File ▸ Delete Entity is only
   on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as Settings' button does; the item is shown once the shell has said it `updates_supported`, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
   the sidebar's links do, so it drops the side pane.
+- **The release channel is the UI's setting** (`lib/update-channel.ts`, in localStorage, drawn on Settings by `components/update-channel.tsx` once `useUpdates().supported`), and `lib/updates.ts` says it with every `check_for_update`, so the shell holds none. **Without a choice it follows the installed version**: a pre-release (a `-` in it) is on `unstable`, because `stable` finds nothing until a production release exists. **`setUpdateChannel` waits for a check under way, then forgets what was found and checks again**, so an update from the channel the user left is never offered (`docs/Release channels.md`).
 
 ## Journal picker
 

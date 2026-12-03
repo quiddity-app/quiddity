@@ -441,6 +441,29 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ github.event.release.tag_name }}
       run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+    # The feed for the apps' unstable channel, which offers pre-releases too.
+    # GitHub has no URL for "the newest release of any kind" (`latest` skips
+    # pre-releases, which is the stable channel), so the newest release's feed
+    # is copied to a release of a fixed name. A re-run for an older release
+    # leaves it alone. Releases made with the workflow's token start no
+    # workflow, so this one doesn't run for the release it makes.
+    - name: Publish the unstable feed
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ github.event.release.tag_name }}
+        UNSTABLE_TAG: unstable
+      run: |
+        newest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" |
+          jq -r --arg feed "$UNSTABLE_TAG" '[.[] | select(.draft | not) | select(.tag_name != $feed)][0].tag_name')
+        if [ "$newest" != "$TAG" ]; then
+          echo "$TAG isn't the newest release ($newest is), so the unstable feed stays as it is."
+          exit 0
+        fi
+        gh release view "$UNSTABLE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+          gh release create "$UNSTABLE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "Unstable channel feed" \
+            --notes "Nothing to download here. The apps' unstable channel reads latest.json from this release, and every release replaces it with its own."
+        gh release upload "$UNSTABLE_TAG" dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
 
   packslip:
     # Signing is kept apart from the permission to change the release. The

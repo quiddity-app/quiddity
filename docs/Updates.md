@@ -1,13 +1,14 @@
 - The desktop app can update itself from the releases [[Releases]] publishes, using [[tauri-plugin-updater]]. Android has no in-app update.
 - What the user sees
+	- Which releases it offers is the user's choice: **Stable** (production releases) or **Unstable** (every release, alphas included), under Updates on the [[Settings page]]. Someone who hasn't chosen follows the channel their version came from. [[Release channels]]
 	- **Check for Updates** asks again whenever the user wants. It is a button on the [[Settings page]], and on macOS the app menu has it too, straight after About. It says **Checking for updates…** beside search, then either shows the Update button or says **Up to date** or **Couldn't check for updates** for a few seconds. Windows and Linux have no menu bar, so Settings is where it is there. It isn't offered in a browser, or on Android. [[Menus]]
 	- When the app opens it asks the release feed whether there is a newer version. If there is, an **Update to X.Y.Z** button appears above the page, beside search, with the release's notes as its tooltip. Nothing is downloaded or installed until it is pressed.
 	- Pressing it downloads the update, checks its signature, installs it and restarts the app. If that fails the button says so and can be pressed again.
 	- A browser tab and the published site show nothing: they are always the latest build.
 	- Having no network is the same as nothing newer: the check fails quietly.
 - How it works
-	- `apps/app/src-tauri/src/updates.rs` has three commands: `updates_supported` says whether this is a platform that can update itself, which is how the UI knows to offer a check. The others: `check_for_update` asks the feed and keeps what it found; `install_update` installs that and restarts. [[The shell]] never installs what the UI hasn't asked for. Neither mobile platform lets an app replace itself, so there the commands say there is nothing to install.
-	- The feed is `latest.json` on the latest release: `https://github.com/quiddity-app/quiddity/releases/latest/download/latest.json`. GitHub's "latest" skips pre-releases, so a `v1.2.3-rc.1` isn't offered to anyone.
+	- `apps/app/src-tauri/src/updates.rs` has three commands: `updates_supported` says whether this is a platform that can update itself, which is how the UI knows to offer a check. The others: `check_for_update` takes the channel, asks its feed and keeps what it found; `install_update` installs that and restarts. [[The shell]] never installs what the UI hasn't asked for. Neither mobile platform lets an app replace itself, so there the commands say there is nothing to install.
+	- Each [[Release channels]] has a feed. Stable is `latest.json` on the latest release: `https://github.com/quiddity-app/quiddity/releases/latest/download/latest.json`, which is also what `tauri.conf.json` names. GitHub's "latest" skips pre-releases, so a `v1.2.3-rc.1` is offered only on Unstable, whose feed is `latest.json` on a release tagged `unstable` that each release replaces.
 	- `scripts/updater-manifest.mjs` makes `latest.json` in the release workflow from the signatures the builds leave, working out each bundle's platform from its name, and fails if a platform has none. The `assets` job runs it before the attestation, so the feed is attested too.
 	- Each platform updates from: the `.AppImage` on Linux, a tarball of the `.app` on macOS (renamed for its architecture, as both build the same name) and the `-setup.exe` on Windows. A `.deb` or `.rpm` install is not updated in place.
 - Signing
@@ -17,4 +18,4 @@
 	- **Losing the private key strands every installed app**: nothing signed with another key will be accepted, and the apps would have to be reinstalled by hand. Keep it somewhere that isn't only the repository's secrets.
 	- Both ways of asking share one check in the UI (`lib/updates.ts`), which joins one already under way. The check made when the app opens stays quiet about finding nothing and about failing; one the user asked for says either.
 - Testing
-	- The notice has no browser test: it draws nothing outside the app.
+	- The notice has no browser test: it draws nothing outside the app. The channel setting is the same, so a page test only checks that Settings draws none in a browser; `updates-model.spec.ts` tests which channel each check asks, and what a change of channel forgets.
