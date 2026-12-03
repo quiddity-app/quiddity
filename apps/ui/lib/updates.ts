@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { chooseChannel, currentChannel, type Channel } from './update-channel';
+
 /** An update the app has found and can install. */
 export interface Update {
   version: string;
@@ -22,7 +24,10 @@ export interface UpdateState {
 }
 
 /** How the page asks the shell: `invoke` in the app, something else in a test. */
-export type Invoke = <T>(command: string) => Promise<T>;
+export type Invoke = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
 
 const initial: UpdateState = { supported: false, update: null, status: 'idle' };
 
@@ -34,9 +39,12 @@ function inApp(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-async function tauriInvoke<T>(command: string): Promise<T> {
+async function tauriInvoke<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(command);
+  return invoke<T>(command, args);
 }
 
 /**
@@ -52,6 +60,8 @@ export class Updates {
   constructor(
     private readonly invoke: Invoke,
     private readonly available: () => boolean,
+    /** Which releases to look at, asked afresh for each check. */
+    private readonly channel: () => Promise<Channel> = currentChannel,
   ) {}
 
   readonly subscribe = (listener: () => void) => {
@@ -86,6 +96,17 @@ export class Updates {
     return asking;
   }
 
+  /**
+   * The channel has changed, so what was found on the old one no longer
+   * stands: forget it, and look again on the new one, quietly. A check under
+   * way may have asked the old channel, so it is let finish first.
+   */
+  async channelChanged(): Promise<void> {
+    await this.asking;
+    this.set({ update: null });
+    await this.check(false);
+  }
+
   private async run(manual: boolean) {
     if (!this.available()) {
       return;
@@ -100,7 +121,9 @@ export class Updates {
         return;
       }
       this.set({ supported: true });
-      const update = await this.invoke<Update | null>('check_for_update');
+      const update = await this.invoke<Update | null>('check_for_update', {
+        channel: await this.channel(),
+      });
       this.set({ update, status: manual && !update ? 'current' : 'idle' });
     } catch (error) {
       console.info("Couldn't check for an update", error);
@@ -129,6 +152,12 @@ export function checkForUpdate(): Promise<void> {
 /** Looks for an update because the user asked, and says what it found. */
 export function checkForUpdateNow(): Promise<void> {
   return updates.check(true);
+}
+
+/** Follows another channel from now on, and looks for an update on it. */
+export function setUpdateChannel(channel: Channel): Promise<void> {
+  chooseChannel(channel);
+  return updates.channelChanged();
 }
 
 /** Installs the update the last check found. The app restarts when it is done. */

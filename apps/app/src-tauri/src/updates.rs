@@ -8,7 +8,26 @@
 //! Neither mobile platform lets an app replace itself, so there the commands
 //! say there is nothing to install.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+/// Which releases the app offers to install, as chosen in Settings. The UI
+/// keeps the choice and says it with each check, so the shell holds none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// Production releases only: the feed in `tauri.conf.json`, which is the
+    /// latest release GitHub knows of, and that skips pre-releases.
+    Stable,
+    /// Every release, pre-releases included.
+    Unstable,
+}
+
+/// The feed for [`Channel::Unstable`]. GitHub has no URL for "the newest
+/// release of any kind", so `release.yml` copies each release's `latest.json`
+/// to a release of this name, if the release is the newest.
+#[cfg(desktop)]
+const UNSTABLE_FEED: &str =
+    "https://github.com/quiddity-app/quiddity/releases/download/unstable/latest.json";
 
 /// What the UI is told about an update that is there to install.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,18 +70,27 @@ pub fn updates_supported() -> bool {
 #[derive(Default)]
 pub struct Pending(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
 
-/// Asks the release feed whether there is a newer version. A feed that can't
-/// be reached, or has nothing yet (there is no release to look at until the
-/// first), is an error the UI may ignore.
+/// Asks the channel's release feed whether there is a newer version. A feed
+/// that can't be reached, or has nothing yet (there is no release to look at
+/// until the first), is an error the UI may ignore.
 #[cfg(desktop)]
 #[tauri::command]
 pub async fn check_for_update(
     app: tauri::AppHandle,
     pending: tauri::State<'_, Pending>,
+    channel: Channel,
 ) -> Result<Option<Available>, Error> {
     use tauri_plugin_updater::UpdaterExt;
 
-    let update = app.updater()?.check().await?;
+    let mut updater = app.updater_builder();
+    match channel {
+        Channel::Stable => {}
+        Channel::Unstable => {
+            let feed = tauri::Url::parse(UNSTABLE_FEED).expect("the unstable feed is a URL");
+            updater = updater.endpoints(vec![feed])?;
+        }
+    }
+    let update = updater.build()?.check().await?;
     let available = update.as_ref().map(|update| Available {
         version: update.version.clone(),
         notes: update.body.clone(),
@@ -96,7 +124,7 @@ pub async fn install_update(
 
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn check_for_update() -> Result<Option<Available>, Error> {
+pub async fn check_for_update(_channel: Channel) -> Result<Option<Available>, Error> {
     Ok(None)
 }
 
@@ -125,6 +153,30 @@ mod tests {
             let url = endpoint.as_str().expect("an endpoint is a string");
             assert!(url.starts_with("https://"), "{url} is not https");
         }
+    }
+
+    /// The UI says the channel as a word, and `release.yml` publishes the
+    /// unstable feed under the name the app looks for.
+    #[cfg(desktop)]
+    #[test]
+    fn the_channels_are_named_as_the_ui_says_them() {
+        let said = |word: &str| serde_json::from_str::<Channel>(&format!("\"{word}\""));
+        assert_eq!(said("stable").unwrap(), Channel::Stable);
+        assert_eq!(said("unstable").unwrap(), Channel::Unstable);
+        assert!(said("beta").is_err());
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn the_unstable_feed_is_a_secure_url_the_workflow_publishes() {
+        let url = tauri::Url::parse(UNSTABLE_FEED).unwrap();
+        assert_eq!(url.scheme(), "https");
+        let workflow = include_str!("../../../../.github/workflows/release.yml");
+        let tag = url.path_segments().unwrap().nth_back(1).unwrap();
+        assert!(
+            workflow.contains(&format!("UNSTABLE_TAG: {tag}")),
+            "release.yml doesn't publish the feed to the {tag} release"
+        );
     }
 
     #[cfg(desktop)]

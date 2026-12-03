@@ -29,6 +29,7 @@
 	- The jobs use the plain setup actions that [[GitHub Pages]] does, not mise and [[mbx]], so they don't depend on either supporting every runner.
 - Updates
 	- The release also makes what the apps' updater needs: a signed update bundle per platform and `latest.json`, which names them. The release fails without the update signing key. [[Updates]]
+	- A pre-release (`v1.2.3-rc.1`, `v0.1.0-alpha.8`) is for the **Unstable** channel only, since GitHub's "latest", which Stable reads, skips it. After attaching the files the `assets` job copies `latest.json` to a release tagged `unstable`, which it makes the first time, if this is the newest release. Leave that release alone: it has nothing to download. [[Release channels]]
 - Signing
 	- The Android APK must be signed with the real key, from the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. A release fails without them: a throwaway key would make the release impossible to update in place.
 	- The builds are unsigned. One job, `sign`, signs the update bundles and the APK, and is the only job that runs in the `release` environment, where the private keys are kept: `TAURI_SIGNING_PRIVATE_KEY` (and its password), `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. So nothing else can read them, and the environment's protection rules, required reviewers say, ask for one approval however many builds there are. The environment must allow the release's tag (`v*`) to deploy to it.

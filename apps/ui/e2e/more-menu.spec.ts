@@ -130,3 +130,14 @@ test('Delete Entity asks first, then leaves the page and deletes it', async ({
     page.getByRole('heading', { name: 'Loro', level: 1 }),
   ).toHaveCount(0);
 });
+
+test('Settings offers no release channel where there is no app to update', async ({
+  page,
+}) => {
+  await page.goto('/settings/');
+  await expect(
+    page.getByRole('heading', { name: 'The app', level: 2 }),
+  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Updates' })).toHaveCount(0);
+  await expect(page.getByRole('radio')).toHaveCount(0);
+});
