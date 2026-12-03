@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
-/// other device), `offline` (others, none connected), `behind` (connected, and
+/// other device), `connecting` (others, none connected, and no attempt to connect
+/// has failed), `offline` (as `connecting`, after one has), `behind` (connected, and
 /// either side is missing something), `synced`, or `present` (synced, and
 /// another device has a block open); the rest is what it was worked out from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -344,6 +345,7 @@ impl Session {
         SyncDetails {
             state: match details.state {
                 SyncState::Alone => "alone",
+                SyncState::Connecting => "connecting",
                 SyncState::Offline => "offline",
                 SyncState::Behind => "behind",
                 SyncState::Synced => "synced",
@@ -943,7 +945,7 @@ mod tests {
         connection.abort();
         server.shutdown().await.unwrap();
         wait_for("the connection to go", || {
-            session.sync_details().state == "offline"
+            session.sync_details().state == "connecting"
         })
         .await;
     }

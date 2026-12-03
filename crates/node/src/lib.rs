@@ -240,6 +240,12 @@ struct Tiering {
     /// The devices dialled, since tiering was last started again, that
     /// couldn't be reached.
     unreachable: BTreeSet<String>,
+    /// The devices whose latest attempt to connect failed, until one of them
+    /// connects. Unlike `unreachable` it is not cleared to start the tiers
+    /// again: it is what tells [`SyncState::Connecting`] from
+    /// [`SyncState::Offline`], and a retry is no reason to stop saying that
+    /// the last one failed.
+    failed: BTreeSet<String>,
 }
 
 /// How a peer dials: how long it waits between attempts, at first and at
@@ -688,6 +694,8 @@ impl Peer {
                     // device was there, and is tried again in its turn.
                     if epoch() == before {
                         self.unreachable(device);
+                        self.tiering().failed.insert(device.to_owned());
+                        bump(&self.inner.status_changes);
                     }
                 }
             }
@@ -1035,8 +1043,13 @@ impl Peer {
         } else {
             Attention::Unwatched
         };
+        let attempts = if self.tiering().failed.is_empty() {
+            Attempts::NoneFailed
+        } else {
+            Attempts::Failed
+        };
         SyncDetails {
-            state: classify(roster, &theirs, &ours, typing, attention),
+            state: classify(roster, attempts, &theirs, &ours, typing, attention),
             listed,
             connected,
             held,
@@ -1140,7 +1153,11 @@ impl Peer {
         drop(state);
         // Reached: no longer one that wasn't, and the tiers below it may be
         // held back by it.
-        self.tiering().unreachable.remove(device);
+        {
+            let mut tiering = self.tiering();
+            tiering.unreachable.remove(device);
+            tiering.failed.remove(device);
+        }
         bump(&self.inner.tiering_changes);
         self.presence_changed();
     }
@@ -1354,7 +1371,11 @@ impl Peer {
 pub enum SyncState {
     /// No other device is listed, and none is connected.
     Alone,
-    /// Other devices are listed, and none is connected.
+    /// Other devices are listed, none is connected, and no attempt to connect
+    /// has failed yet: sync is expected to work, so this is only waiting.
+    Connecting,
+    /// Other devices are listed, none is connected, and an attempt to connect
+    /// has failed.
     Offline,
     /// Connected, but this device lacks something a peer has, or has typing
     /// held back that its peers don't have yet.
@@ -1392,8 +1413,8 @@ pub struct ConnectedDevice {
 
 impl SyncState {
     /// Whether there is nothing more to wait for: no one to sync with, or
-    /// connected with nothing outstanding. `Offline` isn't (a device may yet
-    /// be reached) and neither is `Behind`.
+    /// connected with nothing outstanding. `Connecting` and `Offline` aren't (a
+    /// device may yet be reached) and neither is `Behind`.
     #[must_use]
     pub const fn is_settled(self) -> bool {
         matches!(self, Self::Alone | Self::Synced | Self::Present)
@@ -1404,6 +1425,7 @@ impl SyncState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Alone => "alone",
+            Self::Connecting => "connecting",
             Self::Offline => "offline",
             Self::Behind => "behind",
             Self::Synced => "synced",
@@ -1417,6 +1439,14 @@ impl SyncState {
 enum Roster {
     Others,
     OnlyUs,
+}
+
+/// Whether an attempt to connect to a listed device has failed, and no device
+/// has connected since.
+#[derive(Debug, PartialEq)]
+enum Attempts {
+    Failed,
+    NoneFailed,
 }
 
 /// Whether typing is held back until someone can see it.
@@ -1434,23 +1464,29 @@ enum Attention {
 }
 
 /// [`SyncState`] from what is known: whether the graph lists other devices,
-/// what each connected peer is known to have, what this device has, whether
-/// typing is held back, and whether another device has a block open.
+/// whether an attempt to connect has failed, what each connected peer is known
+/// to have, what this device has, whether typing is held back, and whether
+/// another device has a block open.
+///
+/// Sync is assumed to work: with others listed and nobody connected, this is
+/// `Connecting` until an attempt has failed, and only then `Offline`.
 ///
 /// Out of date is about what this device is missing or has not sent on
 /// purpose. It is not "the versions differ": saving records this device in
 /// the graph without sending it, so they would differ for ever.
 fn classify(
     roster: Roster,
+    attempts: Attempts,
     theirs: &[Version],
     ours: &Version,
     typing: Typing,
     attention: Attention,
 ) -> SyncState {
     if theirs.is_empty() {
-        return match roster {
-            Roster::Others => SyncState::Offline,
-            Roster::OnlyUs => SyncState::Alone,
+        return match (roster, attempts) {
+            (Roster::Others, Attempts::Failed) => SyncState::Offline,
+            (Roster::Others, Attempts::NoneFailed) => SyncState::Connecting,
+            (Roster::OnlyUs, _) => SyncState::Alone,
         };
     }
     if typing == Typing::Held || theirs.iter().any(|v| !ours.includes(v)) {
@@ -1960,15 +1996,27 @@ mod tests {
     fn the_state_follows_who_is_listed_connected_and_missing() {
         let ours = version_of("ours");
         let theirs = version_of("theirs");
-        use {Attention::*, Roster::*, Typing::*};
+        use {Attempts::*, Attention::*, Roster::*, Typing::*};
         let state = |roster, links: &[Version], typing, attention| {
-            classify(roster, links, &ours, typing, attention)
+            classify(roster, NoneFailed, links, &ours, typing, attention)
+        };
+        let after = |attempts, roster, typing, attention| {
+            classify(roster, attempts, &[], &ours, typing, attention)
         };
 
-        // Nobody connected: whether anyone is listed is all there is to say.
+        // Nobody connected: whether anyone is listed, and whether trying has
+        // failed, is all there is to say. Sync is assumed to work, so waiting
+        // is not offline until an attempt has failed.
         assert_eq!(state(OnlyUs, &[], Sent, Unwatched), SyncState::Alone);
-        assert_eq!(state(Others, &[], Sent, Unwatched), SyncState::Offline);
-        assert_eq!(state(Others, &[], Held, Watched), SyncState::Offline);
+        assert_eq!(state(Others, &[], Sent, Unwatched), SyncState::Connecting);
+        assert_eq!(state(Others, &[], Held, Watched), SyncState::Connecting);
+        assert_eq!(after(Failed, Others, Sent, Unwatched), SyncState::Offline);
+        assert_eq!(after(Failed, Others, Held, Watched), SyncState::Offline);
+        assert_eq!(
+            after(Failed, OnlyUs, Sent, Unwatched),
+            SyncState::Alone,
+            "a failure with nobody listed is nobody to blame"
+        );
 
         // Connected, with nothing outstanding. Who is listed no longer matters.
         assert_eq!(

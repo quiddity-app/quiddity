@@ -26,6 +26,7 @@
   --bullet: #94a3b8; /* slate 400 */
   --scrim: rgb(15 23 42 / 0.4);
   --sync-alone: #94a3b8; /* slate 400 */
+  --sync-connecting: #eab308; /* yellow 500, as behind: both mean "not there yet" */
   --sync-offline: #ef4444; /* red 500 */
   --sync-behind: #eab308; /* yellow 500 */
   --sync-synced: #22c55e; /* green 500 */
@@ -142,6 +143,7 @@
   --color-scrim: var(--scrim);
   --color-selection: var(--selection);
   --color-sync-alone: var(--sync-alone);
+  --color-sync-connecting: var(--sync-connecting);
   --color-sync-offline: var(--sync-offline);
   --color-sync-behind: var(--sync-behind);
   --color-sync-synced: var(--sync-synced);

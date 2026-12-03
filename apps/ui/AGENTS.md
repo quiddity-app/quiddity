@@ -137,7 +137,8 @@ details (Escape or a press elsewhere closes it) with a link to the Devices
 page, which is reached through Settings rather than the sidebar. **A backend may
 have `subscribeStatus`**, which tells the page how this device stands as a
 `SyncDetails`: The `state` (`alone`,
-`offline`, `behind`, `synced` or `present`; `docs/Sync status.md`) and what it
+`connecting` (yellow, as `behind`: nothing has failed yet), `offline` (red: an attempt to
+connect has), `behind`, `synced` or `present`; `docs/Sync status.md`) and what it
 rests on (connected devices, listed devices, blocks held back, devices here).
 `SyncFacts` draws those, in the pop-up and on Stats and debug. The graph
 keeps the latest, and the indicator draws nothing until a backend has said, so

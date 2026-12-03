@@ -1,19 +1,26 @@
-- How a device stands with the others, in five words: alone, offline, behind, synced and present. The app shows it as a cloud with a coloured dot, which opens the details when pressed. [[App sync]]
+- How a device stands with the others, in six words: alone, connecting, offline, behind, synced and present. The app shows it as a cloud with a coloured dot, which opens the details when pressed. [[App sync]]
+- **Sync is assumed to work.** Not being connected yet is not a problem, so it is yellow, and only an attempt that has failed turns it red.
 - The states, in the order they are decided.
 	- **Alone**: no other device is listed in the graph, and none is connected. There is nobody to sync with. (grey)
-	- **Offline**: others are listed and none is connected. (red)
+	- **Connecting**: others are listed, none is connected, and no attempt to connect has failed. The first dial is under way or about to be. (yellow, as behind: both mean "not there yet", and the label says which)
+	- **Offline**: others are listed, none is connected, and an attempt to connect has failed: unreachable, timed out or refused. (red)
 	- **Behind**: connected, but this device is missing something a peer is known to have, or has typing held back that its peers do not have yet. (yellow)
 	- **Present**: connected and nothing outstanding, and another device has a block open. (blue)
 	- **Synced**: connected and nothing outstanding. (green)
 - **A failed save outranks all of them.** If the last attempt to save the graph failed (the saver's, or a push from the page), the cloud says so in red and the pop-up gives the reason, whatever the connection is doing: a green dot over a disk that won't take writes is the worst thing it could say. It clears when a save works. `data-saving` on the button is `failed` or `ok`, and the state's own `data-state` is unchanged. `Peer::set_save_problem` sets it, and `SyncDetails::save_problem` carries it. [[Network log]]
 - **Edits that never reach the app outrank even that.** The page holds its own replica and pushes to the app (the shell), so an edit can be on screen and nowhere else. If a push fails or the shell doesn't answer in 15 seconds, the cloud says "Changes aren't reaching this device's app" in red and the pop-up gives the reason, until a push gets through. The app can't say this itself, since it never hears of an edit that didn't arrive: its own state stays green. `data-sending` on the button is `failed` or `ok`. It is the page's own state (`Graph.getPushProblem`), not part of `SyncDetails`. A page that is frozen or gone can't say it either.
 - Behind comes before present, so a device never claims company while it is out of date.
+- What counts as a failed attempt.
+	- A dial by the dialler that ended before any connection came up: it couldn't connect, timed out, or was refused. It is recorded per device, and any one is enough for offline.
+	- A connection that came and went doesn't count: that device was there.
+	- A device's record is cleared when it connects, so a connection that drops later is yellow again while it is redialled, not red from the failure before. Asking to retry (`Peer::retry_now`) doesn't clear it, so a network change doesn't flicker the dot to yellow.
+	- A peer that is never dialled, such as one that only dials in, has no attempts, so it is yellow, not red. That only affects a headless node, since every device with a UI dials out.
 - What "up to date" means is narrower than "the versions are equal".
 	- Saving records this device in the graph and does not send it, so the versions of two devices would differ for ever after the first save. Behind is only about what this device lacks or is holding back on purpose.
 	- Each connection remembers what its peer is known to have: what it said at the start, plus what has been sent or received since. Sending is counted as delivered, so a change in flight is not behind.
 	- The connected devices are those this device has a connection to, which may be relaying for others. It says nothing of devices further away.
 - `Peer::sync_state` works it out when asked, and `Peer::subscribe_status` says when to ask again: a connection comes or goes, a peer's version moves, presence changes, or typing is held back or sent. [[quiddity-node]]
-- A run that isn't going to stay, such as a background sync on a phone, waits with `Peer::settled(timeout)`: it returns the state once it is alone, synced or present, and otherwise the state at the timeout. [[Background sync]]
+- A run that isn't going to stay, such as a background sync on a phone, waits with `Peer::settled(timeout)`: it returns the state once it is alone, synced or present, and otherwise the state at the timeout (connecting if nothing has failed yet, offline if something has). [[Background sync]]
 	- Settled means *any* listed device is connected and has nothing this one lacks, not every device: most are asleep.
 	- Our own edits count as delivered once written to the connection, as above, so a caller that stops must close the endpoint gracefully.
 	- A device that hasn't joined a graph lists nobody, so it is alone until it meets one.

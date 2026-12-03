@@ -2,6 +2,7 @@ import { editBlock, expect, openEntity, test } from './fixtures';
 
 const states = [
   ['alone', 'No other devices to sync with'],
+  ['connecting', 'Connecting to other devices'],
   ['offline', 'Not connected to any other device'],
   ['behind', 'Connected, but out of date'],
   ['synced', 'Connected and up to date'],
@@ -38,23 +39,29 @@ test('it shows each state the shell can report', async ({ page }) => {
   }
 });
 
-test('each state has a colour of its own', async ({ page }) => {
+test('each state has a colour of its own, except that connecting is as behind', async ({
+  page,
+}) => {
   await page.goto('/');
   const indicator = page.getByRole('button', { name: /^Sync:/ });
   await expect(indicator).toBeVisible();
-  const colours: string[] = [];
+  const colours = new Map<string, string>();
   for (const [state] of states) {
     await page.evaluate((state) => {
       window.__quiddityRemote!.setStatus(state);
     }, state);
     await expect(indicator).toHaveAttribute('data-state', state);
-    colours.push(
+    colours.set(
+      state,
       await indicator
         .locator('span')
         .evaluate((dot) => getComputedStyle(dot).backgroundColor),
     );
   }
-  expect(new Set(colours).size).toBe(states.length);
+  // Both are yellow: not there yet, which the label says more exactly.
+  expect(colours.get('connecting')).toBe(colours.get('behind'));
+  colours.delete('connecting');
+  expect(new Set(colours.values()).size).toBe(colours.size);
 });
 
 test('pressing it shows the details, and a way to the Devices page', async ({

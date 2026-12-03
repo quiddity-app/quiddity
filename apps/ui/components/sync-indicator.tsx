@@ -29,10 +29,17 @@ export const states: Record<
     dot: 'bg-sync-alone',
     about: 'No other device is listed in the graph, and none is connected.',
   },
+  connecting: {
+    label: 'Connecting to other devices',
+    dot: 'bg-sync-connecting',
+    about:
+      'Other devices are listed in the graph, and none is connected yet. Nothing has failed so far.',
+  },
   offline: {
     label: 'Not connected to any other device',
     dot: 'bg-sync-offline',
-    about: 'Other devices are listed in the graph, and none is connected.',
+    about:
+      'Other devices are listed in the graph, none is connected, and an attempt to connect has failed.',
   },
   behind: {
     label: 'Connected, but out of date',
