@@ -51,3 +51,31 @@ test('something that is not a device ID is refused, with the reason', async ({
   // What was typed is kept to correct.
   await expect(page.getByLabel('Device ID')).toHaveValue('not a device');
 });
+
+test('each other device says whether it is connected', async ({ page }) => {
+  const laptop = 'a1'.repeat(32);
+  const phone = 'b2'.repeat(32);
+  await page.goto('/devices/');
+  // The hook exists once the page has started and subscribed to the status.
+  await expect(page.getByRole('button', { name: /^Sync:/ })).toBeVisible();
+  await page.evaluate(
+    ([laptop, phone]) => {
+      window.__quiddityRemote!.listDevice(laptop!, 'Laptop');
+      window.__quiddityRemote!.listDevice(phone!, 'Phone');
+      window.__quiddityRemote!.setStatus('behind', {
+        listed: 2,
+        connected: [{ device: laptop, ahead: true }],
+      });
+    },
+    [laptop, phone],
+  );
+  const row = (name: string) =>
+    page.getByRole('listitem').filter({ hasText: name });
+  await expect(row('Laptop')).toContainText('connected, has more than this');
+  await expect(row('Phone')).toContainText('not connected');
+
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('offline', { listed: 2 });
+  });
+  await expect(row('Laptop')).toContainText('not connected');
+});

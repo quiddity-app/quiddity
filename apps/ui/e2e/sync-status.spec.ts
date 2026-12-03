@@ -115,6 +115,38 @@ test('the details name who is connected and what is held back', async ({
   await expect(details).toContainText('Connected and up to date');
 });
 
+test('the details lead with device names, and say who is expected but not connected', async ({
+  page,
+}) => {
+  const laptop = 'a1'.repeat(32);
+  const phone = 'b2'.repeat(32);
+  await page.goto('/');
+  const indicator = page.getByRole('button', { name: /^Sync:/ });
+  await expect(indicator).toBeVisible();
+  await page.evaluate(
+    ([laptop, phone]) => {
+      window.__quiddityRemote!.listDevice(laptop!, 'Laptop');
+      window.__quiddityRemote!.listDevice(phone!, 'Phone');
+      window.__quiddityRemote!.setStatus('synced', {
+        listed: 2,
+        connected: [{ device: laptop, ahead: false }],
+      });
+    },
+    [laptop, phone],
+  );
+  await indicator.click();
+  const details = page.getByRole('dialog', { name: 'Sync details' });
+  const value = (term: string) =>
+    details
+      .getByText(term, { exact: true })
+      .locator('xpath=following-sibling::dd[1]');
+  await expect(value('Connected')).toContainText('Laptop');
+  await expect(value('Connected')).toContainText('a1a1a1a1…');
+  await expect(value('Connected')).not.toContainText('Phone');
+  await expect(value('Not connected')).toContainText('Phone');
+  await expect(value('Not connected')).not.toContainText('Laptop');
+});
+
 test('Escape and a press elsewhere close the details', async ({ page }) => {
   await page.goto('/');
   const indicator = page.getByRole('button', { name: /^Sync:/ });

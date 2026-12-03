@@ -7,7 +7,7 @@ import { Button, ErrorLine, Input, Page, pageTitle, sectionTitle } from './ui';
 
 import type { Device } from '@/lib/model';
 
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
 
 const when = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
@@ -53,6 +53,34 @@ export function ThisDevice() {
   );
 }
 
+/**
+ * Whether this device is connected to another, now. Says nothing where the
+ * build has no connections to report.
+ */
+function Connection({ id }: Readonly<{ id: string }>) {
+  const details = useSyncDetails();
+  if (details === undefined) {
+    return null;
+  }
+  const link = details.connected.find((c) => c.device === id);
+  return (
+    <span
+      className="flex items-center gap-1.5 text-ink-secondary"
+      data-connection={link === undefined ? 'no' : 'yes'}
+    >
+      <span
+        aria-hidden="true"
+        className={`h-2 w-2 rounded-full ${link === undefined ? 'bg-sync-offline' : 'bg-sync-synced'}`}
+      />
+      {link === undefined
+        ? 'not connected'
+        : link.ahead
+          ? 'connected, has more than this'
+          : 'connected'}
+    </span>
+  );
+}
+
 function DeviceRow({
   device,
   isThis,
@@ -70,7 +98,11 @@ function DeviceRow({
         >
           {label}
         </span>
-        {isThis ? <span className="font-medium">this device</span> : null}
+        {isThis ? (
+          <span className="font-medium">this device</span>
+        ) : (
+          <Connection id={device.id} />
+        )}
         <span className="text-ink-muted">
           last saved{' '}
           <time dateTime={date.toISOString()}>{when.format(date)}</time>

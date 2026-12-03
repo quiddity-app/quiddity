@@ -152,6 +152,19 @@ impl Replica {
         js(&self.view.devices())
     }
 
+    /// Lists a device as one that has stored nothing, seen at `seen_ms`
+    /// (milliseconds since the epoch), unless it is listed already.
+    #[wasm_bindgen(js_name = listDevice)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a JavaScript date is a whole number of milliseconds well within i64"
+    )]
+    pub fn list_device(&self, id: &str, seen_ms: f64) -> Result<(), JsError> {
+        let seen = jiff::Timestamp::from_millisecond(seen_ms as i64)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        Ok(self.view.list_device(id, seen)?)
+    }
+
     /// Names a listed device, or clears its name if `name` is blank. False if
     /// the device isn't listed.
     #[wasm_bindgen(js_name = nameDevice)]

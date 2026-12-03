@@ -18,8 +18,8 @@
 	- Our own edits count as delivered once written to the connection, as above, so a caller that stops must close the endpoint gracefully.
 	- A device that hasn't joined a graph lists nobody, so it is alone until it meets one.
 - Details: pressing the cloud opens a pop-up with the state and what it rests on, and a link to the Devices page. [[Stats and debug]] shows the same.
-	- Connected: each device by ID (shortened, with the whole ID as its tooltip), and whether it is known to have something this device lacks. A device with two connections, because both dialled at once, is listed once.
-	- Listed: the other devices the graph lists, connected or not. Typing held back: how many blocks. Here now: how many devices have a block open.
+	- Connected: each device by the name it was given, if any, with its ID beside it (shortened, with the whole ID as its tooltip), and whether it is known to have something this device lacks. An unnamed device is its ID alone. A device with two connections, because both dialled at once, is listed once.
+	- Listed: how many other devices the graph lists, connected or not. Not connected: which of them are not connected, by name, so that it is plain who was expected and hasn't been reached. The page works both out from the graph's device list and the connected devices, so the node doesn't send names. Typing held back: how many blocks. Here now: how many devices have a block open.
 	- `Peer::sync_details` gathers them, and `sync_state` is its `state`, so the two can't disagree.
 - Not yet: it cannot say how far behind. Behind can show for a moment whenever typing is held back, before the [[Publish gate]] lets it go.
 - The headless node reports it too: `serve --debug-http` answers `GET /status` with the state's word and the connected devices. [[quiddity-node]]

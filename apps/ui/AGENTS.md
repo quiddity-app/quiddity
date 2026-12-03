@@ -47,7 +47,9 @@ the current entity in the middle, open secondaries on the right.
   the pushed version past it. A replica that joined a compacted graph has no
   history to send, so sending from before what it was given would fail for
   ever. The memory backend plays another device through
-  `window.__quiddityRemote`, for `e2e/remote.spec.ts`, and keeps what the
+  `window.__quiddityRemote`, for `e2e/remote.spec.ts` (its `listDevice` has
+  another device let a third in and name it, so the Devices page and the cloud
+  have devices to show), and keeps what the
   shell would have been told (the block being edited, and what each push was
   typed in) for `e2e/focus.spec.ts`. **`Graph.focus`/`blur` report the block
   being edited**, flushing first so the shell has the typing before the move;

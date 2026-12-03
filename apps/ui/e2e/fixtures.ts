@@ -44,6 +44,8 @@ declare global {
         mime: string,
         size: number,
       ): void;
+      /** Another device lets a third in, and may name it. */
+      listDevice(id: string, name?: string): void;
       /** The hashes of the files the page has kept. */
       kept: string[];
       /** The blocks the page last said it was editing. */

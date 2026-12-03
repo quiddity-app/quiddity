@@ -23,6 +23,7 @@
 	- Devices that both dial may end up with two connections. That works, and sends everything twice.
 	- `serve --local` does not dial: with no address lookup there is no way to find a device from its ID.
 - Devices can be named, and removed, from the Devices page.
+	- Each device other than this one says whether it is connected now, and whether it is known to have something this device lacks, beside its name. A listed device that is not connected says so, which is how to see who is expected and missing. [[Sync status]]
 	- A name is what a person calls a device, so the list says which is which: the ID says only which device it is. Any device may name any other. It is kept in the device's entry beside what it stored, as an edit like any other, and the later of two names wins. A blank name clears it.
 	- Removing a device deletes its entry, which syncs like any edit. Devices that have the edit stop letting it connect, and it stops holding back [[Compaction]]. This device cannot be removed from its own list, since it would list itself again the next time it saved.
 	- A device that is still running, and saves, lists itself again, with the name it had. Removal is for devices that are gone, not a way to lock one out: a device that has not yet received the edit still lets it in.

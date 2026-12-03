@@ -10,7 +10,7 @@ use quiddity_core::syntax::{
     is_properties_block, normalise_name, parse_block, parse_properties_block, ref_items,
     text_with_links,
 };
-use quiddity_core::{BlockId, Home, Identity, Index, Resolution, ensure_journal};
+use quiddity_core::{BlockId, Home, Identity, Index, Resolution, Version, ensure_journal};
 use serde::Serialize;
 
 use crate::virtual_entity::Named;
@@ -887,6 +887,14 @@ impl View {
                 name: d.name,
             })
             .collect()
+    }
+
+    /// Lists the device `id` as one that has stored nothing yet, seen at
+    /// `seen`, unless it is listed already. It is what a device does for a
+    /// newcomer it lets in; the UI's test backend uses it to play that.
+    pub fn list_device(&self, id: &str, seen: Timestamp) -> Result<()> {
+        self.structural();
+        Ok(self.graph.vouch_for(id, &Version::default(), seen)?)
     }
 
     /// Names the listed device `id`, or clears its name if `name` is blank.
