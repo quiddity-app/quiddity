@@ -156,8 +156,12 @@ check both, and that the colours differ.
 app's Go menu share) and Delete Entity for the main pane's entity
 (`docs/Menus.md`). **`/settings/` (`components/settings.tsx`) is the
 one place the menu leads for the app itself**: it links the entrypoints with
-`in: "settings"` (Devices, Stats and debug) and About, so a new page of that
-kind goes in `nav.ts` and gets a line in `purposes`, not a menu item. It needs no
+`in: "settings"` (Devices) and About under The app, with `in: "stats"` (Graph
+counts, Virtual entities) under Stats and `in: "debugging"` (Sync, Consistency
+check) under Debugging, so a new page of that kind goes in `nav.ts` (the Go menu
+in `menu.rs` too: a test holds them together) and gets a line in `purposes`, not
+a menu item. **Check for Updates is a button on Settings**, drawn once the shell has
+said it can update. It needs no
 graph and is drawn at export time, as About is. About is a plain link to `/about/`
 (`components/about.tsx`). That page fetches `licenses.json`, which
 `scripts/licenses.mjs` writes into `public/` (`dev` and `build` run it through
@@ -178,7 +182,7 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   sends one string on the `menu` event (`delete-entity`, `check-for-updates`, `about`, or `go:<path>` for an
   entrypoint; anything else is ignored), and the page tells the shell
   whether an entity is open (`set_entity_open`) so File ▸ Delete Entity is only
-  on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as the More menu's item does; the item is shown once the shell has said it `updates_supported`, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
+  on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as Settings' button does; the item is shown once the shell has said it `updates_supported`, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
   the sidebar's links do, so it drops the side pane.
 
 ## Journal picker
@@ -207,15 +211,17 @@ by `e2e/calendar-model.spec.ts`) for the journals page and a journal, shown by
 
 ## Stats and debug
 
-`/stats/` (`components/stats.tsx`, linked from Settings with Devices) shows
-`graph.stats()` (counts, and a table of the virtual entities with their incoming
-links) and the result of `graph.check()` (`docs/Stats and debug.md`).
+A page per function, linked from Settings under Stats and Debugging
+(`docs/Stats and debug.md`): `/stats/` (Graph counts) and `/virtual-entities/`
+(`components/stats.tsx`) show `graph.stats()`, and `/sync/` and `/check/`
+(`components/debugging.tsx`) show the sync state and the result of
+`graph.check()`.
 
-- **The Sync section** spells out the sync indicator's state (`states` is
+- **The Sync page** spells out the sync indicator's state (`states` is
   exported from `sync-indicator.tsx`, with what each means) and counts the
   devices the graph lists. Without a status (the published site) it says the
   build can't sync.
-- **The Sync section also shows this device's ID and the network log**
+- **It also shows this device's ID and the network log**
   (`SyncDetails.device` and `.log`, newest first, with Copy log), from
   `Peer::events` (`docs/Network log.md`). The memory backend's `setStatus`
   takes `device` and `log` in its details.

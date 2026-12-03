@@ -11,7 +11,7 @@ for (const [path, name, sections] of [
   ['/settings/', 'Settings', true],
   ['/devices/', 'Devices', true],
   ['/journals/', 'Journals', true],
-  ['/stats/', 'Stats and debug', true],
+  ['/stats/', 'Graph counts', true],
 ] as const) {
   test(`${name} has a title scaled with its text, with the common spacing`, async ({
     page,

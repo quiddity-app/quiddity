@@ -1,6 +1,6 @@
 - The desktop app can update itself from the releases [[Releases]] publishes, using [[tauri-plugin-updater]]. Android has no in-app update.
 - What the user sees
-	- **Check for Updates** asks again whenever the user wants. In the More menu it is above Delete Entity, and on macOS the app menu has it too, straight after About. It says **Checking for updates…** beside search, then either shows the Update button or says **Up to date** or **Couldn't check for updates** for a few seconds. Windows and Linux have no menu bar, so the More menu is where it is there. It isn't offered in a browser, or on Android. [[Menus]]
+	- **Check for Updates** asks again whenever the user wants. It is a button on the [[Settings page]], and on macOS the app menu has it too, straight after About. It says **Checking for updates…** beside search, then either shows the Update button or says **Up to date** or **Couldn't check for updates** for a few seconds. Windows and Linux have no menu bar, so Settings is where it is there. It isn't offered in a browser, or on Android. [[Menus]]
 	- When the app opens it asks the release feed whether there is a newer version. If there is, an **Update to X.Y.Z** button appears above the page, beside search, with the release's notes as its tooltip. Nothing is downloaded or installed until it is pressed.
 	- Pressing it downloads the update, checks its signature, installs it and restarts the app. If that fails the button says so and can be pressed again.
 	- A browser tab and the published site show nothing: they are always the latest build.

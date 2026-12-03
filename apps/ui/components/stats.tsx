@@ -1,11 +1,9 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 
 import { Region, Skeleton } from './boundary';
 import { EntityLink } from './entity-link';
-import { NetworkLog } from './network-log';
-import { states, SyncFacts } from './sync-indicator';
 import {
   Button,
   ErrorLine,
@@ -13,12 +11,11 @@ import {
   Page,
   pageTitle,
   sectionTitle,
-  subsectionTitle,
 } from './ui';
 
-import type { Check, Outcome, Stats } from '@/lib/model';
+import type { Stats } from '@/lib/model';
 
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useRead } from '@/lib/use-graph';
 
 /** Virtual entities drawn at first, and added by "Show more". A graph can link to thousands of names. */
 const ROWS = 100;
@@ -166,179 +163,40 @@ function Virtuals({ stats }: Readonly<{ stats: Stats }>) {
   );
 }
 
-function Outcomes({
-  title,
-  outcomes,
-}: Readonly<{ title: string; outcomes: Outcome[] }>) {
-  return (
-    <section className="mb-4">
-      <h3 className={subsectionTitle}>{title}</h3>
-      <ul className="space-y-2">
-        {outcomes.map((outcome) => {
-          const n = outcome.problems.length;
-          return (
-            <li key={outcome.name}>
-              <p>
-                <span
-                  className={
-                    n === 0 ? 'text-ink-secondary' : 'font-medium text-danger'
-                  }
-                >
-                  {n === 0 ? 'Passed' : n === 1 ? '1 problem' : `${n} problems`}
-                </span>
-                {': '}
-                {outcome.name}
-              </p>
-              {n > 0 ? (
-                <ul className="ml-6 list-disc">
-                  {outcome.problems.map((problem, i) => (
-                    <li key={`${i}:${problem.message}`} className="break-words">
-                      {problem.id ? (
-                        <EntityLink id={problem.id} className={linkClass}>
-                          {problem.message}
-                        </EntityLink>
-                      ) : (
-                        problem.message
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-/**
- * The check reads the whole graph again, so it is run when asked and not on
- * every edit, and says when what it found is out of date.
- */
-function Consistency() {
-  const graph = useGraph();
-  const revision = useRead((g) => g.getRevision());
-  const [ran, setRan] = useState<{ check: Check; revision: number } | null>(
-    null,
-  );
-  const [failure, setFailure] = useState<string | null>(null);
-  const faults =
-    ran?.check.integrity.reduce((n, o) => n + o.problems.length, 0) ?? 0;
-  return (
-    <section aria-labelledby="consistency" className="mb-8">
-      <h2 id="consistency" className={sectionTitle}>
-        Consistency check
-      </h2>
-      <p className="mb-2 text-ink-secondary">
-        Compares what Quiddity keeps in step with the graph (its list of blocks,
-        its index of names and links) against a fresh reading of it, and looks
-        for what the text says that doesn’t add up. It reads the whole graph, so
-        it runs when asked.
-      </p>
-      <p className="mb-3 flex flex-wrap items-center gap-3">
-        <Button
-          onClick={() => {
-            try {
-              setRan({ check: graph.check(), revision: graph.getRevision() });
-              setFailure(null);
-            } catch (error) {
-              setFailure(
-                error instanceof Error ? error.message : String(error),
-              );
-            }
-          }}
-        >
-          {ran ? 'Run again' : 'Run check'}
-        </Button>
-        {ran && ran.revision !== revision ? (
-          <span className="text-ink-secondary">
-            The graph has changed since this ran.
-          </span>
-        ) : null}
-      </p>
-      {failure ? <ErrorLine>{failure}</ErrorLine> : null}
-      {ran ? (
-        <div aria-live="polite">
-          <p role="status" className="mb-3 font-medium">
-            {faults === 0
-              ? 'The graph agrees with itself.'
-              : `${faults} ${faults === 1 ? 'fault' : 'faults'} found.`}
-          </p>
-          <Outcomes title="Integrity" outcomes={ran.check.integrity} />
-          <Outcomes title="Content" outcomes={ran.check.content} />
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-/**
- * How this device stands with the others, spelt out: the indicator's state and
- * what it means, and the devices the graph lists. The published site's
- * backend can't say, and the page says so.
- */
-function Sync() {
-  const graph = useGraph();
-  const details = useSyncExternalStore(
-    graph.subscribeToStatus,
-    graph.getStatus,
-    graph.getStatus,
-  );
-  return (
-    <section aria-labelledby="sync" className="mb-8">
-      <h2 id="sync" className={sectionTitle}>
-        Sync
-      </h2>
-      {details === undefined ? (
-        <p className="text-ink-secondary">
-          This build can’t sync, so it has no state to show.
-        </p>
-      ) : (
-        <>
-          <p className="mb-2 flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className={`h-2.5 w-2.5 rounded-full ${states[details.state].dot}`}
-            />
-            <span data-state={details.state}>
-              <span className="capitalize">{details.state}</span>:{' '}
-              {states[details.state].label}
-            </span>
-          </p>
-          <p className="mb-3 text-ink-secondary">
-            {states[details.state].about}
-          </p>
-          <SyncFacts details={details} />
-          <NetworkLog details={details} />
-        </>
-      )}
-    </section>
-  );
-}
-
-function Counted() {
-  const stats = useRead((g) => g.stats());
-  return (
-    <>
-      <Numbers stats={stats} />
-      <Virtuals stats={stats} />
-    </>
-  );
-}
-
-export function StatsAndDebug() {
+/** What the graph holds, as numbers. */
+export function GraphCounts() {
   return (
     <Page width="table">
-      <h1 className={pageTitle}>Stats and debug</h1>
+      <h1 className={pageTitle}>Graph counts</h1>
       <Region
         pending={<Skeleton className="h-4 w-1/2" />}
         failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
       >
-        <Counted />
-        <Sync />
-        <Consistency />
+        <Counts />
       </Region>
     </Page>
   );
+}
+
+function Counts() {
+  return <Numbers stats={useRead((g) => g.stats())} />;
+}
+
+/** The names that are linked to, or used as a key, and that no entity has. */
+export function VirtualEntities() {
+  return (
+    <Page width="table">
+      <h1 className={pageTitle}>Virtual entities</h1>
+      <Region
+        pending={<Skeleton className="h-4 w-1/2" />}
+        failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
+      >
+        <Listed />
+      </Region>
+    </Page>
+  );
+}
+
+function Listed() {
+  return <Virtuals stats={useRead((g) => g.stats())} />;
 }

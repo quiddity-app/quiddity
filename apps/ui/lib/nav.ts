@@ -108,7 +108,8 @@ export function viewHref(
 /**
  * Fixed places in the app, as opposed to entities in the graph. The sidebar
  * lists the ones in it, the More menu has Settings, and the pages marked
- * `settings` are reached from that page. The app's Go menu
+ * `settings`, `stats` or `debugging` are reached from that page, under the
+ * heading of that name. The app's Go menu
  * (`apps/app/src-tauri/src/menu.rs`) lists all of them, with these paths.
  */
 export const entrypoints = [
@@ -117,7 +118,10 @@ export const entrypoints = [
   { title: 'Graph', href: '/graph/', in: 'sidebar' },
   { title: 'Settings', href: '/settings/', in: 'menu' },
   { title: 'Devices', href: '/devices/', in: 'settings' },
-  { title: 'Stats and debug', href: '/stats/', in: 'settings' },
+  { title: 'Graph counts', href: '/stats/', in: 'stats' },
+  { title: 'Virtual entities', href: '/virtual-entities/', in: 'stats' },
+  { title: 'Sync', href: '/sync/', in: 'debugging' },
+  { title: 'Consistency check', href: '/check/', in: 'debugging' },
 ] as const;
 
 /** The Settings page's path, as in `entrypoints` (the Mac's Preferences… opens it). */

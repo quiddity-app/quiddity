@@ -1,7 +1,8 @@
-- The Settings page is the way to everything about the app itself rather than the graph: its settings, the Devices page ([[Add a device]]), [[Stats and debug]] and the [[About page]]. It is at `/settings/`, and it is the More menu's link to all of them, so the menu doesn't grow a line for each. Part of the [[User guide]]. [[Menus]]
+- The Settings page is the way to everything about the app itself rather than the graph: its settings, the Devices page ([[Add a device]]), the pages of [[Stats and debug]], Check for Updates and the [[About page]]. It is at `/settings/`, and it is the More menu's link to all of them, so the menu doesn't grow a line for each. Part of the [[User guide]]. [[Menus]]
 - There are no settings yet. The page says so, and is where they will go.
-- Under **The app** each page is a link with a line saying what it is for: **Devices**, **Stats and debug** and **About**.
-	- Devices and Stats and debug are still entrypoints, so a link written in a page's text, the Mac's Go menu and the sync pop-up reach them directly. [[Links]]
+- Under **The app** each page is a link with a line saying what it is for: **Devices** and **About**. **Check for Updates** is a button there too, in the desktop app only, and asks for a new version. [[Updates]]
+- **Stats** and **Debugging** are sections of their own, each with a link for every function: **Graph counts** and **Virtual entities**, then **Sync** and **Consistency check**. [[Stats and debug]]
+	- Devices and the pages of Stats and Debugging are still entrypoints, so a link written in a page's text, the Mac's Go menu and the sync pop-up reach them directly. [[Links]]
 - It needs no graph, so like the [[About page]] it is drawn when the site is built and is there at once.
 - On macOS the Go menu has **Settings** after the Graph, and the app menu has **Preferences…** (Cmd-,), which opens the same page. [[Menus]]
 - [[Developer guide]]

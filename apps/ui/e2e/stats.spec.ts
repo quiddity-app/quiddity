@@ -9,23 +9,27 @@ async function linkToNowhere(page: import('@playwright/test').Page) {
   await page.keyboard.press('Escape');
 }
 
-async function openStats(page: import('@playwright/test').Page) {
+/** Opens the page called `title` from Settings, as a person would. */
+async function openFromSettings(
+  page: import('@playwright/test').Page,
+  title: string,
+) {
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
   await page
     .locator('main')
-    .getByRole('link', { name: 'Stats and debug', exact: true })
+    .getByRole('link', { name: title, exact: true })
     .click();
   await expect(
-    page.getByRole('heading', { name: 'Stats and debug', level: 1 }),
+    page.getByRole('heading', { name: title, level: 1 }),
   ).toBeVisible();
 }
 
-test('the Stats and debug page is reached from Settings and counts the graph', async ({
+test('the Graph counts page is reached from Settings and counts the graph', async ({
   page,
 }) => {
   await page.goto('/');
-  await openStats(page);
+  await openFromSettings(page, 'Graph counts');
   const numbers = page.getByRole('region', { name: 'The graph' });
   for (const label of [
     'Blocks',
@@ -49,7 +53,7 @@ test('a virtual entity is listed with its ID and how many links it has', async (
 }) => {
   await page.goto('/');
   await linkToNowhere(page);
-  await openStats(page);
+  await openFromSettings(page, 'Virtual entities');
 
   const row = page.getByRole('row', { name: /^Fresh/ });
   await expect(row.getByRole('rowheader')).toHaveText('Fresh');
@@ -66,7 +70,7 @@ test('a virtual entity is listed with its ID and how many links it has', async (
 test('a property key nobody has made is a virtual entity used as a key', async ({
   page,
 }) => {
-  await page.goto('/stats/');
+  await page.goto('/virtual-entities/');
   // The made-up graph's CRDT page writes `merges::`, which no entity defines.
   const row = page.getByRole('row', { name: /^merges/ });
   await expect(row.getByRole('cell')).toHaveText(['~merges', '0', '0', '1']);
@@ -75,7 +79,7 @@ test('a property key nobody has made is a virtual entity used as a key', async (
 test('the consistency check runs when asked, and says when it is out of date', async ({
   page,
 }) => {
-  await page.goto('/stats/');
+  await page.goto('/check/');
   await expect(page.getByRole('status')).toHaveCount(0);
   await page.getByRole('button', { name: 'Run check' }).click();
   await expect(page.getByRole('status')).toHaveText(
@@ -104,7 +108,7 @@ test('the Sync section says how this device stands with the others', async ({
   page,
 }) => {
   await page.goto('/');
-  await openStats(page);
+  await openFromSettings(page, 'Sync');
   const sync = page.getByRole('region', { name: 'Sync' });
   await expect(
     sync.getByText('Alone: No other devices to sync with'),
@@ -133,7 +137,7 @@ test('the Sync section shows this device and what the network has lately done', 
   page,
 }) => {
   await page.goto('/');
-  await openStats(page);
+  await openFromSettings(page, 'Sync');
   const sync = page.getByRole('region', { name: 'Sync' });
   await expect(sync.getByText('Nothing has happened yet.')).toBeVisible();
 
