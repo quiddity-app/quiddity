@@ -705,12 +705,16 @@ async fn retrying_dials_a_device_that_was_being_left_alone() {
     drop(b_endpoint);
     home.set_redial(Duration::from_hours(1), Duration::from_hours(1));
     home.set_handshake_timeout(Duration::from_millis(50));
+    // Nothing has been tried, so nothing has failed: sync is still expected.
+    assert_eq!(home.sync_state(), SyncState::Connecting);
     let dialler = dialler(
         &home,
         &home_router,
         Arc::new(Mutex::new(vec![b_addr.clone()])),
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
+    // Now an attempt has failed, and only now is it offline.
+    becomes(&home, SyncState::Offline).await;
 
     let b = Peer::new(
         Graph::blank(),
@@ -732,6 +736,9 @@ async fn retrying_dials_a_device_that_was_being_left_alone() {
 
     home.retry_now();
     converged(&[&home, &b]).await;
+    // Connecting clears the failure, so a later disconnection starts as
+    // waiting again, not as the old failure.
+    becomes(&home, SyncState::Synced).await;
 
     dialler.abort();
     home_router.shutdown().await.unwrap();
@@ -1128,7 +1135,11 @@ async fn the_sync_state_follows_connections_typing_and_presence() {
     let alone = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "me");
     assert_eq!(alone.sync_state(), SyncState::Alone);
     alone.allow("someone").unwrap();
-    assert_eq!(alone.sync_state(), SyncState::Offline);
+    assert_eq!(
+        alone.sync_state(),
+        SyncState::Connecting,
+        "nothing has been tried, so nothing has failed"
+    );
 
     let (laptop, phone, routers, task) = connected_pair(Duration::from_mins(1)).await;
     let mut changes = phone.subscribe_status();
@@ -1171,8 +1182,9 @@ async fn the_sync_state_follows_connections_typing_and_presence() {
     becomes(&phone, SyncState::Synced).await;
 
     // The other goes away, and the listed device is still there to dial.
+    // Nothing here dials it, so no attempt has failed: only waiting.
     routers[0].shutdown().await.unwrap();
-    becomes(&phone, SyncState::Offline).await;
+    becomes(&phone, SyncState::Connecting).await;
     assert!(phone.sync_details().connected.is_empty());
     assert_eq!(phone.sync_details().listed, 1);
 
@@ -1202,7 +1214,7 @@ async fn settled_waits_for_a_connection_and_gives_up_at_the_timeout() {
     let started = std::time::Instant::now();
     assert_eq!(
         alone.settled(Duration::from_millis(300)).await,
-        SyncState::Offline
+        SyncState::Connecting
     );
     assert!(
         started.elapsed() >= Duration::from_millis(300),
@@ -1240,6 +1252,7 @@ async fn settled_returns_once_the_peers_graph_has_arrived() {
 fn only_alone_and_connected_with_nothing_outstanding_are_settled() {
     for (state, settled) in [
         (SyncState::Alone, true),
+        (SyncState::Connecting, false),
         (SyncState::Offline, false),
         (SyncState::Behind, false),
         (SyncState::Synced, true),

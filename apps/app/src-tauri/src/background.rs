@@ -26,7 +26,8 @@ pub enum Outcome {
     NoGraph,
     /// The state it was in at the end, which is what the caller decides
     /// whether to try again from: settled (see [`SyncState::is_settled`]), or
-    /// `Offline` if nobody was reached, or `Behind` if it was cut off.
+    /// `Connecting` or `Offline` if nobody was reached, or `Behind` if it was
+    /// cut off.
     Done(SyncState),
 }
 
@@ -173,6 +174,7 @@ mod tests {
             (Outcome::Done(SyncState::Alone), 0),
             (Outcome::Done(SyncState::Synced), 0),
             (Outcome::Done(SyncState::Present), 0),
+            (Outcome::Done(SyncState::Connecting), 1),
             (Outcome::Done(SyncState::Offline), 1),
             (Outcome::Done(SyncState::Behind), 2),
             (Outcome::NoGraph, 3),
@@ -268,7 +270,8 @@ mod tests {
         window.peer().allow("somebody").unwrap();
         let started = std::time::Instant::now();
         let quick = once(&dir, Duration::from_millis(200)).await;
-        assert_eq!(quick.unwrap(), Outcome::Done(SyncState::Offline));
+        // Nothing dials in this test, so nothing has failed: still waiting.
+        assert_eq!(quick.unwrap(), Outcome::Done(SyncState::Connecting));
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert!(
             process::look_for(&dir).is_some(),

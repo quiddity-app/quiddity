@@ -16,7 +16,9 @@ export interface EntityRef {
 export type SyncState =
   /** No other device is listed, and none is connected. */
   | 'alone'
-  /** Others are listed and none is connected. */
+  /** Others are listed, none is connected, and no attempt has failed yet. */
+  | 'connecting'
+  /** Others are listed, none is connected, and an attempt to connect failed. */
   | 'offline'
   /** Connected, but something is missing on one side, or typing is held back. */
   | 'behind'
