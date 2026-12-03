@@ -1,4 +1,10 @@
-- Stats and debug is a page for finding out what is in the graph, and whether what Quiddity has worked out from it is right. It is linked from the [[Settings page]] (in the More menu), and is in the Mac's Go menu, as **Stats and debug**, at `/stats/`. Nothing on it changes the graph. [[Menus]] [[The UI]]
+- Stats and debug is for finding out what is in the graph, and whether what Quiddity has worked out from it is right. It is two sections of the [[Settings page]] (in the More menu), **Stats** and **Debugging**, with a page for each function, and each page is in the Mac's Go menu. Nothing on them changes the graph. [[Menus]] [[The UI]]
+- Stats
+	- **Graph counts**, at `/stats/`: the numbers under The graph below.
+	- **Virtual entities**, at `/virtual-entities/`: the table under Virtual entities below.
+- Debugging
+	- **Sync**, at `/sync/`: the Sync section below.
+	- **Consistency check**, at `/check/`: the consistency check below.
 - The graph
 	- Numbers, each with a hint when the label is hovered: blocks, entities (a merged duplicate is not one), journal pages, merged duplicates, files, links to entities, links to nowhere, blocks with an ambiguous link, orphans and virtual entities.
 	- An orphan is an entity that nothing links to and that links to nothing, apart from journal pages, which would swamp the count. A link to nowhere counts as a link out, so a page whose only link is to a name nobody has made is not an orphan.

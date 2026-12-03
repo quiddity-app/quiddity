@@ -21,7 +21,15 @@ test('the More menu leads to Settings, which is not in the sidebar', async ({
 
   await more.click();
   // The pages about the app are behind it, not in the menu itself.
-  for (const name of ['Devices', 'Stats and debug', 'About']) {
+  for (const name of [
+    'Devices',
+    'Graph counts',
+    'Virtual entities',
+    'Sync',
+    'Consistency check',
+    'About',
+    'Check for Updates',
+  ]) {
     await expect(page.getByRole('menuitem', { name, exact: true })).toHaveCount(
       0,
     );
@@ -33,15 +41,31 @@ test('the More menu leads to Settings, which is not in the sidebar', async ({
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
-test('Settings links to About, Devices and Stats and debug', async ({
+test('Settings links to About, Devices, and a page for each stat and debugging tool', async ({
   page,
 }) => {
   await page.goto('/settings/');
   const main = page.locator('main');
+  // Stats and Debugging are sections of their own, each with a page per function.
+  for (const [section, links] of [
+    ['The app', ['Devices', 'About']],
+    ['Stats', ['Graph counts', 'Virtual entities']],
+    ['Debugging', ['Sync', 'Consistency check']],
+  ] as const) {
+    const region = main.getByRole('region', { name: section, exact: true });
+    for (const link of links) {
+      await expect(
+        region.getByRole('link', { name: link, exact: true }),
+      ).toBeVisible();
+    }
+  }
   for (const [link, heading] of [
     ['About', 'About Quiddity'],
     ['Devices', 'Devices'],
-    ['Stats and debug', 'Stats and debug'],
+    ['Graph counts', 'Graph counts'],
+    ['Virtual entities', 'Virtual entities'],
+    ['Sync', 'Sync'],
+    ['Consistency check', 'Consistency check'],
   ]) {
     await main.getByRole('link', { name: link, exact: true }).click();
     await expect(

@@ -1,10 +1,10 @@
 import { ClientPage } from '@/components/client-page';
-import { StatsAndDebug } from '@/components/stats';
+import { GraphCounts } from '@/components/stats';
 
 export default function StatsPage() {
   return (
     <ClientPage>
-      <StatsAndDebug />
+      <GraphCounts />
     </ClientPage>
   );
 }

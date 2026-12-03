@@ -23,7 +23,7 @@ favourite:: true
 	- [[Search]]: Cmd/Ctrl-K, by [[Title matching]] and [[Text search]].
 	- [[Menus]]: the More menu, deleting an entity, and the Mac's File and Go menus.
 	- [[Window title]]: the title bar and the browser tab say which page you are on.
-	- [[Settings page]]: the More menu's way to settings (none yet), devices, stats and debug, and the about page.
+	- [[Settings page]]: the More menu's way to settings (none yet), devices, updates, stats, debugging and the about page.
 	- [[About page]]: what Quiddity is built from, and each part's licence.
 	- [[All entities]]: every entity as a table, to sort and tidy.
 	- [[Graph view]]: every entity and the links between them, drawn.

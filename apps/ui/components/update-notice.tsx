@@ -8,7 +8,7 @@ import { checkForUpdate, installUpdate, useUpdates } from '@/lib/updates';
 
 /**
  * Offers the update the app has found. It looks once when the app opens, and
- * again when the user asks (the More menu, or the app menu on macOS), in which
+ * again when the user asks (Settings, or the app menu on macOS), in which
  * case it also says when there is nothing newer or the check failed. Nothing
  * is installed until the user asks; installing restarts the app, so it says
  * so. It draws nothing in a browser, or while there is nothing to say.

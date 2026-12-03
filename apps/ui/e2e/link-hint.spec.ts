@@ -80,5 +80,5 @@ test("a link to an app page shows the page's name", async ({ page }) => {
     .locator('main article')
     .getByRole('link', { name: 'stats' })
     .hover();
-  await expect(status(page)).toHaveText('Stats and debug');
+  await expect(status(page)).toHaveText('Graph counts');
 });
