@@ -114,6 +114,9 @@ interface Remote {
     mime: string,
     size: number,
   ): void;
+  /** Another device lets a third in and, if it says so, names it: the device
+   * the page then lists. */
+  listDevice(id: string, name?: string): void;
   /** The hashes of the files this page has kept. */
   kept: string[];
   /** The blocks the page last said it was editing. */
@@ -355,6 +358,14 @@ export const memoryBackend: Backend = {
         other.attachBlob(page, hash, mime, BigInt(size), name);
         onUpdates(other.exportUpdates(before));
       },
+      listDevice(id: string, name?: string) {
+        const before = other.version();
+        other.listDevice(id, Date.now());
+        if (name !== undefined) {
+          other.nameDevice(id, name);
+        }
+        onUpdates(other.exportUpdates(before));
+      },
     });
   },
 };
@@ -365,6 +376,7 @@ function remote(): Remote {
   w.__quiddityRemote ??= {
     createEntity() {},
     createBlob() {},
+    listDevice() {},
     kept: [],
     focus: [],
     typed: [],

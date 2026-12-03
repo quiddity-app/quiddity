@@ -4,6 +4,8 @@ import { use, useDeferredValue, useMemo, useSyncExternalStore } from 'react';
 
 import { bootGraph, type Graph } from './graph';
 
+import type { SyncDetails } from './model';
+
 /** The graph; suspends until it has loaded. */
 export function useGraph(): Graph {
   return use(bootGraph());
@@ -44,4 +46,18 @@ export function useDeferredRead<T>(
   // `read` is the caller's, and made afresh each render: `deps` stand for it.
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/use-memo
   return useMemo(() => read(graph), [graph, deferred, ...deps]);
+}
+
+/**
+ * How this device stands with the others, kept up to date: undefined where
+ * the build has nothing to sync with (the published site), or before the
+ * shell has said.
+ */
+export function useSyncDetails(): SyncDetails | undefined {
+  const graph = useGraph();
+  return useSyncExternalStore(
+    graph.subscribeToStatus,
+    graph.getStatus,
+    graph.getStatus,
+  );
 }

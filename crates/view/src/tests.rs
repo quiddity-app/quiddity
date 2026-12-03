@@ -3476,6 +3476,20 @@ fn devices_are_listed_most_recently_seen_first() {
 }
 
 #[test]
+fn a_device_can_be_listed_and_a_listed_one_is_left_as_it_is() {
+    let v = view_with(|_| {});
+    let first = "2026-10-01T00:00:00Z".parse().unwrap();
+    v.list_device("peer", first).unwrap();
+    assert!(v.name_device("peer", "Phone").unwrap());
+    v.list_device("peer", "2026-11-01T00:00:00Z".parse().unwrap())
+        .unwrap();
+    let listed = v.devices();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].seen, "2026-10-01T00:00:00Z", "not seen again");
+    assert_eq!(listed[0].name.as_deref(), Some("Phone"), "name kept");
+}
+
+#[test]
 fn a_replica_that_has_joined_nothing_is_blank() {
     let blank = View::new(Graph::blank()).unwrap();
     assert!(blank.is_blank());

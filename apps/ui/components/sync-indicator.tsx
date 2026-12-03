@@ -12,9 +12,9 @@ import Link from 'next/link';
 
 import { linkClass } from './ui';
 
-import type { SyncDetails, SyncState } from '@/lib/model';
+import type { Device, SyncDetails, SyncState } from '@/lib/model';
 
-import { useGraph } from '@/lib/use-graph';
+import { useGraph, useRead } from '@/lib/use-graph';
 
 /**
  * What each state is called, the colour of its dot, and what it means (for
@@ -62,12 +62,41 @@ function ShortId({ id }: Readonly<{ id: string }>) {
 }
 
 /**
+ * A device as a person knows it: the name it was given, if any, with its
+ * shortened ID beside it. An unnamed device is its ID alone.
+ */
+export function DeviceLabel({
+  id,
+  devices,
+}: Readonly<{ id: string; devices: readonly Device[] }>) {
+  const name = devices.find((d) => d.id === id)?.name ?? null;
+  if (name === null) {
+    return <ShortId id={id} />;
+  }
+  return (
+    <>
+      <span className="font-medium">{name}</span>{' '}
+      <span className="text-ink-secondary">
+        <ShortId id={id} />
+      </span>
+    </>
+  );
+}
+
+/**
  * What the state rests on: who is connected, how many devices the graph
  * lists, and whether typing is being held back. Shared by the pop-up and the
  * Stats and debug page.
  */
 export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
   const { connected, listed, held, watching, saveProblem } = details;
+  const devices = useRead((g) => g.devices());
+  // The devices the graph lists that this one isn't talking to: who it
+  // expected to reach, which matters once a connection can fall back to
+  // another device.
+  const missing = devices.filter(
+    (d) => d.id !== details.device && !connected.some((c) => c.device === d.id),
+  );
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt>Connected</dt>
@@ -78,7 +107,7 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
           <ul>
             {connected.map(({ device, ahead }) => (
               <li key={device}>
-                <ShortId id={device} />
+                <DeviceLabel id={device} devices={devices} />
                 {ahead ? (
                   <span className="text-ink-secondary">
                     {' '}
@@ -92,6 +121,22 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
       </dd>
       <dt title="Other devices the graph lists, connected or not.">Listed</dt>
       <dd className="tabular-nums">{listed}</dd>
+      {missing.length === 0 ? null : (
+        <>
+          <dt title="Listed devices that are not connected: the ones this device expects to reach.">
+            Not connected
+          </dt>
+          <dd>
+            <ul>
+              {missing.map(({ id }) => (
+                <li key={id}>
+                  <DeviceLabel id={id} devices={devices} />
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      )}
       <dt title="Blocks typed in that no other device can see yet.">
         Typing held back
       </dt>
