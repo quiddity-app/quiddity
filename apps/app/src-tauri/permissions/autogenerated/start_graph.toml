@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-graph"
+description = "Enables the start_graph command without any pre-configured scope."
+commands.allow = ["start_graph"]
+
+[[permission]]
+identifier = "deny-start-graph"
+description = "Denies the start_graph command without any pre-configured scope."
+commands.deny = ["start_graph"]

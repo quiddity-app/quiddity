@@ -4,7 +4,7 @@
 	- It is one step to undo. [[Undo]]
 	- Only the app keeps files. The published site and the made-up graph in a browser say so rather than pretending.
 - Looking at one
-	- An image is shown in its block. Any other file has a download link, with its size and type beside it. Click the block's edge to edit it: what you type after the first line is the file's caption.
+	- An image is shown in its block. Any other file has a download link, with its size and type beside it. The type shown is the graph's, but the bytes are served as an image only for PNG, JPEG, GIF, WebP and AVIF, and as opaque bytes otherwise (SVG and HTML included), since a type from a synced graph can't be trusted. Click the block's edge to edit it: what you type after the first line is the file's caption.
 	- A file you have been told of by another device may not have arrived yet. The page says so, and Try again looks for it once more; it comes by itself when a device that has it is reachable. [[Blob transfer]]
 - What is in the graph
 	- The block's first line is `##blob(hash, type, size, name)`: the file's hash, type, size and name. It isn't for typing, and the block shows the file in its place. [[Built-in properties]]

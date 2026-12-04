@@ -1,3 +1,39 @@
+/// The commands the UI may call. Declaring them as an app manifest makes
+/// Tauri check each call against the capabilities (`allow-<name>`), where
+/// otherwise an app's own commands are open to every window. A capability
+/// grants commands to a window, so a script running in the main window can
+/// still call what it grants: the content security policy is what keeps
+/// foreign script out.
+/// Keep this in step with `invoke_handler` in `src/lib.rs`.
+const COMMANDS: &[&str] = &[
+    "startup_problem",
+    "recover",
+    "list_graphs",
+    "switch_graph",
+    "create_graph",
+    "first_run",
+    "start_graph",
+    "is_joining",
+    "load_graph",
+    "push_updates",
+    "set_focus",
+    "subscribe_updates",
+    "subscribe_status",
+    "network_changed",
+    "device_id",
+    "allow_device",
+    "put_blob",
+    "get_blob",
+    "set_entity_open",
+    "updates_supported",
+    "check_for_update",
+    "install_update",
+];
+
 fn main() {
-    tauri_build::build();
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run the Tauri build script");
 }
