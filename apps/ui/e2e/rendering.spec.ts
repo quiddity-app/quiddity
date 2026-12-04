@@ -84,6 +84,20 @@ test('a block of nothing but properties is only its properties', async ({
   await expect(block).not.toContainText('##journal(');
 });
 
+test("a block's ##id line isn't shown, unless it needs fixing", async ({
+  page,
+}) => {
+  const block = await write(page, 'referred to\n##id(abc-1)');
+  await expect(block).toContainText('referred to');
+  await expect(block).not.toContainText('##id');
+  await expect(block).not.toContainText('abc-1');
+
+  // A line with no ID is flagged in place, so it can be found and corrected.
+  const broken = await write(page, 'referred to\n##id');
+  await expect(broken.getByText('##id')).toBeVisible();
+  await expect(broken.locator('[data-flagged]')).toHaveCount(1);
+});
+
 test('tags are chips in the text', async ({ page }) => {
   const block = await write(page, 'ship it #urgent #due soon');
   await expect(block.getByText('#urgent')).toBeVisible();
