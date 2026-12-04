@@ -8,3 +8,4 @@ type:: crate
 - It reads the `##blob` line that describes a binary ([[Binaries]]): `Asset` has its hash, MIME type, size and file name, and the index lists the blocks that start with one.
 - `Content` writes the graph's state in an encoding of Quiddity's own and hashes it with [[BLAKE3]], the same on every replica that holds the same changes. It is the first piece of [[History]], which is planned.
 - The records of [[History]] (`Commit`): one device's changes to one block, with the version the device had, kept in the document's sync metadata and never exported.
+- Which node IDs belong to which device, and what each device knows the others have seen (`Heads`, as horizons), for [[History]]. Both are kept in the document's sync metadata, like the [[Device list]].
