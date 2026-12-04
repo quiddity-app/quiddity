@@ -28,7 +28,19 @@ function BlockRow({
     !isEditing && !block.blob && prose.trim() === '' && lineProps.length > 0;
   return (
     <li
-      className={`flex items-baseline gap-2 ${block.propertiesBlock ? 'rounded bg-surface-properties px-2' : ''}`}
+      // The track joining this block's bullet to its next sibling's runs down
+      // the bullet's column, 4px short of each dot. `--bullet-top` is where the
+      // dot's top edge is in the row, measured (0.867em less 1.5px: the first
+      // baseline less half the x-height, with the text's padding). The track
+      // starts 4px below the dot, which is 6px tall, and ends 4px above the
+      // next one: the 4px between rows cancels the 4px of clearance, so it runs
+      // past this row's bottom by exactly the dot's offset. A file's dot sits at
+      // a fixed place instead.
+      className={`relative flex items-baseline gap-2 not-last:after:absolute not-last:after:w-px not-last:after:bg-track not-last:after:content-[''] not-last:after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) ${
+        block.blob
+          ? '[--bullet-top:13px]'
+          : '[--bullet-top:calc(0.867em-1.5px)]'
+      } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 not-last:after:left-[calc(0.5rem+2.5px)]' : 'not-last:after:left-[2.5px]'}`}
       data-properties-block={block.propertiesBlock ? '' : undefined}
       data-block-id={editing ? block.id : undefined}
       data-outline={editing?.scope}

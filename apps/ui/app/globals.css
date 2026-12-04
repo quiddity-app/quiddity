@@ -24,6 +24,7 @@
   --border-control: #cbd5e1; /* slate 300 */
   --outline-edit: #94a3b8; /* slate 400 */
   --bullet: #94a3b8; /* slate 400 */
+  --track: color-mix(in srgb, var(--bullet) 50%, transparent); /* the line joining a bullet to the next: half as strong */
   --scrim: rgb(15 23 42 / 0.4);
   --sync-alone: #94a3b8; /* slate 400 */
   --sync-connecting: #eab308; /* yellow 500, as behind: both mean "not there yet" */
@@ -140,6 +141,7 @@
   --color-control: var(--border-control);
   --color-edit-outline: var(--outline-edit);
   --color-bullet: var(--bullet);
+  --color-track: var(--track);
   --color-scrim: var(--scrim);
   --color-selection: var(--selection);
   --color-sync-alone: var(--sync-alone);
