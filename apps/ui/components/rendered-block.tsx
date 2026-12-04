@@ -196,6 +196,16 @@ export const RenderedBlock = memo(function RenderedBlock({
         (p) => !(p.meta && p.key === 'blob'),
       );
     }
+    // A block's `##id(…)` line is for `((…))` to find it by, not for reading.
+    // One that isn't right (no ID, say) stays, flagged, so it can be fixed.
+    split.lineProps = split.lineProps.filter(
+      (p) =>
+        !(
+          p.meta &&
+          p.key.trim().toLowerCase() === 'id' &&
+          p.flags.length === 0
+        ),
+    );
     return split;
   }, [block]);
   const map = useMemo(
