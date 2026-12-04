@@ -9,3 +9,4 @@ type:: crate
 - `Content` writes the graph's state in an encoding of Quiddity's own and hashes it with [[BLAKE3]], the same on every replica that holds the same changes. It is the first piece of [[History]], which is planned.
 - The records of [[History]] (`Commit`): one device's changes to one block, with the version the device had, kept in the document's sync metadata and never exported.
 - Which node IDs belong to which device, and what each device knows the others have seen (`Heads`, as horizons), for [[History]]. Both are kept in the document's sync metadata, like the [[Device list]].
+- `tidy` says which of [[History]]'s commits to fold away, as a pure function of the commits and their ages.

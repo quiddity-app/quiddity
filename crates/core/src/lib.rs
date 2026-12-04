@@ -33,6 +33,7 @@ pub mod ref_id;
 pub mod schema;
 mod settings;
 pub mod tags;
+mod tidy;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use check::Flag;
@@ -52,3 +53,4 @@ pub use publish::{PublishError, page_names};
 pub use quiddity_identity::{GraphId, NodeId};
 pub use quiddity_syntax as syntax;
 pub use settings::{Home, Settings};
+pub use tidy::{Rules, tidy};
