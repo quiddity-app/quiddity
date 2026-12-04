@@ -14,7 +14,7 @@ alias:: [op log, horizon, lane, session]
 	- **Parents are worked out, not stored.** A commit's parents are the newest kept commits it contains. Folding one away is then only dropping a point, so devices that tidy in different orders agree. Stored parents would make folding depend on order as soon as one device's commit referred to another's.
 - Lanes: where a change came from
 	- **Each device has a lane**, and a commit holds one device's changes: the range of that device's changes in the op log since its previous commit, read from Loro's per-node counters. Two devices editing different blocks at once make two lanes side by side, not one line that keeps switching between them.
-	- **A device is not one node ID.** The UI's replica starts with a new node ID each time it is launched, and a rebase or a retired twin also starts a new one. So the graph needs a record of which device each node ID belongs to. The shell can write it when updates first arrive from a new UI replica. [[Identity]]
+	- **A device is not one node ID.** The UI's replica starts with a new node ID each time it is launched, and a rebase or a retired twin also starts a new one. So the graph needs a record of which device each node ID belongs to. The shell can write it when updates first arrive from a new UI replica. [[Identity]] The record is `claim_node`, which writes once and never over another device's claim, and `device_of` and `nodes_of` read it. Nothing writes it yet.
 	- **A commit's state is what its device had at that moment**, which is a state Loro can rebuild. It includes whatever the device had received from others, so viewing it can show another device's half-typed block. That is what the device showed at the time, and it is accepted.
 - Making commits
 	- **One commit per block edit**: cut when the editor leaves a block, and when an edit that isn't typing ends (a move, a creation, a deletion), where [[quiddity-view]] already ends an [[Undo]] group. The app's own edits, such as making today's [[Journal]] or merging [[Duplicates]], are commits too.
@@ -30,6 +30,7 @@ alias:: [op log, horizon, lane, session]
 	- The hour and the day are each device's own "not before", from when it first saw the commit. A device only tidies commits that every active device has seen. Neither changes what the result is, only when it can happen.
 - Horizons and eviction
 	- **Each device records, for every device it has synced with, a horizon**: the heads it knows that device has seen. Entries are keyed by who wrote them and who they are about, so nobody writes over anyone else's, as in the [[Device list]] now. Vouching for a newcomer becomes the first horizon recorded for it.
+	- Built in [[quiddity-core]]: `Heads` (the newest change from each node that none comes after), `record_horizon` and `horizon`, and `changes_beyond`, the count that eviction would compare with its budget. A replica can place heads only if it has what they name, so `changes_beyond` says nothing for a device whose heads it has never received. Each entry has one writer: a horizon is written by the device whose knowledge it is.
 	- **What a device has stored stays as it is**, written by the device itself. Having seen a version is not having saved it, and dropping op log is safe only up to what every active device has saved.
 	- **A device is evicted when too much has happened beyond its horizon**: when the changes since it pass a budget kept in [[Graph settings]]. That bounds what holding a device back costs, the op log, and needs no clock. A quiet graph evicts nobody. This replaces 30 days of silence. The budget's size is still to be chosen.
 	- Horizons are heads rather than version vectors, which gain an entry for every node ID ever used. Heads older than the op log can't be compared, but such a device is behind anyway.
@@ -50,7 +51,7 @@ alias:: [op log, horizon, lane, session]
 	- The first commit is the graph as migrated. Whatever op log the file still holds can be cut into earlier commits, as a start to its history.
 	- The steps, one pull request each:
 		- [[quiddity-core]]: the content encoding and its hash, tested to be the same whatever order replicas imported changes in. **Built.**
-		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated. The records are **built**; the rest of this step is not.
+		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated. The records, the map and horizons are **built**; tidying is not.
 		- [[quiddity-view]]: cutting commits at block edits, with sessions marked.
 		- [[quiddity-node]]: writing commits' contents before dropping op log, with the chunks in the graph's file, and eviction by budget.
 		- [[quiddity-core]]: the three-way rebase and the record of rewritten block IDs.

@@ -52,7 +52,7 @@ impl FromStr for BlockId {
 
 /// What a replica has seen: for each peer, how many of its edits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Version(VersionVector);
+pub struct Version(pub(crate) VersionVector);
 
 impl Version {
     #[must_use]
