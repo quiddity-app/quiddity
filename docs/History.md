@@ -1,6 +1,6 @@
 alias:: [op log, horizon, lane, session]
 
-- **Planned, not built.** How a [[Graph]] will keep its history indefinitely, at a coarser and coarser grain, while [[Loro]] keeps its changes only as long as [[Sync]] needs them. The idea is [[jj]]'s: operations and history are kept apart. It replaces [[Compaction]]'s eviction, which strands a device that has been away too long, and answers the [[Design]] question of what happens to that device's edits.
+- **Planned, mostly not built.** The content encoding and its hash exist (the first step at the end); the rest is a sketch, and will change as it is built. How a [[Graph]] will keep its history indefinitely, at a coarser and coarser grain, while [[Loro]] keeps its changes only as long as [[Sync]] needs them. The idea is [[jj]]'s: operations and history are kept apart. It replaces [[Compaction]]'s eviction, which strands a device that has been away too long, and answers the [[Design]] question of what happens to that device's edits.
 - What the user will see
 	- **The graph as it looked at any point in its history**, read-only, with what changed there and which device changed it. Recent history is block by block. Older history is coarser, but never deleted.
 	- **A device that has been away for a long time still syncs.** Its edits are replayed on top of what the others did meanwhile, as new edits, and merged block by block, as concurrent edits are now.
@@ -35,6 +35,7 @@ alias:: [op log, horizon, lane, session]
 - Keeping commits' contents
 	- **The order is tidy, write the commits that are left as blobs, then drop op log.** Op log is never dropped past a commit that hasn't been written down. A commit is a version, so every device that holds its changes writes the same blob without anything being sent. A device that joins later fetches older commits from a peer, when someone opens them. [[Blob transfer]]
 	- **The encoding is Quiddity's own**, since Loro's snapshots aren't the same byte for byte from two devices. It is a manifest of entities, each pointing at a chunk of that entity's outline that includes each block's ID, all hashed with [[BLAKE3]]. A commit shares every chunk it didn't change with the one before it.
+	- Built as `Content` in [[quiddity-core]]: a chunk is an entity's blocks depth first, each as its node ID, counter, depth and text, with lengths as varints. The manifest lists each entity's ID and chunk hash in document order, and the content's hash is of that. Chunks and the manifest are hashed under their own context strings, so one can't pass for the other. Entities are in document order because their order is part of the state.
 	- A redacted commit would no longer be the state at its version, so its record carries its content hash, and that hash is what is shown and fetched. Nothing more is planned for redaction yet.
 	- Created and modified dates can be read from history, so they would stop disappearing when the op log is dropped.
 - A device that comes back
@@ -47,7 +48,7 @@ alias:: [op log, horizon, lane, session]
 	- **Offline, with no sync across the change.** `quiddity-node migrate` rewrites a graph's file. The graph keeps its ID. The schema version and the sync protocol's name change, so a device that hasn't migrated is refused when it connects. Other devices start blank and sync again. [[Versioning]] [[Sync]]
 	- The first commit is the graph as migrated. Whatever op log the file still holds can be cut into earlier commits, as a start to its history.
 	- The steps, one pull request each:
-		- [[quiddity-core]]: the content encoding and its hash, tested to be the same whatever order replicas imported changes in.
+		- [[quiddity-core]]: the content encoding and its hash, tested to be the same whatever order replicas imported changes in. **Built.**
 		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated.
 		- [[quiddity-view]]: cutting commits at block edits, with sessions marked.
 		- [[quiddity-node]]: writing commits' contents before dropping op log, with the chunks in the graph's file, and eviction by budget.

@@ -5324,6 +5324,7 @@ dependencies = [
 name = "quiddity-core"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "jiff 1.0.2",
  "loro",
  "proptest",
