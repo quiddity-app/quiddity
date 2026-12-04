@@ -100,9 +100,13 @@ fn empty_dir(dir: &Path) -> io::Result<()> {
 
 /// `limit_path` keeps every file's whole path within Windows' limit.
 fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
+    // The manifest goes first, so that a crash never leaves a directory with
+    // things in it and no marker: a caller that replaces earlier exports
+    // (`serve --export`) would take it for somebody else's and refuse it.
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(MANIFEST), MANIFEST_BODY)?;
     fs::create_dir_all(dir.join("entities"))?;
     fs::create_dir_all(dir.join("journals"))?;
-    fs::write(dir.join(MANIFEST), MANIFEST_BODY)?;
     let settings = graph.settings();
     if !settings.is_empty() {
         fs::write(dir.join(SETTINGS), settings.to_toml())?;

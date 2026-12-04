@@ -267,3 +267,65 @@ fn a_refused_directory_is_left_as_it_was() {
         "keep"
     );
 }
+
+/// `serve --export out`, which a SIGUSR1 makes write the graph there.
+#[cfg(unix)]
+fn serve_exporting(graph: &Path, out: &Path) -> Command {
+    let mut command = node(graph);
+    command
+        .args(["serve", "--allow-any", "--local", "127.0.0.1:0", "--export"])
+        .arg(out);
+    command
+}
+
+/// The backup hook must be able to restore files, not just pages, and must
+/// replace an earlier export without a window in which there is none.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_node_exports_its_files_over_an_earlier_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (graph_dir, out) = (tmp.path().join("g"), tmp.path().join("out"));
+    let bytes = b"the file".to_vec();
+    let store = common::store(&graph_dir);
+    let graph = store.init(false).unwrap();
+    let blobs = Blobs::open(&graph_dir).await.unwrap();
+    let asset = describe(&graph, "data.bin", &bytes);
+    blobs.put(bytes.clone()).await.unwrap();
+    store.save(&graph).unwrap();
+    blobs.shutdown().await.unwrap();
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("quiddity.json"), "{}").unwrap();
+    fs::write(out.join("stale"), "old").unwrap();
+
+    common::serve_and_export(&mut serve_exporting(&graph_dir, &out), "exported ");
+
+    assert_eq!(
+        fs::read(out.join("assets").join(asset.file_name())).unwrap(),
+        bytes
+    );
+    assert!(!out.join("stale").exists());
+    for beside in ["out.new", "out.old"] {
+        assert!(!tmp.path().join(beside).exists(), "{beside}");
+    }
+}
+
+/// `--export ~/Documents` must not empty `~/Documents`.
+#[cfg(unix)]
+#[test]
+fn a_directory_that_is_not_an_export_is_left_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (graph, out) = (tmp.path().join("g"), tmp.path().join("victim"));
+    run(node(&graph).arg("init"));
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("my-thesis.txt"), "precious").unwrap();
+
+    let (_, logged) =
+        common::serve_and_export(&mut serve_exporting(&graph, &out), "not an earlier export");
+
+    assert!(logged.contains("export failed"), "{logged}");
+    assert_eq!(
+        fs::read_to_string(out.join("my-thesis.txt")).unwrap(),
+        "precious"
+    );
+    assert!(!out.join("entities").exists());
+}

@@ -11,7 +11,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **`serve` saves as changes arrive**, not only on Ctrl-C. The CLI test
   kills the server outright to check that.
 - **`serve --export DIR` exports on SIGUSR1** (unix), from the live graph in
-  memory, into `DIR.new` and then swapped over `DIR`. It prints
+  memory, into `DIR.new` (assets too, through the `Blobs` handle `serve` already holds: opening a second would fail) and then swapped over `DIR` by moving the old one to `DIR.old` first (a `DIR.old` with no `DIR` is put back before anything else, since it is then the only export). It refuses a `DIR` with files but no `quiddity.json`. It prints
   `exported N entities to DIR` when done: the signal can't report that, so
   callers wait for the line. Without `--export` the signal is logged and
   ignored (the default action would kill the process).

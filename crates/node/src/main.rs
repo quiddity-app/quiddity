@@ -10,7 +10,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use clap_verbosity_flag::{Verbosity, WarnLevel};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
-use quiddity_core::files::{decode_page_names, discard_export, export_dir, import_dir};
+use quiddity_core::files::{MANIFEST, decode_page_names, discard_export, export_dir, import_dir};
 use quiddity_core::{AvailabilityTier, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
@@ -165,25 +165,107 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Replaces `dir` with an export of the graph. It is written beside `dir` and
-/// then swapped in, so `dir` is never seen half-written; only the moment
-/// between removing the old one and renaming the new one has no `dir`.
-fn export_replacing(peer: &Peer, dir: &Path) -> anyhow::Result<usize> {
-    let mut staging = dir.as_os_str().to_owned();
-    staging.push(".new");
-    let staging = PathBuf::from(staging);
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)?;
+/// `dir` with `suffix` added to its name: the places an export is written
+/// and the old one set aside while it is swapped in.
+fn beside(dir: &Path, suffix: &str) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Refuses `path` if it has files in it and is not an earlier export (it has
+/// no `quiddity.json`): they are somebody's, and `--export ~/Documents` must
+/// not empty `~/Documents`. Nothing there, or nothing at all, is fine.
+fn check_replaceable(path: &Path) -> anyhow::Result<()> {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => {
+            if entries.next().is_some() && !path.join(MANIFEST).is_file() {
+                anyhow::bail!(
+                    "{} is not empty and is not an earlier export (it has no {MANIFEST}), so it is left alone",
+                    path.display()
+                );
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Replaces `dir` with an export of the graph, files included. It is written
+/// beside `dir`, then the old one is moved aside and the new one moved in, so
+/// that `dir` is never half-written and a complete export is on disk at every
+/// moment. After a crash between the two moves it is `dir.old`, and the next
+/// export puts it back before doing anything else.
+///
+/// Refuses a `dir` that has files in it and isn't an earlier export. `dir.new`
+/// and `dir.old` are ours, and are only taken away if they are exports too.
+async fn export_replacing(peer: &Peer, blobs: &Blobs, dir: &Path) -> anyhow::Result<usize> {
+    let (staging, old) = (beside(dir, ".new"), beside(dir, ".old"));
+    // Check everything this will remove before removing any of it.
+    for path in [dir, &staging, &old] {
+        check_replaceable(path)?;
+    }
+    restore_interrupted(dir, &old)?;
+    for path in [&staging, &old] {
+        if path.exists() {
+            std::fs::remove_dir_all(path)?;
+        }
     }
     let written = export_dir(peer.graph(), &staging)?;
-    if dir.exists() {
-        std::fs::remove_dir_all(dir)?;
+    if let Err(e) = export_assets_if_any(blobs, peer.graph(), &staging).await {
+        discard_export(&staging, false);
+        return Err(e);
     }
-    std::fs::rename(&staging, dir)?;
+    swap_in(&staging, dir, &old)?;
     Ok(written)
 }
 
+/// `old` with no `dir` is the only export there is, left by a swap that was
+/// interrupted: puts it back, since it must outlive anything that goes wrong
+/// from here on.
+fn restore_interrupted(dir: &Path, old: &Path) -> std::io::Result<()> {
+    if !dir.exists() && old.exists() {
+        std::fs::rename(old, dir)?;
+    }
+    Ok(())
+}
+
+/// Puts `staging` at `dir`, keeping what was there at `old` until it is done.
+/// If the second move fails, the first is undone, so `dir` is not left empty.
+/// Once `staging` is in, failing to remove `old` is only logged: the export is
+/// complete, and the next one clears it.
+fn swap_in(staging: &Path, dir: &Path, old: &Path) -> anyhow::Result<()> {
+    let replaced = dir.exists();
+    if replaced {
+        std::fs::rename(dir, old)?;
+    }
+    if let Err(e) = std::fs::rename(staging, dir) {
+        if replaced && let Err(undo) = std::fs::rename(old, dir) {
+            warn!(error = %undo, "couldn't put the earlier export back at {}", dir.display());
+        }
+        return Err(e.into());
+    }
+    if replaced && let Err(error) = std::fs::remove_dir_all(old) {
+        warn!(%error, "exported, but couldn't remove {}", old.display());
+    }
+    Ok(())
+}
+
 /// Writes the files of the graph's binaries into an export of it, if it has any.
+async fn export_assets_if_any(
+    blobs: &Blobs,
+    graph: &Graph,
+    dir: &Path,
+) -> anyhow::Result<Option<Exported>> {
+    if Index::build(graph)?.assets().next().is_none() {
+        return Ok(None);
+    }
+    Ok(Some(blobs.export_assets(graph, dir).await?))
+}
+
+/// As [`export_assets_if_any`], opening the blob store for the length of the
+/// call: for a command, which has no node holding it.
 async fn export_files(
     store: &Store,
     graph: &Graph,
@@ -193,22 +275,22 @@ async fn export_files(
         return Ok(None);
     }
     let blobs = Blobs::open(store.dir()).await?;
-    let files = blobs.export_assets(graph, dir).await;
+    let files = export_assets_if_any(&blobs, graph, dir).await;
     blobs.shutdown().await?;
-    Ok(Some(files?))
+    files
 }
 
 /// Waits for Ctrl-C. With `export`, SIGUSR1 meanwhile writes an export there
 /// and says so on stdout, which is how a caller that sent the signal knows
 /// the export is complete.
 #[cfg(unix)]
-async fn wait_for_stop(peer: &Peer, export: Option<&Path>) -> anyhow::Result<()> {
+async fn wait_for_stop(peer: &Peer, blobs: &Blobs, export: Option<&Path>) -> anyhow::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut usr1 = signal(SignalKind::user_defined1())?;
     loop {
         tokio::select! {
             result = tokio::signal::ctrl_c() => return Ok(result?),
-            _ = usr1.recv() => if let Some(dir) = export { match export_replacing(peer, dir) {
+            _ = usr1.recv() => if let Some(dir) = export { match export_replacing(peer, blobs, dir).await {
                 Ok(written) => println!("exported {written} entities to {}", dir.display()),
                 Err(e) => error!(error = %e, "export failed"),
             } } else { warn!("SIGUSR1 ignored: serve was not given --export") },
@@ -217,7 +299,7 @@ async fn wait_for_stop(peer: &Peer, export: Option<&Path>) -> anyhow::Result<()>
 }
 
 #[cfg(not(unix))]
-async fn wait_for_stop(_peer: &Peer, _export: Option<&Path>) -> anyhow::Result<()> {
+async fn wait_for_stop(_peer: &Peer, _blobs: &Blobs, _export: Option<&Path>) -> anyhow::Result<()> {
     Ok(tokio::signal::ctrl_c().await?)
 }
 
@@ -391,7 +473,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 Allowed::Only(allow.into_iter().collect::<HashSet<_>>())
             };
             let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
-            peer.set_blobs(Blobs::open(store.dir()).await?);
+            // `serve` holds the blob store, so the export reuses this handle.
+            let blobs = Blobs::open(store.dir()).await?;
+            peer.set_blobs(blobs.clone());
             // A node is the reason to run this: always on.
             peer.set_tier(AvailabilityTier::Always);
             let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
@@ -413,7 +497,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 }
                 None => None,
             };
-            wait_for_stop(&peer, export.as_deref()).await?;
+            wait_for_stop(&peer, &blobs, export.as_deref()).await?;
             if let Some(debug) = debug {
                 debug.abort();
             }
@@ -445,4 +529,93 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// A directory holding one file, to tell it from another by.
+    fn export_with(dir: &Path, marker: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(MANIFEST), "{}").unwrap();
+        fs::write(dir.join("marker"), marker).unwrap();
+    }
+
+    fn marker(dir: &Path) -> String {
+        fs::read_to_string(dir.join("marker")).unwrap()
+    }
+
+    #[test]
+    fn an_export_left_aside_by_an_interrupted_swap_is_put_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, old) = (tmp.path().join("out"), tmp.path().join("out.old"));
+        export_with(&old, "the only one");
+        restore_interrupted(&dir, &old).unwrap();
+        assert_eq!(marker(&dir), "the only one");
+        assert!(!old.exists());
+    }
+
+    #[test]
+    fn an_export_that_is_there_is_not_replaced_by_a_stale_old_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, old) = (tmp.path().join("out"), tmp.path().join("out.old"));
+        export_with(&dir, "current");
+        export_with(&old, "stale");
+        restore_interrupted(&dir, &old).unwrap();
+        assert_eq!(marker(&dir), "current");
+        assert_eq!(marker(&old), "stale");
+    }
+
+    #[test]
+    fn nothing_to_restore_is_fine() {
+        let tmp = tempfile::tempdir().unwrap();
+        restore_interrupted(&tmp.path().join("out"), &tmp.path().join("out.old")).unwrap();
+        assert!(!tmp.path().join("out").exists());
+    }
+
+    #[test]
+    fn a_swap_puts_the_new_export_in_and_the_old_one_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, new, old) = (
+            tmp.path().join("out"),
+            tmp.path().join("out.new"),
+            tmp.path().join("out.old"),
+        );
+        export_with(&dir, "before");
+        export_with(&new, "after");
+        swap_in(&new, &dir, &old).unwrap();
+        assert_eq!(marker(&dir), "after");
+        assert!(!new.exists() && !old.exists());
+    }
+
+    #[test]
+    fn a_swap_into_nothing_needs_no_old_export() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, new, old) = (
+            tmp.path().join("out"),
+            tmp.path().join("out.new"),
+            tmp.path().join("out.old"),
+        );
+        export_with(&new, "first");
+        swap_in(&new, &dir, &old).unwrap();
+        assert_eq!(marker(&dir), "first");
+        assert!(!old.exists());
+    }
+
+    /// If the new export can't be moved in, the earlier one is still at `dir`.
+    #[test]
+    fn a_swap_that_fails_leaves_the_earlier_export_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, new, old) = (
+            tmp.path().join("out"),
+            tmp.path().join("out.new"),
+            tmp.path().join("out.old"),
+        );
+        export_with(&dir, "before");
+        swap_in(&new, &dir, &old).unwrap_err();
+        assert_eq!(marker(&dir), "before");
+        assert!(!old.exists());
+    }
 }
