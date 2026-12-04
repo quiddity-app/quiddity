@@ -1530,3 +1530,232 @@ async fn devices_below_our_own_tier_are_never_dialled() {
     home_router.shutdown().await.unwrap();
     phone_router.shutdown().await.unwrap();
 }
+
+/// A device that another says is online is dialled at once, though its tier is
+/// held back for the node this device is already connected to.
+#[tokio::test]
+async fn a_device_seen_online_through_another_is_dialled() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let (node, node_router, node_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+    let (mains, mains_router, mains_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+
+    home.set_redial(Duration::from_hours(1), Duration::from_hours(1));
+    home.set_handshake_timeout(Duration::from_millis(500));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![node_addr.clone(), mains_addr])),
+    );
+    converged(&[&home, &node]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        home.connected_devices().len(),
+        1,
+        "only the node, while it is all that is known to be there"
+    );
+
+    // The laptop connects to the node, which tells home.
+    let (peer, endpoint) = (mains.clone(), mains_router.endpoint().clone());
+    let connection = tokio::spawn(async move { peer.connect(&endpoint, node_addr, None).await });
+    eventually("the node to be connected to the laptop", || {
+        node.connected_devices().len() == 2
+    })
+    .await;
+    eventually("home to see the laptop", || home.present().len() == 2).await;
+    eventually("home to be connected to the laptop", || {
+        home.connected_devices().len() == 2
+    })
+    .await;
+
+    connection.abort();
+    dialler.abort();
+    for router in [home_router, node_router, mains_router] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// Whether `peer` has logged that it couldn't connect to `device`.
+fn failed_dial(peer: &Peer, device: &str) -> bool {
+    peer.events()
+        .iter()
+        .any(|e| e.device.as_deref() == Some(device) && e.message.starts_with("couldn't connect"))
+}
+
+/// A device that is in the middle of a long wait after a failed dial is dialled
+/// when it comes into view, even though a device in a higher tier is linked
+/// and would otherwise keep it waiting for its turn.
+#[tokio::test]
+async fn a_device_seen_during_its_backoff_is_dialled() {
+    let (home, home_router, home_addr) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let (node, node_router, node_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+
+    // The laptop is bound but not accepting yet, so dialling it fails.
+    let key = iroh::SecretKey::generate();
+    let id = key.public().to_string();
+    home.allow(&id).unwrap();
+    assert!(
+        home.graph()
+            .record_tier(&id, AvailabilityTier::Mains)
+            .unwrap()
+    );
+    let mains = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([home_router.endpoint().id()])),
+        id.clone(),
+    );
+    let (mains_endpoint, mains_addr) = bind(&key).await;
+
+    // Neither can be found by home at first, and each failure is followed by
+    // an hour's wait.
+    home.set_redial(Duration::from_hours(1), Duration::from_hours(1));
+    home.set_handshake_timeout(Duration::from_millis(300));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![
+            EndpointAddr::new(node_addr.id),
+            mains_addr.clone(),
+        ])),
+    );
+    let node_id = node_addr.id.to_string();
+    eventually("both first dials to fail", || {
+        failed_dial(&home, &node_id) && failed_dial(&home, &id)
+    })
+    .await;
+
+    // The node dials home, so a higher tier is now linked.
+    let (peer, endpoint) = (node.clone(), node_router.endpoint().clone());
+    let link = tokio::spawn(async move { peer.connect(&endpoint, home_addr, None).await });
+    eventually("home to be connected to the node", || {
+        home.connected_devices().len() == 1
+    })
+    .await;
+
+    // The laptop starts and joins the node, which tells home.
+    let mains_router = Router::builder(mains_endpoint)
+        .accept(ALPN, mains.clone())
+        .spawn();
+    let (peer, endpoint) = (mains.clone(), mains_router.endpoint().clone());
+    let joined = tokio::spawn(async move { peer.connect(&endpoint, node_addr, None).await });
+    eventually("home to be connected to the laptop", || {
+        home.connected_devices().len() == 2
+    })
+    .await;
+
+    joined.abort();
+    link.abort();
+    dialler.abort();
+    for router in [home_router, node_router, mains_router] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// Runs the peer's side of each connection until it is told to stop, then
+/// closes it, so that a device can be reached and then lose that one link.
+#[derive(Debug, Clone)]
+struct Brief(Peer, Arc<tokio::sync::Notify>);
+
+impl ProtocolHandler for Brief {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let held = connection.clone();
+        tokio::select! {
+            result = self.0.accept(connection) => drop(result),
+            () = self.1.notified() => {}
+        }
+        held.close(1u32.into(), b"brief");
+        Ok(())
+    }
+}
+
+/// Our own link to a device ending isn't the device coming into view: one that
+/// is still live through another device isn't dialled again at once.
+#[tokio::test]
+async fn a_link_ending_while_the_device_is_live_through_another_is_not_a_sighting() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let (node, node_router, node_addr) = tiered(&home, &home_router, AvailabilityTier::Mains).await;
+
+    let key = iroh::SecretKey::generate();
+    let id = key.public().to_string();
+    home.allow(&id).unwrap();
+    assert!(
+        home.graph()
+            .record_tier(&id, AvailabilityTier::Mains)
+            .unwrap()
+    );
+    let mains = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([home_router.endpoint().id()])),
+        id.clone(),
+    );
+    let (mains_endpoint, mains_addr) = bind(&key).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mains_router = Router::builder(mains_endpoint)
+        .accept(ALPN, Brief(mains.clone(), Arc::clone(&release)))
+        .spawn();
+
+    // Long waits, so that only a sighting can make home dial again.
+    home.set_redial(Duration::from_hours(1), Duration::from_hours(1));
+    home.set_handshake_timeout(Duration::from_secs(1));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![node_addr.clone(), mains_addr])),
+    );
+    eventually("home to be linked to both", || {
+        home.connected_devices().len() == 2
+    })
+    .await;
+    converged(&[&home, &node]).await;
+
+    // The laptop joins the node while home's link to it lasts, and so is live
+    // through the node when that link is closed.
+    let (peer, endpoint) = (mains.clone(), mains_router.endpoint().clone());
+    let joined = tokio::spawn(async move { peer.connect(&endpoint, node_addr, None).await });
+    eventually("the node to be linked to home and the laptop", || {
+        node.connected_devices().len() == 2
+    })
+    .await;
+    // Home has heard that the node and the laptop each say they are linked to
+    // the other, so the laptop will stay live when its link to home is closed.
+    let node_id = node.device().to_owned();
+    eventually("home to hear of the laptop's link to the node", || {
+        let present = home.present();
+        let peers = |device: &str| {
+            present
+                .iter()
+                .find(|r| r.device == device)
+                .map(|r| r.peers.clone())
+                .unwrap_or_default()
+        };
+        peers(&id).contains(&node_id) && peers(&node_id).contains(&id)
+    })
+    .await;
+    release.notify_one();
+    eventually("home's link to the laptop to end", || {
+        home.connected_devices().len() == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let dials = home
+        .events()
+        .iter()
+        .filter(|e| e.device.as_deref() == Some(id.as_str()) && e.message == "dialling")
+        .count();
+    assert_eq!(dials, 1, "the laptop was dialled again at once");
+
+    joined.abort();
+    dialler.abort();
+    for router in [home_router, node_router, mains_router] {
+        router.shutdown().await.unwrap();
+    }
+}

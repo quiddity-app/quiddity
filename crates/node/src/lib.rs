@@ -524,14 +524,32 @@ impl Peer {
         })
     }
 
-    /// Waits until `device` may be dialled, or until it has connected to us.
-    async fn wait_for_turn(&self, device: &str, changes: &mut watch::Receiver<u64>) {
+    /// Waits until `device` may be dialled, or until it has connected to us,
+    /// or until it has come into view (see [`Peer::in_view`]): then there is
+    /// no one to spare it for.
+    ///
+    /// `sighted` is whether the device was already in view, and is kept up to
+    /// date: only coming into view admits it, once, so a device that is seen
+    /// and can't be reached goes back to waiting for its turn.
+    async fn wait_for_turn(
+        &self,
+        device: &str,
+        tiering_changes: &mut watch::Receiver<u64>,
+        presence_changes: &mut watch::Receiver<u64>,
+        sighted: &mut bool,
+    ) {
         loop {
-            if self.presence().links.contains_key(device) || self.may_dial(device) {
+            let live = self.in_view(device);
+            let appeared = live && !*sighted;
+            *sighted = live;
+            if appeared || self.presence().links.contains_key(device) || self.may_dial(device) {
                 return;
             }
-            // The sender is in `self`, so this doesn't fail.
-            drop(changes.changed().await);
+            // The senders are in `self`, so this doesn't fail.
+            tokio::select! {
+                _ = tiering_changes.changed() => {}
+                _ = presence_changes.changed() => {}
+            }
         }
     }
 
@@ -654,7 +672,19 @@ impl Peer {
         }
     }
 
-    /// Dials `device` whenever it isn't connected, forever.
+    /// Whether `device` is live in the presence network: a chain of
+    /// connections that each end vouches for reaches it. That includes a link
+    /// of ours, so that a device that stays live through others after our own
+    /// connection to it ends hasn't come into view again: only one that was
+    /// out of view and now is, is good evidence that a dial would succeed.
+    fn in_view(&self, device: &str) -> bool {
+        self.presence().presence.live().contains(device)
+    }
+
+    /// Dials `device` whenever it isn't connected, forever, and at once when
+    /// it comes into view (see [`Peer::in_view`]) while we aren't linked to
+    /// it, whatever its tier and however long the wait has grown: building the
+    /// mesh costs nothing when the dial is likely to work.
     async fn keep_connected(
         &self,
         endpoint: &Endpoint,
@@ -675,20 +705,39 @@ impl Peer {
                 .copied()
                 .unwrap_or(0)
         };
+        let mut presence_changes = self.subscribe_presence();
         let mut seen = epoch();
+        // Whether the device was in view when last looked at: see
+        // `Peer::in_view`.
+        let mut sighted = false;
         loop {
             // A device in a lower tier waits for the higher ones, which, if
             // they can't be reached, are what makes this one's turn.
             if !self.presence().links.contains_key(device) {
-                self.wait_for_turn(device, &mut tiering_changes).await;
+                self.wait_for_turn(
+                    device,
+                    &mut tiering_changes,
+                    &mut presence_changes,
+                    &mut sighted,
+                )
+                .await;
             }
             if !self.presence().links.contains_key(device) {
                 debug!(device, "dialling");
                 self.record(Level::Info, Some(device), "dialling".to_owned());
                 let before = epoch();
+                let result = self.connect(endpoint, address(id), None).await;
+                // The device was linked while this was awaited, so the worker
+                // saw nothing of it: look again, so that a device still live
+                // through others now that the link has ended isn't taken to
+                // have just appeared. A dial that failed outright is left, so
+                // that a device that came into view meanwhile is dialled.
+                if epoch() != before {
+                    sighted = self.in_view(device);
+                }
                 // Failing to reach a device is routine, such as when it is
                 // off: say so for someone looking, and try again.
-                if let Err(e) = self.connect(endpoint, address(id), None).await {
+                if let Err(e) = result {
                     debug!(device, error = %e, "connection ended");
                     // Unless it was a connection that came and went: that
                     // device was there, and is tried again in its turn.
@@ -738,6 +787,18 @@ impl Peer {
                                 wait_again = true;
                                 break;
                             }
+                        }
+                        _ = presence_changes.changed() => {
+                            // Dial at once, and only on the device coming
+                            // into view: one that is seen and can't be
+                            // reached is left to the usual waits. The
+                            // sighting is left for `wait_for_turn` to
+                            // record, since it is what lets it through.
+                            let live = self.in_view(device);
+                            if live && !sighted && !self.presence().links.contains_key(device) {
+                                break;
+                            }
+                            sighted = live;
                         }
                     }
                 }
