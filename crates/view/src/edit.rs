@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 
 use quiddity_core::BlockId;
 use quiddity_core::outline::{Indent, Outline, OutlineBlock, format_outline, parse_outline};
+use quiddity_core::ref_id;
+use quiddity_core::syntax::{is_properties_block, parse_block, parse_properties_block};
 use serde::Serialize;
 
 use crate::{Change, Error, Result, View};
@@ -666,7 +668,13 @@ impl View {
 
     /// Appends a childless block's text to the block before it in reading
     /// order, and deletes it. Nothing happens, and `None` comes back, if it
-    /// has children or nothing is before it in its entity.
+    /// has children, nothing is before it in its entity, or both blocks have an
+    /// `##id` line, which would leave one block with two.
+    ///
+    /// If the block before ends in a property or `##` line, the text goes on a
+    /// line of its own: run on from the line it would change its value, or a
+    /// block's `##id`. Typing in an entity's properties block is the usual
+    /// case, and the new line is read as stray text there, and flagged.
     pub fn merge_into_previous(&self, id: &str) -> Result<Option<Merged>> {
         self.structural();
         let block = self.block_id(id)?;
@@ -681,16 +689,33 @@ impl View {
             return Ok(None);
         };
         let merged = (|| {
+            let before_text = self.graph.text(before)?;
             let text = self.graph.text(block)?;
+            let ends_a_line = before_text
+                .rsplit('\n')
+                .next()
+                .is_some_and(is_properties_line);
+            if has_id(&before_text) && has_id(&text) {
+                return Ok(None);
+            }
+            let separator = if ends_a_line && !text.is_empty() {
+                "\n"
+            } else {
+                ""
+            };
             let end = self.graph.text_len_utf16(before)?;
-            self.graph.splice_text(before, end, 0, &text)?;
+            self.graph
+                .splice_text(before, end, 0, &format!("{separator}{text}"))?;
             self.graph.delete_block(block)?;
-            Ok::<_, quiddity_core::Error>(Merged {
+            Ok::<_, quiddity_core::Error>(Some(Merged {
                 into: before.to_string(),
-                at: end,
-            })
+                at: end + separator.len(),
+            }))
         })();
-        self.edited(merged.map(Some).map_err(Error::from))
+        match merged {
+            Ok(None) => Ok(None),
+            merged => self.edited(merged.map_err(Error::from)),
+        }
     }
 
     /// The blocks under `block`, depth first.
@@ -700,4 +725,18 @@ impl View {
             self.reading_order(child, out);
         }
     }
+}
+
+/// Whether a block's text has an `##id` line.
+fn has_id(text: &str) -> bool {
+    ref_id::of(&parse_block(text).meta).is_some()
+}
+
+/// Whether a line is one that a properties block reads: a property, a `##`
+/// line (`##id(…)`, `##blob(…)`, `##key:: value`) or a line of tags. Text run
+/// on from the end of one would change it.
+fn is_properties_line(line: &str) -> bool {
+    // Neither alone is enough: a block of one `##blob` line is no properties
+    // block, and `is_properties_block` doesn't take a line of several tags.
+    is_properties_block(line) || parse_properties_block(line).is_some()
 }

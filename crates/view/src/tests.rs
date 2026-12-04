@@ -559,6 +559,61 @@ mod edits {
     }
 
     #[test]
+    fn merging_after_a_property_or_meta_line_starts_a_line_of_its_own() {
+        // Run on, `status:: done` would become `status:: doneNext thing`.
+        for before in [
+            "status:: done",
+            "alias:: Janey",
+            "A\n##id(id-a)",
+            "A\n##inherits",
+            "A\n#todo",
+            "A\n#todo #work",
+            "##value-type:: number",
+            "A\n##blob(abc, image/png, 3, a.png)",
+        ] {
+            let (v, id, ids) = page(&[before, "Next thing"]);
+            let merged = v.merge_into_previous(&ids[1]).unwrap().unwrap();
+            let joined = format!("{before}\nNext thing");
+            assert_eq!(top_level(&v, &id), [joined.as_str()], "{before:?}");
+            assert_eq!(merged.at, before.encode_utf16().count() + 1, "{before:?}");
+        }
+    }
+
+    #[test]
+    fn merging_adds_no_line_after_one_that_ends_in_a_newline_or_for_nothing() {
+        let (v, id, ids) = page(&["status:: done\n", "Next thing"]);
+        let merged = v.merge_into_previous(&ids[1]).unwrap().unwrap();
+        assert_eq!(top_level(&v, &id), ["status:: done\nNext thing"]);
+        assert_eq!(merged.at, 14);
+
+        let (v, id, ids) = page(&["status:: done", ""]);
+        let merged = v.merge_into_previous(&ids[1]).unwrap().unwrap();
+        assert_eq!(top_level(&v, &id), ["status:: done"]);
+        assert_eq!(merged.at, 13);
+    }
+
+    #[test]
+    fn merging_two_blocks_that_both_have_an_id_is_refused() {
+        // One block would have two, and `((id-b))` would stop resolving.
+        for before in ["A\n##id(id-a)", "A\n##id(id-a)\nmore"] {
+            let (v, id, ids) = page(&[before, "B\n##id(id-b)"]);
+            assert_eq!(v.merge_into_previous(&ids[1]).unwrap(), None, "{before:?}");
+            assert_eq!(top_level(&v, &id), [before, "B\n##id(id-b)"]);
+        }
+        // With one id the block keeps it, and whatever refers to it.
+        let (v, id, ids) = page(&["A", "B\n##id(id-b)"]);
+        v.merge_into_previous(&ids[1]).unwrap().unwrap();
+        assert_eq!(top_level(&v, &id), ["AB\n##id(id-b)"]);
+    }
+
+    #[test]
+    fn merging_still_joins_after_a_line_that_only_looks_like_a_property() {
+        let (v, page, ids) = page(&["a note: about::things", "more"]);
+        assert!(v.merge_into_previous(&ids[1]).unwrap().is_some());
+        assert_eq!(top_level(&v, &page), ["a note: about::thingsmore"]);
+    }
+
+    #[test]
     fn an_empty_block_merges_away_leaving_the_caret_at_the_end_before() {
         let (v, page, ids) = page(&["keep", ""]);
         let merged = v.merge_into_previous(&ids[1]).unwrap().unwrap();
