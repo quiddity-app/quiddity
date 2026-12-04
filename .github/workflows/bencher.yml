@@ -1,0 +1,151 @@
+name: Benchmarks
+
+# Tracked by Bencher (https://bencher.dev, project `quiddity`), which keeps
+# each run's results and compares a PR's with `main`'s. See docs/Benchmarks.md.
+#
+# Reported, not required: nothing here is in `ci.yml`'s `gate`, so a slow
+# benchmark, or a noisy runner, can't hold a merge up.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, edited, synchronize, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  BENCHER_PROJECT: quiddity
+  BENCHER_TESTBED: ubuntu-latest
+  # There is no prebuilt binary, so mise.toml would make every job compile it.
+  # Renovate moves it (renovate.json).
+  CARGO_CRITERION_VERSION: 1.1.0
+
+jobs:
+  bench:
+    # A fork's PR gets no secrets, so can't report; it is left out rather than
+    # failing. Bencher's two-workflow answer to that (results uploaded as
+    # artifacts, reported by a `workflow_run`) isn't set up.
+    if: >-
+      github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # Gungraun counts instructions with Valgrind's Callgrind.
+    - uses: $/.github/actions/apt-cache
+      with:
+        hash: ${{ hashFiles('.github/workflows/bencher.yml') }}
+    - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+    - run: sudo scripts/apt-prune.sh
+    # `gungraun-runner` comes from mise.toml, and must be the version of the
+    # `gungraun` crate (see Cargo.lock).
+    - uses: $/.github/actions/setup
+    - run: cargo install --locked --version "$CARGO_CRITERION_VERSION" --root "$RUNNER_TEMP/criterion" cargo-criterion
+    - run: echo "$RUNNER_TEMP/criterion/bin" >> "$GITHUB_PATH" # zizmor: ignore[github-env]
+    - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
+    # The base branch records what a PR is compared with. Each harness has its
+    # own run, since Bencher reads one tool's output at a time, and its own
+    # step, so that an alert from one (which fails its step) doesn't stop the
+    # other being reported. `--thresholds-reset` isn't used: it removes every
+    # threshold of the branch and testbed that the run doesn't name, so the
+    # second run would remove the first's. A threshold that is no longer wanted
+    # is removed on Bencher.
+    - name: Track the base branch (timed)
+      if: github.event_name == 'push'
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        bencher run \
+          --branch main \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter rust_criterion \
+          --threshold-measure latency \
+          --threshold-metric median \
+          --threshold-test t_test \
+          --threshold-max-sample-size 64 \
+          --threshold-upper-boundary 0.99 \
+          "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
+    - name: Track the base branch (counted)
+      if: ${{ !cancelled() && github.event_name == 'push' }}
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        bencher run \
+          --branch main \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter rust_gungraun \
+          --threshold-measure instructions \
+          --threshold-metric value \
+          --threshold-test percentage \
+          --threshold-upper-boundary 0.05 \
+          "GUNGRAUN_OUTPUT_FORMAT=json cargo bench -p quiddity-bench --bench hot"
+    # `actions/checkout` on a PR checks out a merge commit, so the PR's own
+    # commit is named. Starting from `main`'s results and thresholds, and
+    # resetting the start point, keeps `main`'s drift out of the comparison.
+    - name: Compare the pull request with its base (timed)
+      if: github.event_name == 'pull_request'
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        bencher run \
+          --branch "$GITHUB_HEAD_REF" \
+          --hash "$HEAD_SHA" \
+          --start-point "$GITHUB_BASE_REF" \
+          --start-point-hash "$BASE_SHA" \
+          --start-point-clone-thresholds \
+          --start-point-reset \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter rust_criterion \
+          "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
+    - name: Compare the pull request with its base (counted)
+      if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        bencher run \
+          --branch "$GITHUB_HEAD_REF" \
+          --hash "$HEAD_SHA" \
+          --start-point "$GITHUB_BASE_REF" \
+          --start-point-hash "$BASE_SHA" \
+          --start-point-clone-thresholds \
+          --start-point-reset \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter rust_gungraun \
+          "GUNGRAUN_OUTPUT_FORMAT=json cargo bench -p quiddity-bench --bench hot"
+
+  archive:
+    # A closed PR's branch is no longer compared with anything. `main` is the
+    # baseline, and is never archived, even by a PR that has it as its head.
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
+    - env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+      run: bencher archive --branch "$GITHUB_HEAD_REF"

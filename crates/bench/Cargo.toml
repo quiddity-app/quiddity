@@ -1,0 +1,34 @@
+[package]
+name = "quiddity-bench"
+description = "Benchmarks of the operations that make Quiddity feel fast or slow, tracked by Bencher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+quiddity-core.workspace = true
+quiddity-view = { path = "../view" }
+
+[dev-dependencies]
+# `cargo_bench_support` is what `cargo criterion` reads, and all Bencher needs.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+gungraun = "0.20"
+
+# Each is its own harness, so that `bencher run` reads one tool's output.
+[[bench]]
+name = "scale"
+harness = false
+
+[[bench]]
+name = "text"
+harness = false
+
+[[bench]]
+name = "hot"
+harness = false

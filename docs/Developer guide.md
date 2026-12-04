@@ -6,6 +6,7 @@ favourite:: true
 	- [[Architecture]]: the app, the headless node and the crates.
 	- [[Running the app]], [[Testing]], [[Linting and formatting]], [[Releases]] and [[Updates]].
 	- [[Performance]]: what costs time in a large graph, and what is still to do.
+	- [[Benchmarks]]: the operations that are timed on every pull request from this repository (a fork's are not), and how to run them.
 	- [[Stats and debug]]: numbers about a graph, and a check that what is derived from it agrees with it.
 	- [[Network log]]: what the network has lately done, for working out why devices don't sync.
 	- [[First run]]: how a device with no graph begins, and joins one.

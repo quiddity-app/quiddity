@@ -6,8 +6,10 @@ additional_cargo_test_args = ["--profile", "mutants"]
 gitignore = true
 
 # The WASM glue returns JavaScript values, so it only runs in a browser. What
-# it wraps (quiddity-view) is tested and mutation-tested natively.
-exclude_globs = ["crates/wasm/**"]
+# it wraps (quiddity-view) is tested and mutation-tested natively. The
+# benchmarks measure code that other crates test; a mutant in one changes a
+# number, not a result.
+exclude_globs = ["crates/wasm/**", "crates/bench/**"]
 
 # The non-Unix `wait_for_stop` is compiled out on every platform CI runs on, so
 # no test can notice it being replaced. The Unix one has the same name, but the

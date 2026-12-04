@@ -69,6 +69,11 @@ version = "0.9.152"
 backend = "cargo:cargo-nextest"
 specifiers = ["0.9.152"]
 
+[[tools."cargo:gungraun-runner"]]
+version = "0.20.1"
+backend = "cargo:gungraun-runner"
+specifiers = ["0.20.1"]
+
 [[tools."cargo:wasm-bindgen-cli"]]
 version = "0.2.130"
 backend = "cargo:wasm-bindgen-cli"

@@ -26,6 +26,8 @@ where to find the notes on each crate.
   favourites and recents on the left, the current entity in the middle and
   open secondaries on the right, all editable.
 - `apps/app`: the Tauri 2 shell that hosts the UI.
+- `crates/bench`: benchmarks of the operations that make a large graph feel
+  fast or slow, which CI tracks with Bencher.
 - `fuzz`: fuzz targets for the parsers and the sync protocol.
 
 ## Trying it
