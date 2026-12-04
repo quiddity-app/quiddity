@@ -17,6 +17,7 @@ mod running;
 mod session;
 mod updates;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -154,9 +155,7 @@ async fn load_graph(state: Shared<'_>) -> Result<Response, Error> {
 /// are: those are held back from devices that can't see them.
 #[tauri::command]
 async fn push_updates(state: Shared<'_>, request: Request<'_>) -> Result<(), Error> {
-    let InvokeBody::Raw(updates) = request.body() else {
-        return Err(Error::NotBytes);
-    };
+    let updates = body_bytes(request.body())?;
     let typed: Vec<String> = request
         .headers()
         .get("x-typed")
@@ -166,7 +165,41 @@ async fn push_updates(state: Shared<'_>, request: Request<'_>) -> Result<(), Err
     state
         .lock()
         .expect("session lock poisoned")
-        .apply(updates, &typed)
+        .apply(&updates, &typed)
+}
+
+/// The bytes the UI sent as a request body. They arrive raw where the webview
+/// can send a binary body, but Android's can't, and Tauri then falls back to a
+/// message in which the body is the JSON of a `Uint8Array`: an object keyed by
+/// index (an array, from a plain `number[]`). Both are the same bytes.
+fn body_bytes(body: &InvokeBody) -> Result<Cow<'_, [u8]>, Error> {
+    match body {
+        InvokeBody::Raw(bytes) => Ok(Cow::Borrowed(bytes)),
+        InvokeBody::Json(value) => json_bytes(value).map(Cow::Owned).ok_or(Error::NotBytes),
+    }
+}
+
+/// The bytes a `Uint8Array` becomes under `JSON.stringify`, or a `number[]`.
+fn json_bytes(value: &serde_json::Value) -> Option<Vec<u8>> {
+    use serde_json::Value;
+    let byte = |v: &Value| v.as_u64().and_then(|n| u8::try_from(n).ok());
+    match value {
+        Value::Array(items) => items.iter().map(byte).collect(),
+        Value::Object(entries) => {
+            let mut indexed: Vec<(usize, u8)> = entries
+                .iter()
+                .map(|(k, v)| Some((k.parse().ok()?, byte(v)?)))
+                .collect::<Option<_>>()?;
+            indexed.sort_unstable();
+            // Every index from 0, once: anything else is not an array's bytes.
+            indexed
+                .iter()
+                .enumerate()
+                .all(|(i, (k, _))| i == *k)
+                .then(|| indexed.into_iter().map(|(_, b)| b).collect())
+        }
+        _ => None,
+    }
 }
 
 /// The blocks the user has open, which other devices see.
@@ -273,11 +306,9 @@ async fn set_entity_open(app: tauri::AppHandle, open: bool) -> Result<(), Error>
 /// UI then says in the graph what the file is, as it does any edit.
 #[tauri::command]
 async fn put_blob(state: Shared<'_>, request: Request<'_>) -> Result<String, Error> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err(Error::NotBytes);
-    };
+    let bytes = body_bytes(request.body())?.into_owned();
     let session = state.lock().expect("session lock poisoned").clone();
-    session.put_blob(bytes.clone()).await
+    session.put_blob(bytes).await
 }
 
 /// The bytes of a file the graph names, by hash, as raw bytes. The UI shows
@@ -615,4 +646,26 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Quiddity app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_bytes;
+    use serde_json::json;
+
+    #[test]
+    fn a_stringified_uint8array_is_its_bytes() {
+        assert_eq!(json_bytes(&json!({"0": 7, "1": 8, "10": 9})), None);
+        let object = json!({"1": 8, "0": 7, "2": 255});
+        assert_eq!(json_bytes(&object), Some(vec![7, 8, 255]));
+        assert_eq!(json_bytes(&json!([7, 8])), Some(vec![7, 8]));
+        assert_eq!(json_bytes(&json!({})), Some(vec![]));
+    }
+
+    #[test]
+    fn anything_else_is_not_bytes() {
+        assert_eq!(json_bytes(&json!([256])), None);
+        assert_eq!(json_bytes(&json!({"a": 1})), None);
+        assert_eq!(json_bytes(&json!("bytes")), None);
+    }
 }

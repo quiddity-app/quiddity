@@ -14,7 +14,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   inherit it.
 - **Twenty-two commands.** `load_graph` returns a snapshot and `push_updates`
   takes Loro updates as the request body, imports them, saves and sends them
-  to other devices, both as raw bytes rather than JSON arrays. Updates that
+  to other devices, both as raw bytes rather than JSON arrays. **Android's webview can't send a binary body**, so Tauri falls back to a message and the body arrives as JSON (a stringified `Uint8Array`, an object keyed by index); `body_bytes` in `lib.rs` accepts that too, for `push_updates` and `put_blob`. Not seen on a device: written from the error the alpha showed. Updates that
   arrive out of order are held by Loro until their causes do.
   `push_updates` takes an `x-typed` header naming the blocks typed in, when
   that is all the updates are: the shell calls `Peer::edited` for them and
