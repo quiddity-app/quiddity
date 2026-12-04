@@ -8,6 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Content hashes only. No default features: this crate builds for WASM, where
+# there is nothing to gain from the SIMD back ends.
+blake3 = { version = "1", default-features = false }
 jiff.workspace = true
 loro.workspace = true
 quiddity-identity.workspace = true

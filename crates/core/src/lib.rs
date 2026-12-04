@@ -12,6 +12,7 @@
 
 mod asset;
 mod check;
+mod content;
 mod devices;
 mod effective;
 mod entity;
@@ -33,6 +34,7 @@ pub mod tags;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use check::Flag;
+pub use content::{Chunk, Content, Digest};
 pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use error::{Error, Result};

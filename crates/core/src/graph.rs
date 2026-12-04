@@ -28,6 +28,14 @@ pub const SCHEMA_VERSION: i64 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(TreeID);
 
+impl BlockId {
+    /// The node that made the block and its counter there: what the ID is,
+    /// without Loro's types, for encodings that must not change with them.
+    pub(crate) fn parts(self) -> (u64, i32) {
+        (self.0.peer, self.0.counter)
+    }
+}
+
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
