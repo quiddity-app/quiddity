@@ -84,3 +84,38 @@ test('the window itself never scrolls, even with the live region below the fold'
   const { scroll, client } = await extent();
   expect(scroll).toBe(client);
 });
+
+test('the shell never scrolls, whatever is scrolled into view inside it', async ({
+  page,
+}) => {
+  await page.goto('/all/');
+  const main = page.locator('main');
+  const top = () => main.evaluate((e) => e.getBoundingClientRect().top);
+  const before = await top();
+
+  // Something absolutely positioned below the window makes the shell's
+  // overflow scrollable, and scrolling it into view is what focus does.
+  await page.evaluate(() => {
+    const shell = document.querySelector('main')!.closest('div.h-dvh')!;
+    const far = document.createElement('div');
+    far.style.cssText = `position:absolute;left:0;width:10px;height:10px;top:${window.innerHeight + 200}px`;
+    shell.append(far);
+    far.scrollIntoView();
+  });
+
+  expect(await top()).toBe(before);
+});
+
+test('the shell has nothing to scroll to, even with the live region below the fold', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 200 });
+  await openEntity(page, 'Reading list');
+  const extent = () =>
+    page.evaluate(() => {
+      const shell = document.querySelector('main')!.closest('div.h-dvh')!;
+      return { scroll: shell.scrollHeight, client: shell.clientHeight };
+    });
+  const { scroll, client } = await extent();
+  expect(scroll).toBe(client);
+});

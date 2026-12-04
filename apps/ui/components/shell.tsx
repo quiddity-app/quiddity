@@ -18,6 +18,12 @@ import { iconButtonClass } from './ui';
  * itself by the safe-area insets (`--inset-top` has the title bar in it).
  * The two fixed panes sit outside that padding, so they pad themselves while
  * they are fixed.
+ *
+ * The shell clips (`overflow-clip`) rather than hides: a hidden box can still
+ * be scrolled by focus or `scrollIntoView`, and nothing scrolls it back, so
+ * the whole page would sit offset, its bottom edge cut off and blank above it.
+ * `main` is positioned too, so the live region at the end of a long page
+ * stays inside its scroll area instead of lengthening the shell's.
  */
 export function Shell({
   left,
@@ -42,7 +48,7 @@ export function Shell({
   const [drawer, setDrawer] = useState(false);
   const pane = 'bg-surface-pane';
   return (
-    <div className="relative flex h-dvh overflow-hidden pt-(--inset-top) pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+    <div className="relative flex h-dvh overflow-clip pt-(--inset-top) pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
       <aside
         className={`${pane} fixed inset-y-0 left-0 z-(--z-drawer) flex w-64 shrink-0 flex-col border-r border-border motion-safe:transition-transform md:static md:translate-x-0 max-md:pt-(--inset-top) max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] ${
           drawer ? 'translate-x-0' : '-translate-x-full'
@@ -86,7 +92,7 @@ export function Shell({
           </div>
         </div>
         <div className="relative min-h-0 flex-1">
-          <main className="h-full overflow-y-auto pb-[var(--edit-toolbar-space,0px)] scroll-pb-[var(--edit-toolbar-space,0px)]">
+          <main className="relative h-full overflow-y-auto pb-[var(--edit-toolbar-space,0px)] scroll-pb-[var(--edit-toolbar-space,0px)]">
             {children}
           </main>
           {margin}
