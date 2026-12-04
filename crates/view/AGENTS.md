@@ -17,7 +17,7 @@ of the graph; nothing here knows about JavaScript or Tauri.
 - A rebuild goes through every block, so an edit followed by a query costs
   time in proportion to the graph (about 80 ms at 38,000 blocks, natively).
   The UI therefore asks for fresh answers after a pause in typing, not per
-  keystroke. `cargo run --release -p quiddity-view --example scale` measures
+  keystroke. `cargo bench -p quiddity-bench --bench scale` measures
   it; run it before and after a change to anything here. `docs/Performance.md`
   has the numbers and what is still to do.
 - **The corpus is what Loro costs, kept.** Reading a block's text from Loro is
@@ -48,9 +48,8 @@ of the graph; nothing here knows about JavaScript or Tauri.
   that it was read again. `index()` applies the log, and builds the index again
   when the log says rescanned or `update_text` declines. **A `Text` change
   doesn't mark the corpus restructured**, or every keystroke would read the
-  whole tree again. `View::work` counts scans and index builds so that tests and
-  the `scale` example can see an edit cost what it should; the tests pin which
-  edits scan and which build.
+  whole tree again. `View::work` counts scans and index builds so that tests can
+  see an edit cost what it should; they pin which edits scan and which build.
 - Hold a `corpus()` borrow only while nothing can make it stale: it is a
   `RefCell` like the index, and asking for the index first makes both fresh.
 - There is no clock. Anything that depends on the date (`journals`,

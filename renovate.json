@@ -6,6 +6,18 @@
   ],
   "customManagers": [
     {
+      "description": "The cargo-criterion that the benchmark workflow installs",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/bencher\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "CARGO_CRITERION_VERSION: (?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "cargo-criterion",
+      "datasourceTemplate": "crate"
+    },
+    {
       "description": "The wasm-bindgen CLI that taiki-e/install-action fetches in a workflow",
       "customType": "regex",
       "managerFilePatterns": [
@@ -43,6 +55,17 @@
         "wasm-bindgen-cli"
       ],
       "groupName": "wasm-bindgen"
+    },
+    {
+      "description": "The gungraun-runner that mise installs must match the gungraun crate that crates/bench uses",
+      "matchDatasources": [
+        "crate"
+      ],
+      "matchDepNames": [
+        "gungraun",
+        "gungraun-runner"
+      ],
+      "groupName": "gungraun"
     },
     {
       "description": "The nightly toolchain only needs to move now and then, and each move rebuilds the fuzz jobs' cache",

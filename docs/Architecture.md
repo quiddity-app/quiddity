@@ -15,6 +15,7 @@
 	- [[quiddity-node]]: sync over [[iroh]], the on-disk store and the command line.
 	- [[quiddity-view]]: what a UI shows of a graph, and the edits it makes.
 	- [[quiddity-wasm]]: the view, compiled for the browser.
+	- [[quiddity-bench]]: benchmarks of the operations that make a large graph feel fast or slow.
 	- Each has its own `AGENTS.md` for what isn't obvious from the code.
 - Between devices
 	- Devices talk over iroh, peer to peer. [[Sync]]

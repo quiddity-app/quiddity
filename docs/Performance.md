@@ -1,4 +1,4 @@
-- What costs time in a large graph, what has been done about it, and what hasn't. Measured with `cargo run --release -p quiddity-view --example scale`, which builds a made-up graph and times each whole-graph answer. [[quiddity-view]]
+- What costs time in a large graph, what has been done about it, and what hasn't. Measured with `cargo bench -p quiddity-bench --bench scale`, which builds a made-up graph and times each whole-graph answer, and tracked on every PR from this repository (not forks'). [[quiddity-view]] [[Benchmarks]]
 - The case that prompted it
 	- A [[Logseq]] import of 3,150 pages (mostly journals) has a 3.3 MB snapshot. The example's default is the same size: 3,150 pages of 11 blocks, 38,000 blocks, a 3.7 MB snapshot.
 	- The app took a while to start, and every pause in typing was followed by a stall.
@@ -26,7 +26,7 @@
 	  | `search_text()` | 450 | 60 | 560 | 120 |
 	  | `entities()` | 34 | 1 | 38 | 12 |
 	  | `connections()` | 50 | 12 | 61 | 50 |
-	- Native is the `scale` example. WASM is the same graph (`scale 3150 5 <path>` saves it) loaded into the generated `quiddity_wasm` in Node, which is about one and a half to two times slower than native, with the cost of handing results to JavaScript added. Browsers differ; run it in the one you use.
+	- Native is the `scale` example that is now the `scale` benchmark (the times below are from that example, on the machine it was run on; another machine gives other times). WASM is the same graph (`cargo run --release -p quiddity-bench --example snapshot <path>` saves it) loaded into the generated `quiddity_wasm` in Node, which is about one and a half to two times slower than native, with the cost of handing results to JavaScript added. Browsers differ; run it in the one you use.
 	- **`summaries()` after typing is now mostly handing 3,150 rows to JavaScript**, which a Rust change doesn't touch, and `connections()` is much the same. Only the All entities and graph pages ask for them. The first `summaries()` of a session is the one that reads the whole history for when blocks were edited, once.
 - Not done, in the order it would pay
 	- **The rest of the index, incrementally.** Typing in a properties block or a name, and anything that makes or moves blocks (Enter, indent), still builds it again: about 100 ms. A properties block changes entities' properties, which feed inherited values and inverse labels, so doing it in place needs to know which entities those reach; the repeat-until-nothing-changes pass in `effective.rs` would have to start from the entities that changed.
