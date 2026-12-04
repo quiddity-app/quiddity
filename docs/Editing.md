@@ -10,7 +10,7 @@
 	- Enter at the very start of a block with text adds an empty block before it instead, so the text, its children and the caret stay where they are.
 	- Enter in an empty block outdents it instead, unless it is already at the top level, where it splits as usual.
 	- Shift-Enter inserts a newline.
-	- Tab and Shift-Tab indent and outdent, Backspace at the start joins the block to the one before, and Cmd-Shift-Up and Cmd-Shift-Down (Alt-Shift elsewhere) move it up and down.
+	- Tab and Shift-Tab indent and outdent, Backspace at the start joins the block to the one before, on a line of its own if that one ends in a property or `##` line, so that the text doesn't run on from a value (in an entity's properties block it is then a stray line, and flagged). Nothing happens if both blocks have an `##id` line, since one block can't have two, and Cmd-Shift-Up and Cmd-Shift-Down (Alt-Shift elsewhere) move it up and down.
 	- The arrows move between blocks at the edges, and Escape leaves the editor.
 	- A key that moves the block being edited says where editing continues before it moves it, because moving makes React remount the block.
 	- A block opened by a key, Enter above all, takes focus without the browser scrolling and has CodeMirror bring the caret into view in the pane that scrolls, with room to spare. Left to itself, a new editor's focus either did not scroll at all, so the caret ran off the bottom of the pane, or scrolled by the engine's own rules.
