@@ -201,6 +201,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   launcher icons. Tauri composes the older Android icons from the layers with
   the ring off to one side, so the script takes those from the master alone.
   `apps/ui/app/icon.svg` is a copy of `icon.svg`, for the page's favicon.
+- **A new command needs two more lines.** `build.rs` declares the app's commands (an app manifest), so that Tauri checks each call against the capabilities instead of leaving them open to every window. A capability grants commands to a window, not to individual scripts: anything running in the main window can call what it grants, so the CSP is what keeps foreign script out. Add the command to `COMMANDS` there and `allow-<name-with-dashes>` to `capabilities/default.json`, or the UI's call is refused. The CSP in `tauri.conf.json` allows only the app's own scripts (plus `wasm-unsafe-eval` for the core), `blob:`/`data:` images and the IPC; widening it needs a reason. Its `connect-src` has `'self'` for the WASM and `licenses.json` fetches, and `style-src` has `'unsafe-inline'` because CodeMirror inserts `<style>` elements at runtime (no nonce is wired up). Neither has been tried in a built WebView.
 - **Permissions are in `capabilities/default.json`.** The opener plugin lets the
   UI open `http(s)` and `mailto` links in the system's browser; without it
   following one would replace the UI with the page.

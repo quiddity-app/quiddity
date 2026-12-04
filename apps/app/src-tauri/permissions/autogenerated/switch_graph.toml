@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-switch-graph"
+description = "Enables the switch_graph command without any pre-configured scope."
+commands.allow = ["switch_graph"]
+
+[[permission]]
+identifier = "deny-switch-graph"
+description = "Denies the switch_graph command without any pre-configured scope."
+commands.deny = ["switch_graph"]

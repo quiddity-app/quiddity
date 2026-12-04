@@ -6,6 +6,7 @@ import { Button, linkClass } from './ui';
 
 import type { BlobInfo } from '@/lib/model';
 
+import { servedType } from '@/lib/file-type';
 import { useGraph } from '@/lib/use-graph';
 
 type Loaded = { key: string } & ({ url: string } | { reason: string });
@@ -32,7 +33,7 @@ function useFileUrl(
           return;
         }
         url = URL.createObjectURL(
-          new Blob([bytes as BlobPart], { type: mime }),
+          new Blob([bytes as BlobPart], { type: servedType(mime) }),
         );
         setLoaded({ key, url });
       },
@@ -105,7 +106,7 @@ function File({ blob: asset }: Readonly<{ blob: BlobInfo }>) {
   }
   return (
     <div className="space-y-2">
-      {asset.mime.startsWith('image/') && (
+      {servedType(asset.mime).startsWith('image/') && (
         // A blob URL: next/image has nothing to optimise.
         // eslint-disable-next-line @next/next/no-img-element
         <img
