@@ -9,4 +9,5 @@ type:: crate
 - `Content` writes the graph's state in an encoding of Quiddity's own and hashes it with [[BLAKE3]], the same on every replica that holds the same changes. It is the first piece of [[History]], which is planned.
 - The records of [[History]] (`Commit`): one device's changes to one block, with the version the device had, kept in the document's sync metadata and never exported.
 - Which node IDs belong to which device, and what each device knows the others have seen (`Heads`, as horizons), for [[History]]. Both are kept in the document's sync metadata, like the [[Device list]].
+- `cut_commits` cuts a node's changes in the op log into commits: runs of edits to one block are one, and a creation, move or deletion is one of its own. It works from Loro's changes, so it needs no hook in the editor, and ignores changes that only record history. An edit to a block deleted since is a commit of no one block. A commit's entity is read from the tree as it is, so cut before importing others' changes.
 - `tidy` says which of [[History]]'s commits to fold away, as a pure function of the commits and their ages.

@@ -53,7 +53,8 @@ alias:: [op log, horizon, lane, session]
 	- The steps, one pull request each:
 		- [[quiddity-core]]: the content encoding and its hash, tested to be the same whatever order replicas imported changes in. **Built.**
 		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated. The records, the map, horizons and tidying are **built**; nothing calls them yet.
-		- [[quiddity-view]]: cutting commits at block edits, with sessions marked.
+		- [[quiddity-core]]: cutting a node's op log into commits (`cut_commits`), tested to give the states the node had. **Built**; nothing calls it yet.
+		- [[quiddity-node]]: claiming node IDs, and cutting and recording commits after the shell imports changes or the device edits, with sessions marked by a monotonic clock. The shell writes them rather than [[quiddity-view]], which has no clock or device ID.
 		- [[quiddity-node]]: writing commits' contents before dropping op log, with the chunks in the graph's file, and eviction by budget.
 		- [[quiddity-core]]: the three-way rebase and the record of rewritten block IDs.
 		- [[quiddity-sync]]: a new protocol whose hello carries history's heads, where a device that is behind rebases instead of stopping.
