@@ -14,7 +14,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   inherit it.
 - **Twenty-two commands.** `load_graph` returns a snapshot and `push_updates`
   takes Loro updates as the request body, imports them, saves and sends them
-  to other devices, both as raw bytes rather than JSON arrays. Updates that
+  to other devices, both as raw bytes rather than JSON arrays. **Android can't send a binary body** (`WebResourceRequest` doesn't expose it, so Tauri's custom-protocol IPC is unavailable there: [tauri#10573](https://github.com/tauri-apps/tauri/issues/10573), closed as a limitation), so a command gets `InvokeBody::Json` and refused it with `NotBytes`. `body_bytes` in `lib.rs` accepts that too, for `push_updates` and `put_blob`. The JSON is an object keyed by index in #10573 (2024) and a number array in [plugins-workspace#3731](https://github.com/tauri-apps/plugins-workspace/issues/3731), so both are read; which one Tauri 2.12 sends is unchecked. A number array is slow to build in the webview for a large body (#3731 measured about 4 s for 16 MiB), which would matter for a big `put_blob` on Android. Not run on a device. Updates that
   arrive out of order are held by Loro until their causes do.
   `push_updates` takes an `x-typed` header naming the blocks typed in, when
   that is all the updates are: the shell calls `Peer::edited` for them and
