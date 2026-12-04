@@ -20,6 +20,7 @@ mod error;
 pub mod files;
 mod graph;
 mod graph_id;
+mod history;
 mod index;
 pub mod journal;
 mod merge;
@@ -39,6 +40,7 @@ pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use error::{Error, Result};
 pub use graph::{BlockId, Graph, SCHEMA_VERSION, Scanned, Version};
+pub use history::{Commit, CommitKey, Session, parents};
 pub use index::{
     Backlink, EntityInfo, Identity, Index, KeyUse, Mention, Resolution, canonical_value,
 };

@@ -1,6 +1,6 @@
 alias:: [op log, horizon, lane, session]
 
-- **Planned, mostly not built.** The content encoding and its hash exist (the first step at the end); the rest is a sketch, and will change as it is built. How a [[Graph]] will keep its history indefinitely, at a coarser and coarser grain, while [[Loro]] keeps its changes only as long as [[Sync]] needs them. The idea is [[jj]]'s: operations and history are kept apart. It replaces [[Compaction]]'s eviction, which strands a device that has been away too long, and answers the [[Design]] question of what happens to that device's edits.
+- **Planned, mostly not built.** The content encoding and its hash, and the records of commits, exist (the first steps at the end); the rest is a sketch, and will change as it is built. How a [[Graph]] will keep its history indefinitely, at a coarser and coarser grain, while [[Loro]] keeps its changes only as long as [[Sync]] needs them. The idea is [[jj]]'s: operations and history are kept apart. It replaces [[Compaction]]'s eviction, which strands a device that has been away too long, and answers the [[Design]] question of what happens to that device's edits.
 - What the user will see
 	- **The graph as it looked at any point in its history**, read-only, with what changed there and which device changed it. Recent history is block by block. Older history is coarser, but never deleted.
 	- **A device that has been away for a long time still syncs.** Its edits are replayed on top of what the others did meanwhile, as new edits, and merged block by block, as concurrent edits are now.
@@ -20,6 +20,7 @@ alias:: [op log, horizon, lane, session]
 	- **One commit per block edit**: cut when the editor leaves a block, and when an edit that isn't typing ends (a move, a creation, a deletion), where [[quiddity-view]] already ends an [[Undo]] group. The app's own edits, such as making today's [[Journal]] or merging [[Duplicates]], are commits too.
 	- **Sessions are marked by the author.** A device starts a new session after a gap of at least 30 minutes, or 2 hours after the session began, timed by its own process's monotonic clock, and records the boundary on the commit. Skew between devices doesn't matter: a device is only ever compared with itself.
 	- A commit's record is keyed by its device's node ID and change count, so it is unique without a clock. It holds the version, the block and entity it touched, the session boundary, a content hash once it has one, and the wall time for display.
+	- Built as `Commit` in [[quiddity-core]], in a map of its own in the document that is never exported. A record is written once and never changed. Tidying a commit away adds its key to a second set that only grows, so a record that reaches a device after another has tidied it stays tidied. `parents` takes a commit's parents from the commits kept, by containment. A commit whose version is equal to another's is not before it: the two are the same state, reached by different devices.
 - Tidying
 	- Tidying folds a commit into the next one in its lane, dropping the point but losing nothing from the states that are left. The rules look only at a commit and its neighbours, and the set of folded commits only grows, so tidies made concurrently on different devices merge into the same result, and repeating one changes nothing.
 	- **Block edits** are kept as they are at first.
@@ -49,7 +50,7 @@ alias:: [op log, horizon, lane, session]
 	- The first commit is the graph as migrated. Whatever op log the file still holds can be cut into earlier commits, as a start to its history.
 	- The steps, one pull request each:
 		- [[quiddity-core]]: the content encoding and its hash, tested to be the same whatever order replicas imported changes in. **Built.**
-		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated.
+		- [[quiddity-core]]: the history records, the map from node ID to device, horizons, and tidying as a pure function, tested to commute and to change nothing when repeated. The records are **built**; the rest of this step is not.
 		- [[quiddity-view]]: cutting commits at block edits, with sessions marked.
 		- [[quiddity-node]]: writing commits' contents before dropping op log, with the chunks in the graph's file, and eviction by budget.
 		- [[quiddity-core]]: the three-way rebase and the record of rewritten block IDs.

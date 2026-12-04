@@ -1,9 +1,11 @@
 //! Shared strategies and helpers for the core property tests.
 #![allow(dead_code, reason = "each test binary uses a different part")]
+#![allow(clippy::unwrap_used, reason = "a test failing to set up should panic")]
 
+use jiff::Timestamp;
 use proptest::prelude::*;
 use proptest::sample::Index;
-use quiddity_core::{BlockId, Graph, Result};
+use quiddity_core::{BlockId, Commit, CommitKey, Digest, Graph, NodeId, Result, Session};
 
 /// Block text weighted towards what matters to the outline format and the
 /// parser: newlines, tabs, dashes, fences, and blocks made only of
@@ -168,4 +170,86 @@ pub fn config(cases: u32) -> proptest::test_runner::Config {
         .and_then(|c| c.parse().ok())
         .unwrap_or(cases);
     proptest::test_runner::Config::with_cases(cases)
+}
+
+// Replicas that each commit after every edit, as history's records need.
+
+pub const REPLICAS: usize = 3;
+
+pub fn replicas() -> Vec<Graph> {
+    let origin = Graph::new_as(NodeId::new(1));
+    let snapshot = origin.snapshot().unwrap();
+    let mut graphs = vec![origin];
+    for node in 2..=REPLICAS as u64 {
+        let graph = Graph::from_snapshot(&snapshot).unwrap();
+        graph.set_node_id(NodeId::new(node)).unwrap();
+        graphs.push(graph);
+    }
+    graphs
+}
+
+#[derive(Debug, Clone)]
+pub enum Step {
+    Edit(usize, Op),
+    Sync(usize, usize),
+}
+
+pub fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => (0..REPLICAS, op()).prop_map(|(r, op)| Step::Edit(r, op)),
+        1 => (0..REPLICAS, 0..REPLICAS).prop_map(|(a, b)| Step::Sync(a, b)),
+    ]
+}
+
+/// What replica `graph` records after an edit: its version, with the node's own
+/// changes counted.
+pub fn commit_of(graph: &Graph, since: u64) -> Commit {
+    let version = graph.version();
+    let node = graph.node_id();
+    Commit {
+        key: CommitKey {
+            node,
+            count: version.count_of(node),
+        },
+        since,
+        version,
+        block: None,
+        entity: None,
+        session: Session::Continues,
+        content: None,
+        wall: Timestamp::UNIX_EPOCH,
+    }
+}
+
+/// Runs the steps, committing after every edit, and returns the replicas and
+/// every commit made.
+pub fn run(steps: &[Step]) -> (Vec<Graph>, Vec<Commit>) {
+    let graphs = replicas();
+    let mut made = Vec::new();
+    for step in steps {
+        match step {
+            Step::Edit(r, op) => {
+                let graph = &graphs[*r];
+                let since = graph.version().count_of(graph.node_id());
+                apply(graph, op);
+                let mut commit = commit_of(graph, since);
+                // Vary what a record holds, so that reading it back checks
+                // each field, not only the defaults.
+                let n = commit.key.count;
+                if n.is_multiple_of(2) {
+                    commit.session = Session::Begins;
+                }
+                if n.is_multiple_of(3) {
+                    commit.content = Some(Digest::from_bytes([u8::try_from(n % 256).unwrap(); 32]));
+                }
+                if commit.key.count > since {
+                    graph.record_commit(&commit).unwrap();
+                    made.push(commit);
+                }
+            }
+            Step::Sync(a, b) if a != b => sync(&graphs[*a], &graphs[*b]).unwrap(),
+            Step::Sync(..) => {}
+        }
+    }
+    (graphs, made)
 }
