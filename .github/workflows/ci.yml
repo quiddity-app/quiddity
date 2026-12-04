@@ -62,38 +62,157 @@ jobs:
           echo "skip=true" >> "$GITHUB_OUTPUT"
         fi
 
-  lint:
-    # Everything that doesn't run the tests, so that it overlaps with them.
+  build:
+    # The one place the host's Rust is compiled for the tests, on the AArch64
+    # runner (as the jobs that follow are, where they can be: the Android NDK
+    # only has x86-64 hosts, so `android` stays there). It leaves two
+    # artifacts for the rest to use instead of compiling again:
+    #
+    # - `tests`, a nextest archive of every test binary in the workspace, the
+    #   shell's included. They are instrumented for coverage, which
+    #   `cargo llvm-cov show-env` does by setting up cargo's environment for
+    #   it, so that `test` can report coverage without building anything.
+    # - `quiddity-node`, the binary the archive's build links for its own
+    #   tests, which `site` runs rather than compiling a plain one. It is
+    #   instrumented too, which costs the site build nothing worth noticing.
+    #
+    # Doctests can't be archived, and rustdoc can't link them against
+    # instrumented libraries, so they are built and run here, uninstrumented and
+    # in a target directory of their own: only the workspace's own crates are
+    # compiled again (mbx has the dependencies).
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # The shell links the system's WebKit, so building its tests needs the
+    # libraries, as running them does (`app`).
+    - uses: $/.github/actions/apt-cache
+      with:
+        hash: ${{ hashFiles('.github/workflows/ci.yml') }}
+    - run: >-
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+    - run: sudo scripts/apt-prune.sh
+    - uses: $/.github/actions/setup
+    - run: rustup component add llvm-tools
+    # tauri's generate_context! embeds the UI's build and fails if its
+    # directory is missing. Empty is enough to compile.
+    - run: mkdir -p apps/ui/out
+    - name: Build the tests, instrumented
+      run: |
+        eval "$(cargo llvm-cov show-env --export-prefix)"
+        cargo nextest archive --workspace --locked --archive-file tests.tar.zst
+        # Half a gigabyte with its debug information, which `site` has no use for.
+        mkdir node
+        strip --strip-debug -o node/quiddity-node target/debug/quiddity-node
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: tests
+        path: tests.tar.zst
+        if-no-files-found: error
+        retention-days: 3
+        # A retry of the producer in the same run replaces its outputs.
+        overwrite: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: quiddity-node
+        path: node/quiddity-node
+        if-no-files-found: error
+        retention-days: 3
+        # A retry of the producer in the same run replaces its outputs.
+        overwrite: true
+    - run: cargo test --doc --locked
+      env:
+        CARGO_TARGET_DIR: ${{ runner.temp }}/doctest-target
+
+  wasm:
+    # The one place the graph replica is compiled, for the browser, and the
+    # JavaScript around it. `typecheck`, `ui` and `site` unpack it
+    # (QUIDDITY_WASM_PREBUILT stops `pnpm ui`'s steps building it again), so
+    # none of them needs a Rust toolchain's cache.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - uses: $/.github/actions/setup
+    - run: sh apps/ui/scripts/build-wasm.sh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: wasm
+        path: apps/ui/lib/wasm
+        if-no-files-found: error
+        retention-days: 3
+        # A retry of the producer in the same run replaces its outputs.
+        overwrite: true
+
+  lint:
+    # Everything that doesn't run the tests, so that it overlaps with them.
+    # Clippy and rustdoc only check, so there is nothing of theirs to pass on;
+    # this is the one place that does, and it covers the shell as well, which
+    # is why it needs the system libraries.
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: $/.github/actions/apt-cache
+      with:
+        hash: ${{ hashFiles('.github/workflows/ci.yml') }}
+    - run: >-
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+    - run: sudo scripts/apt-prune.sh
+    - uses: $/.github/actions/setup
+    - run: mkdir -p apps/ui/out
     - run: cargo fmt --all --check
-    - run: cargo clippy --all-targets --locked -- -D warnings
+    - run: cargo clippy --workspace --all-targets --locked -- -D warnings
     - run: cargo doc --no-deps --locked
       env:
         RUSTDOCFLAGS: -D warnings
 
   test:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
+    # Runs what `build` compiled, and reports its coverage: no toolchain
+    # cache, since there is nothing to compile. The archive is unpacked into
+    # a target directory of its own, which is where the profiles go and where
+    # `cargo llvm-cov report` looks for the binaries that made them. The
+    # shell's tests are `app`'s.
+    needs: [reuse, build]
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - uses: $/.github/actions/setup
+      with:
+        mbx: "false"
     - run: rustup component add llvm-tools
-    # The suite, instrumented, so that the coverage `sonarcloud` reports comes
-    # from this run rather than from a second one. Doctests aren't instrumented.
-    - run: cargo llvm-cov nextest --locked --profile ci --lcov --output-path lcov.info
-    - run: cargo test --doc --locked
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tests
+    - env:
+        EXTRACTED: ${{ runner.temp }}/tests
+      run: |
+        mkdir -p "$EXTRACTED"
+        # The node's tests start the binary at the path cargo gave them when
+        # `build` compiled them (`env!("CARGO_BIN_EXE_quiddity-node")`), which
+        # is in this checkout's `target`.
+        ln -s "$EXTRACTED/target" target
+        export CARGO_TARGET_DIR="$EXTRACTED/target"
+        eval "$(cargo llvm-cov show-env --export-prefix)"
+        cargo nextest run --archive-file tests.tar.zst --extract-to "$EXTRACTED" --workspace-remap . --profile ci \
+          -E 'not (package(quiddity-app) | package(/^tauri-plugin-/))'
+        cargo llvm-cov report --lcov --output-path lcov.info
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: rust-coverage
@@ -101,10 +220,15 @@ jobs:
         if-no-files-found: error
 
   scripts:
+    # On x86-64, not AArch64 like the rest: it needs only Node, and its three minutes
+    # is enough only if the setup action's installs are prebuilt. A cold cache,
+    # as the merge queue has, makes mise compile `cargo-fuzz` and
+    # `cargo-mutants` from source on AArch64, which have no prebuilt binary
+    # there, and that took longer than the job's timeout.
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 3
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -115,13 +239,15 @@ jobs:
     - run: node --test scripts/*.test.mjs
 
   typecheck:
-    # Apart from `ui` so that it overlaps with the browser tests. It builds the
-    # WASM itself, which tsc needs for the types, and mbx caches that. ESLint's
-    # type-aware rules need those types too, so it is checked here as well.
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
+    # Apart from `ui` so that it overlaps with the browser tests. It needs the
+    # WASM for the types, which `wasm` built, and ESLint's type-aware rules
+    # need those types too, so it is checked here as well.
+    needs: [reuse, wasm]
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.wasm.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    env:
+      QUIDDITY_WASM_PREBUILT: "1"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -129,24 +255,35 @@ jobs:
     - uses: $/.github/actions/setup
       with:
         node: true
+        mbx: "false"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: wasm
+        path: apps/ui/lib/wasm
     - run: pnpm install --frozen-lockfile
     - run: pnpm ui typecheck
     - run: pnpm ui lint
 
   ui:
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
+    needs: [reuse, wasm]
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.wasm.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
+    env:
+      QUIDDITY_WASM_PREBUILT: "1"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    # The UI embeds the graph replica, which is the core compiled to WASM, so
-    # it needs the wasm-bindgen CLI that mise.toml pins to the crate's version.
     - uses: $/.github/actions/setup
       with:
         node: true
+        mbx: "false"
+    # The UI embeds the graph replica, which is the core compiled to WASM.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: wasm
+        path: apps/ui/lib/wasm
     - run: pnpm install --frozen-lockfile
     - run: pnpm ui build
     - id: playwright
@@ -160,7 +297,7 @@ jobs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
     - if: steps.browsers.outputs.cache-hit != 'true'
       run: pnpm --filter @quiddity/ui exec playwright install --with-deps chromium
     # The browser is cached, but the system libraries it needs are installed
@@ -189,12 +326,14 @@ jobs:
     # The documentation site is the one published build, and Pages builds it
     # only after a merge, so a change that breaks it would be found there.
     # This builds it as Pages does, and checks that each named page is drawn in
-    # its HTML (scripts/check-export.mjs). It needs the node binary, which
-    # `ui` doesn't, so it is a job of its own.
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # its HTML (scripts/check-export.mjs). It runs the node binary and unpacks
+    # the WASM that the jobs above built, so it compiles nothing.
+    needs: [reuse, build, wasm]
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.build.result == 'success' && needs.wasm.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      QUIDDITY_WASM_PREBUILT: "1"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -202,34 +341,43 @@ jobs:
     - uses: $/.github/actions/setup
       with:
         node: true
+        mbx: "false"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: wasm
+        path: apps/ui/lib/wasm
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: quiddity-node
+        path: ${{ runner.temp }}/bin
+    # An artifact doesn't keep the file's mode.
+    - run: chmod +x "$RUNNER_TEMP/bin/quiddity-node"
     - run: pnpm install --frozen-lockfile
-    # The device's key goes in a directory of its own, not the runner's.
-    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" init
-      env:
+    - env:
+        # The node is instrumented, so it writes profiles, which nothing reads.
+        LLVM_PROFILE_FILE: ${{ runner.temp }}/node-%p.profraw
+        # The device's key goes in a directory of its own, not the runner's.
         QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
-    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" import docs
-      env:
-        QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
-    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" snapshot "$RUNNER_TEMP/graph/graph.loro"
-      env:
-        QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
-    # Stops here if two pages share a name.
-    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" names "$RUNNER_TEMP/graph/names.txt"
-      env:
-        QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
+      run: |
+        node="$RUNNER_TEMP/bin/quiddity-node"
+        "$node" -g "$RUNNER_TEMP/graph" init
+        "$node" -g "$RUNNER_TEMP/graph" import docs
+        "$node" -g "$RUNNER_TEMP/graph" snapshot "$RUNNER_TEMP/graph/graph.loro"
+        # Stops here if two pages share a name.
+        "$node" -g "$RUNNER_TEMP/graph" names "$RUNNER_TEMP/graph/names.txt"
     - run: pnpm ui build
       env:
         QUIDDITY_STATIC_GRAPH: ${{ runner.temp }}/graph/graph.loro
     - run: node scripts/check-export.mjs apps/ui/out "$RUNNER_TEMP/graph/names.txt"
 
   app:
-    # The shell's Rust, which is all there is to check: its tests never load
-    # the UI, so this needs neither Node nor the WASM build, which the ui job
-    # already proves.
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 13
+    # The shell's tests, run from the archive `build` made: its tests never
+    # load the UI, so this needs neither Node nor the WASM. The binaries still
+    # link WebKit, so the libraries are installed here as they were there.
+    needs: [reuse, build]
+    if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -241,14 +389,18 @@ jobs:
         sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
-    # tauri's generate_context! embeds the UI's build and fails if its
-    # directory is missing. Empty is enough for fmt, clippy and the tests.
-    - run: mkdir -p apps/ui/out
-    - working-directory: apps/app/src-tauri
+      with:
+        mbx: "false"
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tests
+    - env:
+        # The tests are instrumented, and nothing here reports coverage.
+        LLVM_PROFILE_FILE: ${{ runner.temp }}/app-%p.profraw
+      # nextest resolves the directory it unpacks into, so it must exist.
       run: |
-        cargo fmt --check
-        cargo clippy --all-targets --locked -- -D warnings
-        cargo test --locked
+        mkdir -p "$RUNNER_TEMP/tests"
+        cargo nextest run --archive-file tests.tar.zst --extract-to "$RUNNER_TEMP/tests" --workspace-remap . --profile ci -E 'package(quiddity-app)'
 
   android:
     # Builds the app for Android, which nothing else does: the Kotlin plugins
@@ -390,7 +542,7 @@ jobs:
     # and a PR that changes no Rust has nothing to mutate.
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     # A baseline build and test of about two minutes, then about 14 seconds a
     # mutant: 20 minutes held only about 60, which a PR that adds a store
     # exceeds on its own (105 for the SQLite blob store, which was cancelled,
@@ -403,9 +555,10 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        # The test job's cache, though its builds are instrumented and these
-        # are not, so little of it is reused.
-        cache: test
+        # The build job's cache. cargo-llvm-cov instruments only the
+        # workspace's own crates, so the dependencies' compilations should be
+        # hits; the mutated crates are built afresh, which is the job.
+        cache: build
     - run: git diff "origin/${GITHUB_BASE_REF}..." > pr.diff
     - run: cargo mutants --in-place --in-diff pr.diff --timeout-multiplier 3
       env:
@@ -416,22 +569,18 @@ jobs:
         name: mutants
         path: mutants.out/
 
-  fuzz:
-    # Continuous fuzzing of the PR and of main; the merge queue adds nothing.
-    # Only the targets whose code changed, and an empty matrix is an error, so
-    # when none did the job is skipped instead.
+  fuzz-build:
+    # The one place the fuzz targets are compiled: the fuzz binaries share
+    # their dependencies, which are built under the sanitizer, and used to be
+    # built again, and cached, for each target in the matrix. Only the targets
+    # that changed are built and passed on.
     needs: changes
     if: github.event_name != 'merge_group' && needs.changes.outputs.fuzz != '[]'
-    runs-on: ubuntu-latest
-    # The minute of fuzzing is the small part. With no cache to restore, the
-    # dependencies are built under the sanitizer first: `block` took over
-    # three and a half minutes that way, and `peer`, which reaches more
-    # crates, ran out of five.
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        target: ${{ fromJSON(needs.changes.outputs.fuzz) }}
+    runs-on: ubuntu-24.04-arm
+    # With no cache to restore, the dependencies are built under the sanitizer
+    # first: `peer`, which reaches the most crates, took over five minutes on
+    # x86-64 when the targets were built one to a job.
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -449,29 +598,66 @@ jobs:
         RUSTUP_TOOLCHAIN: ${{ env.FUZZ_TOOLCHAIN }}
       with:
         workspaces: fuzz
-        key: ${{ matrix.target }}
         save-if: ${{ github.event_name == 'push' }}
-    - run: mkdir -p "fuzz/corpus/${MATRIX_TARGET}"
-      env:
-        MATRIX_TARGET: ${{ matrix.target }}
-    # The prebuilt cargo-fuzz otherwise targets musl, which isn't installed.
-    #
     # mise's cargo wrapper (mbx) is taken off PATH first: cargo-fuzz runs `cargo
     # build` itself, which would find the wrapper again, and the wrapper pins the
     # stable toolchain over the `+nightly` this job needs ("the option `Z` is
     # only accepted on the nightly compiler"). This job has no use for mbx, as
-    # above.
+    # above. `--target` is passed because a prebuilt `cargo fuzz` otherwise
+    # targets musl, which isn't installed.
     - env:
-        MATRIX_TARGET: ${{ matrix.target }}
+        TARGETS: ${{ needs.changes.outputs.fuzz }}
       run: |
         PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -v '/command-wrappers/' | paste -sd:)
-        cargo "+${FUZZ_TOOLCHAIN}" fuzz run --target x86_64-unknown-linux-gnu "${MATRIX_TARGET}" "fuzz/corpus/${MATRIX_TARGET}" "fuzz/seeds/${MATRIX_TARGET}" -- -max_total_time=60
+        mkdir -p fuzzers
+        for target in $(echo "$TARGETS" | jq -r '.[]'); do
+          cargo "+${FUZZ_TOOLCHAIN}" fuzz build --target aarch64-unknown-linux-gnu "$target"
+          cp "fuzz/target/aarch64-unknown-linux-gnu/release/${target}" fuzzers/
+        done
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: fuzzers
+        path: fuzzers
+        if-no-files-found: error
+        retention-days: 3
+        # A retry of the producer in the same run replaces its outputs.
+        overwrite: true
+
+  fuzz:
+    # Continuous fuzzing of the PR and of main; the merge queue adds nothing.
+    # Only the targets whose code changed, and an empty matrix is an error, so
+    # when none did the job is skipped instead. It runs the binaries that
+    # `fuzz-build` made, so it needs no toolchain: a libFuzzer binary takes
+    # the corpus directories and options itself.
+    needs: [changes, fuzz-build]
+    if: github.event_name != 'merge_group' && needs.changes.outputs.fuzz != '[]' && needs.fuzz-build.result == 'success'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.fuzz) }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: fuzzers
+        path: fuzzers
+    - env:
+        MATRIX_TARGET: ${{ matrix.target }}
+        # What `cargo fuzz run` sets, since this runs the binary directly.
+        ASAN_OPTIONS: detect_odr_violation=0
+      run: |
+        chmod +x "fuzzers/${MATRIX_TARGET}"
+        mkdir -p "fuzz/corpus/${MATRIX_TARGET}" "fuzz/artifacts/${MATRIX_TARGET}"
+        "fuzzers/${MATRIX_TARGET}" -artifact_prefix="fuzz/artifacts/${MATRIX_TARGET}/" -max_total_time=60 "fuzz/corpus/${MATRIX_TARGET}" "fuzz/seeds/${MATRIX_TARGET}"
     - if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: fuzz-${{ matrix.target }}
         path: fuzz/artifacts/
-
   sonarcloud:
     # Static analysis, and the coverage and test results the other jobs made,
     # reported to SonarCloud: Rust's from `test`, the browser tests' from `ui`
@@ -542,7 +728,7 @@ jobs:
     # includes a cancelled run.
     name: lint, build, test
     if: always()
-    needs: [reuse, lint, test, scripts, ui, site, app, android, changes, mutants, fuzz, typecheck, sonarcloud]
+    needs: [reuse, build, wasm, lint, test, scripts, ui, site, app, android, changes, mutants, fuzz-build, fuzz, typecheck, sonarcloud]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
