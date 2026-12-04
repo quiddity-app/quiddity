@@ -1605,6 +1605,11 @@ mod rename {
 }
 
 mod nowhere {
+    use std::fmt::Write;
+
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
     use super::*;
 
     /// Replaces a block's text as if typed, and saves it. Returns what saving
@@ -1798,6 +1803,40 @@ mod nowhere {
             .map(|p| p.key.clone())
             .collect();
         assert_eq!(keys, ["x:y", "-z", "a(b)", "two words"]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// Whatever a link's qualifiers say, the entity made by following it
+        /// is the one it then finds, and following it again makes nothing. (An
+        /// unqualified link makes only a virtual entity, so has none to find.)
+        /// The keys are weighted to the characters a property line can't hold.
+        #[test]
+        fn the_entity_made_by_following_a_link_is_found_by_it(
+            name in "[A-Za-z][A-Za-z ]{0,8}",
+            qualifiers in vec(
+                (
+                    "[a-z:()\\-` ]{1,6}",
+                    proptest::option::of("[0-9]{1,3}"),
+                ),
+                1..4,
+            ),
+        ) {
+            let mut key = name.trim().to_owned();
+            for (n, (qualifier, value)) in qualifiers.iter().enumerate() {
+                // A number keeps the keys distinct, as two of one key would
+                // be the same property.
+                write!(key, "#[[{n}{}]]", qualifier.trim()).unwrap();
+                if let Some(value) = value {
+                    write!(key, "({value})").unwrap();
+                }
+            }
+            let (v, _page, _) = page(&[]);
+            let made = v.follow_link(&key).unwrap();
+            prop_assert_eq!(v.follow_link(&key).unwrap(), made.clone());
+            prop_assert_eq!(v.link_matches(&key).unwrap(), vec![made]);
+        }
     }
 
     /// Plain mentions of the name, not links, are unlinked references.
