@@ -161,6 +161,11 @@ pub fn format_outline(outline: &Outline) -> String {
     for block in &outline.blocks {
         write(&mut out, block, 0);
     }
+    // Text whose every line ends in `\r` (one block, say) would be read back
+    // as a CRLF file. A leading blank line, which reading ignores, says not.
+    if is_crlf(&out) {
+        out.insert(0, '\n');
+    }
     out
 }
 
@@ -199,8 +204,18 @@ impl Pending {
 }
 
 pub fn parse_outline(src: &str, indent: Indent) -> Outline {
-    // Quiddity's own files keep a `\r` that is part of a block's text;
-    // anything else may have Windows line endings.
+    // A byte-order mark is an editor's, never part of the text.
+    let src = src.strip_prefix('\u{FEFF}').unwrap_or(src);
+    // Quiddity writes only `\n`, so a file whose every line break is `\r\n` has
+    // been rewritten by something else (git's `autocrlf`, say). Otherwise a
+    // `\r` is part of a block's text and must survive.
+    let normalised;
+    let src = if indent == Indent::Tabs && is_crlf(src) {
+        normalised = src.replace("\r\n", "\n");
+        normalised.as_str()
+    } else {
+        src
+    };
     let lines: Vec<&str> = match indent {
         Indent::Tabs => src.strip_suffix('\n').unwrap_or(src).split('\n').collect(),
         Indent::Auto => src.lines().collect(),
@@ -294,6 +309,12 @@ pub fn parse_outline(src: &str, indent: Indent) -> Outline {
         }
     }
     outline
+}
+
+/// Whether the text has line breaks and every one is `\r\n`.
+fn is_crlf(src: &str) -> bool {
+    let mut breaks = src.match_indices('\n').peekable();
+    breaks.peek().is_some() && breaks.all(|(i, _)| src[..i].ends_with('\r'))
 }
 
 /// Splits the first `title::` line from the others, which are trimmed of

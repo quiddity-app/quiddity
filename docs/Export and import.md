@@ -22,6 +22,7 @@ alias:: text format
 	- [[Binaries]] go in `assets/` as `<hash>.<extension>`, one file for each hash. The extension is the file name's own if it has a short plain one, otherwise the type's, otherwise `bin`; it is for file managers and browsers, and the hash is what identifies the file. So a text export can refer to a file by its path, and a tool that reads Markdown can follow it. The block that holds the file says what it is in its `##blob` line, which is in its Markdown like anything else. [[Add a file]]
 	- An export that fails part way removes what it wrote, and the directory too if it made it, so the same command can be run again: it refuses a directory that isn't empty. `quiddity-node export` writes the files of [[Binaries]] after the entities, and a failure there takes out the entities too: an export without its files would pass for a whole one. A directory it refused, because it wasn't empty, is never touched.
 - A file is one [[Entity]], as an outline in the style of Logseq's original format.
+	- Reading tolerates what other tools do to a file: a leading byte-order mark is dropped, and a file whose every line break is `\r\n` (git's `autocrlf`, a Windows editor) is read as if it had `\n`. Quiddity writes only `\n`, so that is unambiguous; a `\r` among bare `\n`s is still a block's own text. The writer adds a leading blank line to the one file that would otherwise look like CRLF.
 	- ```markdown
 	  title:: Jane
 	  type:: person

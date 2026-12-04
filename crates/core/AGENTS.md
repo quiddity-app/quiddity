@@ -252,6 +252,10 @@ checks it. A property entity may be: the alias keeps its key.
   lines on `\n` only, so a `\r` in a block's text survives. `Indent::Auto`
   reads other tools' files (Logseq): it uses `lines()`, nests by width and
   respects code fences.
+- **Reading drops a byte-order mark and takes an all-`\r\n` file as `\n`**
+  (Tabs mode). That is only unambiguous because Quiddity writes `\n`, so
+  `format_outline` starts with a blank line when its output would otherwise
+  look all-CRLF (one block ending in `\r`, found by fuzzing).
 - Continuation lines are written as the bullet's tabs plus two spaces.
 - Logseq sometimes writes page properties as the first bullet; that block
   is lifted into the outline's properties, splitting on `\n` only.

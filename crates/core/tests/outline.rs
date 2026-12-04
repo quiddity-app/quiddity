@@ -86,3 +86,47 @@ proptest! {
         prop_assert_eq!(parse_outline(&text, Indent::Auto), outline, "{}", text);
     }
 }
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_text() {
+    for indent in [Indent::Tabs, Indent::Auto] {
+        let outline = parse_outline(
+            "\u{FEFF}title:: Bom Page\ntype:: person\n\n- hello\n",
+            indent,
+        );
+        assert_eq!(outline.title.as_deref(), Some("Bom Page"));
+        assert_eq!(outline.properties.as_deref(), Some("type:: person"));
+        assert_eq!(outline.blocks.len(), 1);
+    }
+}
+
+#[test]
+fn a_file_with_crlf_throughout_reads_as_if_it_had_lf() {
+    let lf = "title:: Crlf\n\n- one\n-\n- two\n\t- child\n";
+    let crlf = lf.replace('\n', "\r\n");
+    assert_eq!(
+        parse_outline(&crlf, Indent::Tabs),
+        parse_outline(lf, Indent::Tabs)
+    );
+}
+
+#[test]
+fn a_carriage_return_among_bare_line_feeds_is_the_blocks_own() {
+    let outline = parse_outline("- one\r\n  more\n- two\n", Indent::Tabs);
+    assert_eq!(outline.blocks[0].text, "one\r\nmore");
+}
+
+#[test]
+fn text_ending_in_a_carriage_return_is_not_mistaken_for_crlf() {
+    // Found by fuzzing: the only line break in the file is `\r\n`.
+    let outline = Outline {
+        blocks: vec![OutlineBlock {
+            text: "one\r".to_owned(),
+            children: Vec::new(),
+        }],
+        ..Outline::default()
+    };
+    let text = format_outline(&outline);
+    assert_eq!(parse_outline(&text, Indent::Tabs), outline);
+    assert_eq!(format_outline(&parse_outline(&text, Indent::Tabs)), text);
+}
