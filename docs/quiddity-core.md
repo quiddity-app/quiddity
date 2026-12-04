@@ -6,3 +6,4 @@ type:: crate
 - The index is derived from the text and never synced: names and aliases, properties, and what each link resolves to. [[Links]]
 - It also reads each property's schema from its [[Built-in properties]], works out every entity's effective properties (inherited, transitive and symmetric), answers [[Queries]], and flags what doesn't fit a schema.
 - It reads the `##blob` line that describes a binary ([[Binaries]]): `Asset` has its hash, MIME type, size and file name, and the index lists the blocks that start with one.
+- `Content` writes the graph's state in an encoding of Quiddity's own and hashes it with [[BLAKE3]], the same on every replica that holds the same changes. It is the first piece of [[History]], which is planned.
