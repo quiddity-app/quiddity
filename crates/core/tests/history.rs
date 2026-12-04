@@ -1,0 +1,132 @@
+//! History's records: written by replicas editing apart, merged by syncing,
+//! and read back the same everywhere.
+
+mod common;
+
+use common::{REPLICAS, commit_of, config, run, step, sync};
+use proptest::collection::vec;
+use proptest::prelude::*;
+use quiddity_core::{Commit, CommitKey, Graph, NodeId, Session, parents};
+
+proptest! {
+    #![proptest_config(config(48))]
+
+    /// Once the replicas have synced, each reads the same commits back, and
+    /// they are exactly the ones that were made.
+    #[test]
+    fn replicas_read_the_same_commits(steps in vec(step(), 0..24)) {
+        let (graphs, mut made) = run(&steps);
+        for a in 0..REPLICAS {
+            for b in a + 1..REPLICAS {
+                sync(&graphs[a], &graphs[b]).unwrap();
+            }
+        }
+        made.sort_by_key(|c| c.key);
+        for graph in &graphs {
+            prop_assert_eq!(graph.commits(), made.clone());
+        }
+    }
+
+    /// Folding is a mark that merges: folds made on different replicas, in
+    /// either order, leave the same commits, and a fold is never undone by
+    /// syncing a record that arrives later.
+    #[test]
+    fn folds_merge_and_stay(steps in vec(step(), 0..24), pick in vec(any::<prop::sample::Index>(), 0..6)) {
+        let (graphs, made) = run(&steps);
+        let fold = |graph: &Graph, which: usize| {
+            let keys: Vec<CommitKey> = pick
+                .iter()
+                .skip(which)
+                .step_by(2)
+                .filter(|_| !made.is_empty())
+                .map(|i| made[i.index(made.len())].key)
+                .collect();
+            graph.fold_commits(&keys).unwrap();
+            keys
+        };
+        let folded: Vec<CommitKey> = [fold(&graphs[0], 0), fold(&graphs[1], 1)].concat();
+        for a in 0..REPLICAS {
+            for b in a + 1..REPLICAS {
+                sync(&graphs[a], &graphs[b]).unwrap();
+            }
+        }
+        for graph in &graphs {
+            let live = graph.commits();
+            prop_assert!(live.iter().all(|c| !folded.contains(&c.key)));
+            prop_assert_eq!(live.len(), made.iter().filter(|c| !folded.contains(&c.key)).count());
+        }
+    }
+
+    /// A commit's parents are an antichain, and everything before the commit is
+    /// a parent or before one.
+    #[test]
+    fn parents_are_the_newest_commits_before(steps in vec(step(), 0..24)) {
+        let (_, made) = run(&steps);
+        for commit in &made {
+            let ps = parents(&made, commit);
+            let found: Vec<&Commit> = made.iter().filter(|c| ps.contains(&c.key)).collect();
+            for p in &found {
+                prop_assert!(commit.is_after(p));
+                prop_assert!(found.iter().all(|q| !p.is_after(q)));
+            }
+            for before in made.iter().filter(|c| commit.is_after(c)) {
+                prop_assert!(found.iter().any(|p| p.key == before.key || p.is_after(before)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_record_is_written_once_and_a_fold_counted_once() {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_block(None, None, "A").unwrap();
+    let mut commit = commit_of(&graph, 0);
+    assert!(graph.record_commit(&commit).unwrap());
+    commit.session = Session::Begins;
+    assert!(!graph.record_commit(&commit).unwrap());
+    assert_eq!(graph.commits()[0].session, Session::Continues);
+
+    let key = commit.key;
+    assert_eq!(graph.fold_commits(&[key, key]).unwrap(), 1);
+    assert_eq!(graph.fold_commits(&[key]).unwrap(), 0);
+    assert!(graph.commits().is_empty());
+}
+
+#[test]
+fn undo_leaves_history_alone() {
+    let graph = Graph::new_as(NodeId::new(1));
+    let block = graph.create_block(None, None, "Page").unwrap();
+    graph.commit();
+    graph.enable_undo();
+    graph.splice_text(block, 4, 0, "!").unwrap();
+    let commit = commit_of(&graph, 0);
+    graph.record_commit(&commit).unwrap();
+    // The edit was committed on its own, so it is the step undone, and the
+    // record stays.
+    assert!(graph.undo().unwrap());
+    assert_eq!(graph.text(block).unwrap(), "Page");
+    assert_eq!(graph.commits(), std::slice::from_ref(&commit));
+    graph.splice_text(block, 4, 0, "?").unwrap();
+    graph.fold_commits(&[commit.key]).unwrap();
+    assert!(graph.undo().unwrap());
+    assert!(!graph.undo().unwrap(), "history is no step");
+    assert!(
+        graph.commits().is_empty(),
+        "and what is folded stays folded"
+    );
+}
+
+#[test]
+fn folding_nothing_does_not_end_the_edit_in_progress() {
+    let graph = Graph::new_as(NodeId::new(1));
+    let block = graph.create_block(None, None, "Page").unwrap();
+    graph.commit();
+    graph.enable_undo();
+    graph.splice_text(block, 4, 0, "!").unwrap();
+    assert_eq!(graph.fold_commits(&[]).unwrap(), 0);
+    graph.splice_text(block, 5, 0, "?").unwrap();
+    graph.commit();
+    // Both edits were one transaction, so one undo takes both.
+    assert!(graph.undo().unwrap());
+    assert_eq!(graph.text(block).unwrap(), "Page");
+}
