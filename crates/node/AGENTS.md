@@ -204,6 +204,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   (a device is listed by its first save) and only when it differs, so it adds
   nothing to the history. A `Peer` never told a tier dials as `Always`, which
   with no tiers recorded anywhere is the old behaviour: everyone.
+  **A device that comes into view is dialled at once** (`in_view`: live in the
+  presence network, our own links included), skipping its turn (`wait_for_turn`
+  returns) and its wait, but only on the change from out of view to in view
+  (`sighted`, kept by `wait_for_turn` and the wait's presence arm). A device
+  that can't be reached isn't dialled on every presence change, and one that is
+  still live through others when our link to it ends hasn't come into view, so
+  a device that connects and closes isn't dialled in a loop.
 - **`serve` and `save_on_change` are the library's, shared by the CLI and
   the app shell.** `serve` binds the endpoint, runs the router and (unless
   `local`) the dialler; dropping the `Server` stops the dialler, and
