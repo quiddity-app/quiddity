@@ -374,7 +374,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **The writer is `write_on_change`, a task of its own** that `save_on_change`
   starts and stops with itself (a `JoinSet` dropped with the saving task). A
   minute after a change it writes the commits that have settled and have no
-  content (`Peer::write_settled`): every active device has stored them and this
+  content (`Peer::write_settled`): every device still being waited for has stored them and this
   device has seen them for a day (`Tidier::settled`). Rebuilding costs about a
   second a commit at 38,000 blocks, on that task, so it never holds up saving.
   Settling takes time, not a change, so a commit that settles between changes is
@@ -402,8 +402,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   node supplies the two things only a device can say. A commit's age is how long
   ago this device first saw it by its own monotonic clock, kept in memory, so a
   restart starts the ages again and only delays folding. A commit counts as seen
-  by everyone only if every device listed as active (heard of within
-  `store::ACTIVE`) has stored a version that includes it. With no device listed
+  by everyone only if every device compaction still waits for (`Graph::waited_for`,
+  with the graph's `evict_beyond` budget) has stored a version that includes it. With no device listed
   nothing is folded.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
   not on a timer: an old commit is folded at the next change after it is old

@@ -1,9 +1,11 @@
 //! Folding [History](../../docs/History.md)'s commits away once they are old
-//! enough and every device that is active has them.
+//! enough and every device still being waited for has them.
 //!
 //! The rules are `quiddity_core::tidy`. What is here is what only a device
 //! can say: how long ago it first saw each commit, by its own monotonic clock,
-//! and which commits every active device has stored. The ages are kept in
+//! and which commits every device still being waited for has stored. That is
+//! the rule compaction uses: a device is let go when it is too far behind, not
+//! when it has been quiet. The ages are kept in
 //! memory, so a restart starts them again, which only delays folding: a commit
 //! never becomes less ready as time passes.
 
@@ -11,10 +13,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, Version, tidy};
 
-use crate::store::ACTIVE;
+use crate::store::evict_beyond;
 
 /// Folds away a device's old commits.
 #[derive(Debug)]
@@ -40,16 +42,16 @@ impl Tidier {
 
     /// Folds the commits the rules allow, and returns how many were newly
     /// folded.
-    pub(crate) fn tidy(&self, graph: &Graph, now: Timestamp) -> Result<usize, Error> {
-        self.tidy_at(graph, now, self.elapsed(), &Rules::default())
+    pub(crate) fn tidy(&self, graph: &Graph, device: &str) -> Result<usize, Error> {
+        self.tidy_at(graph, device, self.elapsed(), &Rules::default())
     }
 
     /// The commits tidying has had its full say on: every active device has
     /// stored them, and they are as old as the longest rule, so the ones that
     /// are still in history are the ones that stay for a while, and worth
     /// writing down.
-    pub(crate) fn settled(&self, graph: &Graph, now: Timestamp, at: Duration) -> Vec<CommitKey> {
-        let (_, ages) = self.ages(graph, now, at);
+    pub(crate) fn settled(&self, graph: &Graph, device: &str, at: Duration) -> Vec<CommitKey> {
+        let (_, ages) = self.ages(graph, device, at);
         let limit = Rules::default().session;
         ages.into_iter()
             .filter(|(_, age)| *age >= limit)
@@ -57,12 +59,12 @@ impl Tidier {
             .collect()
     }
 
-    /// The commits in history, and for each that every active device has
-    /// stored, how long ago this device first saw it.
+    /// The commits in history, and for each that every device still being
+    /// waited for has stored, how long ago this device first saw it.
     fn ages(
         &self,
         graph: &Graph,
-        now: Timestamp,
+        device: &str,
         at: Duration,
     ) -> (Vec<Commit>, HashMap<CommitKey, SignedDuration>) {
         let commits = graph.commits();
@@ -80,12 +82,7 @@ impl Tidier {
         }
         *first_seen = seen;
 
-        let stored: Vec<Version> = graph
-            .devices()
-            .into_iter()
-            .filter(|d| now.duration_since(d.seen) <= ACTIVE)
-            .map(|d| d.stored)
-            .collect();
+        let stored: Vec<Version> = graph.waited_for(evict_beyond(graph), device);
         // With no device listed there is no one to say who has seen what.
         let ages = commits
             .iter()
@@ -104,11 +101,11 @@ impl Tidier {
     fn tidy_at(
         &self,
         graph: &Graph,
-        now: Timestamp,
+        device: &str,
         at: Duration,
         rules: &Rules,
     ) -> Result<usize, Error> {
-        let (commits, ages) = self.ages(graph, now, at);
+        let (commits, ages) = self.ages(graph, device, at);
         let lane = |node| {
             graph
                 .device_of(node)
@@ -122,7 +119,8 @@ impl Tidier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quiddity_core::{NodeId, Session};
+    use jiff::Timestamp;
+    use quiddity_core::{NodeId, Session, Settings};
 
     const HOUR: Duration = Duration::from_hours(1);
 
@@ -165,9 +163,7 @@ mod tests {
     }
 
     fn tidy_after(tidier: &Tidier, graph: &Graph, at: Duration) -> usize {
-        tidier
-            .tidy_at(graph, Timestamp::now(), at, &Rules::default())
-            .unwrap()
+        tidier.tidy_at(graph, "me", at, &Rules::default()).unwrap()
     }
 
     /// The earlier of two commits in a run goes once it is as old as the rule
@@ -203,7 +199,7 @@ mod tests {
         assert_eq!(tidy_after(&tidier, &graph, HOUR * 6), 1);
     }
 
-    /// A commit an active device hasn't stored yet stays, however old.
+    /// A commit a device being waited for hasn't stored yet stays, however old.
     #[test]
     fn a_commit_an_active_device_lacks_is_kept() {
         let (graph, _) = run_of_two_stored(|_| Version::default());
@@ -213,15 +209,33 @@ mod tests {
         assert_eq!(graph.commits().len(), 3);
     }
 
-    /// One that has been silent for longer than a device is counted active
-    /// doesn't hold anything back.
+    /// However long a device has been silent, it holds commits back while it
+    /// is within the budget.
     #[test]
-    fn a_silent_device_does_not_hold_commits_back() {
+    fn a_silent_device_holds_commits_back_however_long() {
         let (graph, _) = run_of_two_stored(Graph::version);
-        let silent = Timestamp::now() - ACTIVE - SignedDuration::from_hours(1);
+        let silent = Timestamp::now() - SignedDuration::from_hours(24 * 400);
         graph
             .vouch_for("gone", &Version::default(), silent)
             .unwrap();
+        let tidier = Tidier::new();
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
+        assert_eq!(graph.commits().len(), 3);
+    }
+
+    /// One that is further behind than the graph's budget lets go.
+    #[test]
+    fn a_device_too_far_behind_does_not_hold_commits_back() {
+        let (graph, _) = run_of_two();
+        graph
+            .apply_settings(&Settings {
+                evict_beyond: Some(20),
+                ..Settings::default()
+            })
+            .unwrap();
+        let now = Timestamp::now();
+        graph.vouch_for("them", &graph.version(), now).unwrap();
+        graph.vouch_for("gone", &Version::default(), now).unwrap();
         let tidier = Tidier::new();
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR), 1);
@@ -238,25 +252,24 @@ mod tests {
         assert_eq!(graph.commits().len(), 3);
     }
 
-    /// What has settled is what every active device has stored and that has
+    /// What has settled is what every device being waited for has stored and that has
     /// been seen for as long as the longest rule.
     #[test]
     fn a_commit_settles_when_everyone_has_it_and_it_is_a_day_old() {
         let day = Duration::from_hours(24);
         let (graph, _) = run_of_two_stored(Graph::version);
         let tidier = Tidier::new();
-        let now = Timestamp::now();
-        assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
+        assert!(tidier.settled(&graph, "me", Duration::ZERO).is_empty());
         assert!(
             tidier
-                .settled(&graph, now, Duration::from_secs(86_399))
+                .settled(&graph, "me", Duration::from_secs(86_399))
                 .is_empty()
         );
-        assert_eq!(tidier.settled(&graph, now, day).len(), 3);
+        assert_eq!(tidier.settled(&graph, "me", day).len(), 3);
 
         let (lacking, _) = run_of_two_stored(|_| Version::default());
         let tidier = Tidier::new();
-        assert!(tidier.settled(&lacking, now, Duration::ZERO).is_empty());
-        assert!(tidier.settled(&lacking, now, day * 2).is_empty());
+        assert!(tidier.settled(&lacking, "me", Duration::ZERO).is_empty());
+        assert!(tidier.settled(&lacking, "me", day * 2).is_empty());
     }
 }

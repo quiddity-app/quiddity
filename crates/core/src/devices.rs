@@ -239,12 +239,15 @@ impl Graph {
         self.compaction_point_of(devices, budget, Some(id))
     }
 
-    fn compaction_point_of(
-        &self,
-        devices: Vec<Device>,
-        budget: u64,
-        by: Option<&str>,
-    ) -> Option<Version> {
+    /// What each device still being waited for has stored, by the same rule as
+    /// [`Graph::compaction_point`]: the devices that are not more than `budget`
+    /// changes behind, measured as that does from the horizons `by` recorded.
+    /// Anything that waits for everyone, as compaction does, waits for these.
+    pub fn waited_for(&self, budget: u64, by: &str) -> Vec<Version> {
+        self.waited_for_of(self.devices(), budget, Some(by))
+    }
+
+    fn waited_for_of(&self, devices: Vec<Device>, budget: u64, by: Option<&str>) -> Vec<Version> {
         let behind = |d: &Device| {
             let stored = self.changes_beyond_version(&d.stored);
             let horizon = by
@@ -253,11 +256,20 @@ impl Graph {
                 .map(|version| self.changes_beyond_version(&version));
             horizon.map_or(stored, |horizon| horizon.min(stored))
         };
-        let stored: Vec<Version> = devices
+        devices
             .into_iter()
             .filter(|d| behind(d) <= budget)
             .map(|d| d.stored)
-            .collect();
+            .collect()
+    }
+
+    fn compaction_point_of(
+        &self,
+        devices: Vec<Device>,
+        budget: u64,
+        by: Option<&str>,
+    ) -> Option<Version> {
+        let stored = self.waited_for_of(devices, budget, by);
         let everything = stored.iter().fold(Version::default(), |mut all, v| {
             all.merge(v);
             all

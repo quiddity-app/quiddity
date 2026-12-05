@@ -21,7 +21,7 @@ alias:: [vouching, eviction]
 	- A compacted replica refuses edits made on the history it dropped.
 - Eviction: a device that is more than 50,000 changes behind stops holding compaction back, however long ago it was last heard of. A quiet graph evicts nobody. The budget is `evict_beyond` in [[Graph settings]], and 50,000 (`EVICT_BEYOND`, a first guess) where the graph sets none.
 	- If it returns, edits it made on history the others have dropped cannot be applied.
-	- [[History]] describes where this is going. Eviction by changes behind is built, and the 30 days of silence that used to count as well are gone; measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none (the nearer counts). One that comes back is still to rebase its edits onto the others' latest rather than lose them.
+	- [[History]] describes where this is going. Eviction by changes behind is built, and the 30 days of silence that used to count as well are gone; measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none (the nearer counts). The tidier and the writer wait for the same devices (`Graph::waited_for`). One that comes back is still to rebase its edits onto the others' latest rather than lose them.
 - Planned: undo will bound it further, never compacting past the start of the local undo stack. [[Undo]]
 - Devices
 	- The same list says who may connect. Authorising a device is a graph edit. [[Device list]]

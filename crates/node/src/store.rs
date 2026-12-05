@@ -172,8 +172,8 @@ const BUSY: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const BUSY: Duration = Duration::from_millis(100);
 
-/// How long a device can go without saving before it stops holding back
-/// other devices' compaction.
+/// A month: how long an unreferenced file is kept before it can be deleted.
+/// Devices are no longer let go of by silence: see [`evict_beyond`].
 pub const ACTIVE: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 /// How many changes a device can be behind before it stops holding back other
