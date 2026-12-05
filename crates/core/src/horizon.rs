@@ -102,14 +102,17 @@ impl Graph {
     /// `version_of_heads` is.
     #[must_use]
     pub fn changes_beyond(&self, heads: &Heads) -> Option<u64> {
-        let theirs = self.version_of_heads(heads)?;
+        Some(self.changes_beyond_version(&self.version_of_heads(heads)?))
+    }
+
+    /// How many changes this replica has that are not in `theirs`.
+    #[must_use]
+    pub fn changes_beyond_version(&self, theirs: &Version) -> u64 {
         let ours = self.version();
-        Some(
-            ours.nodes()
-                .into_iter()
-                .map(|node| ours.count_of(node).saturating_sub(theirs.count_of(node)))
-                .sum(),
-        )
+        ours.nodes()
+            .into_iter()
+            .map(|node| ours.count_of(node).saturating_sub(theirs.count_of(node)))
+            .sum()
     }
 
     /// Records that device `by` knows device `about` has seen `heads`. Only
