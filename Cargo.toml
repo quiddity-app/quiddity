@@ -35,6 +35,22 @@ unicode-normalization = "0.1"
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 
+# What CI builds its tests with. It is `dev` (assertions, overflow checks and
+# unwinding all stay, so the tests mean what they do locally) without the
+# parts CI never uses: nothing there runs a debugger, so only the line tables
+# that make a panic's backtrace readable are kept, and none for dependencies.
+# A little optimisation (`opt-level = 1`) makes the binaries and the build
+# cache smaller and the property tests faster, at a fraction of release's
+# compile time. A cold build gains nothing from incremental compilation.
+[profile.ci]
+inherits = "dev"
+opt-level = 1
+debug = "line-tables-only"
+incremental = false
+
+[profile.ci.package."*"]
+debug = false
+
 # Lints are `warn` here so that editing isn't blocked by an unused variable;
 # `mise run lint` and CI pass `-D warnings`, which makes every one an error.
 [workspace.lints.rust]

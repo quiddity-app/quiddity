@@ -104,10 +104,10 @@ jobs:
     - name: Build the tests, instrumented
       run: |
         eval "$(cargo llvm-cov show-env --export-prefix)"
-        cargo nextest archive --workspace --locked --archive-file tests.tar.zst
-        # Half a gigabyte with its debug information, which `site` has no use for.
+        cargo nextest archive --workspace --locked --cargo-profile ci --archive-file tests.tar.zst
+        # `site` has no use for what debug information the profile keeps.
         mkdir node
-        strip --strip-debug -o node/quiddity-node target/debug/quiddity-node
+        strip --strip-debug -o node/quiddity-node target/ci/quiddity-node
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: tests
@@ -212,7 +212,7 @@ jobs:
         eval "$(cargo llvm-cov show-env --export-prefix)"
         cargo nextest run --archive-file tests.tar.zst --extract-to "$EXTRACTED" --workspace-remap . --profile ci \
           -E 'not (package(quiddity-app) | package(/^tauri-plugin-/))'
-        cargo llvm-cov report --lcov --output-path lcov.info
+        cargo llvm-cov report --profile ci --lcov --output-path lcov.info
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: rust-coverage
