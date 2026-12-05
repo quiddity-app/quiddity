@@ -177,10 +177,19 @@ const BUSY: Duration = Duration::from_millis(100);
 pub const ACTIVE: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 /// How many changes a device can be behind before it stops holding back other
-/// devices' compaction. Holding it back costs the op log, which grows with
-/// changes whatever the clock says, so a busy graph lets go sooner than a
-/// quiet one. A first guess, to be tuned.
-pub const EVICT_BEYOND: u64 = 50_000;
+/// devices' compaction, when the graph's settings don't say. Holding it back
+/// costs the op log, which grows with changes whatever the clock says, so a
+/// busy graph lets go sooner than a quiet one. A first guess, to be tuned.
+const EVICT_BEYOND: u64 = 50_000;
+
+/// The budget `graph` evicts by: its `evict_beyond` setting, else
+/// `EVICT_BEYOND`.
+pub fn evict_beyond(graph: &Graph) -> u64 {
+    graph
+        .settings()
+        .evict_beyond
+        .map_or(EVICT_BEYOND, u64::from)
+}
 
 /// `path` with `suffix` after its whole name: `graph.quiddity` and `-journal`
 /// make `graph.quiddity-journal`, which `Path::with_extension` can't say.
@@ -471,7 +480,7 @@ impl Store {
             let snapshot = if blank {
                 graph.snapshot()?
             } else {
-                match graph.compaction_point_as(now, ACTIVE, EVICT_BEYOND, &id, &saved) {
+                match graph.compaction_point_as(now, ACTIVE, evict_beyond(graph), &id, &saved) {
                     Some(at) => {
                         let kept = match self.contents {
                             Contents::Kept => graph.compaction_point_keeping_contents(&at),
@@ -1155,6 +1164,19 @@ fn new_salt() -> Result<[u8; 16], StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_graphs_setting_overrides_the_default_budget() {
+        let graph = Graph::new();
+        assert_eq!(evict_beyond(&graph), EVICT_BEYOND);
+        graph
+            .apply_settings(&quiddity_core::Settings {
+                evict_beyond: Some(7),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(evict_beyond(&graph), 7);
+    }
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
 

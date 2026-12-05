@@ -3191,6 +3191,7 @@ mod start {
             g.create_entity("Twin", &[]).unwrap();
             g.apply_settings(&Settings {
                 home: home.map(|h| h.parse::<Home>().unwrap()),
+                ..Settings::default()
             })
             .unwrap();
         })
