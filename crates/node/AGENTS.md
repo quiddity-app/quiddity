@@ -143,7 +143,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   `device.key`, `blobs/`, the text ledger) must ask `legacy_dir()`**, which is
   `None` for a graph named by its file: its neighbours' files are not its own.
 - **Never publish or copy a graph's file as a snapshot**: a graph made before the
-  device's key was kept apart holds its endpoint key. `quiddity-node snapshot` writes the bare Loro snapshot for the
+  device's key was kept apart holds its endpoint key. `quiddity-node snapshot` writes the Loro snapshot of the content, without sync metadata, for the
   static build, and a test checks the key isn't in it.
 - **A directory of the old layout (`graph.loro`, `device.key`) is converted on
   first open** and the old files renamed `*.migrated`, not deleted. It is built

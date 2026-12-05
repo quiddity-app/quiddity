@@ -1,4 +1,5 @@
-use quiddity_core::{Graph, PublishError, Result, page_names};
+use jiff::Timestamp;
+use quiddity_core::{Graph, NodeId, PublishError, Result, Version, page_names};
 
 fn graph(names: &[&str]) -> Result<Graph> {
     let graph = Graph::new();
@@ -58,4 +59,52 @@ fn a_name_must_be_one_path_segment() -> Result<()> {
 #[test]
 fn an_empty_graph_has_no_names() {
     assert!(page_names(&Graph::new()).unwrap().is_empty());
+}
+
+mod common;
+
+/// What a site is built from says nothing of who edited the graph, or when.
+#[test]
+fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_entity("Page", &[])?;
+    graph.commit();
+    graph.record_stored("laptop", Timestamp::UNIX_EPOCH)?;
+    assert!(graph.name_device("laptop", "secret-laptop-name")?);
+    graph.record_stored("phone", Timestamp::UNIX_EPOCH)?;
+    assert!(graph.name_device("phone", "removed-phone-name")?);
+    assert!(graph.remove_device("phone")?);
+    graph.claim_node(graph.node_id(), "laptop")?;
+    graph.record_horizon("laptop", "laptop", &graph.heads())?;
+    let commit = common::commit_of(&graph, 0);
+    graph.record_commit(&commit)?;
+    graph.fold_commits(&[commit.key])?;
+    let published = graph.publishable_snapshot()?;
+    // The history of the clearing would still hold what was cleared, so what
+    // is published starts after it.
+    assert_ne!(Graph::start_of(&published)?, Version::default());
+    let read = Graph::from_snapshot(&published)?;
+    assert!(read.devices().is_empty());
+    assert!(read.nodes_of("laptop").is_empty());
+    assert_eq!(read.horizon("laptop", "laptop"), None);
+    assert!(read.commits().is_empty());
+    // Nor can a device be read back by its ID: its entry is a mergeable
+    // child map, which survives its key unless it was emptied first.
+    // Recording the same ID again must not bring the name back.
+    read.record_stored("laptop", Timestamp::UNIX_EPOCH)?;
+    assert_eq!(read.devices().len(), 1);
+    assert_eq!(read.devices()[0].name, None);
+    read.record_stored("phone", Timestamp::UNIX_EPOCH)?;
+    assert!(read.devices().iter().all(|d| d.name.is_none()));
+    // Nor is anything left of what was folded: the same record shows again.
+    read.record_commit(&commit)?;
+    assert_eq!(read.commits().len(), 1);
+    // And the content is all there.
+    assert_eq!(page_names(&read).unwrap(), ["Page"]);
+    // The graph it was made from is as it was.
+    assert_eq!(graph.devices().len(), 1);
+    assert_eq!(graph.nodes_of("laptop").len(), 1);
+    assert!(graph.horizon("laptop", "laptop").is_some());
+    assert_eq!(graph.commits().len(), 0, "folded stays folded");
+    Ok(())
 }

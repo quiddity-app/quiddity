@@ -26,7 +26,7 @@
 	- Each device other than this one says whether it is connected now, and whether it is known to have something this device lacks, beside its name. A listed device that is not connected says so, which is how to see who is expected and missing. [[Sync status]]
 	- A name is what a person calls a device, so the list says which is which: the ID says only which device it is. Any device may name any other. It is kept in the device's entry beside what it stored, as an edit like any other, and the later of two names wins. A blank name clears it.
 	- Removing a device deletes its entry, which syncs like any edit. Devices that have the edit stop letting it connect, and it stops holding back [[Compaction]]. This device cannot be removed from its own list, since it would list itself again the next time it saved.
-	- A device that is still running, and saves, lists itself again, with the name it had. Removal is for devices that are gone, not a way to lock one out: a device that has not yet received the edit still lets it in.
+	- A device that is still running, and saves, lists itself again, without the name it had: removal empties the entry, so the name is gone from the graph and from what a site publishes. Removal is for devices that are gone, not a way to lock one out: a device that has not yet received the edit still lets it in.
 - Things worth knowing
 	- One member's say-so authorises a device for all of them, so any member can add one. That is the model: it is a personal graph first.
 	- Removing a device from the list stops devices that have the edit letting it connect, but does not take back what it already has. [[Identity]]
