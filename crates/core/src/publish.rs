@@ -11,7 +11,30 @@ use std::collections::BTreeMap;
 
 use quiddity_syntax::normalise_name;
 
+use crate::devices::DEVICES;
+use crate::history::{FOLDED, HISTORY};
+use crate::horizon::{HORIZONS, NODE_DEVICES};
 use crate::{Graph, Index};
+
+impl Graph {
+    /// The graph as it can be published: its content, without the sync
+    /// metadata that says who edited it and when (the records of history,
+    /// what each device has seen, which device owns which node, and the
+    /// devices themselves).
+    ///
+    /// Clearing that metadata from a copy isn't enough, since the history of
+    /// the clearing still holds it, so the copy is compacted to its present.
+    /// What is published can be read as a replica, but not brought up to date
+    /// with anything.
+    pub fn publishable_snapshot(&self) -> crate::Result<Vec<u8>> {
+        let copy = Graph::from_snapshot(&self.snapshot()?)?;
+        for name in [HISTORY, FOLDED, HORIZONS, NODE_DEVICES, DEVICES] {
+            copy.doc().get_map(name).clear()?;
+        }
+        copy.commit();
+        copy.shallow_snapshot(&copy.version())
+    }
+}
 
 /// Why a graph can't be published by name.
 #[derive(Debug, thiserror::Error)]
