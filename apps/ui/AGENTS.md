@@ -489,7 +489,11 @@ never writes the `##blob` line: Rust does.
   writes it, so Ctrl-Space asks for a list before anything is typed. Enter is
   the list's only while an entry is marked (with nothing offered it is the
   outliner's, which adds a line), and Escape closes a list that is showing and
-  is otherwise the outliner's. The editor's `aria-activedescendant` names the
+  is otherwise the outliner's. Whether the key holds references
+  (`graph.propertyTakesRefs`) is asked by the deferred search, never when the
+  target is found: it brings the index up to date, and an edit in a properties
+  block rebuilds it, which is not for the keystroke to pay. An entry's `skip` is
+  how much of the typed list a reference item leaves alone. The editor's `aria-activedescendant` names the
   marked entry, since the focus never leaves it, and a click on a row whose list
   is for older text only refreshes the list. Its keys sit above the outliner's, and the search
   is after the keystroke like a link's, so Enter searches first if it hasn't.

@@ -34,6 +34,7 @@ function entry(insert: string, label: string, note: string | undefined): Entry {
   return {
     insert,
     label,
+    skip: 0,
     ranges: [],
     target: null,
     note: note ?? '',
@@ -63,8 +64,7 @@ export function propertyTarget(
 
   const value = withValue.exec(before);
   if (value) {
-    const [, lead, key, gap, typed] = value as unknown as [
-      string,
+    const [, lead, key, gap] = value as unknown as [
       string,
       string,
       string,
@@ -72,25 +72,6 @@ export function propertyTarget(
     ];
     const valueFrom = line.from + lead.length + key.length + 2 + gap.length;
     const name = key.trim();
-    if (source.takesRefs(name)) {
-      const comma = typed.lastIndexOf(',');
-      const item = typed.slice(comma + 1);
-      const query = item.trimStart();
-      if (query.startsWith('[')) {
-        return null;
-      }
-      const from = valueFrom + comma + 1 + (item.length - query.length);
-      return {
-        from,
-        to: pos,
-        nameEnd: pos,
-        mode: 'highlight',
-        needsText: true,
-        label: 'Pages',
-        scope: 'references',
-        list: pages,
-      };
-    }
     return {
       from: valueFrom,
       to: pos,
@@ -99,12 +80,35 @@ export function propertyTarget(
       needsText: false,
       label: 'Values',
       scope: `values:${name}`,
-      list: (text) =>
-        source
-          .values(name, text, MAX_HITS)
-          .map((hit) =>
-            entry(hit.value, hit.value, hit.uses > 1 ? `${hit.uses} uses` : ''),
-          ),
+      // Whether the key holds references is asked here, once the keystroke is
+      // drawn, and not when the target is found: it brings the index up to
+      // date, which an edit in a properties block costs a rebuild of.
+      list: (text, request) => {
+        if (!source.takesRefs(name)) {
+          return source
+            .values(name, text, MAX_HITS)
+            .map((hit) =>
+              entry(
+                hit.value,
+                hit.value,
+                hit.uses > 1 ? `${hit.uses} uses` : '',
+              ),
+            );
+        }
+        // A reference property's value is a list, so only what follows the
+        // last comma is completed. An item already in brackets is the link's.
+        const comma = text.lastIndexOf(',');
+        const item = text.slice(comma + 1);
+        const query = item.trimStart();
+        if (
+          query.startsWith('[') ||
+          (query.trim() === '' && request === 'typing')
+        ) {
+          return [];
+        }
+        const skip = comma + 1 + (item.length - query.length);
+        return pages(query).map((hit) => ({ ...hit, skip }));
+      },
     };
   }
 
