@@ -1,0 +1,6 @@
+type:: tool
+
+- The bot that opens pull requests for dependency updates, from `renovate.json` and the shared preset `andrewaylett/renovate-config` it extends. Every kind of update, majors included, is set to merge itself once CI passes. [[CI builds]]
+- The preset limits Renovate to four branches and two open PRs at a time, and holds a major update's PR back until its branch's checks have run. CI only runs on pull requests, so a major would wait for ever and keep its branch slot, and every other update would sit rate-limited behind it. `renovate.json` opens majors' PRs at once to prevent that. If updates stop again, the Dependency Dashboard issue says what is held and why.
+- The Android modules' dependencies (`androidx.*`) live on Google's Maven repository, which only the Tauri-generated Android project declares. `renovate.json` names it for the Gradle manager, or the lookups fail with `no-result`.
+- Renovate also moves what its managers can't read for themselves, by regular expression: the benchmark workflow's `cargo-criterion`, the `wasm-bindgen` CLI that workflows install (grouped with the crate, since the two must match), and the nightly toolchain the fuzz jobs build with, which moves weekly. [[mise]] pins are updated by its own manager.

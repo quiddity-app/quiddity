@@ -46,6 +46,23 @@
   ],
   "packageRules": [
     {
+      "description": "The preset holds a major update's PR back until its branch's checks have run, but CI only runs on pull requests: the PR never opens, and the branch keeps one of the preset's few branch slots for good",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "prCreation": "immediate"
+    },
+    {
+      "description": "The Android modules' dependencies come from Google's Maven repository, which the Tauri-generated project declares and Renovate can't see",
+      "matchManagers": [
+        "gradle"
+      ],
+      "registryUrls": [
+        "https://repo.maven.apache.org/maven2",
+        "https://maven.google.com"
+      ]
+    },
+    {
       "description": "The wasm-bindgen crate and CLI must match exactly, so bump every pin together",
       "matchDatasources": [
         "crate"
