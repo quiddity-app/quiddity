@@ -163,7 +163,7 @@ impl Session {
         let device = store.key()?.public().to_string();
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), device);
         Ok(Self {
-            store,
+            store: store.with_contents(quiddity_node::store::Contents::Kept),
             peer,
             ui: Arc::default(),
         })

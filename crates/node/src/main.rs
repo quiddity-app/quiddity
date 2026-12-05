@@ -420,7 +420,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             "no place to keep this device's key: say where with --config-dir or QUIDDITY_CONFIG_DIR"
         ),
     };
-    let store = Store::new(cli.graph, keys);
+    // Every command that saves keeps the history of commits whose content has
+    // not been written, so a one-shot save can't compact it away before `serve`
+    // has written it.
+    let store = Store::new(cli.graph, keys).with_contents(quiddity_node::store::Contents::Kept);
     match cli.command {
         Command::Init { blank } => {
             store.init(blank)?;
