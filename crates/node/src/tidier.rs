@@ -1,0 +1,208 @@
+//! Folding [History](../../docs/History.md)'s commits away once they are old
+//! enough and every device that is active has them.
+//!
+//! The rules are `quiddity_core::tidy`. What is here is what only a device
+//! can say: how long ago it first saw each commit, by its own monotonic clock,
+//! and which commits every active device has stored. The ages are kept in
+//! memory, so a restart starts them again, which only delays folding: a commit
+//! never becomes less ready as time passes.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use jiff::{SignedDuration, Timestamp};
+use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, Version, tidy};
+
+use crate::store::ACTIVE;
+
+/// Folds away a device's old commits.
+#[derive(Debug)]
+pub(crate) struct Tidier {
+    start: Instant,
+    /// When, on the monotonic clock, each commit still in history was first
+    /// seen here.
+    first_seen: Mutex<BTreeMap<CommitKey, Duration>>,
+}
+
+impl Tidier {
+    pub(crate) fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            first_seen: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Folds the commits the rules allow, and returns how many were newly
+    /// folded.
+    pub(crate) fn tidy(&self, graph: &Graph, now: Timestamp) -> Result<usize, Error> {
+        self.tidy_at(graph, now, self.start.elapsed(), &Rules::default())
+    }
+
+    fn tidy_at(
+        &self,
+        graph: &Graph,
+        now: Timestamp,
+        at: Duration,
+        rules: &Rules,
+    ) -> Result<usize, Error> {
+        let commits = graph.commits();
+        let mut first_seen = self
+            .first_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Only what is still in history is remembered.
+        let mut seen = BTreeMap::new();
+        for commit in &commits {
+            seen.insert(
+                commit.key,
+                first_seen.get(&commit.key).copied().unwrap_or(at),
+            );
+        }
+        *first_seen = seen;
+
+        let stored: Vec<Version> = graph
+            .devices()
+            .into_iter()
+            .filter(|d| now.duration_since(d.seen) <= ACTIVE)
+            .map(|d| d.stored)
+            .collect();
+        let by_key: HashMap<CommitKey, &Commit> = commits.iter().map(|c| (c.key, c)).collect();
+        // With no device listed there is no one to say who has seen what.
+        let age = |key: CommitKey| {
+            let commit = by_key.get(&key)?;
+            let everyone = !stored.is_empty() && stored.iter().all(|s| s.includes(&commit.version));
+            let first = first_seen.get(&key)?;
+            everyone.then(|| {
+                SignedDuration::try_from(at.saturating_sub(*first)).unwrap_or(SignedDuration::MAX)
+            })
+        };
+        let lane = |node| {
+            graph
+                .device_of(node)
+                .unwrap_or_else(|| format!("node {}", node.get()))
+        };
+        let fold = tidy(&commits, lane, age, rules);
+        graph.fold_commits(&fold)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quiddity_core::{NodeId, Session};
+
+    const HOUR: Duration = Duration::from_hours(1);
+
+    /// Edits `block` and records the commit of it.
+    fn edit(graph: &Graph, block: quiddity_core::BlockId, text: &str) -> CommitKey {
+        graph.set_text(block, text).unwrap();
+        graph.commit();
+        let cut = graph
+            .cut_commits(graph.node_id(), Session::Continues, Timestamp::now())
+            .unwrap();
+        assert_eq!(cut.len(), 1);
+        graph.record_commit(&cut[0]).unwrap();
+        cut[0].key
+    }
+
+    /// A graph with a block and two commits in a row on its entity, by one
+    /// device, and no device listed.
+    fn run_of_two() -> (Graph, Vec<CommitKey>) {
+        let graph = Graph::new_as(NodeId::new(1));
+        let block = graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        // What came before the block, which no entity owns, is the first cut.
+        for commit in graph
+            .cut_commits(graph.node_id(), Session::Begins, Timestamp::now())
+            .unwrap()
+        {
+            graph.record_commit(&commit).unwrap();
+        }
+        let keys = vec![edit(&graph, block, "two"), edit(&graph, block, "three")];
+        (graph, keys)
+    }
+
+    /// [`run_of_two`], and a device listed that has stored `stored` of it.
+    fn run_of_two_stored(stored: impl Fn(&Graph) -> Version) -> (Graph, Vec<CommitKey>) {
+        let (graph, keys) = run_of_two();
+        graph
+            .vouch_for("them", &stored(&graph), Timestamp::now())
+            .unwrap();
+        (graph, keys)
+    }
+
+    fn tidy_after(tidier: &Tidier, graph: &Graph, at: Duration) -> usize {
+        tidier
+            .tidy_at(graph, Timestamp::now(), at, &Rules::default())
+            .unwrap()
+    }
+
+    /// The earlier of two commits in a run goes once it is as old as the rule
+    /// says, counting from when this device first saw it.
+    #[test]
+    fn a_commit_is_folded_once_it_is_old_enough() {
+        let (graph, keys) = run_of_two_stored(Graph::version);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(graph.commits().len(), 3);
+        let tidier = Tidier::new();
+        assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
+        assert_eq!(tidy_after(&tidier, &graph, Duration::from_secs(3599)), 0);
+        assert_eq!(tidy_after(&tidier, &graph, HOUR), 1);
+        let left: Vec<_> = graph.commits().into_iter().map(|c| c.key).collect();
+        assert!(!left.contains(&keys[0]));
+        assert!(left.contains(&keys[1]));
+        // Settled: a second go folds nothing.
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 2), 0);
+    }
+
+    /// Ages are counted from the first sight, not from the start of the
+    /// process: a commit that turns up late isn't old for having been waited
+    /// for.
+    #[test]
+    fn age_is_counted_from_when_the_commit_was_first_seen() {
+        let (graph, _) = run_of_two_stored(Graph::version);
+        let tidier = Tidier::new();
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 5), 0);
+        assert_eq!(
+            tidy_after(&tidier, &graph, Duration::from_secs(6 * 3600 - 1)),
+            0
+        );
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 6), 1);
+    }
+
+    /// A commit an active device hasn't stored yet stays, however old.
+    #[test]
+    fn a_commit_an_active_device_lacks_is_kept() {
+        let (graph, _) = run_of_two_stored(|_| Version::default());
+        let tidier = Tidier::new();
+        assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
+        assert_eq!(graph.commits().len(), 3);
+    }
+
+    /// One that has been silent for longer than a device is counted active
+    /// doesn't hold anything back.
+    #[test]
+    fn a_silent_device_does_not_hold_commits_back() {
+        let (graph, _) = run_of_two_stored(Graph::version);
+        let silent = Timestamp::now() - ACTIVE - SignedDuration::from_hours(1);
+        graph
+            .vouch_for("gone", &Version::default(), silent)
+            .unwrap();
+        let tidier = Tidier::new();
+        assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
+        assert_eq!(tidy_after(&tidier, &graph, HOUR), 1);
+    }
+
+    /// With no device listed, nobody can say who has what, so nothing goes.
+    #[test]
+    fn nothing_is_folded_with_no_devices_listed() {
+        let (graph, _) = run_of_two();
+        let tidier = Tidier::new();
+        assert!(graph.devices().is_empty());
+        assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
+        assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
+        assert_eq!(graph.commits().len(), 3);
+    }
+}
