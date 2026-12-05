@@ -45,7 +45,7 @@ tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 
 [dev-dependencies]
 # For `src/android.rs`, which the tests compile on any platform.
-jni = "0.21"
+jni = "=0.21.1"
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", features = ["macros", "rt", "time"] }
 
