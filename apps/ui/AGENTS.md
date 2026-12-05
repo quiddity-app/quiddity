@@ -550,6 +550,25 @@ calls `draw()` once on mount and `update(data)` when the graph changes.**
   `loose`) and by the entities they join (`incident`), made in `update` while
   their ends are still IDs: a link's ends become nodes once the simulation has
   them.
+- **The links are drawn from a picture of them when nothing but the focus
+  changes** (`paintLinks`): once the view, the canvas, the colour, the links and
+  every node's place have been the same for `STILL_PAINTS` paints in a row, the
+  strong and the weak links are stroked at full strength into a canvas each, and
+  each paint after that draws them at the focus's dimness, each at its own (a weak
+  link is fainter again), so that where they cross it is the picture the strokes
+  would make. Nodes are compared exactly with where they were (`noteMoves`), so a
+  node moved by the layout, a drag, a restore or anything else is noticed and
+  **nothing that moves a node has to tell the picture**; a sum of the places
+  would let two moves cancel. A pan, a zoom or a layout still running changes
+  something every frame, so none of them pays for a picture; that is what the
+  wait is for. A layer canvas that loses its context comes back empty but still
+  the right size, so no picture is made while one is lost, and it is dropped on
+  `contextlost` and again on `contextrestored`, which also paints again; the
+  links are stroked until another is made. (Nothing in headless Chromium can
+  lose a 2D context, so this has no test.) `data-linklayer` says `direct`,
+  `built` or `cached`, and `e2e/graph.spec.ts` holds that the picture is the same
+  as the strokes, to within rounding (with both weights of link, dimmed and not),
+  and that a node moving stops it being used.
 - **Hit-testing is ours** (`nodeAt`): the nearest node within its radius, in
   the canvas's pixels. The zoom's `filter` refuses a press on a node so the
   drag gets it, `d3-drag`'s `subject` is `nodeAt`, and hover, click, Alt-click

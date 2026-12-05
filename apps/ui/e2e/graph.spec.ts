@@ -351,6 +351,157 @@ test('links are hairlines at every zoom', async ({ page }) => {
   await linksAreHairlines(page);
 });
 
+test('a hover draws the links from a picture of them, which is the same picture', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openGraph(page);
+  // Both weights of link, which are stroked at different strengths.
+  await showOptions(page);
+  await option(page, 'Property links').check();
+  await expect
+    .poll(async () => Number(await canvas(page).getAttribute('data-weak')))
+    .toBeGreaterThan(0);
+  await settled(page);
+  const box = (await canvas(page).boundingBox())!;
+  const frames = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              done();
+            });
+          });
+        }),
+    );
+  // A picture is rounded to eight bits when it is made and again when it is
+  // drawn, where stroking rounds once, so a pixel may differ by a few levels,
+  // and where two links cross by rather more. So the pictures are the same
+  // when only a few pixels differ by more than `ROUNDING`, and different when
+  // the dimming, over every link, has changed a great many. (That a crossing is
+  // composed as the strokes would is not something this can tell.)
+  const keep = (name: string) =>
+    canvas(page).evaluate((c: HTMLCanvasElement, key: string) => {
+      const shots = ((
+        window as unknown as { __shots?: Record<string, Uint8ClampedArray> }
+      ).__shots ??= {});
+      shots[key] = c
+        .getContext('2d')!
+        .getImageData(0, 0, c.width, c.height).data;
+    }, name);
+  const apart = (name: string) =>
+    canvas(page).evaluate(
+      (c: HTMLCanvasElement, [key, tolerance]: [string, number]) => {
+        const was = (
+          window as unknown as { __shots: Record<string, Uint8ClampedArray> }
+        ).__shots[key];
+        const now = c
+          .getContext('2d')!
+          .getImageData(0, 0, c.width, c.height).data;
+        if (!was) {
+          throw new Error(`no picture was kept as ${key}`);
+        }
+        let count = 0;
+        // Premultiplied, since a nearly clear pixel's colour is all rounding.
+        for (let i = 0; i < now.length; i += 4) {
+          const alpha = now[i + 3] ?? 0;
+          const wasAlpha = was[i + 3] ?? 0;
+          let most = Math.abs(alpha - wasAlpha);
+          for (let k = 0; k < 3; k++) {
+            const colour = (now[i + k] ?? 0) * alpha;
+            const before = (was[i + k] ?? 0) * wasAlpha;
+            most = Math.max(most, Math.abs(colour - before) / 255);
+          }
+          if (most > tolerance) {
+            count++;
+          }
+        }
+        return count;
+      },
+      [name, ROUNDING] as [string, number],
+    );
+  const ROUNDING = 10;
+  const STRAYS = 10;
+  const DIMMED = 500;
+
+  // A zoom is the links in new places, so they are stroked as they always were.
+  // The pointer is in a corner, where it is over no node to hover.
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await page.mouse.wheel(0, -200);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
+  await keep('stroked');
+
+  // Held still, the links are stroked as before for a paint or two and then
+  // a picture is made, and drawn dimmed behind the node's neighbours.
+  const at = await onScreen(page, 'iroh');
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
+  await keep('hoveredDirect');
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'built');
+  expect(await apart('stroked')).toBeLessThanOrEqual(STRAYS);
+
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
+  // Dimmed, it is the picture the strokes made of the same hover.
+  expect(await apart('stroked')).toBeGreaterThan(DIMMED);
+  expect(await apart('hoveredDirect')).toBeLessThanOrEqual(STRAYS);
+
+  // Leaving it is every link at full strength again, from the same picture:
+  // the canvas is as it was before the hover.
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
+  expect(await apart('stroked')).toBeLessThanOrEqual(STRAYS);
+
+  // Anything that moves the links asks for them again.
+  await page.mouse.wheel(0, 200);
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
+});
+
+test('a picture of the links is not used once a node has moved', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openGraph(page);
+  await settled(page);
+  const box = (await canvas(page).boundingBox())!;
+  const frames = () =>
+    page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              done();
+            });
+          });
+        }),
+    );
+  // The view is the same throughout, so only the nodes can say it is stale.
+  const at = await onScreen(page, 'iroh');
+  const there = [box.x + at.x, box.y + at.y] as const;
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.move(...there);
+    await frames();
+    await page.mouse.move(box.x + 2, box.y + 2);
+    await frames();
+  }
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
+
+  await page.mouse.move(...there);
+  await page.mouse.down();
+  await page.mouse.move(there[0] + 60, there[1] + 40, { steps: 6 });
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
+  await page.mouse.up();
+});
+
 test.describe('on a dense display', () => {
   test.use({ deviceScaleFactor: 2 });
 
