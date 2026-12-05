@@ -79,6 +79,13 @@ jobs:
           --threshold-max-sample-size 64 \
           --threshold-upper-boundary 0.99 \
           "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
+    # A count is the same on every run (instructions move by about 0.3% between
+    # commits, estimated cycles by about 0.5%), so the limits are tight: 1% and
+    # 2%. A percentage is of the mean of the last `--threshold-max-sample-size`
+    # runs, so that a deliberate rise alerts on the next few pushes to `main`
+    # until the mean catches up; a short window keeps that to a few. Other
+    # measures Gungraun reports aren't checked: the rates are derived from
+    # counts that are.
     - name: Track the base branch (counted)
       if: ${{ !cancelled() && github.event_name == 'push' }}
       env:
@@ -93,7 +100,13 @@ jobs:
           --threshold-measure instructions \
           --threshold-metric value \
           --threshold-test percentage \
-          --threshold-upper-boundary 0.05 \
+          --threshold-max-sample-size 8 \
+          --threshold-upper-boundary 0.01 \
+          --threshold-measure estimated-cycles \
+          --threshold-metric value \
+          --threshold-test percentage \
+          --threshold-max-sample-size 8 \
+          --threshold-upper-boundary 0.02 \
           "GUNGRAUN_OUTPUT_FORMAT=json cargo bench -p quiddity-bench --bench hot"
     # `actions/checkout` on a PR checks out a merge commit, so the PR's own
     # commit is named. Starting from `main`'s results and thresholds, and
