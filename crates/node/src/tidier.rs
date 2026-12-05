@@ -28,11 +28,15 @@ pub(crate) struct Tidier {
     /// the commits it lacks would never be written and compaction would stop
     /// at them.
     budget: u64,
+    /// This device, whose horizons measure how far behind the others are, as
+    /// they do when it compacts.
+    device: String,
 }
 
 impl Tidier {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(device: &str) -> Self {
         Self {
+            device: device.to_owned(),
             start: Instant::now(),
             first_seen: Mutex::new(BTreeMap::new()),
             budget: EVICT_BEYOND,
@@ -86,7 +90,7 @@ impl Tidier {
         }
         *first_seen = seen;
 
-        let stored = graph.stored_by_holders(now, ACTIVE, self.budget);
+        let stored = graph.stored_by_holders(now, ACTIVE, self.budget, &self.device);
         // With no device listed there is no one to say who has seen what.
         let ages = commits
             .iter()
@@ -178,7 +182,7 @@ mod tests {
         let (graph, keys) = run_of_two_stored(Graph::version);
         assert_eq!(keys.len(), 2);
         assert_eq!(graph.commits().len(), 3);
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, Duration::from_secs(3599)), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR), 1);
@@ -195,7 +199,7 @@ mod tests {
     #[test]
     fn age_is_counted_from_when_the_commit_was_first_seen() {
         let (graph, _) = run_of_two_stored(Graph::version);
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert_eq!(tidy_after(&tidier, &graph, HOUR * 5), 0);
         assert_eq!(
             tidy_after(&tidier, &graph, Duration::from_secs(6 * 3600 - 1)),
@@ -208,7 +212,7 @@ mod tests {
     #[test]
     fn a_commit_an_active_device_lacks_is_kept() {
         let (graph, _) = run_of_two_stored(|_| Version::default());
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
         assert_eq!(graph.commits().len(), 3);
@@ -223,7 +227,7 @@ mod tests {
         graph
             .vouch_for("gone", &Version::default(), silent)
             .unwrap();
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR), 1);
     }
@@ -232,7 +236,7 @@ mod tests {
     #[test]
     fn nothing_is_folded_with_no_devices_listed() {
         let (graph, _) = run_of_two();
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert!(graph.devices().is_empty());
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
@@ -245,7 +249,7 @@ mod tests {
     fn a_commit_settles_when_everyone_has_it_and_it_is_a_day_old() {
         let day = Duration::from_hours(24);
         let (graph, _) = run_of_two_stored(Graph::version);
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         let now = Timestamp::now();
         assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
         assert!(
@@ -256,7 +260,7 @@ mod tests {
         assert_eq!(tidier.settled(&graph, now, day).len(), 3);
 
         let (lacking, _) = run_of_two_stored(|_| Version::default());
-        let tidier = Tidier::new();
+        let tidier = Tidier::new("me");
         assert!(tidier.settled(&lacking, now, Duration::ZERO).is_empty());
         assert!(tidier.settled(&lacking, now, day * 2).is_empty());
     }
@@ -271,7 +275,7 @@ mod tests {
         let (graph, _) = run_of_two_stored(Graph::version);
         graph.vouch_for("far", &Version::default(), now).unwrap();
         // Seen at the start, so that a day on is a day old.
-        let waits = Tidier::new();
+        let waits = Tidier::new("me");
         assert!(waits.settled(&graph, now, Duration::ZERO).is_empty());
         assert!(waits.settled(&graph, now, day).is_empty());
 
@@ -284,7 +288,7 @@ mod tests {
             .max()
             .unwrap();
         assert!(graph.changes_beyond_version(&Version::default()) > nearest);
-        let mut tidier = Tidier::new();
+        let mut tidier = Tidier::new("me");
         tidier.budget = nearest;
         assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
         assert_eq!(tidier.settled(&graph, now, day).len(), 3);
