@@ -8,14 +8,22 @@
 //! that hold the same changes, imported in any order, make the same content and
 //! the same hash, and a state that changes one entity shares every other
 //! entity's chunk with the one before it.
+//!
+//! **A [`Digest`] is the BLAKE3 hash of exactly the bytes it names**, which is
+//! how a blob store addresses them, so a chunk or a manifest can be kept and
+//! fetched as a blob under its own digest. What keeps one from passing for the
+//! other is the tag each begins with.
 
 use std::fmt;
 
-use crate::{BlockId, Graph, Result};
+use loro::ExportMode;
 
-/// Domain separation: a chunk's hash can't be taken for a manifest's.
-const CHUNK_CONTEXT: &str = "quiddity 2026 history chunk v1";
-const MANIFEST_CONTEXT: &str = "quiddity 2026 history manifest v1";
+use crate::{BlockId, Error, Graph, Result, Version};
+
+/// What a chunk and a manifest begin with, so that one can't pass for the
+/// other and neither for anything else that happens to be kept as a blob.
+const CHUNK_TAG: &[u8] = b"quiddity 2026 history chunk v1\n";
+const MANIFEST_TAG: &[u8] = b"quiddity 2026 history manifest v1\n";
 
 /// A BLAKE3 hash.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -50,14 +58,12 @@ impl fmt::Display for Digest {
     }
 }
 
-fn digest(context: &str, bytes: &[u8]) -> Digest {
-    let mut hasher = blake3::Hasher::new_derive_key(context);
-    hasher.update(bytes);
-    Digest(*hasher.finalize().as_bytes())
+fn digest(bytes: &[u8]) -> Digest {
+    Digest(*blake3::hash(bytes).as_bytes())
 }
 
 /// One entity's outline: its blocks depth first, each as its ID, its depth
-/// below the entity, and its text.
+/// below the entity, and its text, after the chunk tag.
 ///
 /// The encoding is fixed, and so are the hashes of it: changing it changes
 /// every hash ever recorded.
@@ -93,6 +99,29 @@ pub struct Content {
     chunks: Vec<Chunk>,
 }
 
+impl Graph {
+    /// The graph as it was at `version`: the state a commit stands for.
+    ///
+    /// This replica must have everything in `version`, and its history must
+    /// reach back that far: a version from before compaction is
+    /// [`Error::BeforeHistory`], which is why a commit's content is written
+    /// down before the history it needs is dropped.
+    pub fn content_at(&self, version: &Version) -> Result<Content> {
+        self.commit();
+        if !self.version().includes(version) {
+            return Err(Error::NotApplied);
+        }
+        if !version.includes(&self.history_start()) {
+            return Err(Error::BeforeHistory);
+        }
+        let frontiers = self.doc().vv_to_frontiers(&version.0);
+        let state = self
+            .doc()
+            .export(ExportMode::state_only(Some(&frontiers)))?;
+        Content::of(&Graph::from_snapshot(&state)?)
+    }
+}
+
 impl Content {
     /// The graph as it is now, including anything not yet committed.
     pub fn of(graph: &Graph) -> Result<Self> {
@@ -104,7 +133,7 @@ impl Content {
             match block.parent {
                 None => {
                     path.clear();
-                    chunks.push((block.id, Vec::new()));
+                    chunks.push((block.id, CHUNK_TAG.to_vec()));
                 }
                 Some(parent) => {
                     // The block is a child of something on the path to the
@@ -123,7 +152,7 @@ impl Content {
                 .into_iter()
                 .map(|(entity, bytes)| Chunk {
                     entity,
-                    hash: digest(CHUNK_CONTEXT, &bytes),
+                    hash: digest(&bytes),
                     bytes,
                 })
                 .collect(),
@@ -139,7 +168,7 @@ impl Content {
     /// content's hash is of.
     #[must_use]
     pub fn manifest(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = MANIFEST_TAG.to_vec();
         write_len(&mut out, self.chunks.len());
         for chunk in &self.chunks {
             write_id(&mut out, chunk.entity);
@@ -152,7 +181,7 @@ impl Content {
     /// and order, and nothing else.
     #[must_use]
     pub fn hash(&self) -> Digest {
-        digest(MANIFEST_CONTEXT, &self.manifest())
+        digest(&self.manifest())
     }
 }
 
@@ -186,6 +215,86 @@ fn write_len(out: &mut Vec<u8>, len: usize) {
     }
 }
 
+/// A block as a chunk holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkBlock {
+    pub id: BlockId,
+    /// How far below the entity's root the block is: 0 for the root.
+    pub depth: usize,
+    pub text: String,
+}
+
+impl Chunk {
+    /// The blocks a chunk's bytes hold, in order, or an error if they aren't a
+    /// chunk. The bytes may have come from another device, so nothing in them
+    /// is trusted: a length is checked against what is left before it is used.
+    pub fn read(bytes: &[u8]) -> Result<Vec<ChunkBlock>> {
+        let mut rest = bytes.strip_prefix(CHUNK_TAG).ok_or(Error::BadContent)?;
+        let mut blocks = Vec::new();
+        while !rest.is_empty() {
+            let id = read_id(&mut rest)?;
+            let depth = read_len(&mut rest)?;
+            let len = read_len(&mut rest)?;
+            let (text, after) = rest.split_at_checked(len).ok_or(Error::BadContent)?;
+            rest = after;
+            let text = String::from_utf8(text.to_vec()).map_err(|_| Error::BadContent)?;
+            blocks.push(ChunkBlock { id, depth, text });
+        }
+        Ok(blocks)
+    }
+}
+
+impl Content {
+    /// The entities a manifest's bytes list, each with the digest of its chunk,
+    /// in document order, or an error if they aren't a manifest.
+    pub fn read_manifest(bytes: &[u8]) -> Result<Vec<(BlockId, Digest)>> {
+        let mut rest = bytes.strip_prefix(MANIFEST_TAG).ok_or(Error::BadContent)?;
+        let count = read_len(&mut rest)?;
+        let mut entities = Vec::new();
+        for _ in 0..count {
+            let entity = read_id(&mut rest)?;
+            let (hash, after) = rest.split_first_chunk::<32>().ok_or(Error::BadContent)?;
+            rest = after;
+            entities.push((entity, Digest(*hash)));
+        }
+        if rest.is_empty() {
+            Ok(entities)
+        } else {
+            Err(Error::BadContent)
+        }
+    }
+}
+
+fn read_id(rest: &mut &[u8]) -> Result<BlockId> {
+    let (node, after) = rest.split_first_chunk::<8>().ok_or(Error::BadContent)?;
+    let (counter, after) = after.split_first_chunk::<4>().ok_or(Error::BadContent)?;
+    *rest = after;
+    Ok(BlockId::from_parts(
+        u64::from_le_bytes(*node),
+        i32::from_le_bytes(*counter),
+    ))
+}
+
+/// A LEB128 varint, as [`write_len`] writes it, that fits a length.
+fn read_len(rest: &mut &[u8]) -> Result<usize> {
+    let mut len = 0u64;
+    for shift in (0..u64::BITS).step_by(7) {
+        let (&byte, after) = rest.split_first().ok_or(Error::BadContent)?;
+        *rest = after;
+        let part = u64::from(byte & 0x7f);
+        let placed = part << shift;
+        // Bits shifted out of the top would be a different length.
+        if placed >> shift != part {
+            return Err(Error::BadContent);
+        }
+        len += placed;
+        if byte & 0x80 == 0 {
+            return usize::try_from(len).map_err(|_| Error::BadContent);
+        }
+    }
+    Err(Error::BadContent)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +306,24 @@ mod tests {
             write_len(&mut out, n);
         }
         assert_eq!(out, [0, 1, 127, 0x80, 1, 0xac, 2]);
+    }
+
+    #[test]
+    fn varints_read_back_and_refuse_what_does_not_fit() {
+        for n in [0, 1, 127, 128, 300, usize::MAX >> 1, usize::MAX] {
+            let mut out = Vec::new();
+            write_len(&mut out, n);
+            let mut rest = out.as_slice();
+            assert_eq!(read_len(&mut rest).unwrap(), n);
+            assert!(rest.is_empty());
+        }
+        // Ten bytes whose last would put bits past the sixty-fourth, and one
+        // that never ends.
+        let mut too_big = vec![0xff; 9];
+        too_big.push(0x02);
+        assert!(read_len(&mut too_big.as_slice()).is_err());
+        assert!(read_len(&mut [0xff; 20].as_slice()).is_err());
+        assert!(read_len(&mut [0x80].as_slice()).is_err());
     }
 
     #[test]
@@ -241,7 +368,7 @@ mod tests {
         let four = graph.create_block(Some(page), None, "z")?;
         let other = graph.create_block(None, None, "Q")?;
         let content = Content::of(&graph)?;
-        let mut expected = Vec::new();
+        let mut expected = CHUNK_TAG.to_vec();
         for (block, depth, text) in [
             (page, 0, "P"),
             (one, 1, "x"),
@@ -253,10 +380,10 @@ mod tests {
         }
         assert_eq!(content.chunks()[0].bytes(), expected);
         assert_eq!(content.chunks()[0].entity(), page);
-        let mut expected = Vec::new();
+        let mut expected = CHUNK_TAG.to_vec();
         write_block(&mut expected, other, 0, "Q");
         assert_eq!(content.chunks()[1].bytes(), expected);
-        assert_eq!(content.chunks()[1].hash(), digest(CHUNK_CONTEXT, &expected));
+        assert_eq!(content.chunks()[1].hash(), digest(&expected));
         Ok(())
     }
 
@@ -266,34 +393,39 @@ mod tests {
     #[test]
     fn the_v1_encoding_is_pinned() -> Result<()> {
         let (page, child): (BlockId, BlockId) = ("2@1".parse()?, "300@258".parse()?);
-        let mut bytes = Vec::new();
+        assert_eq!(CHUNK_TAG, b"quiddity 2026 history chunk v1\n");
+        assert_eq!(MANIFEST_TAG, b"quiddity 2026 history manifest v1\n");
+        let mut bytes = CHUNK_TAG.to_vec();
         write_block(&mut bytes, page, 0, "A");
         write_block(&mut bytes, child, 1, "bé");
-        // Each block: node (8 bytes, little-endian), counter (4, likewise),
-        // depth and the text's length as varints, and the text.
-        let expected: &[u8] = &[
+        // The tag, then each block: node (8 bytes, little-endian), counter (4,
+        // likewise), depth and the text's length as varints, and the text.
+        let body: &[u8] = &[
             1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, b'A', //
             2, 1, 0, 0, 0, 0, 0, 0, 44, 1, 0, 0, 1, 3, b'b', 0xc3, 0xa9,
         ];
-        assert_eq!(bytes, expected);
+        assert_eq!(bytes, [CHUNK_TAG, body].concat());
         let chunk = Chunk {
             entity: page,
-            hash: digest(CHUNK_CONTEXT, &bytes),
+            hash: digest(&bytes),
             bytes,
         };
+        // Worked out by another program from these bytes, so that it checks
+        // the code and not only itself.
         assert_eq!(
             chunk.hash().to_hex(),
-            "7ad6dd490015499ee77276438cfb9b03f050d57e45de8f1fd0ea0cdc3e210f37"
+            "7932b0e4f82bc07a484ea1d5ad5beeba30303c49c7691c26819c74b0d44232b6"
         );
         let content = Content {
             chunks: vec![chunk.clone()],
         };
-        let mut manifest = vec![1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0];
+        let mut manifest = MANIFEST_TAG.to_vec();
+        manifest.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0]);
         manifest.extend_from_slice(chunk.hash().as_bytes());
         assert_eq!(content.manifest(), manifest);
         assert_eq!(
             content.hash().to_hex(),
-            "ce86819fa7688e6658e16efd405be02575a6c4e72615cd1a8545e36101db1aef"
+            "bc23a73a4b6808e61744516dfdd45eaee448d75501877e4387d522b80ecbe277"
         );
         Ok(())
     }

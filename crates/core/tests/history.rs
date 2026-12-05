@@ -6,7 +6,7 @@ mod common;
 use common::{REPLICAS, commit_of, config, run, step, sync};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::{Commit, CommitKey, Graph, NodeId, Session, parents};
+use quiddity_core::{Commit, CommitKey, Digest, Graph, NodeId, Session, parents};
 
 proptest! {
     #![proptest_config(config(48))]
@@ -90,6 +90,27 @@ fn a_record_is_written_once_and_a_fold_counted_once() {
     assert_eq!(graph.fold_commits(&[key, key]).unwrap(), 1);
     assert_eq!(graph.fold_commits(&[key]).unwrap(), 0);
     assert!(graph.commits().is_empty());
+}
+
+#[test]
+fn a_content_hash_is_recorded_once_and_only_for_a_commit() {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_block(None, None, "A").unwrap();
+    let commit = commit_of(&graph, 0);
+    let (first, second) = (Digest::from_bytes([1; 32]), Digest::from_bytes([2; 32]));
+    // No record, nothing to put it in.
+    assert!(!graph.record_content(commit.key, first).unwrap());
+    assert!(graph.record_commit(&commit).unwrap());
+    assert_eq!(graph.commits()[0].content, None);
+    assert!(graph.record_content(commit.key, first).unwrap());
+    assert!(!graph.record_content(commit.key, second).unwrap());
+    assert_eq!(graph.commits()[0].content, Some(first));
+    // A record that has one from the start keeps it as well.
+    graph.create_block(None, None, "B").unwrap();
+    let mut other = commit_of(&graph, commit.key.count);
+    other.content = Some(first);
+    assert!(graph.record_commit(&other).unwrap());
+    assert!(!graph.record_content(other.key, second).unwrap());
 }
 
 #[test]

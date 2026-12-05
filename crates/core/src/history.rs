@@ -158,6 +158,27 @@ impl Graph {
         Ok(true)
     }
 
+    /// Records the hash of a commit's content, which the commit was recorded
+    /// without. Written once like the rest of the record: a commit that has
+    /// one keeps it, and one that isn't recorded gets none. Every device that
+    /// writes a commit's content writes the same hash, since it is a function of
+    /// the commit's version, so there is nothing to disagree about. Returns
+    /// whether it wrote anything.
+    pub fn record_content(&self, key: CommitKey, content: Digest) -> Result<bool> {
+        let Some(ValueOrContainer::Container(Container::Map(entry))) =
+            self.doc().get_map(HISTORY).get(&key.to_string())
+        else {
+            return Ok(false);
+        };
+        if entry.get(CONTENT).is_some() {
+            return Ok(false);
+        }
+        self.commit();
+        entry.insert(CONTENT, content.as_bytes().to_vec())?;
+        self.commit_history();
+        Ok(true)
+    }
+
     /// Takes commits out of history. The records stay, with a mark that grows
     /// and never goes, so that a record that reaches a device after another
     /// has tidied it away stays tidied. Returns how many were newly marked.
