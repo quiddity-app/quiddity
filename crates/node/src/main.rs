@@ -280,27 +280,64 @@ async fn export_files(
     files
 }
 
-/// Waits for Ctrl-C. With `export`, SIGUSR1 meanwhile writes an export there
-/// and says so on stdout, which is how a caller that sent the signal knows
-/// the export is complete.
 #[cfg(unix)]
-async fn wait_for_stop(peer: &Peer, blobs: &Blobs, export: Option<&Path>) -> anyhow::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut usr1 = signal(SignalKind::user_defined1())?;
-    loop {
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => return Ok(result?),
-            _ = usr1.recv() => if let Some(dir) = export { match export_replacing(peer, blobs, dir).await {
-                Ok(written) => println!("exported {written} entities to {}", dir.display()),
-                Err(e) => error!(error = %e, "export failed"),
-            } } else { warn!("SIGUSR1 ignored: serve was not given --export") },
+use tokio::signal::unix::{Signal, SignalKind, signal};
+
+/// What ends `serve`: Ctrl-C. With `export`, SIGUSR1 meanwhile writes an export
+/// there and says so on stdout, which is how a caller that sent the signal
+/// knows the export is complete.
+///
+/// It is made before `serve` says `serving`, not when `serve` starts waiting:
+/// a caller sends SIGUSR1 as soon as it has read that line, and a signal that
+/// arrives before there is a handler for it kills the process.
+#[cfg(unix)]
+struct Stop {
+    usr1: Signal,
+}
+
+#[cfg(unix)]
+impl Stop {
+    fn listen() -> std::io::Result<Self> {
+        Ok(Self {
+            usr1: signal(SignalKind::user_defined1())?,
+        })
+    }
+
+    async fn wait(
+        mut self,
+        peer: &Peer,
+        blobs: &Blobs,
+        export: Option<&Path>,
+    ) -> anyhow::Result<()> {
+        loop {
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => return Ok(result?),
+                _ = self.usr1.recv() => if let Some(dir) = export { match export_replacing(peer, blobs, dir).await {
+                    Ok(written) => println!("exported {written} entities to {}", dir.display()),
+                    Err(e) => error!(error = %e, "export failed"),
+                } } else { warn!("SIGUSR1 ignored: serve was not given --export") },
+            }
         }
     }
 }
 
 #[cfg(not(unix))]
-async fn wait_for_stop(_peer: &Peer, _blobs: &Blobs, _export: Option<&Path>) -> anyhow::Result<()> {
-    Ok(tokio::signal::ctrl_c().await?)
+struct Stop;
+
+#[cfg(not(unix))]
+impl Stop {
+    fn listen() -> std::io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn wait(
+        self,
+        _peer: &Peer,
+        _blobs: &Blobs,
+        _export: Option<&Path>,
+    ) -> anyhow::Result<()> {
+        Ok(tokio::signal::ctrl_c().await?)
+    }
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -478,6 +515,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             peer.set_blobs(blobs.clone());
             // A node is the reason to run this: always on.
             peer.set_tier(AvailabilityTier::Always);
+            let stop = Stop::listen()?;
             let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
             let endpoint = server.endpoint();
             match net.local {
@@ -497,7 +535,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 }
                 None => None,
             };
-            wait_for_stop(&peer, &blobs, export.as_deref()).await?;
+            stop.wait(&peer, &blobs, export.as_deref()).await?;
             if let Some(debug) = debug {
                 debug.abort();
             }

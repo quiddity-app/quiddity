@@ -329,3 +329,46 @@ fn a_directory_that_is_not_an_export_is_left_alone() {
     );
     assert!(!out.join("entities").exists());
 }
+
+/// `serving` is what a caller waits for before sending SIGUSR1 (as
+/// `serve_and_export` does), so the signal must have a handler by then: until
+/// it has, the first to arrive kills the node. The kernel lists the signals a
+/// process catches, so a test needn't send one and hope to hit the gap.
+#[cfg(target_os = "linux")]
+#[test]
+fn sigusr1_is_caught_by_the_time_serve_says_it_is_serving() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const SIGUSR1: u32 = 10;
+    let tmp = tempfile::tempdir().unwrap();
+    let (graph, out) = (tmp.path().join("g"), tmp.path().join("out"));
+    run(node(&graph).arg("init"));
+    let mut child = serve_exporting(&graph, &out)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let server = common::Server(child);
+    let (first, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        let line = BufReader::new(stdout).lines().next();
+        drop(first.send(line));
+    });
+    let line = heard
+        .recv_timeout(Duration::from_secs(10))
+        .expect("serve said nothing")
+        .expect("serve closed stdout")
+        .unwrap();
+    assert!(line.starts_with("serving "), "{line:?}");
+
+    let status = fs::read_to_string(format!("/proc/{}/status", server.0.id())).unwrap();
+    let caught = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigCgt:"))
+        .map(|mask| u64::from_str_radix(mask.trim(), 16).unwrap())
+        .expect("no SigCgt in /proc status");
+    assert_ne!(caught & (1 << (SIGUSR1 - 1)), 0, "caught: {caught:#x}");
+}

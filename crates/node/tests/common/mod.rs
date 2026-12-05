@@ -24,7 +24,8 @@ pub fn store(dir: &Path) -> Store {
 /// Kills the server it holds when dropped, so that a failed assertion doesn't
 /// leave it running.
 #[cfg(unix)]
-struct Server(std::process::Child);
+#[allow(dead_code, reason = "only some tests run a server themselves")]
+pub struct Server(pub std::process::Child);
 
 #[cfg(unix)]
 impl Drop for Server {
