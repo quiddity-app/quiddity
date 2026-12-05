@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use iroh::SecretKey;
 use jiff::{SignedDuration, Timestamp};
-use quiddity_core::{Graph, Version};
+use quiddity_core::{Commit, Graph, Version};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use tracing::{debug, info, instrument, warn};
@@ -184,6 +184,71 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// A synced hash can arrive before its bytes. Only compact past a commit
+/// once this file contains its manifest and every chunk it names. The caller
+/// must check that the export has not picked up changes since before the scan.
+fn local_content_point(
+    db: &Connection,
+    commits: Vec<Commit>,
+    mut point: Version,
+) -> Result<Version, StoreError> {
+    let mut manifest = db.prepare("SELECT data FROM blob WHERE hash = ?1")?;
+    let mut has = db.prepare("SELECT 1 FROM blob WHERE hash = ?1")?;
+    for commit in commits {
+        if commit.version.includes(&point) {
+            continue;
+        }
+        if let Some(hash) = commit.content
+            && let Some(bytes) = manifest
+                .query_row([hash.as_bytes()], |row| row.get::<_, Vec<u8>>(0))
+                .optional()?
+            && let Ok(entries) = quiddity_core::Content::read_manifest(&bytes)
+        {
+            let mut complete = true;
+            for (_, chunk) in entries {
+                if !has.exists([chunk.as_bytes()])? {
+                    complete = false;
+                    break;
+                }
+            }
+            if complete {
+                continue;
+            }
+        }
+        point = point.meet(&commit.version);
+    }
+    Ok(point)
+}
+
+/// Fall back to keeping history if the graph changed during the scan or
+/// export. A new commit record can name a version older than the point.
+fn snapshot_after_content_scan(
+    graph: &Graph,
+    point: &Version,
+    scanned: &Version,
+) -> Result<Vec<u8>, StoreError> {
+    let snapshot = graph.shallow_snapshot(point)?;
+    // Export commits pending changes. Check afterwards so a record picked
+    // up by the export cannot slip between the check and the export.
+    if graph.version() == *scanned {
+        debug!(at = ?point, "compacting history");
+        Ok(snapshot)
+    } else {
+        debug!("graph changed during compaction; keeping history");
+        Ok(graph.snapshot()?)
+    }
+}
+
+/// Whether a save compacts past commits whose contents aren't kept anywhere
+/// else. Compacting takes the means of rebuilding a commit's content, so a
+/// store that is to keep history's contents holds compaction back until each
+/// commit it would lose has its content recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    Ignored,
+    Kept,
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     /// Where the graph is, as it was named: a directory that holds the graph's
@@ -196,6 +261,7 @@ pub struct Store {
     /// file is known to hold: what a save may say this device has stored.
     /// Clones share it.
     durable: Arc<Mutex<Version>>,
+    contents: Contents,
 }
 
 impl Store {
@@ -204,7 +270,15 @@ impl Store {
             dir: dir.into(),
             keyring,
             durable: Arc::default(),
+            contents: Contents::Ignored,
         }
+    }
+
+    /// This store, with compaction held back by [`Contents::Kept`] or not.
+    #[must_use]
+    pub fn with_contents(mut self, contents: Contents) -> Self {
+        self.contents = contents;
+        self
     }
 
     /// A `Store` to reach the file and nothing else: for what is kept in it
@@ -420,7 +494,10 @@ impl Store {
         } else {
             Self::updates_to_append(&db, graph, &durable)?
         };
-        let tx = db.transaction()?;
+        // Immediate, so that the scan of the kept contents reads the same
+        // database the save then writes to: a deferred transaction could lose
+        // the upgrade to a writer to another connection's commit.
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(updates) = appended {
             debug!(bytes = updates.len(), "appending to the log");
             tx.execute(
@@ -433,7 +510,16 @@ impl Store {
                 graph.snapshot()?
             } else {
                 match graph.compaction_point_as(now, ACTIVE, &id, &saved) {
-                    Some(at) => graph.shallow_snapshot(&at)?,
+                    Some(at) => match self.contents {
+                        Contents::Kept => {
+                            let kept = local_content_point(&tx, graph.commits(), at)?;
+                            snapshot_after_content_scan(graph, &kept, &saved)?
+                        }
+                        Contents::Ignored => {
+                            debug!(?at, "compacting history");
+                            graph.shallow_snapshot(&at)?
+                        }
+                    },
                     None => graph.snapshot()?,
                 }
             };
@@ -1249,6 +1335,93 @@ mod tests {
             let start = store.load().unwrap().history_start();
             assert_eq!(start != Version::default(), compacted, "after {days} days");
         }
+    }
+
+    /// A store that keeps history's contents compacts no further than the
+    /// oldest commit that has no content recorded, so that it can still be
+    /// written; once it has, compaction goes on past it.
+    #[tokio::test]
+    async fn compaction_stops_at_the_commits_that_have_no_content() {
+        for (contents, kept) in [(Contents::Ignored, false), (Contents::Kept, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = store_at(tmp.path()).with_contents(contents);
+            let graph = store.init(false).unwrap();
+            let block = graph.create_block(None, None, "one").unwrap();
+            graph.commit();
+            let node = graph.node_id();
+            let cut = graph
+                .cut_commits(node, quiddity_core::Session::Begins, Timestamp::now())
+                .unwrap();
+            for commit in &cut {
+                graph.record_commit(commit).unwrap();
+            }
+            graph.set_text(block, "two").unwrap();
+            graph.commit();
+            let version = cut[0].version.clone();
+            store.write(&graph, true).unwrap();
+            let loaded = store.load().unwrap();
+            assert_eq!(
+                loaded.content_at(&version).is_ok(),
+                kept,
+                "{contents:?}: the commit can be rebuilt"
+            );
+            assert_ne!(loaded.history_start(), Version::default(), "{contents:?}");
+
+            let blobs = crate::blobs::Blobs::open(tmp.path()).await.unwrap();
+            for commit in &cut {
+                let content = graph.content_at(&commit.version).unwrap();
+                graph.record_content(commit.key, content.hash()).unwrap();
+                blobs.put(content.manifest()).await.unwrap();
+            }
+            store.write(&graph, true).unwrap();
+            assert_eq!(
+                store.load().unwrap().content_at(&version).is_ok(),
+                kept,
+                "a manifest alone does not keep the chunks"
+            );
+            for commit in &cut {
+                blobs
+                    .put_content(&graph.content_at(&commit.version).unwrap())
+                    .await
+                    .unwrap();
+            }
+            store.write(&graph, true).unwrap();
+            assert!(
+                store.load().unwrap().content_at(&version).is_err(),
+                "{contents:?} once its content is recorded"
+            );
+        }
+    }
+
+    #[test]
+    fn a_commit_recorded_after_the_scan_keeps_its_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path()).with_contents(Contents::Kept);
+        let graph = store.init(false).unwrap();
+        let block = graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        let cut = graph
+            .cut_commits(
+                graph.node_id(),
+                quiddity_core::Session::Begins,
+                Timestamp::now(),
+            )
+            .unwrap();
+        let commit = &cut[0];
+        graph.set_text(block, "two").unwrap();
+        graph.commit();
+        let scanned = graph.version();
+        let id = store.key().unwrap().public().to_string();
+        let at = graph
+            .compaction_point_as(Timestamp::now(), ACTIVE, &id, &scanned)
+            .unwrap();
+        let kept = local_content_point(&store.open().unwrap(), graph.commits(), at).unwrap();
+        graph.record_commit(commit).unwrap();
+
+        let snapshot = snapshot_after_content_scan(&graph, &kept, &scanned).unwrap();
+        let loaded = Graph::from_snapshot(&snapshot).unwrap();
+        assert_eq!(loaded.commits(), vec![commit.clone()]);
+        assert!(loaded.content_at(&commit.version).is_ok());
     }
 
     /// What a device says it has stored is only ever what is already on disk,
