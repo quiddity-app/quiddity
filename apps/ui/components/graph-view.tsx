@@ -138,6 +138,11 @@ interface Viewport {
   px: number;
 }
 
+/** How many paints in a row must have drawn the same links before a picture of
+ * them is made: enough that a pan or a zoom, which asks for a different one
+ * every frame, never pays for a picture it won't use. */
+const STILL_PAINTS = 2;
+
 /** A node whose radius on screen is under this many pixels is drawn as a speck. */
 const SPECK_PX = 1.5;
 
@@ -317,6 +322,177 @@ export function draw(
   let cssHeight = 0;
   let frame = 0;
 
+  // The links, drawn once into canvases of their own at full strength, for the
+  // paints that follow. Stroking thousands of lines is most of what a frame
+  // costs when zoomed in, and a hover changes only what is dimmed: the same
+  // links in the same places, which a copy of the picture can be drawn at any
+  // strength. Strong and weak links are kept apart, as they are dimmed apart
+  // (a weak one is fainter again), so that where they cross the picture is
+  // the one the strokes would have made. It is made once nothing has moved for
+  // a few paints, not at once, so that a pan, a zoom or a layout still running
+  // (every paint different) pay nothing extra.
+  const layerCanvases = {
+    strong: document.createElement('canvas'),
+    loose: document.createElement('canvas'),
+  };
+  let linkLayer: {
+    key: string;
+    links: Link[];
+    /** Where every node was, `x` then `y`, when it was made. */
+    at: Float64Array;
+    drawn: number;
+  } | null = null;
+  // A canvas that loses its context (the GPU process restarting, say) comes
+  // back empty but still sized, so a picture on it would match and draw
+  // nothing. So none is made while a layer has no context, and the picture is
+  // dropped both when one is lost and when it is restored (a paint in between
+  // could have made one on the empty canvas): the links are stroked directly
+  // until another is made.
+  const lostLayers = new Set<HTMLCanvasElement>();
+  for (const layer of Object.values(layerCanvases)) {
+    layer.addEventListener('contextlost', () => {
+      lostLayers.add(layer);
+      linkLayer = null;
+    });
+    layer.addEventListener('contextrestored', () => {
+      lostLayers.delete(layer);
+      linkLayer = null;
+      // An idle graph would otherwise keep a frame drawn in between.
+      repaint();
+    });
+  }
+  let lastKey = '';
+  let lastLinks: Link[] = [];
+  /** Where every node was in the last paint, `x` then `y`. */
+  let seen = new Float64Array(0);
+  // How many paints in a row have had the same key and the same places.
+  let still = 0;
+  /** What the links look like, apart from where their ends are, and so when a
+   * picture of them is still true: where the view is, the size and density of
+   * the canvas, and their colour. */
+  const linkKey = () =>
+    [
+      canvas.width,
+      canvas.height,
+      ratio,
+      view.x,
+      view.y,
+      view.k,
+      colours.link,
+    ].join(',');
+  /** Notes where the nodes are, and says whether any has moved since the last
+   * paint. They are compared exactly, node by node (a few thousand numbers,
+   * against stroking as many lines), so that every way a node can move is
+   * noticed without each having to say so, and no two moves can cancel. */
+  const noteMoves = (): boolean => {
+    let moved = seen.length !== 2 * nodes.length;
+    if (moved) {
+      seen = new Float64Array(2 * nodes.length);
+    }
+    for (const [i, n] of nodes.entries()) {
+      const x = n.x ?? 0;
+      const y = n.y ?? 0;
+      if (seen[2 * i] !== x || seen[2 * i + 1] !== y) {
+        moved = true;
+        seen[2 * i] = x;
+        seen[2 * i + 1] = y;
+      }
+    }
+    return moved;
+  };
+  const sizeLike = (layer: HTMLCanvasElement) => {
+    // Resizing a canvas is allocating it again, so only when it must be.
+    if (layer.width !== canvas.width || layer.height !== canvas.height) {
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+    }
+  };
+
+  /** Draws the links on `ctx` at `dim` of their strength, from the picture of
+   * them if there is one, or once they have held still long enough to make one,
+   * and says how many it drew. */
+  const paintLinks = (
+    ctx: CanvasRenderingContext2D,
+    dim: number,
+    port: Viewport,
+  ): number => {
+    const key = linkKey();
+    const moves = noteMoves();
+    still = !moves && key === lastKey && links === lastLinks ? still + 1 : 0;
+    lastKey = key;
+    lastLinks = links;
+    // The picture is the links as they were when it was made.
+    const holds =
+      linkLayer?.key === key &&
+      linkLayer.links === links &&
+      linkLayer.at.length === seen.length &&
+      linkLayer.at.every((v, i) => v === seen[i]);
+    let how = 'direct';
+    let drawn = 0;
+    if (linkLayer && holds) {
+      how = 'cached';
+      drawn = linkLayer.drawn;
+    } else if (still >= STILL_PAINTS) {
+      // The weak links' canvas is left alone when there are none, which is
+      // how the graph starts: it would be a second canvas of the same size
+      // with nothing on it.
+      const made = [
+        [layerCanvases.strong, strong] as const,
+        ...(loose.length > 0 ? [[layerCanvases.loose, loose] as const] : []),
+      ];
+      linkLayer = null;
+      const contexts = made.map(([layer]) => {
+        sizeLike(layer);
+        return layer.getContext('2d');
+      });
+      if (lostLayers.size === 0 && contexts.every((c) => c !== null)) {
+        drawn = 0;
+        for (const [i, [layer, which]] of made.entries()) {
+          const lctx = contexts[i];
+          if (!lctx) {
+            continue;
+          }
+          lctx.setTransform(1, 0, 0, 1, 0, 0);
+          lctx.clearRect(0, 0, layer.width, layer.height);
+          lctx.setTransform(
+            ratio * view.k,
+            0,
+            0,
+            ratio * view.k,
+            ratio * view.x,
+            ratio * view.y,
+          );
+          lctx.strokeStyle = ctx.strokeStyle;
+          lctx.lineWidth = ctx.lineWidth;
+          drawn += strokeLinks(lctx, which, 1, port);
+        }
+        linkLayer = { key, links, at: Float64Array.from(seen), drawn };
+        how = 'built';
+      }
+    }
+    if (linkLayer && (how === 'cached' || how === 'built')) {
+      const { a, b, c, d, e, f } = ctx.getTransform();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = dim;
+      ctx.drawImage(layerCanvases.strong, 0, 0);
+      if (loose.length > 0) {
+        ctx.globalAlpha = dim * WEAK_ALPHA;
+        ctx.drawImage(layerCanvases.loose, 0, 0);
+      }
+      ctx.setTransform(a, b, c, d, e, f);
+    } else {
+      drawn =
+        strokeLinks(ctx, strong, dim, port) +
+        strokeLinks(ctx, loose, dim * WEAK_ALPHA, port);
+    }
+    // For tests: whether the links were stroked, were stroked into a picture
+    // for next time, or came from one.
+    if (canvas.dataset.linklayer !== how) {
+      canvas.dataset.linklayer = how;
+    }
+    return drawn;
+  };
+
   // Repaints at most once per animation frame, however often it is asked, and
   // not at all while the page is hidden: the layout carries on, the GPU doesn't.
   const paint = () => {
@@ -362,9 +538,7 @@ export function draw(
       canvas.dataset.linkpx = linkPx;
     }
     const dim = focused === null ? 1 : 0.1;
-    const drawn =
-      strokeLinks(ctx, strong, dim, port) +
-      strokeLinks(ctx, loose, dim * WEAK_ALPHA, port);
+    const drawn = paintLinks(ctx, dim, port);
     // For tests: how many links the last paint drew, as `data-links` is only
     // how many there are to draw.
     if (canvas.dataset.drawn !== String(drawn)) {
@@ -912,6 +1086,9 @@ export function draw(
     stop() {
       layout.close();
       save();
+      linkLayer = null;
+      layerCanvases.strong.width = 0;
+      layerCanvases.loose.width = 0;
       cancelAnimationFrame(frame);
       observer.disconnect();
       density?.removeEventListener('change', densityChanged);

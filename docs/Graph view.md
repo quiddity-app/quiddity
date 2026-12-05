@@ -19,6 +19,7 @@
 	- It is a canvas because an element for every node and line, moved on every step of the layout, was slow. The page finds the node under the pointer itself.
 	- Click opens the entity and shift-click opens it at the side. Dragging a node moves it without opening it.
 	- Hovering or focusing a node dims everything that is not its neighbour.
+	- **The links are drawn from a picture of them** once they have held still for a few paints, so that a hover, which changes only what is dimmed, doesn't stroke thousands of lines again. Anything that moves a link, or the view, draws them afresh. [[Performance]]
 	- Beside the canvas is a list of real links, one per entity, which is what a keyboard or a screen reader uses: tabbing to one highlights it on the canvas, and Enter opens it. They are not placed on the page, so they cost nothing while the layout runs.
 	- The static site's base path applies to those links, since they are written by hand. [[Static build]]
 - The view is framed for you.
