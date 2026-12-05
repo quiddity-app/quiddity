@@ -184,6 +184,30 @@ async fn contents_outlive_the_op_log() {
     ));
 }
 
+/// A remote hash first requests the manifest, then its chunks. If the
+/// history is still here, the writer can fill those chunks without a peer.
+#[tokio::test]
+async fn recovery_follows_a_synced_manifest() {
+    let (_dir, store) = blobs().await;
+    let (peer, states) = recorded(1);
+    let commit = peer.graph().commits().remove(0);
+    let state = &states[0];
+    peer.graph()
+        .record_content(commit.key, state.hash())
+        .unwrap();
+    assert_eq!(peer.missing_blobs(&store).await, [hash(state.hash())]);
+    store.put(state.manifest()).await.unwrap();
+    assert_eq!(
+        peer.missing_blobs(&store).await,
+        [hash(state.chunks()[0].hash())]
+    );
+    let result = write_contents(peer.graph(), &store, &peer.graph().commits())
+        .await
+        .unwrap();
+    assert_eq!(result.written, 1);
+    assert!(peer.missing_blobs(&store).await.is_empty());
+}
+
 /// What `write_contents` says it did, for each way a commit can stand.
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {
@@ -244,6 +268,19 @@ async fn it_says_what_it_did_for_each_commit() {
         .await
         .unwrap();
     assert_eq!((unrelated.disagreed, unrelated.written), (0, 1));
+
+    // A record whose manifest is there but can't be read doesn't stop the
+    // commits after it: this one is written again, and the rest are written.
+    let stray = store.put(&b"not a manifest"[..]).await.unwrap();
+    let (broken, after) = (graph.commits()[1].clone(), graph.commits()[0].clone());
+    let stray = Commit {
+        content: Some(Digest::from_bytes(*stray.as_bytes())),
+        ..broken
+    };
+    let skipped = write_contents(graph, &store, &[stray, stale(&after)])
+        .await
+        .unwrap();
+    assert_eq!((skipped.disagreed, skipped.written), (1, 1));
 
     // A commit this replica can't rebuild is counted, not an error.
     let compacted =

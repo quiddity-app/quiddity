@@ -43,7 +43,9 @@ use iroh::endpoint::{
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use jiff::Timestamp;
-use quiddity_core::{AvailabilityTier, Commit, Graph, Index, NodeId, Version, merge_duplicates};
+use quiddity_core::{
+    AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, merge_duplicates,
+};
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
 };
@@ -886,6 +888,39 @@ impl Peer {
         done
     }
 
+    /// Writes the content of the commits that have settled (see
+    /// `Tidier::settled`) whose blobs are missing here, if this peer keeps a
+    /// blob store. Rebuilding a commit's state takes about a second at 38,000
+    /// blocks and runs on the calling task, so this is for a task of its own
+    /// (see [`save_on_change`]).
+    pub async fn write_settled(&self) -> Result<Written, blobs::BlobError> {
+        self.write_settled_at(Timestamp::now(), self.inner.tidier.elapsed())
+            .await
+    }
+
+    async fn write_settled_at(
+        &self,
+        now: Timestamp,
+        at: Duration,
+    ) -> Result<Written, blobs::BlobError> {
+        let settled: HashSet<CommitKey> = self
+            .inner
+            .tidier
+            .settled(self.graph(), now, at)
+            .into_iter()
+            .collect();
+        let commits: Vec<Commit> = self
+            .graph()
+            .commits()
+            .into_iter()
+            .filter(|c| settled.contains(&c.key))
+            .collect();
+        if commits.is_empty() {
+            return Ok(Written::default());
+        }
+        self.write_contents(&commits).await
+    }
+
     /// The blob store, if this peer keeps one.
     pub fn blobs(&self) -> Option<blobs::Blobs> {
         self.inner
@@ -908,15 +943,31 @@ impl Peer {
 
     /// The hashes the graph names as binaries that `blobs` doesn't have.
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
-        let Ok(index) = Index::build(self.graph()) else {
-            return Vec::new();
-        };
+        let mut wanted = BTreeSet::new();
+        if let Ok(index) = Index::build(self.graph()) {
+            wanted.extend(
+                index
+                    .assets()
+                    .filter_map(|(_, a)| a.hash.parse::<blobs::Hash>().ok()),
+            );
+        }
+        // A fetched manifest names the chunks to request on the next pass.
+        for digest in self.graph().commits().into_iter().filter_map(|c| c.content) {
+            let manifest = history_blobs::hash_of(digest);
+            wanted.insert(manifest);
+            if let Ok(bytes) = blobs.get(manifest).await
+                && let Ok(entries) = quiddity_core::Content::read_manifest(&bytes)
+            {
+                wanted.extend(
+                    entries
+                        .into_iter()
+                        .map(|(_, chunk)| history_blobs::hash_of(chunk)),
+                );
+            }
+        }
         let mut missing = Vec::new();
-        for (_, asset) in index.assets() {
-            let Ok(hash) = asset.hash.parse::<blobs::Hash>() else {
-                continue;
-            };
-            if !missing.contains(&hash) && !blobs.has(hash).await.unwrap_or(true) {
+        for hash in wanted {
+            if !blobs.has(hash).await.unwrap_or(true) {
                 missing.push(hash);
             }
         }
@@ -1841,17 +1892,39 @@ pub fn known_addresses(text: &str) -> Result<HashMap<EndpointId, SocketAddr>, St
     Ok(known)
 }
 
+/// How long after a change the writer looks for commits to write down: not on
+/// every keystroke, and well after a save.
+const WRITE_AFTER: Duration = Duration::from_mins(1);
+
 /// Saves the graph shortly after it changes, batching bursts of changes.
 /// Duplicate journals that arrived from different devices are merged first,
-/// and the merge is sent on to connected devices. Aborting the handle
-/// it returns stops it, and lets the peer go.
+/// and the merge is sent on to connected devices.
+///
+/// If the peer keeps a blob store, the commits that have settled are written
+/// to it by a task of its own, and a save compacts no further than the oldest
+/// commit that hasn't been written (`Contents::Kept`). A peer given a blob store
+/// after this is called saves as one without.
+///
+/// Aborting the handle it returns stops both, and lets the peer go.
 #[allow(
     clippy::must_use_candidate,
     reason = "the command line saves for as long as it runs, and never stops"
 )]
 pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHandle {
     let mut changes = peer.subscribe();
+    let (store, writer) = match peer.blobs() {
+        Some(_) => (
+            store.with_contents(store::Contents::Kept),
+            Some(peer.clone()),
+        ),
+        None => (store, None),
+    };
     let task = tokio::spawn(async move {
+        // Dropped with the task, which stops the writer.
+        let mut tasks = JoinSet::new();
+        if let Some(peer) = writer {
+            tasks.spawn(write_on_change(peer));
+        }
         while changes.changed().await.is_ok() {
             tokio::time::sleep(Duration::from_millis(500)).await;
             changes.mark_unchanged();
@@ -1873,6 +1946,21 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
         }
     });
     task.abort_handle()
+}
+
+/// Writes the commits that have settled whenever the graph changes, after a
+/// while: see [`Peer::write_settled`]. A commit settles with time, not with a
+/// change, so one that settles between changes is written at the next.
+async fn write_on_change(peer: Peer) {
+    let mut changes = peer.subscribe();
+    while changes.changed().await.is_ok() {
+        tokio::time::sleep(WRITE_AFTER).await;
+        changes.mark_unchanged();
+        match peer.write_settled().await {
+            Ok(done) => debug!(?done, "wrote commits' contents"),
+            Err(e) => warn!(error = %e, "writing commits' contents failed"),
+        }
+    }
 }
 
 impl ProtocolHandler for Peer {
@@ -1965,6 +2053,53 @@ mod tests {
         assert!(!peer.tidy().unwrap());
         assert_eq!(*peer.subscribe().borrow(), seen);
         assert_eq!(peer.graph().commits().len(), 1);
+    }
+
+    /// Only what has settled is written, and once: the commits a day old that
+    /// every device has stored get their content, and the next go finds
+    /// nothing to do.
+    #[tokio::test]
+    async fn the_writer_writes_what_has_settled_and_once() {
+        use quiddity_core::Session;
+        let graph = Graph::new_as(NodeId::new(1));
+        let block = graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        for text in ["one", "two", "three"] {
+            graph.set_text(block, text).unwrap();
+            graph.commit();
+            for commit in graph
+                .cut_commits(graph.node_id(), Session::Continues, Timestamp::now())
+                .unwrap()
+            {
+                graph.record_commit(&commit).unwrap();
+            }
+        }
+        graph
+            .vouch_for("them", &graph.version(), Timestamp::now())
+            .unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        let dir = tempfile::tempdir().unwrap();
+        peer.set_blobs(blobs::Blobs::open(dir.path()).await.unwrap());
+        let day = Duration::from_hours(24);
+        let now = Timestamp::now();
+
+        // Nothing is old enough yet, and the first sight starts the clock.
+        let early = peer.write_settled_at(now, Duration::ZERO).await.unwrap();
+        assert_eq!(early, Written::default());
+        let before = peer.graph().commits();
+        assert!(before.iter().all(|c| c.content.is_none()));
+
+        let done = peer.write_settled_at(now, day).await.unwrap();
+        assert_eq!(done.written, before.len());
+        let after = peer.graph().commits();
+        assert!(after.iter().all(|c| c.content.is_some()));
+        assert_eq!(
+            peer.write_settled_at(now, day * 2).await.unwrap(),
+            Written {
+                kept: after.len(),
+                ..Written::default()
+            }
+        );
     }
 
     /// A blank replica has nothing to record and stays blank to join a graph.
