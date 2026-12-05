@@ -507,6 +507,54 @@ impl Peer {
         Ok(recorded)
     }
 
+    /// Records, for each device it is connected to, what this device knows
+    /// that device has seen (its horizon), once the device has moved
+    /// `HORIZON_STEP` changes past the last one. Returns whether it recorded
+    /// any, in which case the graph has changed and goes out with the next
+    /// publish.
+    ///
+    /// A horizon is only worth keeping coarse: it says how far behind a device
+    /// is, to be compared with a budget of tens of thousands of changes.
+    /// Recording one is itself a change that device hears, so recording at
+    /// every step would never settle.
+    pub fn record_horizons(&self) -> Result<bool, quiddity_core::Error> {
+        self.record_horizons_by(HORIZON_STEP)
+    }
+
+    fn record_horizons_by(&self, step: u64) -> Result<bool, quiddity_core::Error> {
+        let mut seen: BTreeMap<String, Version> = BTreeMap::new();
+        for (device, theirs) in self.syncs().values() {
+            seen.entry(device.clone()).or_default().merge(theirs);
+        }
+        let graph = self.graph();
+        let ours = graph.version();
+        if ours == Version::default() {
+            // A replica that has joined nothing must not edit, not even to
+            // record a horizon: its edit would have nothing beneath it.
+            return Ok(false);
+        }
+        let mut recorded = false;
+        for (device, theirs) in seen {
+            if device == self.device() {
+                continue;
+            }
+            // What they have that this device has too: only that can be named.
+            let known = ours.meet(&theirs);
+            let before = graph
+                .horizon(self.device(), &device)
+                .and_then(|heads| graph.version_of_heads(&heads));
+            if before.is_some_and(|before| known.changes_beyond(&before) < step) {
+                continue;
+            }
+            graph.record_horizon(self.device(), &device, &graph.heads_of(&known))?;
+            recorded = true;
+        }
+        if recorded {
+            bump(&self.inner.changes);
+        }
+        Ok(recorded)
+    }
+
     fn tiering(&self) -> MutexGuard<'_, Tiering> {
         self.inner
             .tiering
@@ -1892,6 +1940,10 @@ pub fn known_addresses(text: &str) -> Result<HashMap<EndpointId, SocketAddr>, St
     Ok(known)
 }
 
+/// How many changes a device must have moved on before this one records where
+/// it has got to again: see [`Peer::record_horizons`].
+const HORIZON_STEP: u64 = 1_000;
+
 /// How long after a change the writer looks for commits to write down: not on
 /// every keystroke, and well after a save.
 const WRITE_AFTER: Duration = Duration::from_mins(1);
@@ -1934,6 +1986,7 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
                 // After the save, which is what lists this device. Recording
                 // changes the graph, so there is another save, once.
                 peer.record_tier()?;
+                peer.record_horizons()?;
                 Ok(())
             })();
             peer.set_save_problem(saved.as_ref().err().map(ToString::to_string));
@@ -2053,6 +2106,61 @@ mod tests {
         assert!(!peer.tidy().unwrap());
         assert_eq!(*peer.subscribe().borrow(), seen);
         assert_eq!(peer.graph().commits().len(), 1);
+    }
+
+    /// A horizon is recorded for a connected device, and again only once it
+    /// has moved a step on: a device that is ahead of this one is recorded as
+    /// far as this one can place it, and this device never records itself.
+    #[test]
+    fn horizons_are_recorded_a_step_at_a_time() {
+        let graph = Graph::new_as(NodeId::new(1));
+        graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        let first = graph.version();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        let hears = |peer: &Peer, version: &Version| {
+            peer.syncs().insert(7, ("them".to_owned(), version.clone()));
+        };
+        assert!(!peer.record_horizons_by(1).unwrap(), "nobody is connected");
+
+        hears(&peer, &first);
+        let saves = peer.subscribe();
+        let publishes = peer.inner.publish.subscribe();
+        assert!(peer.record_horizons_by(1).unwrap());
+        assert!(saves.has_changed().unwrap());
+        assert!(!publishes.has_changed().unwrap());
+        let heads = peer.graph().horizon("me", "them").unwrap();
+        assert_eq!(peer.graph().version_of_heads(&heads), Some(first.clone()));
+        assert!(
+            !peer.record_horizons_by(1).unwrap(),
+            "it hasn't moved: only what it has since counts, not this device's own record"
+        );
+
+        peer.graph().create_block(None, None, "two").unwrap();
+        peer.graph().commit();
+        let second = peer.graph().version();
+        hears(&peer, &second);
+        let moved = second.changes_beyond(&first);
+        assert!(
+            !peer.record_horizons_by(moved + 1).unwrap(),
+            "short of a step"
+        );
+        assert!(peer.record_horizons_by(moved).unwrap(), "a whole step");
+
+        peer.syncs().insert(8, ("me".to_owned(), second));
+        peer.record_horizons_by(1).unwrap();
+        assert_eq!(peer.graph().horizon("me", "me"), None, "never itself");
+    }
+
+    /// A replica that has joined no graph stays blank, though a device it is
+    /// talking to has been heard from.
+    #[test]
+    fn a_blank_peer_records_no_horizon() {
+        let peer = Peer::new(Graph::blank(), Allowed::Any, "me");
+        peer.syncs()
+            .insert(7, ("them".to_owned(), Version::default()));
+        assert!(!peer.record_horizons_by(1).unwrap());
+        assert_eq!(peer.graph().version(), Version::default());
     }
 
     /// Only what has settled is written, and once: the commits a day old that
