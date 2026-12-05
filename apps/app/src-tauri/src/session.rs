@@ -312,9 +312,15 @@ impl Session {
 
     fn apply_updates(&self, updates: &[u8], typed: &[String]) -> Result<(), Error> {
         let graph = self.peer.graph();
+        let before = graph.version();
         graph.import(updates)?;
         // The UI made them, so it has them.
-        self.ui().merge(&Graph::version_of_updates(updates)?);
+        let imported = Graph::version_of_updates(updates)?;
+        self.ui().merge(&imported);
+        // The UI's replica is a new node each launch, so what it wrote is
+        // claimed for this device as it arrives.
+        let authors = quiddity_node::new_authors(&before, &imported);
+        self.peer.record_history(&authors)?;
         self.peer.tidy()?;
         let saved = self.store.save(graph);
         self.peer

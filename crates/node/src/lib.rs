@@ -21,6 +21,7 @@ pub mod keyring;
 pub mod legacy_blobs;
 mod link_new;
 pub mod places;
+mod recorder;
 pub mod store;
 mod tiers;
 
@@ -38,10 +39,12 @@ use iroh::endpoint::{
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use jiff::Timestamp;
-use quiddity_core::{AvailabilityTier, Graph, Index, Version, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Graph, Index, NodeId, Version, merge_duplicates};
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
 };
+use recorder::Recorder;
+pub use recorder::new_authors;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing::{debug, error, info, instrument, warn};
@@ -175,6 +178,8 @@ struct Inner {
     /// This device's ID in the graph's device list.
     device: String,
     graph: Graph,
+    /// Cuts and records this device's commits: see [`Peer::record_history`].
+    recorder: Recorder,
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
@@ -329,6 +334,7 @@ impl Peer {
                 publish: watch::Sender::new(0),
                 device,
                 graph,
+                recorder: Recorder::new(),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 trust_changes: watch::Sender::new(0),
@@ -1262,7 +1268,36 @@ impl Peer {
             debug!("merged duplicates");
             self.changed();
         }
+        self.record_history(&[])?;
         Ok(moved)
+    }
+
+    /// Cuts and records the commits of this device's changes that none has
+    /// been made for, and has them saved if there were any. Returns how many.
+    /// They are sent with whatever is published next, not at once: recording
+    /// must not end an edit that is being held back (see [`Peer::edited`]). The commits are of this peer's own node and every
+    /// node the device has claimed, and `authors` too, which it claims: the
+    /// UI's replica, whose updates the shell has just imported.
+    ///
+    /// A commit's entity is read from the tree as it is now, so this runs
+    /// before others' changes are imported (see `connect`) and straight after
+    /// the UI's. It is one step, so two cuts never overlap. A change that
+    /// arrives between the step and the import is cut after it, and a move in
+    /// it would then be taken to have come first.
+    pub fn record_history(&self, authors: &[NodeId]) -> Result<usize, quiddity_core::Error> {
+        let graph = self.graph();
+        let mut nodes = graph.nodes_of(self.device());
+        nodes.push(graph.node_id());
+        nodes.extend_from_slice(authors);
+        let recorded =
+            self.inner
+                .recorder
+                .record(graph, self.device(), &nodes, Timestamp::now())?;
+        if recorded > 0 {
+            debug!(recorded, "recorded commits");
+            bump(&self.inner.changes);
+        }
+        Ok(recorded)
     }
 
     /// Watches for changes to the graph, local or from peers.
@@ -1362,6 +1397,15 @@ impl Peer {
                             continue;
                         }
                         let carries_graph = matches!(message, Message::Updates(_) | Message::Snapshot(_));
+                        if carries_graph {
+                            // Before the import, so that a move in it can't
+                            // be taken to have come before our edits.
+                            if let Err(e) = self.record_history(&[]) {
+                                // History is not worth a sync: say so, and carry on.
+                                error!(error = %e, "couldn't record history");
+                                self.record(Level::Problem, None, format!("couldn't record history: {e}"));
+                            }
+                        }
                         for reply in session.receive(graph, message, Timestamp::now())? {
                             write(&mut send, &reply).await?;
                         }
@@ -1869,6 +1913,34 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    /// Tidying records what the device wrote as commits, claims its node, and
+    /// has the graph saved once; with nothing new it does neither.
+    #[test]
+    fn tidying_records_the_commits_of_what_the_device_wrote() {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        let changes = peer.subscribe();
+        peer.graph().create_block(None, None, "Page").unwrap();
+        peer.tidy().unwrap();
+        assert_eq!(peer.graph().commits().len(), 1);
+        assert_eq!(
+            peer.graph().device_of(peer.graph().node_id()).as_deref(),
+            Some("me")
+        );
+        assert!(changes.has_changed().unwrap());
+        let seen = *peer.subscribe().borrow();
+        assert_eq!(peer.record_history(&[]).unwrap(), 0);
+        assert_eq!(*peer.subscribe().borrow(), seen);
+        assert_eq!(peer.graph().commits().len(), 1);
+    }
+
+    /// A blank replica has nothing to record and stays blank to join a graph.
+    #[test]
+    fn a_blank_peer_records_nothing() {
+        let peer = Peer::new(Graph::blank(), Allowed::Any, "me");
+        assert_eq!(peer.record_history(&[]).unwrap(), 0);
+        assert_eq!(peer.graph().version(), Version::default());
+    }
 
     fn unreachable_devices(peer: &Peer) -> Vec<String> {
         peer.tiering().unreachable.iter().cloned().collect()
