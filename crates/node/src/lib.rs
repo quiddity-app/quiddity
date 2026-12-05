@@ -342,10 +342,10 @@ impl Peer {
                 redial_resets: watch::Sender::new(0),
                 gate_changes: watch::Sender::new(0),
                 publish: watch::Sender::new(0),
-                tidier: Tidier::new(&device),
                 device,
                 graph,
                 recorder: Recorder::new(),
+                tidier: Tidier::new(),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 trust_changes: watch::Sender::new(0),
@@ -943,19 +943,14 @@ impl Peer {
     /// blocks and runs on the calling task, so this is for a task of its own
     /// (see [`save_on_change`]).
     pub async fn write_settled(&self) -> Result<Written, blobs::BlobError> {
-        self.write_settled_at(Timestamp::now(), self.inner.tidier.elapsed())
-            .await
+        self.write_settled_at(self.inner.tidier.elapsed()).await
     }
 
-    async fn write_settled_at(
-        &self,
-        now: Timestamp,
-        at: Duration,
-    ) -> Result<Written, blobs::BlobError> {
+    async fn write_settled_at(&self, at: Duration) -> Result<Written, blobs::BlobError> {
         let settled: HashSet<CommitKey> = self
             .inner
             .tidier
-            .settled(self.graph(), now, at)
+            .settled(self.graph(), self.device(), at)
             .into_iter()
             .collect();
         let commits: Vec<Commit> = self
@@ -1396,7 +1391,7 @@ impl Peer {
             self.changed();
         }
         self.record_history(&[])?;
-        let folded = self.inner.tidier.tidy(graph, Timestamp::now())?;
+        let folded = self.inner.tidier.tidy(graph, self.device())?;
         if folded > 0 {
             debug!(folded, "folded old commits");
             bump(&self.inner.changes);
@@ -2215,20 +2210,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         peer.set_blobs(blobs::Blobs::open(dir.path()).await.unwrap());
         let day = Duration::from_hours(24);
-        let now = Timestamp::now();
 
         // Nothing is old enough yet, and the first sight starts the clock.
-        let early = peer.write_settled_at(now, Duration::ZERO).await.unwrap();
+        let early = peer.write_settled_at(Duration::ZERO).await.unwrap();
         assert_eq!(early, Written::default());
         let before = peer.graph().commits();
         assert!(before.iter().all(|c| c.content.is_none()));
 
-        let done = peer.write_settled_at(now, day).await.unwrap();
+        let done = peer.write_settled_at(day).await.unwrap();
         assert_eq!(done.written, before.len());
         let after = peer.graph().commits();
         assert!(after.iter().all(|c| c.content.is_some()));
         assert_eq!(
-            peer.write_settled_at(now, day * 2).await.unwrap(),
+            peer.write_settled_at(day * 2).await.unwrap(),
             Written {
                 kept: after.len(),
                 ..Written::default()
