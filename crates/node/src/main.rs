@@ -539,8 +539,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 anyhow::bail!("this is a blank replica: sync it before collecting its files");
             }
             let grace = jiff::SignedDuration::from_hours(24 * i64::from(grace_days));
-            let found =
-                gc::collect(store.dir(), &graph, jiff::Timestamp::now(), grace, dry_run).await?;
+            let me = store.key()?.public().to_string();
+            let found = gc::collect(
+                store.dir(),
+                &graph,
+                &me,
+                jiff::Timestamp::now(),
+                grace,
+                dry_run,
+            )
+            .await?;
             // This device has now seen what it judged, which other devices
             // wait for before they delete.
             if !dry_run {

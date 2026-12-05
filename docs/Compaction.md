@@ -3,7 +3,7 @@ alias:: [vouching, eviction]
 - Live edits go to online peers in full detail, but the stored history is compacted: each device keeps only the history some device might still need. [[Sync]]
 - Every device follows the same rule; none is special, the headless node included.
 	- Each device records in the graph what it has durably stored. That is the device list.
-	- A device compacts at what every active device has stored, once it holds everything any of them has stored.
+	- A device compacts at what every device it still waits for has stored, once it holds everything any of them has stored.
 	- The device that creates a graph records itself from the start, and a device vouches for each newcomer it gives the graph to.
 - Why it is safe
 	- Each device writes only its own entry, when saving, so entries never conflict. The entry says what the file held *before* that save, so it is never ahead of what the device has even if the write fails; the save still compacts as if the entry were up to date. [[Storage]] The entries are sync metadata, kept beside the blocks rather than in them, and left out of what is published and of the Markdown export.
@@ -19,10 +19,11 @@ alias:: [vouching, eviction]
 	- A document that has imported anything, even an empty snapshot, ignores a compacted snapshot, silently. So `from_snapshot` skips an empty import, and `import` checks that what it imported shows in the version.
 	- A compacted replica cannot update a peer behind where its history starts: the updates would never apply.
 	- A compacted replica refuses edits made on the history it dropped.
-- Eviction: a device that is silent for 30 days, or that is more than 50,000 of the changes the compacting replica has short of what it has stored, measured from the horizon the saving device recorded for it or, where there is none or it can't be placed, from its stored version (the nearer counts), stops holding compaction back. The budget is `evict_beyond` in [[Graph settings]], and 50,000 (`EVICT_BEYOND`, a first guess) where the graph sets none.
+- Eviction: a device that is more than `evict_beyond` of the changes the compacting replica has short of what it has stored, measured from the horizon the saving device recorded for it or, where there is none or it can't be placed, from its stored version (the nearer counts), stops holding compaction back, however long ago it was last heard of. A quiet graph evicts nobody. The budget is `evict_beyond` in [[Graph settings]], and 50,000 (`EVICT_BEYOND`, a first guess) where the graph sets none.
+	- The horizon is a record of what a device has seen, not of what it has stored, so a device that keeps syncing but whose saves fail stays within the budget by its horizon, and can hold history back by more than the budget while it does. The stored version still decides the point compaction reaches. Bounding that is not built.
 	- If it returns, edits it made on history the others have dropped cannot be applied.
-	- Planned: [[History]] replaces this. Eviction by changes behind is built, measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none or it can't be placed (the nearer counts). A device will be evicted only when too much has happened beyond its horizon, not after a time, and one that comes back rebases its edits onto the others' latest.
+	- [[History]] describes where this is going. Eviction by changes behind is built, and the 30 days of silence that used to count as well are gone; measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none or it can't be placed (the nearer counts). One that comes back is still to rebase its edits onto the others' latest rather than lose them.
 - Planned: undo will bound it further, never compacting past the start of the local undo stack. [[Undo]]
 - Devices
 	- The same list says who may connect. Authorising a device is a graph edit. [[Device list]]
-- The same point decides when a file nothing refers to any more may be deleted: it waits until every active device has stored a version from after the last reference went. [[Binaries]]
+- The same point decides when a file nothing refers to any more may be deleted: it waits until every device compaction waits for has stored a version from after the last reference went. [[Binaries]]
