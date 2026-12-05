@@ -23,10 +23,15 @@ for (const size of sizes) {
   }
 }
 
-/** Bencher's JSON format: a benchmark's name, then each measure's value. */
+/**
+ * Bencher's JSON format (BMF version 1): a benchmark's name, then a list of its
+ * variants (there is one), each with its measures and the metrics of each.
+ * Metrics have the names Criterion's results do (`median`) or Bencher's own
+ * (`p95`, and `value` for a single number that isn't a statistic).
+ */
 type Results = Record<
   string,
-  { latency: { value: number; upper_value?: number } }
+  { measures: { latency: Record<string, number> } }[]
 >;
 const results: Results = {};
 const NANOSECONDS = 1e6;
@@ -299,19 +304,26 @@ for (const pages of sizes) {
     );
     console.table(rows);
 
-    // The median is the value and the 95th percentile its upper bound. Bencher
-    // measures latency in nanoseconds, as Criterion's results are.
+    // The median and the 95th percentile of a frame are metrics of their own,
+    // so each has a threshold: the median says what a frame usually costs, and
+    // the 95th is where the frames that are dropped are. Bencher measures
+    // latency in nanoseconds, as Criterion's results are.
     for (const [name, r] of Object.entries(frames)) {
-      results[`graph view/${pages} pages/${name}`] = {
-        latency: {
-          value: r.median * NANOSECONDS,
-          upper_value: r.p95 * NANOSECONDS,
+      results[`graph view/${pages} pages/${name}`] = [
+        {
+          measures: {
+            latency: {
+              median: r.median * NANOSECONDS,
+              p95: r.p95 * NANOSECONDS,
+            },
+          },
         },
-      };
+      ];
     }
-    results[`graph view/${pages} pages/settling`] = {
-      latency: { value: settling * NANOSECONDS },
-    };
+    // Settling is one wall-clock time, not a statistic of many frames.
+    results[`graph view/${pages} pages/settling`] = [
+      { measures: { latency: { value: settling * NANOSECONDS } } },
+    ];
 
     test.info().annotations.push({
       type: 'result',
