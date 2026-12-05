@@ -367,10 +367,19 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   (`Graph::compaction_point_keeping_contents`), so that its state can still be
   rebuilt and written: history from there on stays in the file, which is larger
   for it, and the debug log says where it compacted. A commit with content, or one folded away,
-  holds nothing back. It is off by default (`Contents::Ignored`), because nothing
-  writes contents yet and every graph with records would stop compacting at its
-  first commit. Turn it on in the same change that schedules the writer, never
-  before.
+  holds nothing back. It is off by default (`Contents::Ignored`), and
+  `save_on_change` turns it on for a peer that keeps a blob store, in the same
+  place it starts the writer: never one without the other, or a graph would stop
+  compacting at its first commit.
+- **The writer is `write_on_change`, a task of its own** that `save_on_change`
+  starts and stops with itself (a `JoinSet` dropped with the saving task). A
+  minute after a change it writes the commits that have settled and have no
+  content (`Peer::write_settled`): every active device has stored them and this
+  device has seen them for a day (`Tidier::settled`). Rebuilding costs about a
+  second a commit at 38,000 blocks, on that task, so it never holds up saving.
+  Settling takes time, not a change, so a commit that settles between changes is
+  written at the next one. A peer given a blob store after `save_on_change` is
+  called saves as one without.
 
 ## Tidying history
 
@@ -385,6 +394,6 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
   not on a timer: an old commit is folded at the next change after it is old
   enough. The folds are sent with whatever is published next, like commits.
-- **Tidying must come before the writer.** Rebuilding a commit's state costs about
+- **Tidying comes before the writer.** Rebuilding a commit's state costs about
   a second at 38,000 blocks, so writing every commit cut would be far too much;
   the commits tidy leaves are the ones to write.
