@@ -177,7 +177,6 @@ jobs:
           --adapter json_v0 \
           --file apps/ui/bench-results/graph.json \
           --threshold-measure latency \
-          --threshold-metric median \
           --threshold-test t_test \
           --threshold-max-sample-size 64 \
           --threshold-upper-boundary 0.99 \
