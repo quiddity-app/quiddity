@@ -5,6 +5,7 @@ favourite:: true
 	- [[Design]]: the goals, the decisions and the open questions.
 	- [[Architecture]]: the app, the headless node and the crates.
 	- [[Running the app]], [[Testing]], [[CI builds]], [[Linting and formatting]], [[Releases]] and [[Updates]].
+	- [[Renovate]]: how dependency updates arrive, and what holds them up.
 	- [[Performance]]: what costs time in a large graph, and what is still to do.
 	- [[Benchmarks]]: the operations that are timed on every pull request from this repository (a fork's are not), and how to run them.
 	- [[Stats and debug]]: numbers about a graph, and a check that what is derived from it agrees with it.
