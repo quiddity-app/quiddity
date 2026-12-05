@@ -74,4 +74,18 @@
 		- **Hovering scans the whole graph several times** while a node is focused: two scans of the nodes and the focused node drawn again, and four scans of the links, filtered by weight, so each link is drawn at most twice.
 		- **Zoom has spikes of 100 to 300 ms**, a frame or two at a time, which pan never has. They are not at a zoom level that labels start at, and the same ones come with the labels' text turned off, so the cause is not found: a trace shows the time inside the canvas's rasterisation, with nothing under it.
 		- **The layout is slow to settle**: `d3-force` ticks once a frame, each tick is a repaint, and 3,000 pages took over a minute from the page starting to the layout being settled (startup is a few seconds of that). It only runs for entities with no remembered place.
-	- Not done, in the order it would pay: what makes zoom spike; laying out in a worker, so that the layout isn't a repaint a frame; paint hover once.
+	- What was done, and what it bought. Milliseconds a frame at 3,000 pages, median and 95th percentile, before and after
+		- | | before | after |
+		  |---|---|---|
+		  | zoomed out, pan | 13 and 25 | 8 and 10 |
+		  | zoomed out, zoom | 15 and 62 | 10 and 44 |
+		  | zoomed out, hover over nodes | 13 and 17 | 7 and 10 |
+		  | zoomed in, pan | 10 and 18 | 8 and 12 |
+		  | zoomed in, zoom | 14 and 43 | 13 and 33 |
+		  | zoomed in, hover over nodes | 17 and 39 | 17 and 35 |
+		- **What is off screen is left out** of the paths: links with both ends beyond the same edge, and nodes wholly outside.
+		- **A node too small to show a circle is a square** of the outline's colour (a radius under 1.5 pixels on screen, so under 3 across), in one path with no stroke. Zoomed out, that is every node, and an arc costs far more than a rectangle.
+		- **Labels are drawn in screen space**, at one font size, positioned from the node's place and rounded to the display's pixels, instead of scaled by the zoom.
+		- **Links are sorted by weight and by the entities they join when the data arrives**, so a paint doesn't filter them, and a focused node strokes only its own links.
+		- Run to run the same build varies by a few milliseconds, and one run in four had a stretch of slow frames from the machine, so a difference under about 30% is not shown by one run. The before and after at 1,000 pages show the same direction, by less.
+	- Not done, in the order it would pay: what makes zoom spike (the worst frames are still 150 to 250 ms); zoomed in with hover, where `drawFocused` scans every node twice (those that are dimmed, then those that aren't) and every link twice more; laying out in a worker, so that the layout isn't a repaint a frame.

@@ -138,42 +138,88 @@ function placeNew(
   }
 }
 
-/** The nodes that pass `wanted`, as circles in one path, filled and stroked. */
+/** What is on screen, in graph space, and how big a pixel is there. */
+interface Viewport {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  px: number;
+}
+
+/** A node whose radius on screen is under this many pixels is drawn as a speck. */
+const SPECK_PX = 1.5;
+
+/**
+ * The nodes that pass `wanted`, in two paths: circles, filled and stroked, and
+ * those too small on screen to show a circle (the whole graph, when it is
+ * zoomed out) as squares of the outline's colour, which costs a fraction of an
+ * arc. Nodes off screen are left out.
+ */
 function circles(
   ctx: CanvasRenderingContext2D,
   nodes: Node[],
   wanted: (n: Node) => boolean,
+  port: Viewport,
 ) {
-  ctx.beginPath();
+  const round = new Path2D();
+  const specks = new Path2D();
   for (const n of nodes) {
     if (n.x === undefined || !wanted(n)) {
       continue;
     }
     const r = radius(n);
-    ctx.moveTo(n.x + r, n.y ?? 0);
-    ctx.arc(n.x, n.y ?? 0, r, 0, Math.PI * 2);
+    const y = n.y ?? 0;
+    if (
+      n.x + r < port.x0 ||
+      n.x - r > port.x1 ||
+      y + r < port.y0 ||
+      y - r > port.y1
+    ) {
+      continue;
+    }
+    if (r < SPECK_PX * port.px) {
+      specks.rect(n.x - port.px, y - port.px, 2 * port.px, 2 * port.px);
+    } else {
+      round.moveTo(n.x + r, y);
+      round.arc(n.x, y, r, 0, Math.PI * 2);
+    }
   }
-  ctx.fill();
-  ctx.stroke();
+  ctx.fill(round);
+  ctx.stroke(round);
+  const fill = ctx.fillStyle;
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.fill(specks);
+  ctx.fillStyle = fill;
 }
 
-/** The links that pass `wanted`, in one path at one strength; how many were drawn. */
+/** The links, in one path at one strength, off screen ones left out; how many were drawn. */
 function strokeLinks(
   ctx: CanvasRenderingContext2D,
-  links: Link[],
-  wanted: (l: Link) => boolean,
+  links: Iterable<Link>,
   alpha: number,
+  port: Viewport,
 ): number {
   let drawn = 0;
   ctx.beginPath();
   for (const l of links) {
     const { source, target } = l as { source: Node; target: Node };
-    if (!wanted(l) || source.x === undefined || target.x === undefined) {
+    if (source.x === undefined || target.x === undefined) {
+      continue;
+    }
+    const sy = source.y ?? 0;
+    const ty = target.y ?? 0;
+    if (
+      (source.x < port.x0 && target.x < port.x0) ||
+      (source.x > port.x1 && target.x > port.x1) ||
+      (sy < port.y0 && ty < port.y0) ||
+      (sy > port.y1 && ty > port.y1)
+    ) {
       continue;
     }
     drawn++;
-    ctx.moveTo(source.x, source.y ?? 0);
-    ctx.lineTo(target.x, target.y ?? 0);
+    ctx.moveTo(source.x, sy);
+    ctx.lineTo(target.x, ty);
   }
   ctx.globalAlpha = alpha;
   ctx.stroke();
@@ -182,21 +228,22 @@ function strokeLinks(
 
 /**
  * The nodes with the focus dimmed except for it and its neighbours, the focus
- * itself ringed more heavily. Lines are a fixed size on screen, so `px` is the
- * zoom divided out.
+ * itself ringed more heavily. Lines are a fixed size on screen, so the
+ * viewport's `px` is the zoom divided out.
  */
 function drawFocused(
   ctx: CanvasRenderingContext2D,
   nodes: Node[],
   focused: string,
   near: ReadonlySet<string>,
-  px: number,
+  port: Viewport,
 ) {
+  const { px } = port;
   ctx.lineWidth = px;
   ctx.globalAlpha = 0.25;
-  circles(ctx, nodes, (n) => n.id !== focused && !near.has(n.id));
+  circles(ctx, nodes, (n) => n.id !== focused && !near.has(n.id), port);
   ctx.globalAlpha = 1;
-  circles(ctx, nodes, (n) => n.id !== focused && near.has(n.id));
+  circles(ctx, nodes, (n) => n.id !== focused && near.has(n.id), port);
   const focusNode = nodes.find((n) => n.id === focused);
   if (focusNode?.x !== undefined) {
     ctx.lineWidth = 2 * px;
@@ -247,6 +294,11 @@ export function draw(
 
   let nodes: Node[] = [];
   let links: Link[] = [];
+  // The same links by weight, and by the entities they join, so a paint
+  // doesn't sort them out again.
+  let strong: Link[] = [];
+  let loose: Link[] = [];
+  let incident = new Map<string, Link[]>();
   let edges: Connections['edges'] = [];
   let view: ZoomTransform = zoomIdentity;
   const simulation: Simulation<Node, Link> = forceSimulation<Node>()
@@ -306,27 +358,44 @@ export function draw(
 
     const near =
       focused === null ? null : (neighbours.get(focused) ?? new Set<string>());
-    const touches = (l: Link) =>
-      (l.source as Node).id === focused || (l.target as Node).id === focused;
+
+    // Lines and text are a fixed size on screen, so the zoom is divided out.
+    const px = 1 / view.k;
+    const port: Viewport = {
+      x0: -view.x / view.k,
+      y0: -view.y / view.k,
+      x1: (cssWidth - view.x) / view.k,
+      y1: (cssHeight - view.y) / view.k,
+      px,
+    };
 
     // Links in one path each, dimmed when something is focused, then those
     // that touch the focus on top at full strength.
-    // Lines and text are a fixed size on screen, so the zoom is divided out.
-    const px = 1 / view.k;
     ctx.strokeStyle = colours.link;
     ctx.lineWidth = px;
     const dim = focused === null ? 1 : 0.1;
     const drawn =
-      strokeLinks(ctx, links, (l) => !l.weak, dim) +
-      strokeLinks(ctx, links, (l) => l.weak, dim * WEAK_ALPHA);
+      strokeLinks(ctx, strong, dim, port) +
+      strokeLinks(ctx, loose, dim * WEAK_ALPHA, port);
     // For tests: how many links the last paint drew, as `data-links` is only
     // how many there are to draw.
     if (canvas.dataset.drawn !== String(drawn)) {
       canvas.dataset.drawn = String(drawn);
     }
     if (focused !== null) {
-      strokeLinks(ctx, links, (l) => !l.weak && touches(l), 1);
-      strokeLinks(ctx, links, (l) => l.weak && touches(l), WEAK_ALPHA);
+      const touching = incident.get(focused) ?? [];
+      strokeLinks(
+        ctx,
+        touching.filter((l) => !l.weak),
+        1,
+        port,
+      );
+      strokeLinks(
+        ctx,
+        touching.filter((l) => l.weak),
+        WEAK_ALPHA,
+        port,
+      );
     }
 
     ctx.fillStyle = colours.fill;
@@ -335,9 +404,9 @@ export function draw(
     if (focused === null) {
       ctx.globalAlpha = 1;
       ctx.lineWidth = px;
-      circles(ctx, nodes, () => true);
+      circles(ctx, nodes, () => true, port);
     } else {
-      drawFocused(ctx, nodes, focused, near ?? new Set<string>(), px);
+      drawFocused(ctx, nodes, focused, near ?? new Set<string>(), port);
     }
 
     // The entity the graph is about, over the rest and always at full strength.
@@ -354,16 +423,21 @@ export function draw(
       ctx.stroke();
     }
 
-    ctx.font = `${LABEL_PX * px}px ui-sans-serif, system-ui, sans-serif`;
+    // Text is drawn in screen space: the same font at every zoom, so the
+    // glyphs are made once and reused, where a size that follows the zoom
+    // needs them made again on every step of a wheel. Positions are rounded
+    // to the display's pixels, as the glyphs are placed on them anyway.
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.font = `${LABEL_PX}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
     ctx.fillStyle = colours.text;
-    const x0 = -view.x / view.k;
-    const y0 = -view.y / view.k;
-    const x1 = (cssWidth - view.x) / view.k;
-    const y1 = (cssHeight - view.y) / view.k;
+    const snap = (v: number) => Math.round(v * ratio) / ratio;
     let labels = 0;
     for (const n of nodes) {
-      if (n.x === undefined || !inLabelRange(n.x, n.y ?? 0, x0, x1, y0, y1)) {
+      if (
+        n.x === undefined ||
+        !inLabelRange(n.x, n.y ?? 0, port.x0, port.x1, port.y0, port.y1)
+      ) {
         continue;
       }
       if (
@@ -375,7 +449,11 @@ export function draw(
       }
       labels++;
       ctx.globalAlpha = near && n.id !== focused && !near.has(n.id) ? 0.25 : 1;
-      ctx.fillText(n.title, n.x + radius(n) + 3 * px, n.y ?? 0);
+      ctx.fillText(
+        n.title,
+        snap(n.x * view.k + view.x + radius(n) * view.k + 3),
+        snap((n.y ?? 0) * view.k + view.y),
+      );
     }
     ctx.globalAlpha = 1;
     const countStr = String(labels);
@@ -694,6 +772,19 @@ export function draw(
         target,
         weak,
       }));
+      strong = links.filter((l) => !l.weak);
+      loose = links.filter((l) => l.weak);
+      incident = new Map();
+      for (const l of links) {
+        for (const end of [l.source, l.target] as string[]) {
+          const list = incident.get(end);
+          if (list) {
+            list.push(l);
+          } else {
+            incident.set(end, [l]);
+          }
+        }
+      }
       // Whether or not anything moves, the simulation is told what there is:
       // it is what turns a link's ends from IDs into the nodes `paint` draws
       // between, and a link left as IDs is not drawn.
