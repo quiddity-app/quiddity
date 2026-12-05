@@ -1,0 +1,289 @@
+//! History's contents kept as blobs: written while the op log can still
+//! rebuild them, and read back after it can't.
+#![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
+
+use std::collections::BTreeSet;
+
+use quiddity_core::{Chunk, Commit, Content, Digest, Error, Graph, NodeId};
+use quiddity_node::blobs::{BlobError, Blobs, Hash};
+use quiddity_node::history_blobs::write_contents;
+use quiddity_node::{Allowed, Peer, Written};
+
+async fn blobs() -> (tempfile::TempDir, Blobs) {
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = Blobs::open(dir.path()).await.unwrap();
+    (dir, blobs)
+}
+
+/// A graph of three entities, each with a child.
+fn graph() -> Graph {
+    let graph = Graph::new_as(NodeId::new(1));
+    for name in ["One", "Two", "Three"] {
+        let page = graph.create_block(None, None, name).unwrap();
+        graph.create_block(Some(page), None, "child").unwrap();
+    }
+    graph.commit();
+    graph
+}
+
+fn hash(digest: Digest) -> Hash {
+    Hash::from_bytes(*digest.as_bytes())
+}
+
+/// What a content holds, as reading it back should say.
+fn as_read(content: &Content) -> Vec<(quiddity_core::BlockId, Vec<quiddity_core::ChunkBlock>)> {
+    content
+        .chunks()
+        .iter()
+        .map(|c| (c.entity(), Chunk::read(c.bytes()).unwrap()))
+        .collect()
+}
+
+/// A chunk and a manifest are blobs under their own digests, and read back as
+/// what they were made from.
+#[tokio::test]
+async fn content_is_kept_under_its_digests_and_reads_back() {
+    let (_dir, blobs) = blobs().await;
+    let content = Content::of(&graph()).unwrap();
+    let digest = blobs.put_content(&content).await.unwrap();
+    assert_eq!(digest, content.hash());
+    assert_eq!(hash(digest), Hash::new(content.manifest()));
+    for chunk in content.chunks() {
+        assert_eq!(hash(chunk.hash()), Hash::new(chunk.bytes()));
+        assert!(blobs.has(hash(chunk.hash())).await.unwrap());
+    }
+    let read: Vec<_> = blobs
+        .read_content(digest)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.entity, e.blocks))
+        .collect();
+    assert_eq!(read, as_read(&content));
+}
+
+/// A state that changes one entity adds that entity's chunk and a manifest,
+/// and nothing else.
+#[tokio::test]
+async fn a_commit_shares_what_it_did_not_change() {
+    let (_dir, blobs) = blobs().await;
+    let graph = graph();
+    blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+    let before = blobs.stored().await.unwrap();
+    assert_eq!(before.len(), 4, "three chunks and a manifest");
+    let page = graph.roots()[0];
+    graph.create_block(Some(page), None, "new").unwrap();
+    blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(blobs.stored().await.unwrap().len(), 6);
+}
+
+/// A part that isn't here is reported as missing, by its hash, whichever it is.
+#[tokio::test]
+async fn a_missing_part_is_reported() {
+    let (_dir, blobs) = blobs().await;
+    let content = Content::of(&graph()).unwrap();
+    let digest = blobs.put_content(&content).await.unwrap();
+    let chunk = hash(content.chunks()[1].hash());
+    blobs.delete(&BTreeSet::from([chunk])).await.unwrap();
+    assert!(matches!(
+        blobs.read_content(digest).await,
+        Err(BlobError::Missing(h)) if h == chunk
+    ));
+    blobs.delete(&BTreeSet::from([hash(digest)])).await.unwrap();
+    assert!(matches!(
+        blobs.read_content(digest).await,
+        Err(BlobError::Missing(h)) if h == hash(digest)
+    ));
+}
+
+/// A blob that is there but isn't a manifest is refused, not trusted.
+#[tokio::test]
+async fn bytes_that_are_not_a_manifest_are_refused() {
+    let (_dir, blobs) = blobs().await;
+    let stray = blobs.put(&b"not a manifest"[..]).await.unwrap();
+    let digest = Digest::from_bytes(*stray.as_bytes());
+    assert!(matches!(
+        blobs.read_content(digest).await,
+        Err(BlobError::Graph(Error::BadContent))
+    ));
+}
+
+/// A peer that has recorded some commits.
+fn recorded(edits: usize) -> (Peer, Vec<Content>) {
+    let peer = Peer::new(Graph::new_as(NodeId::new(1)), Allowed::Any, "me");
+    let mut states = Vec::new();
+    for n in 0..edits {
+        peer.graph()
+            .create_block(None, None, &format!("page {n}"))
+            .unwrap();
+        peer.record_history(&[]).unwrap();
+        states.push(Content::of(peer.graph()).unwrap());
+    }
+    (peer, states)
+}
+
+/// What the point of it all is: a commit's state is still there once the op
+/// log that would rebuild it has been dropped.
+#[tokio::test]
+async fn contents_outlive_the_op_log() {
+    let (_dir, store) = blobs().await;
+    let (peer, states) = recorded(4);
+    peer.set_blobs(store.clone());
+    let commits = peer.graph().commits();
+    assert_eq!(commits.len(), states.len());
+    // Writing the records is a change to the graph, for saving; writing
+    // nothing is not.
+    let mut changes = peer.subscribe();
+    changes.borrow_and_update();
+    let done = peer.write_contents(&commits).await.unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    peer.write_contents(&peer.graph().commits()).await.unwrap();
+    assert!(!changes.has_changed().unwrap());
+    assert_eq!(
+        done,
+        Written {
+            written: 4,
+            ..Written::default()
+        }
+    );
+
+    // Compacting at the tip, as a device that everyone has caught up with would.
+    let compacted = Graph::from_snapshot(
+        &peer
+            .graph()
+            .shallow_snapshot(&peer.graph().version())
+            .unwrap(),
+    )
+    .unwrap();
+    let kept = compacted.commits();
+    assert_eq!(kept.len(), 4);
+    for (commit, state) in kept.iter().zip(&states) {
+        let digest = commit.content.expect("its hash was recorded");
+        assert_eq!(digest, state.hash());
+        let read: Vec<_> = store
+            .read_content(digest)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.entity, e.blocks))
+            .collect();
+        assert_eq!(read, as_read(state));
+    }
+    // The earliest is out of the compacted replica's reach, so it is the blobs
+    // that have it.
+    assert!(matches!(
+        compacted.content_at(&kept[0].version),
+        Err(Error::BeforeHistory)
+    ));
+}
+
+/// What `write_contents` says it did, for each way a commit can stand.
+#[tokio::test]
+async fn it_says_what_it_did_for_each_commit() {
+    let (_dir, store) = blobs().await;
+    let (peer, _) = recorded(3);
+    let graph = peer.graph();
+    let commits = graph.commits();
+
+    // Written, and then kept.
+    let first = write_contents(graph, &store, &commits[..1]).await.unwrap();
+    assert_eq!((first.written, first.kept), (1, 0));
+    let again = write_contents(graph, &store, &graph.commits()[..1])
+        .await
+        .unwrap();
+    assert_eq!((again.written, again.kept), (0, 1));
+
+    // Another device recorded the hash but its blobs aren't here: written here
+    // too, and the record is as it was.
+    let state = graph.content_at(&commits[1].version).unwrap();
+    let mut told = commits[1].clone();
+    told.content = Some(state.hash());
+    let remote = Graph::from_snapshot(&graph.snapshot().unwrap()).unwrap();
+    let theirs = write_contents(&remote, &store, &[told.clone()])
+        .await
+        .unwrap();
+    assert_eq!((theirs.written, theirs.kept), (1, 0));
+    assert!(store.has(hash(state.hash())).await.unwrap());
+
+    // A record that names other content than was rebuilt is left alone.
+    let mut wrong: Commit = commits[2].clone();
+    wrong.content = Some(Digest::from_bytes([7; 32]));
+    let wrongly = write_contents(graph, &store, &[wrong]).await.unwrap();
+    assert_eq!((wrongly.disagreed, wrongly.written), (1, 0));
+    assert_eq!(graph.commits()[2].content, None);
+
+    // A record another task wrote since the commits were read is not this
+    // call's to count as written: it is kept if it agrees, and disagreed with
+    // if not.
+    let stale = |commit: &Commit| Commit {
+        content: None,
+        ..commit.clone()
+    };
+    let agreed = write_contents(graph, &store, &[stale(&graph.commits()[0])])
+        .await
+        .unwrap();
+    assert_eq!((agreed.written, agreed.kept, agreed.disagreed), (1, 0, 0));
+    let before = graph.commits()[2].clone();
+    graph
+        .record_content(before.key, Digest::from_bytes([9; 32]))
+        .unwrap();
+    let raced = write_contents(graph, &store, &[stale(&before)])
+        .await
+        .unwrap();
+    assert_eq!((raced.disagreed, raced.written), (1, 0));
+    // Another commit's different record is no reason to disagree about this
+    // one, whose record is what was rebuilt.
+    let unrelated = write_contents(graph, &store, &[stale(&graph.commits()[0])])
+        .await
+        .unwrap();
+    assert_eq!((unrelated.disagreed, unrelated.written), (0, 1));
+
+    // A commit this replica can't rebuild is counted, not an error.
+    let compacted =
+        Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap();
+    let (_other, fresh) = blobs().await;
+    let lost = write_contents(&compacted, &fresh, &compacted.commits()[..1])
+        .await
+        .unwrap();
+    assert_eq!((lost.unavailable, lost.written), (1, 0));
+}
+
+/// A peer with nowhere to keep blobs writes nothing.
+#[tokio::test]
+async fn a_peer_without_a_store_writes_nothing() {
+    let (peer, _) = recorded(2);
+    let commits = peer.graph().commits();
+    assert_eq!(
+        peer.write_contents(&commits).await.unwrap(),
+        Written::default()
+    );
+    assert!(peer.graph().commits().iter().all(|c| c.content.is_none()));
+}
+
+/// A manifest that is here with a chunk gone is not content that is kept: it is
+/// written again, as long as the graph can still rebuild it.
+#[tokio::test]
+async fn a_commit_with_a_chunk_missing_is_written_again() {
+    let (_dir, store) = blobs().await;
+    let (peer, states) = recorded(2);
+    let graph = peer.graph();
+    write_contents(graph, &store, &graph.commits())
+        .await
+        .unwrap();
+    let digest = states[1].hash();
+    let chunk = hash(states[1].chunks()[0].hash());
+    store.delete(&BTreeSet::from([chunk])).await.unwrap();
+    assert!(store.read_content(digest).await.is_err());
+    let done = write_contents(graph, &store, &graph.commits())
+        .await
+        .unwrap();
+    assert_eq!((done.written, done.kept), (1, 1));
+    assert!(store.read_content(digest).await.is_ok());
+}
