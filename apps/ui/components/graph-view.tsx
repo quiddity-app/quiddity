@@ -38,6 +38,7 @@ import {
 import { fitTransform, largestGroup } from '@/lib/graph-fit';
 import {
   LABEL_PX,
+  LINK_DEVICE_PX,
   labelFits,
   linkStrength,
   linkWeight,
@@ -372,7 +373,12 @@ export function draw(
     // Links in one path each, dimmed when something is focused, then those
     // that touch the focus on top at full strength.
     ctx.strokeStyle = colours.link;
-    ctx.lineWidth = px;
+    ctx.lineWidth = (px * LINK_DEVICE_PX) / ratio;
+    // For tests: how wide a link is on the display's pixels.
+    const linkPx = (ctx.lineWidth * view.k * ratio).toFixed(3);
+    if (canvas.dataset.linkpx !== linkPx) {
+      canvas.dataset.linkpx = linkPx;
+    }
     const dim = focused === null ? 1 : 0.1;
     const drawn =
       strokeLinks(ctx, strong, dim, port) +

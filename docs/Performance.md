@@ -72,7 +72,7 @@
 	- What the numbers say
 		- **A frame costs by the size of the graph, not by what is on screen.** `paint` builds a path for every link and every node and strokes them, whatever the zoom, so zoomed in on a few nodes costs about what zoomed out does. Nothing is left out for being off screen or too small to see: zoomed out, a node is a fraction of a pixel across and is still an arc, filled and stroked.
 		- **Hovering scans the whole graph several times** while a node is focused: two scans of the nodes and the focused node drawn again, and four scans of the links, filtered by weight, so each link is drawn at most twice.
-		- **Zoom has spikes of 100 to 300 ms**, a frame or two at a time, which pan never has. They are not at a zoom level that labels start at, and the same ones come with the labels' text turned off, so the cause is not found: a trace shows the time inside the canvas's rasterisation, with nothing under it.
+		- **Zoom has spikes of 100 to 400 ms, a frame or two at a time, which pan never has, and a dense display is slow all the time.** Both were how wide a link was. Skia strokes a line of a device pixel or less as a hairline, and anything wider with its full stroker, which for 6,000 links costs about six times as much: a frame was 10 ms one way and 60 ms the other. A link was exactly one CSS pixel wide. At a pixel ratio of 1 that sits on the edge, and as the zoom changed the rounding put some frames on each side (pan never changes the zoom, so it never had them); at a pixel ratio of 2 it is two device pixels, so every frame was the slow kind. Found by turning off one kind of draw call at a time on the 3,000-page graph: only the link stroke's removal took the spikes away, and then a width of 0.98 pixels had none while 1.02 had a median of 60 ms.
 		- **The layout is slow to settle**: `d3-force` ticks once a frame, each tick is a repaint, and 3,000 pages took over a minute from the page starting to the layout being settled (startup is a few seconds of that). It only runs for entities with no remembered place.
 	- What was done, and what it bought. Milliseconds a frame at 3,000 pages, median and 95th percentile, before and after
 		- | | before | after |
@@ -88,4 +88,12 @@
 		- **Labels are drawn in screen space**, at one font size, positioned from the node's place and rounded to the display's pixels, instead of scaled by the zoom.
 		- **Links are sorted by weight and by the entities they join when the data arrives**, so a paint doesn't filter them, and a focused node strokes only its own links.
 		- Run to run the same build varies by a few milliseconds, and one run in four had a stretch of slow frames from the machine, so a difference under about 30% is not shown by one run. The before and after at 1,000 pages show the same direction, by less.
-	- Not done, in the order it would pay: what makes zoom spike (the worst frames are still 150 to 250 ms); zoomed in with hover, where `drawFocused` scans every node twice (those that are dimmed, then those that aren't) and every link twice more; laying out in a worker, so that the layout isn't a repaint a frame.
+	- Links as hairlines. A link is `LINK_DEVICE_PX` (0.98) of a device pixel wide, so it is always a hairline
+		- | | before | after |
+		  |---|---|---|
+		  | pixel ratio 1, 3,000 pages, zoom: frames over 50 ms in 4 s | 6 to 9 | none |
+		  | pixel ratio 1, 3,000 pages, zoom: worst frame | about 400 ms | 38 to 47 ms |
+		  | pixel ratio 2, 1,000 pages, zoom: median and 95th percentile | 34 and 166 ms | 8 and about 40 ms |
+		- **On a dense display a link is half as thick on screen** as it was (one device pixel, not two), so a little fainter. That is the price of the hairline; the nodes' outlines stay a CSS pixel, since they cost almost nothing to stroke.
+		- The benchmark runs at a pixel ratio of 1, so it would not have found the dense-display cost, and the Bencher series do not show it. The `links are hairlines` tests in `e2e/graph.spec.ts` hold the width instead, at both ratios.
+	- Not done, in the order it would pay: zoomed in with hover, where `drawFocused` scans every node twice (those that are dimmed, then those that aren't); laying out in a worker, so that the layout isn't a repaint a frame.

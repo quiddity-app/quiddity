@@ -24,6 +24,15 @@ export const LABEL_DIAMETER = 10;
 export const labelFits = (r: number, k: number): boolean =>
   2 * r * k >= LABEL_DIAMETER;
 
+/** How wide a link is, in device pixels. Skia draws a stroke of a device pixel
+ * or less as a hairline, several times faster than one any wider: with 3,000
+ * pages a frame took 10 ms one way and 60 ms the other. A width of exactly one
+ * sits on the edge, and as the zoom changes the rounding puts frames on either
+ * side (some of 400 ms), so it is a hair under. A CSS pixel is two device pixels
+ * on a display with a pixel ratio of 2, so there a link is thinner than a CSS
+ * pixel, or it would never be a hairline. */
+export const LINK_DEVICE_PX = 0.98;
+
 /** How hard a link pulls, before its ends' degrees are taken into account:
  * a link a property makes to the entity defining it is a little looser than
  * one a person wrote. */
