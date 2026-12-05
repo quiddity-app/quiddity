@@ -9,15 +9,60 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use loro::{ExportMode, LoroDoc, UpdateOptions};
+use loro::{ExportMode, LoroDoc, LoroValue, UpdateOptions, ValueOrContainer};
 
 use crate::error::Result;
 use crate::graph::{BlockId, Graph, Scanned};
 
+/// The map in the document from the ID of a block a rebase made again to the
+/// block made for it.
+pub(crate) const REWRITTEN: &str = "rewritten";
+
+/// What replaying a move did.
+#[derive(Debug)]
+enum Placement {
+    /// The block is now under this parent.
+    Moved(Option<BlockId>),
+    /// This graph had moved it, which wins.
+    Kept,
+    /// It couldn't be put there, and was left.
+    Failed,
+}
+
+/// What a rebase made of a block it replayed, as of the last time it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rewrite {
+    /// The block made for it.
+    made: BlockId,
+    /// The parent the source had given it, in the source's own terms, as of
+    /// the last move that was replayed or deliberately left.
+    parent: Option<BlockId>,
+    /// The parent it was put under here, which is where it stood if this
+    /// graph hasn't moved it since. It differs from `parent` when the source's
+    /// parent wasn't here and the nearest ancestor stood in.
+    placed: Option<BlockId>,
+    /// Whether `placed` is where the source's parent said.
+    standing: Standing,
+    /// The text the source had given it.
+    text: String,
+}
+
+/// Whether a block replayed from `ours` went under the parent `ours` gave it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// It did, or this graph has since moved it, which is as good.
+    Placed,
+    /// Its parent wasn't here, so the nearest ancestor that was stood in. A
+    /// later rebase puts it right if the parent has come back.
+    StandIn,
+}
+
 /// What a rebase did that its caller has to know about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rebased {
-    /// Each block `ours` created, and the block made for it here.
+    /// Each block `ours` created, and the block here that stands for it: one
+    /// made now, or one an earlier rebase of the same state made, which is
+    /// found again rather than made twice.
     pub renamed: BTreeMap<BlockId, BlockId>,
     /// Blocks `ours` moved that couldn't be put where it put them, because the
     /// place had gone or the move would have made a cycle. They stay where
@@ -50,6 +95,9 @@ impl Graph {
         let base_by: HashMap<BlockId, &Scanned> = base.iter().map(|b| (b.id, b)).collect();
         let ours_by: HashMap<BlockId, &Scanned> = ours.iter().map(|b| (b.id, b)).collect();
         let mut done = Rebased::default();
+        // What to record, written together once the edits are done: a write
+        // to history between a caller's edits would split an undo group.
+        let mut records: Vec<(BlockId, Rewrite)> = Vec::new();
         // How many of a parent's children have been dealt with, and the last.
         let mut seen: HashMap<Option<BlockId>, (usize, Option<BlockId>)> = HashMap::new();
 
@@ -61,9 +109,75 @@ impl Graph {
             let before = before.map(|b| done.renamed.get(&b).copied().unwrap_or(b));
             match base_by.get(&block.id) {
                 None => {
-                    let parent = self.nearest(block.parent, &ours_by, &done.renamed);
-                    let at = self.place(block.id, parent, before, index);
-                    let made = self.create_block(parent, Some(at), &block.text)?;
+                    // Two devices that were away together and synced with each
+                    // other hold the same new blocks: the second to come back
+                    // finds what the first made.
+                    let found = self
+                        .rewrite_record(block.id)
+                        .filter(|record| self.contains(record.made));
+                    let made = if let Some(record) = found {
+                        let made = record.made;
+                        // The second to come back may have moved it or typed
+                        // more into it since: bring that over, on top of what
+                        // the first left, as for a block that was always
+                        // here. Measured from what the last rebase replayed,
+                        // so that rebasing the same state again adds nothing.
+                        let mut now = record.clone();
+                        let retry = record.standing == Standing::StandIn
+                            && self.exact(block.parent, &done.renamed).is_some();
+                        if record.parent != block.parent || retry {
+                            match self.replay_move(
+                                made,
+                                block.parent,
+                                record.placed,
+                                (before, index),
+                                &mut done,
+                            ) {
+                                Placement::Moved(to) => {
+                                    now.parent = block.parent;
+                                    now.placed = to;
+                                    now.standing = Standing::Placed;
+                                }
+                                // This graph's move wins, and is the new
+                                // place to measure from.
+                                Placement::Kept => {
+                                    now.parent = block.parent;
+                                    now.placed = self.parent(made);
+                                    now.standing = Standing::Placed;
+                                }
+                                // Left as it was, to be tried again.
+                                Placement::Failed => {}
+                            }
+                        }
+                        if record.text != block.text {
+                            self.replay_text(made, &record.text, &block.text, &mut done)?;
+                            now.text.clone_from(&block.text);
+                        }
+                        if now != record {
+                            records.push((block.id, now));
+                        }
+                        made
+                    } else {
+                        let parent = self.nearest(block.parent, &ours_by, &done.renamed);
+                        let at = self.place(block.id, parent, before, index);
+                        let made = self.create_block(parent, Some(at), &block.text)?;
+                        let standing = if block.parent.is_some()
+                            && self.exact(block.parent, &done.renamed) != Some(parent)
+                        {
+                            Standing::StandIn
+                        } else {
+                            Standing::Placed
+                        };
+                        let record = Rewrite {
+                            made,
+                            parent: block.parent,
+                            placed: parent,
+                            standing,
+                            text: block.text.clone(),
+                        };
+                        records.push((block.id, record));
+                        made
+                    };
                     done.renamed.insert(block.id, made);
                 }
                 Some(was) => {
@@ -71,7 +185,13 @@ impl Graph {
                         continue;
                     }
                     if was.parent != block.parent {
-                        self.replay_move(block, was, (before, index), &mut done);
+                        self.replay_move(
+                            block.id,
+                            block.parent,
+                            was.parent,
+                            (before, index),
+                            &mut done,
+                        );
                     }
                     if was.text != block.text {
                         self.replay_text(block.id, &was.text, &block.text, &mut done)?;
@@ -79,6 +199,7 @@ impl Graph {
                 }
             }
         }
+        self.record_rewrites(&records)?;
         let made: HashSet<BlockId> = done.renamed.values().copied().collect();
         for was in base {
             if !ours_by.contains_key(&was.id)
@@ -100,34 +221,96 @@ impl Graph {
             .any(|child| wanted(child) || self.holds_any(child, wanted))
     }
 
-    /// Moves `block` to where `ours` put it, if this graph hasn't moved it.
+    /// Records what a rebase made of each block, replacing earlier records.
+    /// The text and parent are what a later rebase of the same block measures
+    /// the source's changes from: the source's own, not what this graph has
+    /// made of them since, so that this graph's edits are never mistaken for
+    /// the source's.
+    fn record_rewrites(&self, records: &[(BlockId, Rewrite)]) -> Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let id = |b: Option<BlockId>| b.map(|b| b.to_string()).unwrap_or_default();
+        // Edits not yet committed are the user's, and stay undoable.
+        self.commit();
+        let map = self.doc().get_map(REWRITTEN);
+        for (old, record) in records {
+            let standing = match record.standing {
+                Standing::Placed => "",
+                Standing::StandIn => "S",
+            };
+            map.insert(
+                &old.to_string(),
+                format!(
+                    "{}\n{}\n{}\n{standing}\n{}",
+                    record.made,
+                    id(record.parent),
+                    id(record.placed),
+                    record.text
+                ),
+            )?;
+        }
+        self.commit_history();
+        Ok(())
+    }
+
+    /// The block a rebase made for `old`, if one has.
+    #[must_use]
+    pub fn rewrite_of(&self, old: BlockId) -> Option<BlockId> {
+        self.rewrite_record(old).map(|record| record.made)
+    }
+
+    /// What the last rebase that replayed `old` made of it.
+    fn rewrite_record(&self, old: BlockId) -> Option<Rewrite> {
+        let Some(ValueOrContainer::Value(LoroValue::String(record))) =
+            self.doc().get_map(REWRITTEN).get(&old.to_string())
+        else {
+            return None;
+        };
+        let mut parts = record.splitn(5, '\n');
+        let made = parts.next()?.parse().ok()?;
+        let mut block = || match parts.next()? {
+            "" => Some(None),
+            p => Some(Some(p.parse().ok()?)),
+        };
+        let (parent, placed) = (block()?, block()?);
+        let standing = match parts.next()? {
+            "S" => Standing::StandIn,
+            _ => Standing::Placed,
+        };
+        Some(Rewrite {
+            made,
+            parent,
+            placed,
+            standing,
+            text: parts.next()?.to_owned(),
+        })
+    }
+
+    /// Moves `id` under `parent`, a block of `ours`, if it is still under
+    /// `was` here: if this graph has moved it, that wins.
     fn replay_move(
         &self,
-        block: &Scanned,
-        was: &Scanned,
+        id: BlockId,
+        parent: Option<BlockId>,
+        was: Option<BlockId>,
         (before, index): (Option<BlockId>, usize),
         done: &mut Rebased,
-    ) {
-        let target = match block.parent {
-            None => Some(None),
-            Some(p) => done
-                .renamed
-                .get(&p)
-                .copied()
-                .or_else(|| self.contains(p).then_some(p))
-                .map(Some),
-        };
-        if self.parent(block.id) != was.parent {
-            return;
+    ) -> Placement {
+        let target = self.exact(parent, &done.renamed);
+        if self.parent(id) != was {
+            return Placement::Kept;
         }
         let Some(target) = target else {
-            done.unplaced.push(block.id);
-            return;
+            done.unplaced.push(id);
+            return Placement::Failed;
         };
-        let at = self.place(block.id, target, before, index);
-        if self.move_block(block.id, target, Some(at)).is_err() {
-            done.unplaced.push(block.id);
+        let at = self.place(id, target, before, index);
+        if self.move_block(id, target, Some(at)).is_err() {
+            done.unplaced.push(id);
+            return Placement::Failed;
         }
+        Placement::Moved(target)
     }
 
     /// Changes a block's text from `base` to `ours`, on top of whatever this
@@ -163,6 +346,25 @@ impl Graph {
             parent = ours.get(&p).and_then(|b| b.parent);
         }
         None
+    }
+
+    /// The block here that stands for `parent`, a block of `ours`: its new
+    /// block, or itself if it is still here, or none for a root. `None` if
+    /// there is no such block, unlike [`Graph::nearest`], which falls back to
+    /// an ancestor.
+    fn exact(
+        &self,
+        parent: Option<BlockId>,
+        renamed: &BTreeMap<BlockId, BlockId>,
+    ) -> Option<Option<BlockId>> {
+        match parent {
+            None => Some(None),
+            Some(p) => renamed
+                .get(&p)
+                .copied()
+                .or_else(|| self.contains(p).then_some(p))
+                .map(Some),
+        }
     }
 
     /// Where among `parent`'s children, not counting `block` itself, `block`
