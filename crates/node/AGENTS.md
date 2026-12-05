@@ -158,13 +158,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file will hold it. A one-shot CLI command therefore records what it loaded.
 - **Saving records and compacts.** `Store::save` records this device (its
   endpoint ID) in the graph's device list, then writes a shallow snapshot
-  at the compaction point (devices more than the graph's `evict_beyond`
-  setting, `EVICT_BEYOND` by default, changes short of the graph don't count,
-  however long they have been silent; `Tidier` waits for the devices within that
-  budget, and still only those heard of within `ACTIVE`, or one that compaction
-  let go of would stop its commits settling). The graph in memory keeps its
-  history, so open sessions aren't affected; only what's on disk is compacted.
-  A blank replica records
+  at the compaction point (devices more than the graph's `evict_beyond` setting, `EVICT_BEYOND`
+  by default, changes behind don't count, however long they have been silent). The graph in memory keeps its history, so open sessions aren't
+  affected; only what's on disk is compacted. A blank replica records
   nothing, and `import` refuses one: it must join by syncing first.
 - **The graph's device list is the allow list.** `accept` lets in a device
   that is listed (checked on each connection) or in `Allowed::Only`.
@@ -394,7 +390,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   starts and stops with itself (a `JoinSet` dropped with the saving task). A
   minute after a change it writes the commits that have settled and have no
   content, or whose manifest or a chunk is missing from this device's blobs, which
-  it rebuilds (`Peer::write_settled`): every active device has stored them and this
+  it rebuilds (`Peer::write_settled`): every device still being waited for has stored them and this
   device has seen them for a day (`Tidier::settled`). Rebuilding costs about a
   second a commit at 38,000 blocks, on that task, so it never holds up saving.
   Settling takes time, not a change, so a commit that settles between changes is
@@ -422,8 +418,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   node supplies the two things only a device can say. A commit's age is how long
   ago this device first saw it by its own monotonic clock, kept in memory, so a
   restart starts the ages again and only delays folding. A commit counts as seen
-  by everyone only if every device listed as active (heard of within
-  `store::ACTIVE`) has stored a version that includes it. With no device listed
+  by everyone only if every device compaction still waits for (`Graph::waited_for`,
+  with the graph's `evict_beyond` budget) has stored a version that includes it. With no device listed
   nothing is folded.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
   not on a timer: an old commit is folded at the next change after it is old

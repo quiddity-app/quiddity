@@ -5,7 +5,7 @@
 //! ([`Graph::publishable_snapshot`]) and of the Markdown export. Each device
 //! writes only its own entry, so entries never conflict.
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use loro::{Container, LoroValue, ValueOrContainer};
 
 use crate::{Graph, Result, Version};
@@ -244,29 +244,15 @@ impl Graph {
         self.compaction_point_of(devices, budget, Some(id))
     }
 
-    /// What each device that holds compaction back has stored, for a waiter
-    /// that also ignores a device not heard of within `active` of `now`: those
-    /// not more than `budget` changes behind, as the device `by` measures it
-    /// (see [`Graph::compaction_point`]). Whatever waits for every device to
-    /// have something waits for these and no others, or a device compaction
-    /// lets go of would hold it up for as long as it was gone.
-    #[must_use]
-    pub fn stored_by_holders(
-        &self,
-        now: Timestamp,
-        active: SignedDuration,
-        budget: u64,
-        by: &str,
-    ) -> Vec<Version> {
-        let heard: Vec<Device> = self
-            .devices()
-            .into_iter()
-            .filter(|d| now.duration_since(d.seen) <= active)
-            .collect();
-        self.holders(heard, budget, Some(by))
+    /// What each device still being waited for has stored, by the same rule as
+    /// [`Graph::compaction_point`]: the devices that are not more than `budget`
+    /// changes behind, measured as that does from the horizons `by` recorded.
+    /// Anything that waits for everyone, as compaction does, waits for these.
+    pub fn waited_for(&self, budget: u64, by: &str) -> Vec<Version> {
+        self.waited_for_of(self.devices(), budget, Some(by))
     }
 
-    fn holders(&self, devices: Vec<Device>, budget: u64, by: Option<&str>) -> Vec<Version> {
+    fn waited_for_of(&self, devices: Vec<Device>, budget: u64, by: Option<&str>) -> Vec<Version> {
         let behind = |d: &Device| {
             let stored = self.changes_beyond_version(&d.stored);
             let horizon = by
@@ -288,7 +274,7 @@ impl Graph {
         budget: u64,
         by: Option<&str>,
     ) -> Option<Version> {
-        let stored = self.holders(devices, budget, by);
+        let stored = self.waited_for_of(devices, budget, by);
         let everything = stored.iter().fold(Version::default(), |mut all, v| {
             all.merge(v);
             all
@@ -316,8 +302,6 @@ mod tests {
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
     }
-
-    const MONTH: SignedDuration = SignedDuration::from_hours(24 * 30);
 
     #[test]
     fn records_read_back_and_vouching_defers_to_them() -> Result<()> {
@@ -400,41 +384,6 @@ mod tests {
         assert_eq!(graph.compaction_point(behind), Some(old));
         let point = graph.compaction_point(behind - 1);
         assert_eq!(point, Some(stored), "one change over: it is let go");
-        Ok(())
-    }
-
-    /// What waits for every device waits for those that hold compaction back
-    /// and no others: a device silent too long or too far behind is not one.
-    #[test]
-    fn only_devices_that_hold_compaction_back_are_waited_for() -> Result<()> {
-        let now = at("2026-10-26T00:00Z");
-        let graph = Graph::new();
-        let old = graph.version();
-        graph.create_block(None, None, "one")?;
-        graph.commit();
-        let stored = graph.version();
-        graph.record_stored_at("near", &stored, now)?;
-        graph.record_stored_at("behind", &old, now)?;
-        graph.record_stored_at("silent", &stored, at("2026-01-01T00:00Z"))?;
-        let beyond = graph.changes_beyond_version(&old);
-        assert!(beyond > 0);
-        // In no particular order.
-        let holders = |budget| {
-            let mut held = graph.stored_by_holders(now, MONTH, budget, "me");
-            held.sort_by_key(|v| graph.changes_beyond_version(v));
-            held
-        };
-        assert_eq!(holders(beyond), vec![stored.clone(), old]);
-        assert_eq!(holders(beyond - 1), vec![stored.clone()]);
-
-        // A horizon the measuring device recorded for it counts, as when it
-        // compacts: the device is close as far as that device knows.
-        graph.record_horizon("me", "behind", &graph.heads_of(&stored))?;
-        assert_eq!(holders(beyond - 1).len(), 2);
-        assert_eq!(
-            graph.stored_by_holders(now, MONTH, beyond - 1, "you").len(),
-            1
-        );
         Ok(())
     }
 
