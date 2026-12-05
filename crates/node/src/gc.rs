@@ -2,7 +2,9 @@
 //!
 //! A file may be deleted only when it is unreferenced now; has been seen
 //! unreferenced for the whole grace period; and was first seen unreferenced at
-//! a version of the graph that every active device has since stored. The last
+//! a version of the graph that every device compaction waits for has since
+//! stored, measured as this device's save would (see
+//! `Graph::compaction_point_by`). The last
 //! is what keeps a file whose last reference was removed on one device from
 //! going while another, that has not heard of the removal, is making a new
 //! reference to it: either that device has stored what we saw, and so knew,
@@ -296,6 +298,7 @@ async fn kept_by_history(graphs: &[&Graph], blobs: &Blobs) -> Result<BTreeSet<Ha
 pub async fn collect(
     graph_dir: &Path,
     graph: &Graph,
+    device: &str,
     now: Timestamp,
     grace: SignedDuration,
     dry_run: bool,
@@ -310,7 +313,7 @@ pub async fn collect(
 
     let mut ledger = Ledger::load(graph_dir)?;
     ledger.observe(&unreferenced, now, &graph.version());
-    let due = match graph.compaction_point(now, ACTIVE, evict_beyond(graph)) {
+    let due = match graph.compaction_point_by(evict_beyond(graph), device) {
         Some(point) => ledger.due(now, grace, &point),
         None => BTreeSet::new(),
     };

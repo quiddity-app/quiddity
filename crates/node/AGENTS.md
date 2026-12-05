@@ -158,12 +158,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file will hold it. A one-shot CLI command therefore records what it loaded.
 - **Saving records and compacts.** `Store::save` records this device (its
   endpoint ID) in the graph's device list, then writes a shallow snapshot
-  at the compaction point (devices silent for `ACTIVE`, 30 days, or more than
-  the graph's `evict_beyond` setting, `EVICT_BEYOND` by default, changes short
-  of the graph, don't count; `Tidier` waits for the same devices, or one that
-  compaction let go of would stop its commits settling). The graph in memory
-  keeps its history, so open sessions aren't affected; only what's on disk is
-  compacted. A blank replica records
+  at the compaction point (devices more than the graph's `evict_beyond`
+  setting, `EVICT_BEYOND` by default, changes short of the graph don't count,
+  however long they have been silent; `Tidier` waits for the devices within that
+  budget, and still only those heard of within `ACTIVE`, or one that compaction
+  let go of would stop its commits settling). The graph in memory keeps its
+  history, so open sessions aren't affected; only what's on disk is compacted.
+  A blank replica records
   nothing, and `import` refuses one: it must join by syncing first.
 - **The graph's device list is the allow list.** `accept` lets in a device
   that is listed (checked on each connection) or in `Allowed::Only`.
@@ -431,7 +432,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   horizon this coarse is enough to compare with a budget of tens of thousands.
   Eviction reads them: `compaction_point_as` (the save) measures from this
   device's horizon for each device, falling back to its stored version;
-  `compaction_point` (`gc`) has no evicting device and uses stored versions.
+  `compaction_point_by` (`gc`) measures the same way as this device but has
+  nothing new to store, so a file is not deleted while a device the horizon
+  keeps in compaction has yet to store the version at which it was dropped.
 
 ## Tidying history
 

@@ -198,7 +198,7 @@ impl World {
     }
 
     async fn collect(&self, when: Timestamp, grace: SignedDuration, dry_run: bool) -> Collected {
-        collect(self.path(), &self.graph, when, grace, dry_run)
+        collect(self.path(), &self.graph, "me", when, grace, dry_run)
             .await
             .unwrap()
     }
@@ -474,6 +474,47 @@ async fn a_device_that_has_not_seen_it_dropped_holds_the_file() {
     w.everyone_stores(t0() + DAY * 3);
     let released = w.collect(t0() + DAY * 3, DAY, false).await;
     assert_eq!(released.removed, BTreeSet::from([w.dropped]));
+}
+
+/// A device that stored long ago, but that this device has a close horizon for,
+/// holds a file as it holds compaction back on a save, though its stored
+/// version is beyond the budget.
+#[tokio::test]
+async fn a_device_kept_by_its_horizon_holds_the_file() {
+    let w = World::new().await;
+    w.collect(t0(), DAY, false).await;
+    // "other" falls far behind, past a budget that bookkeeping stays within.
+    for _ in 0..20 {
+        w.graph.create_block(None, None, "more").unwrap();
+        w.graph.commit();
+    }
+    let budget = 10;
+    w.graph
+        .apply_settings(&quiddity_core::Settings {
+            evict_beyond: Some(budget),
+            ..Default::default()
+        })
+        .unwrap();
+    w.graph.record_stored("me", t0() + DAY * 2).unwrap();
+    let other = w
+        .graph
+        .devices()
+        .into_iter()
+        .find(|d| d.id == "other")
+        .unwrap();
+    assert!(w.graph.changes_beyond_version(&other.stored) > u64::from(budget));
+
+    // Without a horizon it is too far behind to be waited for.
+    let preview = w.collect(t0() + DAY * 2, DAY, true).await;
+    assert_eq!(preview.removed, BTreeSet::from([w.dropped]));
+
+    w.graph
+        .record_horizon("me", "other", &w.graph.heads())
+        .unwrap();
+    w.graph.record_stored("me", t0() + DAY * 2).unwrap();
+    let held = w.collect(t0() + DAY * 2, DAY, false).await;
+    assert_eq!(held.removed, BTreeSet::new());
+    assert_eq!(w.stored().await.len(), 2);
 }
 
 /// When this replica lacks something another device has stored, the rule

@@ -30,7 +30,7 @@
 - Things worth knowing
 	- One member's say-so authorises a device for all of them, so any member can add one. That is the model: it is a personal graph first.
 	- Removing a device from the list stops devices that have the edit letting it connect, but does not take back what it already has. [[Identity]]
-	- Eviction after 30 days of silence affects compaction only. [[Compaction]] An evicted device is still listed, and may still connect.
+	- Eviction, for falling too far behind, affects compaction only. [[Compaction]] An evicted device is still listed, and may still connect.
 - Planned, not built: pairing with a QR code and a one-time token, where an existing device shows its endpoint ID and a token and the new one presents it, and revoking a device for good. [[Design]]
 - Device, graph and replica are told apart by identifiers of their own, with the device key kept out of the graph's directory. [[Identity]]
 - Devices that connect also tell each other which blocks they have open. [[Presence]]
