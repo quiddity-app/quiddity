@@ -48,15 +48,15 @@ proptest! {
     }
 
     #[test]
-    fn settings_survive_toml(home in option::of(home())) {
-        let settings = Settings { home };
+    fn settings_survive_toml(home in option::of(home()), evict_beyond in option::of(any::<u32>())) {
+        let settings = Settings { home, evict_beyond };
         prop_assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap(), settings);
     }
 
     #[test]
-    fn settings_survive_the_graph(home in option::of(home())) {
+    fn settings_survive_the_graph(home in option::of(home()), evict_beyond in option::of(any::<u32>())) {
         let graph = Graph::new();
-        let settings = Settings { home };
+        let settings = Settings { home, evict_beyond };
         graph.apply_settings(&settings).unwrap();
         prop_assert_eq!(graph.settings(), settings);
     }
@@ -93,6 +93,15 @@ fn toml_is_checked() {
     assert!(Settings::from_toml("hom = \"graph\"").is_err(), "misspelt");
     assert!(Settings::from_toml("home = \"nowhere\"").is_err());
     assert!(Settings::from_toml("home = 1").is_err());
+    assert_eq!(
+        Settings::from_toml("evict_beyond = 12")
+            .unwrap()
+            .evict_beyond,
+        Some(12)
+    );
+    assert!(Settings::from_toml("evict_beyond = -1").is_err());
+    assert!(Settings::from_toml("evict_beyond = 4294967296").is_err());
+    assert!(Settings::from_toml("evict_beyond = \"many\"").is_err());
     assert_eq!(Settings::default().to_toml(), "");
 }
 
@@ -101,10 +110,19 @@ fn applying_leaves_what_is_unset() {
     let graph = Graph::new();
     let all = Settings {
         home: Some(Home::All),
+        evict_beyond: Some(7),
     };
     graph.apply_settings(&all).unwrap();
     graph.apply_settings(&Settings::default()).unwrap();
     assert_eq!(graph.settings(), all);
+    graph
+        .apply_settings(&Settings {
+            evict_beyond: Some(9),
+            ..Settings::default()
+        })
+        .unwrap();
+    assert_eq!(graph.settings().home, Some(Home::All), "home is left alone");
+    assert_eq!(graph.settings().evict_beyond, Some(9));
 }
 
 #[test]
@@ -121,6 +139,7 @@ fn export_and_import_carry_settings() -> Result<()> {
 
     graph.apply_settings(&Settings {
         home: Some("[[Quiddity]]".parse()?),
+        ..Settings::default()
     })?;
     let out = tmp.path().join("out");
     export_dir(&graph, &out)?;
