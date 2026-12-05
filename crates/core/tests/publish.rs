@@ -79,6 +79,16 @@ fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
     let commit = common::commit_of(&graph, 0);
     graph.record_commit(&commit)?;
     graph.fold_commits(&[commit.key])?;
+    let old = Graph::new_as(NodeId::new(9)).create_block(None, None, "old")?;
+    graph.rebase(
+        &[],
+        &[quiddity_core::Scanned {
+            id: old,
+            parent: None,
+            text: "again".to_owned(),
+        }],
+    )?;
+    assert!(graph.rewrite_of(old).is_some());
     let published = graph.publishable_snapshot()?;
     // The history of the clearing would still hold what was cleared, so what
     // is published starts after it.
@@ -87,6 +97,7 @@ fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
     assert!(read.devices().is_empty());
     assert!(read.nodes_of("laptop").is_empty());
     assert_eq!(read.horizon("laptop", "laptop"), None);
+    assert_eq!(read.rewrite_of(old), None);
     assert!(read.commits().is_empty());
     // Nor can a device be read back by its ID: its entry is a mergeable
     // child map, which survives its key unless it was emptied first.
@@ -100,11 +111,12 @@ fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
     read.record_commit(&commit)?;
     assert_eq!(read.commits().len(), 1);
     // And the content is all there.
-    assert_eq!(page_names(&read).unwrap(), ["Page"]);
+    assert_eq!(page_names(&read).unwrap(), ["Page", "again"]);
     // The graph it was made from is as it was.
     assert_eq!(graph.devices().len(), 1);
     assert_eq!(graph.nodes_of("laptop").len(), 1);
     assert!(graph.horizon("laptop", "laptop").is_some());
+    assert!(graph.rewrite_of(old).is_some());
     assert_eq!(graph.commits().len(), 0, "folded stays folded");
     Ok(())
 }
