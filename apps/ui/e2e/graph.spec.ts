@@ -325,6 +325,32 @@ test('labels are dropped as the graph is zoomed out, and come back when it is zo
   await expect.poll(labels).toBeGreaterThan(zoomedOut);
 });
 
+/**
+ * A link is a stroke just under a device pixel wide, whatever the zoom and the
+ * display's pixel ratio: Skia draws that as a hairline, and anything wider the
+ * slow way (see `LINK_DEVICE_PX`). The canvas says how wide it drew them.
+ */
+async function linksAreHairlines(page: Page) {
+  await page.goto('/');
+  await openGraph(page);
+  await settled(page);
+  const box = (await canvas(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const zooms = new Set<number>();
+  for (const dy of [-400, -400, 800, 1600, -2400]) {
+    await page.mouse.wheel(0, dy);
+    await steady(page);
+    zooms.add((await view(page)).k);
+    await expect(canvas(page)).toHaveAttribute('data-linkpx', /^0\.9\d\d$/);
+  }
+  // It was drawn at more than one zoom, not once.
+  expect(zooms.size).toBeGreaterThan(1);
+}
+
+test('links are hairlines at every zoom', async ({ page }) => {
+  await linksAreHairlines(page);
+});
+
 test.describe('on a dense display', () => {
   test.use({ deviceScaleFactor: 2 });
 
@@ -342,6 +368,12 @@ test.describe('on a dense display', () => {
     // Framing uses the CSS size, so the graph fits the same as on any display.
     const { x } = await view(page);
     expect(x).toBeLessThan(size.css);
+  });
+
+  test('links are hairlines of the device pixels, not the CSS ones', async ({
+    page,
+  }) => {
+    await linksAreHairlines(page);
   });
 });
 

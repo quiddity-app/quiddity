@@ -25,7 +25,7 @@
 	- Reset view, or a double-click on the background, frames it again.
 	- Alt-click on a node zooms to it and its neighbours, rather than opening it. A plain click has to open the entity, so a double-click on a node cannot be used.
 - Sizes
-	- Nodes are sized by how many links they have, from a floor of 3 up, and grow and shrink as you zoom. Names and line widths stay the same size on screen at any zoom, so a name is always readable or absent, never tiny.
+	- Nodes are sized by how many links they have, from a floor of 3 up, and grow and shrink as you zoom. Names and line widths stay the same size on screen at any zoom, so a name is always readable or absent, never tiny. The exception is a link, which is a hair under one device pixel wide, so that the browser draws it as a hairline, which is several times faster than a wider line. On a retina screen that is thinner than a CSS pixel. [[Performance]]
 	- Everything is measured in CSS pixels. A high-density display (a retina screen) draws the same picture with more detail, not a bigger one, and the canvas follows the display if the window moves to another or the page is zoomed.
 - Where things are is remembered.
 	- Positions and the pan and zoom are kept in memory, so leaving the graph and coming back finds it as it was, and in localStorage, so restarting does too.

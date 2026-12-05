@@ -521,7 +521,14 @@ calls `draw()` once on mount and `update(data)` when the graph changes.**
   scale with the zoom (`max(3, 3·ln(degree+1))`); **text and line widths are
   held at a size on screen** by dividing the zoom out (`1 / view.k`), so a
   label is 10px whatever the zoom. Don't put a font size or line width in
-  graph units.
+  graph units. **A link is the exception to CSS pixels**: it is `LINK_DEVICE_PX`
+  (0.98) of a *device* pixel wide, divided by the pixel ratio, because Skia
+  strokes a line of a device pixel or less as a hairline and a wider one the slow
+  way (six times the cost for the 6,000 links of a 3,000-page graph), and a width
+  of exactly one is on the edge, so that zoom's rounding put some frames of 400 ms
+  among the fast ones. The canvas carries `data-linkpx`, a link's width in device
+  pixels, which `e2e/graph.spec.ts` holds between 0.9 and 1 at both ratios. Don't
+  set the width of a stroke of many lines to a whole device pixel or more.
 - **`paint` leaves out what can't be seen**: links and nodes off screen, and
   a node whose radius on screen is under `SPECK_PX` is a square of the outline's colour in
   its own path, not an arc. **Labels are drawn after the transform is reset to
@@ -584,7 +591,8 @@ calls `draw()` once on mount and `update(data)` when the graph changes.**
   `data-weak`, how many links there are and how many are weak, and `data-drawn`,
   how many the last paint stroked, for tests. **A link with both ends beyond
   the same edge of the screen is left out of a paint**, so `data-drawn` is less
-  than `data-links` unless the view shows every link (as the framed one does),
+  than `data-links` unless the view shows every link (framing shows the largest
+  connected group, so a smaller one can stay off screen),
   and also if the simulation was never given the links, which `update` must
   always do.
   **`update` always gives the simulation its nodes and links**, placing
