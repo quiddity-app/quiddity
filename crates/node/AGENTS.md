@@ -342,3 +342,24 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **Sessions use the process's monotonic clock** (`Instant`), 30 minutes' gap or
   2 hours' length, and only a call that records something counts as activity.
   One session begins on one commit, whichever node it was cut for.
+
+## History's contents
+
+- **`history_blobs.rs` keeps a commit's content as blobs**: each chunk, then the
+  manifest, each under its own digest, which is the BLAKE3 hash of its bytes, so
+  `Hash::from_bytes(*digest.as_bytes())` is the blob's hash. A chunk already
+  here isn't written again, which is how a commit shares what it didn't change,
+  and the manifest goes last, so one that is there has its chunks.
+- **`write_contents` takes the commits to write; it doesn't choose them.** A
+  rebuild costs about a second at 38,000 blocks and a manifest lists every
+  entity, so writing every commit cut would be hours of CPU a day. Nothing calls
+  it until something tidies history and says which commits are left. It runs on
+  the calling task and blocks it for that second: spawn it, and never call it
+  from a task that serves the network.
+- **A commit that can't be rebuilt is counted, not an error** (`unavailable`):
+  this replica lacks changes it holds, or has compacted past it. That is the
+  case where a blob has to come from a device that wrote it. A record that names
+  other content than was rebuilt is left as it is (`disagreed`).
+- **`gc` doesn't know about these blobs yet.** Nothing in the graph refers to
+  one by a `##blob` line, so `gc` would collect them after its grace. Don't
+  schedule the writer until it does.

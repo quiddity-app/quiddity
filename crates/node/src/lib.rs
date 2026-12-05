@@ -17,6 +17,7 @@ pub mod blobs;
 pub mod debug_http;
 pub mod events;
 pub mod gc;
+pub mod history_blobs;
 pub mod keyring;
 pub mod legacy_blobs;
 mod link_new;
@@ -33,13 +34,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use events::{Events, Level};
+pub use history_blobs::{EntityContent, Written};
 use iroh::endpoint::{
     Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError, presets,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use jiff::Timestamp;
-use quiddity_core::{AvailabilityTier, Graph, Index, NodeId, Version, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Commit, Graph, Index, NodeId, Version, merge_duplicates};
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
 };
@@ -859,6 +861,23 @@ impl Peer {
             .blobs
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(blobs);
+    }
+
+    /// Writes the content of `commits` as blobs and records their hashes (see
+    /// [`history_blobs::write_contents`]), if this peer keeps a blob store.
+    /// The records are saved with the next save and sent with the next publish.
+    pub async fn write_contents(&self, commits: &[Commit]) -> Result<Written, blobs::BlobError> {
+        let Some(blobs) = self.blobs() else {
+            return Ok(Written::default());
+        };
+        // Records written before a failure are as much a change as the rest,
+        // so the graph is compared rather than the result counted.
+        let before = self.graph().version();
+        let done = history_blobs::write_contents(self.graph(), &blobs, commits).await;
+        if self.graph().version() != before {
+            bump(&self.inner.changes);
+        }
+        done
     }
 
     /// The blob store, if this peer keeps one.
