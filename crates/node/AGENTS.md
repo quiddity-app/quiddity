@@ -412,8 +412,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   it rebuilds (`Peer::write_settled`): every device still being waited for has stored them and this
   device has seen them for a day (`Tidier::settled`). Rebuilding costs about a
   second a commit at 38,000 blocks, on that task, so it never holds up saving.
-  Settling takes time, not a change, so a commit that settles between changes is
-  written at the next one. A peer given a blob store after `save_on_change` is
+  Settling takes time, not a change, so the writer also wakes when the next
+  commit is due to (`Tidier::settles_in`, via `Peer::settles_in`) and writes it
+  then, tidying first so it doesn't rebuild a commit that is about to fold. The tidier's ages are on tokio's clock so that a test can stop it and
+  wait a day (`start_paused`). A peer given a blob store after `save_on_change` is
   called saves as one without.
 
 ## Horizons
@@ -443,7 +445,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   with the graph's `evict_beyond` budget) has stored a version that includes it. With no device listed
   nothing is folded.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
-  not on a timer: an old commit is folded at the next change after it is old
+  and when the writer's timer goes off (the writer tidies before it chooses what
+  to write): an old commit is folded at the next of those after it is old
   enough. The folds are sent with whatever is published next, like commits.
 - **Tidying comes before the writer, but doesn't guarantee what it sees.** A
   session can reach a day old during the writer's minute's delay, after the

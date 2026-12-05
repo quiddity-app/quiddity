@@ -40,8 +40,8 @@ serde_json = "1"
 # The MCP tests talk to the server as a client.
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "client"] }
 proptest.workspace = true
-# Only the tests read a blob as a file.
-tokio = { version = "=1.54.1", features = ["io-util"] }
+# The tests read a blob as a file, and stop the clock to wait for a day.
+tokio = { version = "=1.54.1", features = ["io-util", "test-util"] }
 tempfile.workspace = true
 
 [lints]
