@@ -361,6 +361,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   each commit's manifest and the chunks it lists, since nothing in the graph's
   text names them. A commit folded away stops protecting its blobs, and they go
   once nothing else shares them and the usual rule allows it. A manifest that
-  is missing or unreadable protects only itself. Still to do before the writer
-  is scheduled: the store must refuse to compact past a commit whose blob isn't
-  kept.
+  is missing or unreadable protects only itself.
+- **A store built `with_contents(Contents::Kept)` compacts no further than the
+  oldest commit with no content recorded**
+  (`Graph::compaction_point_keeping_contents`), so that its state can still be
+  rebuilt and written: history from there on stays in the file, which is larger
+  for it, and the debug log says where it compacted. A commit with content, or one folded away,
+  holds nothing back. It is off by default (`Contents::Ignored`), because nothing
+  writes contents yet and every graph with records would stop compacting at its
+  first commit. Turn it on in the same change that schedules the writer, never
+  before.

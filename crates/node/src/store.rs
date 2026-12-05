@@ -184,6 +184,16 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Whether a save compacts past commits whose contents aren't kept anywhere
+/// else. Compacting takes the means of rebuilding a commit's content, so a
+/// store that is to keep history's contents holds compaction back until each
+/// commit it would lose has its content recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    Ignored,
+    Kept,
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     /// Where the graph is, as it was named: a directory that holds the graph's
@@ -196,6 +206,7 @@ pub struct Store {
     /// file is known to hold: what a save may say this device has stored.
     /// Clones share it.
     durable: Arc<Mutex<Version>>,
+    contents: Contents,
 }
 
 impl Store {
@@ -204,7 +215,15 @@ impl Store {
             dir: dir.into(),
             keyring,
             durable: Arc::default(),
+            contents: Contents::Ignored,
         }
+    }
+
+    /// This store, with compaction held back by [`Contents::Kept`] or not.
+    #[must_use]
+    pub fn with_contents(mut self, contents: Contents) -> Self {
+        self.contents = contents;
+        self
     }
 
     /// A `Store` to reach the file and nothing else: for what is kept in it
@@ -447,7 +466,17 @@ impl Store {
                 graph.snapshot()?
             } else {
                 match graph.compaction_point_as(now, ACTIVE, &id, &saved) {
-                    Some(at) => graph.shallow_snapshot(&at)?,
+                    Some(at) => {
+                        let kept = match self.contents {
+                            Contents::Kept => graph.compaction_point_keeping_contents(&at),
+                            Contents::Ignored => at.clone(),
+                        };
+                        // History from the oldest commit without content on
+                        // stays when `Contents::Kept`, so that it can be
+                        // written: a larger file is better than history lost.
+                        debug!(at = ?kept, contents = ?self.contents, "compacting history");
+                        graph.shallow_snapshot(&kept)?
+                    }
                     None => graph.snapshot()?,
                 }
             };
@@ -1236,6 +1265,50 @@ mod tests {
             store.write(&graph, true).unwrap();
             let start = store.load().unwrap().history_start();
             assert_eq!(start != Version::default(), compacted, "after {days} days");
+        }
+    }
+
+    /// A store that keeps history's contents compacts no further than the
+    /// oldest commit that has no content recorded, so that it can still be
+    /// written; once it has, compaction goes on past it.
+    #[test]
+    fn compaction_stops_at_the_commits_that_have_no_content() {
+        for (contents, kept) in [(Contents::Ignored, false), (Contents::Kept, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = store_at(tmp.path()).with_contents(contents);
+            let graph = store.init(false).unwrap();
+            let block = graph.create_block(None, None, "one").unwrap();
+            graph.commit();
+            let node = graph.node_id();
+            let cut = graph
+                .cut_commits(node, quiddity_core::Session::Begins, Timestamp::now())
+                .unwrap();
+            for commit in &cut {
+                graph.record_commit(commit).unwrap();
+            }
+            graph.set_text(block, "two").unwrap();
+            graph.commit();
+            let version = cut[0].version.clone();
+            store.write(&graph, true).unwrap();
+            let loaded = store.load().unwrap();
+            assert_eq!(
+                loaded.content_at(&version).is_ok(),
+                kept,
+                "{contents:?}: the commit can be rebuilt"
+            );
+            assert_ne!(loaded.history_start(), Version::default(), "{contents:?}");
+
+            // With its content recorded, compaction goes on past it.
+            for commit in &cut {
+                graph
+                    .record_content(commit.key, quiddity_core::Digest::from_bytes([1; 32]))
+                    .unwrap();
+            }
+            store.write(&graph, true).unwrap();
+            assert!(
+                store.load().unwrap().content_at(&version).is_err(),
+                "{contents:?} once its content is recorded"
+            );
         }
     }
 
