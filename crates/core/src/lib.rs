@@ -13,6 +13,7 @@
 mod asset;
 mod check;
 mod content;
+mod cut;
 mod devices;
 mod effective;
 mod entity;

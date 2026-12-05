@@ -232,3 +232,21 @@ fn read_commit(key: &str, entry: &loro::LoroMap) -> Option<Commit> {
         wall: Timestamp::from_millisecond(int(WALL)?).ok()?,
     })
 }
+
+impl Graph {
+    /// How many of `node`'s changes the newest record of a commit by it
+    /// covers, folded away or not, or 0 if it has none. Commits are cut from
+    /// here on.
+    #[must_use]
+    pub fn recorded_count(&self, node: NodeId) -> u64 {
+        let mut count = 0;
+        self.doc().get_map(HISTORY).for_each(|key, _| {
+            if let Ok(key) = key.parse::<CommitKey>()
+                && key.node == node
+            {
+                count = count.max(key.count);
+            }
+        });
+        count
+    }
+}

@@ -243,7 +243,7 @@ impl Graph {
     /// asking Loro where the container is, which costs what the container's
     /// depth does, rather than by reading every block's: this is called for
     /// each container a change touched, and a graph has tens of thousands.
-    fn block_with_text(&self, container: &ContainerID) -> Option<BlockId> {
+    pub(crate) fn block_with_text(&self, container: &ContainerID) -> Option<BlockId> {
         if !matches!(
             container,
             ContainerID::Normal {
