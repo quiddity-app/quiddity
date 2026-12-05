@@ -2,14 +2,17 @@
 - The compiles, and where each is
 	- | What | Job | Passed on as |
 		| --- | --- | --- |
-		| The host's tests and the node, instrumented for coverage | `build` | `tests`, a nextest archive, and `quiddity-node` |
+		| The host's tests and the node, instrumented for coverage, with the `ci` profile | `build` | `tests`, a nextest archive, and `quiddity-node` |
 		| The graph replica, for the browser (`wasm32`, release) | `wasm` | `wasm`, the generated `apps/ui/lib/wasm` |
 		| The fuzz targets, under the sanitizer | `fuzz-build` | `fuzzers`, one binary a changed target |
 		| The Android library (`aarch64-linux-android`) | `android` | nothing: it is the only job that needs it |
 		| Clippy and rustdoc (checks, not builds) | `lint` | nothing: they produce nothing to reuse |
 		| The mutants | `mutants` | nothing: each mutant is a build of its own |
+- The `ci` profile
+	- `build` compiles with `--cargo-profile ci`, defined in the root `Cargo.toml`: `dev` with line tables only (none for dependencies), `opt-level = 1` and no incremental compilation. Nothing in CI reads debug information beyond a panic's backtrace, and an unoptimised build is slow to run and large to cache; full optimisation costs more to compile than it saves. Assertions and overflow checks stay on, so the tests check what they do locally. Its binaries are in `target/ci`, not `target/debug`.
+	- Only `build` uses it. `lint` only checks, `mutants` runs `cargo mutants` as it was, and the doctests are compiled by `cargo test --doc`, which uses `dev`.
 - The jobs that use them compile nothing
-	- `test` and `app` unpack the archive over the checkout and run it with `cargo nextest run --archive-file`. `test` then writes the coverage report with `cargo llvm-cov report`, which finds the binaries where they were built ([[cargo-llvm-cov]]). `app` runs the shell's tests, which need the system's WebKit libraries to run as `build` needed them to link.
+	- `test` and `app` unpack the archive over the checkout and run it with `cargo nextest run --archive-file`. `test` then writes the coverage report with `cargo llvm-cov report --profile ci`, which finds the binaries where they were built ([[cargo-llvm-cov]]). `app` runs the shell's tests, which need the system's WebKit libraries to run as `build` needed them to link.
 	- `site` runs the node binary that `build` linked for its own tests, instead of compiling a plain one. It is instrumented, so it writes profiles that nothing reads.
 	- `typecheck`, `ui` and `site` unpack `wasm`. `QUIDDITY_WASM_PREBUILT` makes `apps/ui/scripts/build-wasm.sh`, which every `pnpm ui` step that needs the replica runs first, only check that it is there. [[Static build]]
 	- `fuzz` runs a fuzz binary directly: libFuzzer's binaries take the corpus directories and options themselves, so the matrix has no toolchain to install and no cache of its own. [[cargo-fuzz]]
