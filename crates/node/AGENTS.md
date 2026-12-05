@@ -391,7 +391,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   last horizon**: a horizon is a change the other device hears, so one at every
   step would be heard, move its `theirs`, and be recorded again for ever. A
   horizon this coarse is enough to compare with a budget of tens of thousands.
-  Nothing reads horizons yet.
+  Eviction reads them: `compaction_point_as` (the save) measures from this
+  device's horizon for each device, falling back to its stored version;
+  `compaction_point` (`gc`) has no evicting device and uses stored versions.
 
 ## Tidying history
 

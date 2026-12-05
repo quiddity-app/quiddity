@@ -21,7 +21,7 @@ alias:: [vouching, eviction]
 	- A compacted replica refuses edits made on the history it dropped.
 - Eviction: a device that is silent for 30 days, or more than 50,000 changes behind what is stored, stops holding compaction back. The budget is a first guess (`EVICT_BEYOND`) and isn't a setting yet.
 	- If it returns, edits it made on history the others have dropped cannot be applied.
-	- Planned: [[History]] replaces this. Eviction by changes behind is built, measured from what a device has stored rather than a recorded horizon (those aren't written yet). A device will be evicted only when too much has happened beyond its horizon, not after a time, and one that comes back rebases its edits onto the others' latest.
+	- Planned: [[History]] replaces this. Eviction by changes behind is built, measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none (the nearer counts). A device will be evicted only when too much has happened beyond its horizon, not after a time, and one that comes back rebases its edits onto the others' latest.
 - Planned: undo will bound it further, never compacting past the start of the local undo stack. [[Undo]]
 - Devices
 	- The same list says who may connect. Authorising a device is a graph edit. [[Device list]]
