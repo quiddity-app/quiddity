@@ -30,8 +30,8 @@ rusqlite = { version = "0.43.0", features = ["bundled", "blob"] }
 
 [dev-dependencies]
 proptest.workspace = true
-# Only the tests read a blob as a file.
-tokio = { version = "=1.54.1", features = ["io-util"] }
+# The tests read a blob as a file, and stop the clock to wait for a day.
+tokio = { version = "=1.54.1", features = ["io-util", "test-util"] }
 tempfile.workspace = true
 
 [lints]
