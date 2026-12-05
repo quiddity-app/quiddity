@@ -101,6 +101,16 @@ impl Version {
             .get(&node.get())
             .map_or(0, |&counter| u64::try_from(counter).unwrap_or(0))
     }
+
+    /// How many edits this version includes that `base` doesn't: how far ahead
+    /// of it this is.
+    #[must_use]
+    pub fn changes_beyond(&self, base: &Version) -> u64 {
+        self.nodes()
+            .into_iter()
+            .map(|node| self.count_of(node).saturating_sub(base.count_of(node)))
+            .sum()
+    }
 }
 
 /// The origin of the commits that write history, which undo skips.

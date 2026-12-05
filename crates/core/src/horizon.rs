@@ -108,11 +108,14 @@ impl Graph {
     /// How many changes this replica has that are not in `theirs`.
     #[must_use]
     pub fn changes_beyond_version(&self, theirs: &Version) -> u64 {
-        let ours = self.version();
-        ours.nodes()
-            .into_iter()
-            .map(|node| ours.count_of(node).saturating_sub(theirs.count_of(node)))
-            .sum()
+        self.version().changes_beyond(theirs)
+    }
+
+    /// The heads of `version`, which this replica must hold: what to record
+    /// for a device known to have seen exactly that.
+    #[must_use]
+    pub fn heads_of(&self, version: &Version) -> Heads {
+        Heads::from_frontiers(&self.doc().vv_to_frontiers(&version.0))
     }
 
     /// Records that device `by` knows device `about` has seen `heads`. Only
