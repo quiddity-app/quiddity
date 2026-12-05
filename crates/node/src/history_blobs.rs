@@ -30,9 +30,8 @@ pub struct EntityContent {
 impl Blobs {
     /// Keeps `content`'s chunks and then its manifest, and returns the
     /// manifest's digest. A chunk already here is not written again. The
-    /// manifest goes last, so one that was written whole has all its chunks
-    /// when it is here, until a chunk is collected or lost: see
-    /// [`write_contents`], which checks.
+    /// manifest goes last when writing; recovery can fetch it before its chunks,
+    /// and a chunk can be collected or lost, so [`write_contents`] checks.
     pub async fn put_content(&self, content: &Content) -> Result<Digest, BlobError> {
         for chunk in content.chunks() {
             if !self.has(hash_of(chunk.hash())).await? {
