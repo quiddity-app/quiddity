@@ -37,6 +37,20 @@ proptest! {
         prop_assert_eq!(x.changes_beyond(&heads), Some(expected));
     }
 
+    /// Heads taken of a version, at any earlier point, place that version
+    /// again, and `Version::changes_beyond` says how far the replica has gone.
+    #[test]
+    fn heads_of_an_earlier_version_place_it_again(first in vec(op(), 0..8), then in vec(op(), 0..8)) {
+        let graph = Graph::new();
+        for op in &first { apply(&graph, op); }
+        let earlier = graph.version();
+        for op in &then { apply(&graph, op); }
+        let heads = graph.heads_of(&earlier);
+        prop_assert_eq!(graph.version_of_heads(&heads), Some(earlier.clone()));
+        prop_assert_eq!(graph.version().changes_beyond(&earlier), graph.changes_beyond(&heads).unwrap());
+        prop_assert_eq!(earlier.changes_beyond(&graph.version()), 0);
+    }
+
     /// A replica can place heads exactly when it has what they name.
     #[test]
     fn unseen_heads_cannot_be_placed(a in vec(op(), 0..8), b in vec(op(), 0..8)) {

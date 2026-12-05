@@ -399,6 +399,18 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   written at the next one. A peer given a blob store after `save_on_change` is
   called saves as one without.
 
+## Horizons
+
+- **`Peer::record_horizons` records, after each save, what this device knows
+  each connected device has seen** (`Graph::record_horizon`): the heads of what
+  this device and that one are both known to have (`Session::theirs` met with
+  this device's version), since only what this replica holds can be named.
+  **It records only once a device has moved `HORIZON_STEP` changes on from the
+  last horizon**: a horizon is a change the other device hears, so one at every
+  step would be heard, move its `theirs`, and be recorded again for ever. A
+  horizon this coarse is enough to compare with a budget of tens of thousands.
+  Nothing reads horizons yet.
+
 ## Tidying history
 
 - **`Peer::tidy` folds old commits** through `Tidier` (`tidier.rs`), after it
