@@ -290,12 +290,14 @@ It composes both sides to NFC and folds as `fold` does, so `ß` is `ss` and a
 letter can be several characters of the match (`Unit`s); a name that isn't NFC
 is composed a group at a time (`compose`) so the ranges stay in the text as
 written.
-`search_titles` runs it over every entity's title and every alias (an entity
-is found once, by its best name, the title on a tie; `TitleHit::alias` says
-when it was an alias, and the ranges are then in the alias), and gives each hit its
-properties and the `link` to write (title plus the greedy fewest qualifiers
-that rule out every rival `Index::named` finds; none if some can't be told
-apart), so a completion list needs nothing else. Whitespace in a query is
+`search_titles` runs it over every entity's title and every alias, and each
+name that matches is a hit of its own (`TitleHit::alias` is the alias, `None`
+for the title, and the ranges are in whichever it was), so an entity can be
+found more than once; an alias equal to the title as names are compared is left
+out. Each hit has its properties and the `link` to write: that name, escaped,
+plus the greedy fewest qualifiers that rule out every rival `Index::named`
+finds for *that name* (none if some can't be told apart), so a completion list
+needs nothing else, and choosing an alias writes the alias. Whitespace in a query is
 never matched itself. Tests use the weights by name, so retuning them doesn't
 break the tests; the ranking tests are the ones to read when changing them.
 
