@@ -371,3 +371,20 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   writes contents yet and every graph with records would stop compacting at its
   first commit. Turn it on in the same change that schedules the writer, never
   before.
+
+## Tidying history
+
+- **`Peer::tidy` folds old commits** through `Tidier` (`tidier.rs`), after it
+  has recorded the device's own. The rules are `quiddity_core::tidy`; the
+  node supplies the two things only a device can say. A commit's age is how long
+  ago this device first saw it by its own monotonic clock, kept in memory, so a
+  restart starts the ages again and only delays folding. A commit counts as seen
+  by everyone only if every device listed as active (heard of within
+  `store::ACTIVE`) has stored a version that includes it. With no device listed
+  nothing is folded.
+- **It runs when the graph changes**, from `save_on_change` and the command line,
+  not on a timer: an old commit is folded at the next change after it is old
+  enough. The folds are sent with whatever is published next, like commits.
+- **Tidying must come before the writer.** Rebuilding a commit's state costs about
+  a second at 38,000 blocks, so writing every commit cut would be far too much;
+  the commits tidy leaves are the ones to write.

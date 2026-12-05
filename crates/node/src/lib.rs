@@ -24,6 +24,7 @@ mod link_new;
 pub mod places;
 mod recorder;
 pub mod store;
+mod tidier;
 mod tiers;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -47,6 +48,7 @@ use quiddity_sync::{
 };
 use recorder::Recorder;
 pub use recorder::new_authors;
+use tidier::Tidier;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing::{debug, error, info, instrument, warn};
@@ -182,6 +184,8 @@ struct Inner {
     graph: Graph,
     /// Cuts and records this device's commits: see [`Peer::record_history`].
     recorder: Recorder,
+    /// Folds this device's old commits away: see [`Peer::tidy`].
+    tidier: Tidier,
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
@@ -337,6 +341,7 @@ impl Peer {
                 device,
                 graph,
                 recorder: Recorder::new(),
+                tidier: Tidier::new(),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 trust_changes: watch::Sender::new(0),
@@ -1276,7 +1281,9 @@ impl Peer {
 
     /// Merges duplicate entities that arrived from different devices, and
     /// sends the merge on to connected devices. Returns whether anything
-    /// moved.
+    /// moved. It also records this device's commits and folds away those that
+    /// are old enough and that every active device has stored (the folds are
+    /// sent with whatever is published next, like the commits).
     pub fn tidy(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
         let moved = merge_duplicates(graph, &Index::build(graph)?)? > 0;
@@ -1285,6 +1292,11 @@ impl Peer {
             self.changed();
         }
         self.record_history(&[])?;
+        let folded = self.inner.tidier.tidy(graph, Timestamp::now())?;
+        if folded > 0 {
+            debug!(folded, "folded old commits");
+            bump(&self.inner.changes);
+        }
         Ok(moved)
     }
 
@@ -1946,6 +1958,7 @@ mod tests {
         assert!(changes.has_changed().unwrap());
         let seen = *peer.subscribe().borrow();
         assert_eq!(peer.record_history(&[]).unwrap(), 0);
+        assert!(!peer.tidy().unwrap());
         assert_eq!(*peer.subscribe().borrow(), seen);
         assert_eq!(peer.graph().commits().len(), 1);
     }
