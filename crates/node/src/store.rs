@@ -524,7 +524,7 @@ impl Store {
             let snapshot = if blank {
                 graph.snapshot()?
             } else {
-                match graph.compaction_point_as(now, ACTIVE, evict_beyond(graph), &id, &saved) {
+                match graph.compaction_point_as(evict_beyond(graph), &id, &saved) {
                     Some(at) => match self.contents {
                         Contents::Kept => {
                             let kept = local_content_point(&tx, graph.commits(), at)?;
@@ -1345,11 +1345,12 @@ mod tests {
         assert_eq!(devices[0].id, id);
     }
 
-    /// Another device holds compaction back for 30 days after it was last
-    /// heard of, then stops.
+    /// Another device holds compaction back however long ago it was last
+    /// heard of: only how far behind it falls lets it go, so a quiet graph
+    /// waits for a device that has been away for a year.
     #[test]
-    fn silent_devices_hold_compaction_back_for_a_month() {
-        for (days, compacted) in [(29, false), (31, true)] {
+    fn silent_devices_hold_compaction_back_however_long() {
+        for days in [29, 400] {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
             let graph = store.init(false).unwrap();
@@ -1361,8 +1362,33 @@ mod tests {
             graph.commit();
             store.write(&graph, true).unwrap();
             let start = store.load().unwrap().history_start();
-            assert_eq!(start != Version::default(), compacted, "after {days} days");
+            assert_eq!(start, Version::default(), "after {days} days");
         }
+    }
+
+    /// A device that is further behind than the graph's `evict_beyond` stops
+    /// holding compaction back.
+    #[test]
+    fn a_device_too_far_behind_is_let_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        let graph = store.init(false).unwrap();
+        graph
+            .vouch_for("behind", &Version::default(), Timestamp::now())
+            .unwrap();
+        graph
+            .apply_settings(&quiddity_core::Settings {
+                evict_beyond: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+        for text in ["one", "two", "three"] {
+            graph.create_block(None, None, text).unwrap();
+            graph.commit();
+        }
+        store.write(&graph, true).unwrap();
+        let start = store.load().unwrap().history_start();
+        assert_ne!(start, Version::default());
     }
 
     /// A store that keeps history's contents compacts no further than the
@@ -1441,13 +1467,7 @@ mod tests {
         let scanned = graph.version();
         let id = store.key().unwrap().public().to_string();
         let at = graph
-            .compaction_point_as(
-                Timestamp::now(),
-                ACTIVE,
-                evict_beyond(&graph),
-                &id,
-                &scanned,
-            )
+            .compaction_point_as(evict_beyond(&graph), &id, &scanned)
             .unwrap();
         let kept = local_content_point(&store.open().unwrap(), graph.commits(), at).unwrap();
         graph.record_commit(commit).unwrap();

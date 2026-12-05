@@ -47,8 +47,8 @@ quiddity-node -g ~/graph snapshot out.loro # the snapshot alone, to publish (the
 ```
 
 Each device keeps only the history some device might still need: what
-every device has stored, as far as it knows. A device silent for 30 days
-stops holding that back.
+every device has stored, as far as it knows. A device that falls too far
+behind stops holding that back.
 
 ## The documentation site
 
