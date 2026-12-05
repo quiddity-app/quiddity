@@ -13,8 +13,8 @@ use loro::{Container, Frontiers, ID, LoroValue, ValueOrContainer};
 
 use crate::{Graph, NodeId, Result, Version};
 
-const HORIZONS: &str = "horizons";
-const NODE_DEVICES: &str = "node_devices";
+pub(crate) const HORIZONS: &str = "horizons";
+pub(crate) const NODE_DEVICES: &str = "node_devices";
 
 /// A point in the graph's history named by its heads: the newest change from
 /// each node that no other change in it comes after. Unlike a [`Version`],

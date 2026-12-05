@@ -21,8 +21,8 @@ use loro::{Container, LoroValue, ValueOrContainer};
 
 use crate::{BlockId, Digest, Graph, NodeId, Result, Version};
 
-const HISTORY: &str = "history";
-const FOLDED: &str = "folded";
+pub(crate) const HISTORY: &str = "history";
+pub(crate) const FOLDED: &str = "folded";
 const START: &str = "start";
 const VERSION: &str = "version";
 const BLOCK: &str = "block";

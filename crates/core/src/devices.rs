@@ -1,7 +1,8 @@
 //! The devices holding replicas of a graph, and what each has stored.
 //!
 //! This is sync metadata rather than content: it lives in its own map in the
-//! graph's document, not in any block, so it is never exported. Each device
+//! graph's document, not in any block, so it is left out of what is published
+//! ([`Graph::publishable_snapshot`]) and of the Markdown export. Each device
 //! writes only its own entry, so entries never conflict.
 
 use jiff::{SignedDuration, Timestamp};
@@ -9,7 +10,7 @@ use loro::{Container, LoroValue, ValueOrContainer};
 
 use crate::{Graph, Result, Version};
 
-const DEVICES: &str = "devices";
+pub(crate) const DEVICES: &str = "devices";
 const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";

@@ -60,9 +60,10 @@ enum Command {
     },
     /// Export the graph as a directory of Markdown.
     Export { dir: PathBuf },
-    /// Write the graph's snapshot, and nothing else, to a file: what a static
-    /// site publishes. The graph's own file also holds this device's
-    /// endpoint key, so it must never be published.
+    /// Write the graph's content to a file, without its sync metadata (who
+    /// edited it and when, and its devices): what a static site publishes.
+    /// The graph's own file also holds this device's endpoint key, so it must
+    /// never be published.
     Snapshot { file: PathBuf },
     /// Write the name of every entity, one a line, to a file: the pages a
     /// static site addresses by name. Fails, naming them, if two entities
@@ -303,7 +304,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
         }
         Command::Snapshot { file } => {
-            tokio::fs::write(&file, store.load()?.snapshot()?).await?;
+            tokio::fs::write(&file, store.load()?.publishable_snapshot()?).await?;
             println!("wrote {}", file.display());
         }
         Command::Names { file } => {
