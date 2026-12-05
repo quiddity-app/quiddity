@@ -66,16 +66,16 @@ pub fn tidy<L: Ord>(
     let old = |commit: &Commit, limit: SignedDuration| age(commit.key).is_some_and(|a| a >= limit);
     let mut folded = BTreeSet::new();
     for lane in lanes.values_mut() {
-        // A lane's commits are in order of how much each had seen, which is
-        // total because each contains the one before it.
+        // Weight orders causal predecessors first. Two replicas on the same
+        // device can also edit concurrently, so check containment at each fold.
         lane.sort_unstable_by_key(|c| (weight(c), c.key));
         // Until a round folds nothing. Written as a condition that is true to
         // begin with, so that a mutant of it fails a test rather than looping.
         let mut before = usize::MAX;
         while lane.len() != before {
             before = lane.len();
-            for (c, _) in runs(lane) {
-                if old(c, rules.run) {
+            for (c, next) in runs(lane) {
+                if next.is_after(c) && old(c, rules.run) {
                     folded.insert(c.key);
                 }
             }
@@ -85,7 +85,11 @@ pub fn tidy<L: Ord>(
                     continue;
                 };
                 if old(last, rules.session) {
-                    folded.extend(rest.iter().filter(|c| age(c.key).is_some()).map(|c| c.key));
+                    folded.extend(
+                        rest.iter()
+                            .filter(|c| last.is_after(c) && age(c.key).is_some())
+                            .map(|c| c.key),
+                    );
                 }
             }
             lane.retain(|c| !folded.contains(&c.key));
