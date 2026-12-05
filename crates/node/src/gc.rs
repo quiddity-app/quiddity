@@ -27,7 +27,7 @@ use quiddity_core::{Content, Graph, Index, Version};
 
 use crate::blobs::{BlobError, Blobs, Hash};
 use crate::history_blobs::hash_of;
-use crate::store::{ACTIVE, Store};
+use crate::store::{ACTIVE, EVICT_BEYOND, Store};
 
 /// How long a file must have gone unreferenced before it may be deleted: as
 /// long as a device may be silent before it stops holding back compaction.
@@ -295,7 +295,7 @@ pub async fn collect(
 
     let mut ledger = Ledger::load(graph_dir)?;
     ledger.observe(&unreferenced, now, &graph.version());
-    let due = match graph.compaction_point(now, ACTIVE) {
+    let due = match graph.compaction_point(now, ACTIVE, EVICT_BEYOND) {
         Some(point) => ledger.due(now, grace, &point),
         None => BTreeSet::new(),
     };

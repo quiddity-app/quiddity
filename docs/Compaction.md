@@ -19,9 +19,9 @@ alias:: [vouching, eviction]
 	- A document that has imported anything, even an empty snapshot, ignores a compacted snapshot, silently. So `from_snapshot` skips an empty import, and `import` checks that what it imported shows in the version.
 	- A compacted replica cannot update a peer behind where its history starts: the updates would never apply.
 	- A compacted replica refuses edits made on the history it dropped.
-- Eviction: a device that is silent for 30 days stops holding compaction back.
+- Eviction: a device that is silent for 30 days, or more than 50,000 changes behind what is stored, stops holding compaction back. The budget is a first guess (`EVICT_BEYOND`) and isn't a setting yet.
 	- If it returns, edits it made on history the others have dropped cannot be applied.
-	- Planned: [[History]] replaces this. A device is evicted when too much has happened beyond its horizon, not after a time, and one that comes back rebases its edits onto the others' latest.
+	- Planned: [[History]] replaces this. Eviction by changes behind is built, measured from what a device has stored rather than a recorded horizon (those aren't written yet). A device will be evicted only when too much has happened beyond its horizon, not after a time, and one that comes back rebases its edits onto the others' latest.
 - Planned: undo will bound it further, never compacting past the start of the local undo stack. [[Undo]]
 - Devices
 	- The same list says who may connect. Authorising a device is a graph edit. [[Device list]]

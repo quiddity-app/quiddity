@@ -210,10 +210,17 @@ impl Graph {
     /// edits are made on what it recorded. So until then, there is none.
     ///
     /// A device silent for longer than `active` stops holding compaction
-    /// back. If it returns with edits made on history others have dropped,
-    /// they can't be applied.
-    pub fn compaction_point(&self, now: Timestamp, active: SignedDuration) -> Option<Version> {
-        self.compaction_point_of(self.devices(), now, active)
+    /// back, and so does one that is more than `budget` changes behind: how
+    /// many it would take to catch up is what holding it back costs, and
+    /// needs no clock. If either returns with edits made on history others
+    /// have dropped, they can't be applied.
+    pub fn compaction_point(
+        &self,
+        now: Timestamp,
+        active: SignedDuration,
+        budget: u64,
+    ) -> Option<Version> {
+        self.compaction_point_of(self.devices(), now, active, budget)
     }
 
     /// [`Graph::compaction_point`] as it will be once the device `id` has
@@ -223,6 +230,7 @@ impl Graph {
         &self,
         now: Timestamp,
         active: SignedDuration,
+        budget: u64,
         id: &str,
         stored: &Version,
     ) -> Option<Version> {
@@ -235,7 +243,7 @@ impl Graph {
             name: None,
             tier: None,
         });
-        self.compaction_point_of(devices, now, active)
+        self.compaction_point_of(devices, now, active, budget)
     }
 
     fn compaction_point_of(
@@ -243,10 +251,12 @@ impl Graph {
         devices: Vec<Device>,
         now: Timestamp,
         active: SignedDuration,
+        budget: u64,
     ) -> Option<Version> {
         let stored: Vec<Version> = devices
             .into_iter()
             .filter(|d| now.duration_since(d.seen) <= active)
+            .filter(|d| self.changes_beyond_version(&d.stored) <= budget)
             .map(|d| d.stored)
             .collect();
         let everything = stored.iter().fold(Version::default(), |mut all, v| {
@@ -323,9 +333,9 @@ mod tests {
         b.commit();
 
         a.vouch_for("b", &b.version(), now)?;
-        assert_eq!(a.compaction_point(now, MONTH), None);
+        assert_eq!(a.compaction_point(now, MONTH, u64::MAX), None);
         a.import(&b.updates_since(&a.version())?)?;
-        assert!(a.compaction_point(now, MONTH).is_some());
+        assert!(a.compaction_point(now, MONTH, u64::MAX).is_some());
         Ok(())
     }
 
@@ -334,7 +344,7 @@ mod tests {
         let graph = Graph::new();
         graph.vouch_for("silent", &Version::default(), at("2026-01-01T00:00Z"))?;
         graph.record_stored("me", at("2026-10-26T00:00Z"))?;
-        let point = |now: &str| graph.compaction_point(at(now), MONTH);
+        let point = |now: &str| graph.compaction_point(at(now), MONTH, u64::MAX);
         assert_eq!(point("2026-01-15T00:00Z"), Some(Version::default()));
         let stored = graph
             .devices()
@@ -343,6 +353,29 @@ mod tests {
             .unwrap()
             .stored;
         assert_eq!(point("2026-10-27T00:00Z"), Some(stored));
+        Ok(())
+    }
+
+    /// A device that is too far behind stops holding compaction back, however
+    /// recently it was heard of: the cost of waiting is changes, not time.
+    #[test]
+    fn a_device_too_far_behind_stops_holding_compaction_back() -> Result<()> {
+        let now = at("2026-10-26T00:00Z");
+        let graph = Graph::new();
+        let old = graph.version();
+        graph.vouch_for("behind", &old, now)?;
+        for text in ["one", "two", "three"] {
+            graph.create_block(None, None, text)?;
+            graph.commit();
+        }
+        let stored = graph.version();
+        graph.record_stored_at("me", &stored, now)?;
+        let behind = graph.changes_beyond_version(&old);
+        assert!(behind >= 3);
+
+        assert_eq!(graph.compaction_point(now, MONTH, behind), Some(old));
+        let point = graph.compaction_point(now, MONTH, behind - 1);
+        assert_eq!(point, Some(stored), "one change over: it is let go");
         Ok(())
     }
 
@@ -372,23 +405,29 @@ mod tests {
         graph.commit();
         let new = graph.version();
 
-        assert_eq!(graph.compaction_point(now, MONTH), Some(old.clone()));
         assert_eq!(
-            graph.compaction_point_as(now, MONTH, "me", &new),
+            graph.compaction_point(now, MONTH, u64::MAX),
+            Some(old.clone())
+        );
+        assert_eq!(
+            graph.compaction_point_as(now, MONTH, u64::MAX, "me", &new),
             Some(old.clone()),
             "the other device still holds it back"
         );
         graph.record_stored_at("other", &new, now)?;
         assert_eq!(
-            graph.compaction_point_as(now, MONTH, "me", &new),
+            graph.compaction_point_as(now, MONTH, u64::MAX, "me", &new),
             Some(new.clone())
         );
-        assert_eq!(graph.compaction_point(now, MONTH), Some(old));
+        assert_eq!(graph.compaction_point(now, MONTH, u64::MAX), Some(old));
 
         // A device that has never recorded counts too, and counts as seen now.
         let fresh = Graph::new();
         let v = fresh.version();
-        assert_eq!(fresh.compaction_point_as(now, MONTH, "me", &v), Some(v));
+        assert_eq!(
+            fresh.compaction_point_as(now, MONTH, u64::MAX, "me", &v),
+            Some(v)
+        );
         Ok(())
     }
 
@@ -480,12 +519,15 @@ mod tests {
         a.vouch_for("b", &Version::default(), now)?;
         a.name_device("b", "Phone")?;
         b.import(&a.snapshot()?)?;
-        assert_eq!(a.compaction_point(now, MONTH), Some(Version::default()));
+        assert_eq!(
+            a.compaction_point(now, MONTH, u64::MAX),
+            Some(Version::default())
+        );
 
         assert!(a.remove_device("b")?);
         assert!(!a.remove_device("b")?, "already gone");
         assert!(
-            a.compaction_point(now, MONTH)
+            a.compaction_point(now, MONTH, u64::MAX)
                 .is_some_and(|v| v != Version::default())
         );
         b.import(&a.updates_since(&b.version())?)?;
