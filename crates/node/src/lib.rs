@@ -946,13 +946,25 @@ impl Peer {
         self.write_settled_at(self.inner.tidier.elapsed()).await
     }
 
-    async fn write_settled_at(&self, at: Duration) -> Result<Written, blobs::BlobError> {
-        let settled: HashSet<CommitKey> = self
-            .inner
+    /// How long until the next commit that has no content settles, if one
+    /// will without anything else changing: when the writer next has work.
+    fn settles_in(&self) -> Option<Duration> {
+        self.inner
+            .tidier
+            .settles_in(self.graph(), self.device(), self.inner.tidier.elapsed())
+    }
+
+    /// The commits that have settled by `at`.
+    fn settled_keys(&self, at: Duration) -> HashSet<CommitKey> {
+        self.inner
             .tidier
             .settled(self.graph(), self.device(), at)
             .into_iter()
-            .collect();
+            .collect()
+    }
+
+    async fn write_settled_at(&self, at: Duration) -> Result<Written, blobs::BlobError> {
+        let settled = self.settled_keys(at);
         let commits: Vec<Commit> = self
             .graph()
             .commits()
@@ -2022,17 +2034,52 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
     task.abort_handle()
 }
 
-/// Writes the commits that have settled whenever the graph changes, after a
-/// while: see [`Peer::write_settled`]. A commit settles with time, not with a
-/// change, so one that settles between changes is written at the next.
+/// Whether every commit settled in `now` had settled in `before`, so that
+/// the writer's last pass missed none.
+fn nothing_settled_since(before: &HashSet<CommitKey>, now: &HashSet<CommitKey>) -> bool {
+    now.is_subset(before)
+}
+
+/// Writes the commits that have settled: a while after the graph changes, and
+/// when the next commit is due to settle, so that one that settles between
+/// changes is written then rather than at the next change. See
+/// [`Peer::write_settled`].
 async fn write_on_change(peer: Peer) {
     let mut changes = peer.subscribe();
-    while changes.changed().await.is_ok() {
-        tokio::time::sleep(WRITE_AFTER).await;
+    loop {
+        // `None` is the timer going off, which is a reason to write too.
+        let woken = match peer.settles_in() {
+            Some(due) => tokio::time::timeout(due, changes.changed()).await.ok(),
+            None => Some(changes.changed().await),
+        };
+        match woken {
+            Some(Err(_)) => break,
+            Some(Ok(())) => tokio::time::sleep(WRITE_AFTER).await,
+            // Nothing has been saved since the commits last aged, so fold what
+            // the rules now allow first: a commit about to be folded is not
+            // worth the second it takes to rebuild.
+            None => {
+                if let Err(e) = peer.tidy() {
+                    warn!(error = %e, "tidying before writing failed");
+                }
+            }
+        }
         changes.mark_unchanged();
-        match peer.write_settled().await {
-            Ok(done) => debug!(?done, "wrote commits' contents"),
-            Err(e) => warn!(error = %e, "writing commits' contents failed"),
+        // A batch takes a while, and a commit can settle during it. Its timer
+        // is spent by then (`settles_in` skips what has settled), so without
+        // another pass it would wait for the next change.
+        loop {
+            let before = peer.settled_keys(peer.inner.tidier.elapsed());
+            match peer.write_settled().await {
+                Ok(done) => debug!(?done, "wrote commits' contents"),
+                Err(e) => {
+                    warn!(error = %e, "writing commits' contents failed");
+                    break;
+                }
+            }
+            if nothing_settled_since(&before, &peer.settled_keys(peer.inner.tidier.elapsed())) {
+                break;
+            }
         }
     }
 }
@@ -2228,6 +2275,59 @@ mod tests {
                 ..Written::default()
             }
         );
+    }
+
+    /// The writer writes a commit when it settles, with nothing changing in
+    /// between: nobody has to edit for a day-old commit to be written.
+    #[tokio::test(start_paused = true)]
+    async fn the_writer_writes_a_commit_when_it_settles_without_a_change() {
+        use quiddity_core::Session;
+        let graph = Graph::new_as(NodeId::new(1));
+        let block = graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        for text in ["one", "two", "three"] {
+            graph.set_text(block, text).unwrap();
+            graph.commit();
+            for commit in graph
+                .cut_commits(graph.node_id(), Session::Continues, Timestamp::now())
+                .unwrap()
+            {
+                graph.record_commit(&commit).unwrap();
+            }
+        }
+        graph
+            .vouch_for("them", &graph.version(), Timestamp::now())
+            .unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        let dir = tempfile::tempdir().unwrap();
+        peer.set_blobs(blobs::Blobs::open(dir.path()).await.unwrap());
+        let writer = tokio::spawn(write_on_change(peer.clone()));
+        let written = |peer: &Peer| peer.graph().commits().iter().all(|c| c.content.is_some());
+        let before = peer.graph().commits().len();
+
+        tokio::time::sleep(Duration::from_hours(23)).await;
+        assert!(!written(&peer), "not a day old yet");
+        tokio::time::sleep(Duration::from_hours(2)).await;
+        assert!(written(&peer), "settled, and written with no change");
+        assert!(
+            peer.graph().commits().len() < before,
+            "folded before it wrote, so the folded commits weren't rebuilt"
+        );
+        writer.abort();
+    }
+
+    /// The writer goes round again only for a commit that settled during the
+    /// pass; one that folded away in the meantime is no reason to.
+    #[test]
+    fn the_writer_goes_round_again_only_for_a_newly_settled_commit() {
+        let key = |n: u8| CommitKey {
+            node: NodeId::new(1),
+            count: u64::from(n),
+        };
+        let before: HashSet<CommitKey> = [key(1), key(2)].into();
+        assert!(nothing_settled_since(&before, &before));
+        assert!(nothing_settled_since(&before, &[key(1)].into()));
+        assert!(!nothing_settled_since(&before, &[key(1), key(3)].into()));
     }
 
     /// A blank replica has nothing to record and stays blank to join a graph.
