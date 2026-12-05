@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -24,7 +24,6 @@ use quiddity_core::{BlockId, Graph};
 use quiddity_sync::{FrameReader, Message, Session, State, write_frame};
 
 const DEVICES: usize = 3;
-const ACTIVE: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 fn now() -> Timestamp {
     "2026-10-26T12:00:00Z".parse().unwrap()
@@ -225,7 +224,7 @@ proptest! {
                 Step::Store(device) => net.devices[device].record_stored(&device.to_string(), now()).unwrap(),
                 Step::Compact(device) => {
                     let graph = &net.devices[device];
-                    if let Some(at) = graph.compaction_point(now(), ACTIVE, u64::MAX) {
+                    if let Some(at) = graph.compaction_point(u64::MAX) {
                         net.devices[device] = Graph::from_snapshot(&graph.shallow_snapshot(&at).unwrap()).unwrap();
                     }
                 }

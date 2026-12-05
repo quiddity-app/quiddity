@@ -4,14 +4,13 @@
 mod common;
 
 use common::{Op, apply, layout, op, sync, sync_all};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use quiddity_core::{Graph, SCHEMA_VERSION, Version};
 
 const REPLICAS: usize = 3;
-const ACTIVE: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 fn now() -> Timestamp {
     "2026-10-26T12:00:00Z".parse().unwrap()
@@ -288,7 +287,7 @@ proptest! {
                 }
                 Step::Store(r) => replicas[r].record_stored(&r.to_string(), now()).unwrap(),
                 Step::Compact(r) => {
-                    let Some(at) = replicas[r].compaction_point(now(), ACTIVE, u64::MAX) else { continue };
+                    let Some(at) = replicas[r].compaction_point(u64::MAX) else { continue };
                     let before = layout(&replicas[r]);
                     replicas[r] = Graph::from_snapshot(&replicas[r].shallow_snapshot(&at).unwrap()).unwrap();
                     prop_assert_eq!(layout(&replicas[r]), before);

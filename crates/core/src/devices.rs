@@ -5,7 +5,7 @@
 //! ([`Graph::publishable_snapshot`]) and of the Markdown export. Each device
 //! writes only its own entry, so entries never conflict.
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use loro::{Container, LoroValue, ValueOrContainer};
 
 use crate::{Graph, Result, Version};
@@ -203,24 +203,19 @@ impl Graph {
     }
 
     /// The version this replica can safely compact at (see
-    /// [`Graph::shallow_snapshot`]): what every device seen within `active`
-    /// of `now` has stored. It's only safe once this replica has everything
-    /// any of them has stored, since an edit made before its device recorded
-    /// itself may have been made on older history; after that, a device's
-    /// edits are made on what it recorded. So until then, there is none.
+    /// [`Graph::shallow_snapshot`]): what every device still being waited for
+    /// has stored. It's only safe once this replica has everything any of them
+    /// has stored, since an edit made before its device recorded itself may
+    /// have been made on older history; after that, a device's edits are made
+    /// on what it recorded. So until then, there is none.
     ///
-    /// A device silent for longer than `active` stops holding compaction
-    /// back, and so does one that is more than `budget` changes behind: how
-    /// many it would take to catch up is what holding it back costs, and
-    /// needs no clock. If either returns with edits made on history others
-    /// have dropped, they can't be applied.
-    pub fn compaction_point(
-        &self,
-        now: Timestamp,
-        active: SignedDuration,
-        budget: u64,
-    ) -> Option<Version> {
-        self.compaction_point_of(self.devices(), now, active, budget, None)
+    /// A device stops being waited for when it is more than `budget` changes
+    /// behind: how many it would take to catch up is what holding it back
+    /// costs, and needs no clock, so a quiet graph lets nobody go however
+    /// long they have been away. If one returns with edits made on history
+    /// others have dropped, they can't be applied.
+    pub fn compaction_point(&self, budget: u64) -> Option<Version> {
+        self.compaction_point_of(self.devices(), budget, None)
     }
 
     /// [`Graph::compaction_point`] as it will be once the device `id` has
@@ -231,31 +226,22 @@ impl Graph {
     /// recorded for it (see [`Graph::record_horizon`]) when that is closer
     /// than what the device has stored: a device that has been heard from
     /// through others has caught up with more than it has stored.
-    pub fn compaction_point_as(
-        &self,
-        now: Timestamp,
-        active: SignedDuration,
-        budget: u64,
-        id: &str,
-        stored: &Version,
-    ) -> Option<Version> {
+    pub fn compaction_point_as(&self, budget: u64, id: &str, stored: &Version) -> Option<Version> {
         let mut devices = self.devices();
         devices.retain(|d| d.id != id);
         devices.push(Device {
             id: id.to_owned(),
             stored: stored.clone(),
-            seen: now,
+            seen: Timestamp::UNIX_EPOCH,
             name: None,
             tier: None,
         });
-        self.compaction_point_of(devices, now, active, budget, Some(id))
+        self.compaction_point_of(devices, budget, Some(id))
     }
 
     fn compaction_point_of(
         &self,
         devices: Vec<Device>,
-        now: Timestamp,
-        active: SignedDuration,
         budget: u64,
         by: Option<&str>,
     ) -> Option<Version> {
@@ -269,7 +255,6 @@ impl Graph {
         };
         let stored: Vec<Version> = devices
             .into_iter()
-            .filter(|d| now.duration_since(d.seen) <= active)
             .filter(|d| behind(d) <= budget)
             .map(|d| d.stored)
             .collect();
@@ -300,8 +285,6 @@ mod tests {
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()
     }
-
-    const MONTH: SignedDuration = SignedDuration::from_hours(24 * 30);
 
     #[test]
     fn records_read_back_and_vouching_defers_to_them() -> Result<()> {
@@ -347,26 +330,20 @@ mod tests {
         b.commit();
 
         a.vouch_for("b", &b.version(), now)?;
-        assert_eq!(a.compaction_point(now, MONTH, u64::MAX), None);
+        assert_eq!(a.compaction_point(u64::MAX), None);
         a.import(&b.updates_since(&a.version())?)?;
-        assert!(a.compaction_point(now, MONTH, u64::MAX).is_some());
+        assert!(a.compaction_point(u64::MAX).is_some());
         Ok(())
     }
 
+    /// Time away doesn't let a device go: only how far behind it falls does,
+    /// so a quiet graph waits for a device however long it has been silent.
     #[test]
-    fn silent_devices_stop_holding_compaction_back() -> Result<()> {
+    fn a_silent_device_keeps_holding_compaction_back() -> Result<()> {
         let graph = Graph::new();
         graph.vouch_for("silent", &Version::default(), at("2026-01-01T00:00Z"))?;
-        graph.record_stored("me", at("2026-10-26T00:00Z"))?;
-        let point = |now: &str| graph.compaction_point(at(now), MONTH, u64::MAX);
-        assert_eq!(point("2026-01-15T00:00Z"), Some(Version::default()));
-        let stored = graph
-            .devices()
-            .into_iter()
-            .find(|d| d.id == "me")
-            .unwrap()
-            .stored;
-        assert_eq!(point("2026-10-27T00:00Z"), Some(stored));
+        graph.record_stored_at("me", &graph.version(), at("2026-10-26T00:00Z"))?;
+        assert_eq!(graph.compaction_point(u64::MAX), Some(Version::default()));
         Ok(())
     }
 
@@ -387,8 +364,8 @@ mod tests {
         let behind = graph.changes_beyond_version(&old);
         assert!(behind >= 3);
 
-        assert_eq!(graph.compaction_point(now, MONTH, behind), Some(old));
-        let point = graph.compaction_point(now, MONTH, behind - 1);
+        assert_eq!(graph.compaction_point(behind), Some(old));
+        let point = graph.compaction_point(behind - 1);
         assert_eq!(point, Some(stored), "one change over: it is let go");
         Ok(())
     }
@@ -409,7 +386,7 @@ mod tests {
         let stored = graph.version();
         graph.record_stored_at("me", &stored, now)?;
         let far = graph.changes_beyond_version(&old);
-        let point = || graph.compaction_point_as(now, MONTH, far - 1, "me", &stored);
+        let point = || graph.compaction_point_as(far - 1, "me", &stored);
 
         assert_eq!(point(), Some(stored.clone()), "no horizon: as stored");
         graph.record_horizon("me", "behind", &graph.heads_of(&stored))?;
@@ -443,29 +420,23 @@ mod tests {
         graph.commit();
         let new = graph.version();
 
+        assert_eq!(graph.compaction_point(u64::MAX), Some(old.clone()));
         assert_eq!(
-            graph.compaction_point(now, MONTH, u64::MAX),
-            Some(old.clone())
-        );
-        assert_eq!(
-            graph.compaction_point_as(now, MONTH, u64::MAX, "me", &new),
+            graph.compaction_point_as(u64::MAX, "me", &new),
             Some(old.clone()),
             "the other device still holds it back"
         );
         graph.record_stored_at("other", &new, now)?;
         assert_eq!(
-            graph.compaction_point_as(now, MONTH, u64::MAX, "me", &new),
+            graph.compaction_point_as(u64::MAX, "me", &new),
             Some(new.clone())
         );
-        assert_eq!(graph.compaction_point(now, MONTH, u64::MAX), Some(old));
+        assert_eq!(graph.compaction_point(u64::MAX), Some(old));
 
         // A device that has never recorded counts too, and counts as seen now.
         let fresh = Graph::new();
         let v = fresh.version();
-        assert_eq!(
-            fresh.compaction_point_as(now, MONTH, u64::MAX, "me", &v),
-            Some(v)
-        );
+        assert_eq!(fresh.compaction_point_as(u64::MAX, "me", &v), Some(v));
         Ok(())
     }
 
@@ -557,15 +528,12 @@ mod tests {
         a.vouch_for("b", &Version::default(), now)?;
         a.name_device("b", "Phone")?;
         b.import(&a.snapshot()?)?;
-        assert_eq!(
-            a.compaction_point(now, MONTH, u64::MAX),
-            Some(Version::default())
-        );
+        assert_eq!(a.compaction_point(u64::MAX), Some(Version::default()));
 
         assert!(a.remove_device("b")?);
         assert!(!a.remove_device("b")?, "already gone");
         assert!(
-            a.compaction_point(now, MONTH, u64::MAX)
+            a.compaction_point(u64::MAX)
                 .is_some_and(|v| v != Version::default())
         );
         b.import(&a.updates_since(&b.version())?)?;
