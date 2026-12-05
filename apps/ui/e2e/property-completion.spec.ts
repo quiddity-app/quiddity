@@ -59,6 +59,30 @@ test('a reference property is completed with pages, written as links', async ({
   await expect(editor(page)).toContainText('type:: [[iroh]]');
 });
 
+test('Ctrl-Space on an empty line offers the keys in use, and arrows move the mark', async ({
+  page,
+}) => {
+  await editProperties(page);
+  await page.keyboard.press('Shift+Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  const options = page.getByRole('listbox').getByRole('option');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  // The editor says which entry is marked, since the focus stays in it.
+  await expect(editor(page)).toHaveAttribute(
+    'aria-activedescendant',
+    /^cm-completions-\d+-0$/,
+  );
+  await page.keyboard.press('ArrowDown');
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('ArrowUp');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(editor(page)).toBeFocused();
+});
+
 test('Enter in a properties block starts a line, and on an empty last line starts the body', async ({
   page,
 }) => {

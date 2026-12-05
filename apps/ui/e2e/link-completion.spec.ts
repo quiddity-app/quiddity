@@ -63,6 +63,21 @@ test('a new link offers pages with their properties; arrows put one in the link'
   expect(await editor(page).textContent()).toMatch(/ \[\[Loro\]\] ok$/);
 });
 
+test('Escape after Ctrl-Space puts back the qualifiers as well as the name', async ({
+  page,
+}) => {
+  await typeAtEnd(page, ' [[Lor#a(b)');
+  // The caret goes back to the end of the name, which is what is completed.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('ArrowLeft');
+  }
+  await page.keyboard.press('Control+Space');
+  await page.keyboard.press('ArrowDown');
+  expect(await editor(page).textContent()).toMatch(/ \[\[Loro\]\]$/);
+  await page.keyboard.press('Escape');
+  expect(await editor(page).textContent()).toMatch(/ \[\[Lor#a\(b\)\]\]$/);
+});
+
 test('Enter with nothing chosen accepts the text as written', async ({
   page,
 }) => {

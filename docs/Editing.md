@@ -66,7 +66,10 @@
 	- The list is offered when the link's name is typed in or the link is new, not when the caret merely arrives. A link already written is left alone until it is edited.
 	- Down and Up, or a click, move into the list and write the entry into the link, so the text is what was chosen. Past either end is back to what was typed, and Escape with an entry chosen puts that back too.
 	- Enter accepts what is written, chosen or not, and moves the caret past the brackets. Enter in a link whose list was never offered since the caret came in follows the link instead, making the page if it goes nowhere. An ambiguous link opens its [[Disambiguation]] page. [[Links to nowhere]]
-	- Code: `lib/link-completion.ts` and `lib/auto-brackets.ts`.
+	- Code: `lib/completion.ts` and `lib/auto-brackets.ts`.
+- Properties
+	- In an entity's properties block the same list offers the keys the graph already uses, a key's existing values, and for a reference property the pages for the item after the last comma, written as links. The first entry is marked, arrows and Page Up and Page Down move the mark, Enter writes it, and Ctrl-Space asks for a list before anything is typed. With nothing offered Enter adds a line, and Escape closes a list that is showing.
+	- Code: `lib/completion.ts`, with `lib/property-completion.ts` saying what is being completed.
 - Every edit other than typing is a step of its own. [[Undo]]
 - Leaving a block saves it.
 	- The outline remembers each block's text from when editing began, and when editing moves on it tells the graph. That is when a new `[[link]]` gets an entity. [[Links to nowhere]]

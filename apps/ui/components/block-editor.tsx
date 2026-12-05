@@ -17,9 +17,8 @@ import { useView } from './use-view';
 
 import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
-import { linkCompletion } from '@/lib/link-completion';
+import { completion } from '@/lib/completion';
 import { moveKeyName } from '@/lib/move-keys';
-import { propertyCompletion } from '@/lib/property-completion';
 
 const isHighSurrogate = (s: string, i: number) => {
   const c = s.charCodeAt(i);
@@ -298,9 +297,10 @@ export function BlockEditor({
           // are prose, so let it underline.
           EditorView.contentAttributes.of({ spellcheck: 'true' }),
           autoBrackets(),
-          // Before the outliner's keys: in a link, arrows and Enter are the list's.
+          // Before the outliner's keys: in a link the arrows and Enter are the
+          // list's, and so is Enter where an entry is marked in a properties block.
           Prec.highest(
-            linkCompletion({
+            completion({
               search: (query, limit) => graph.searchTitles(query, limit),
               follow: (key) => {
                 let target: string;
@@ -324,18 +324,13 @@ export function BlockEditor({
                 }
                 go.current.router.push(go.current.nav.toMain(target));
               },
-            }),
-          ),
-          // Also before the outliner's keys, for the same reason: Enter chooses
-          // an entry while the list is open.
-          Prec.highest(
-            propertyCompletion({
-              keys: (query, limit) => graph.propertyKeys(query, limit),
-              values: (key, query, limit) =>
-                graph.propertyValues(key, query, limit),
-              takesRefs: (key) => graph.propertyTakesRefs(key),
-              pages: (query, limit) => graph.searchTitles(query, limit),
-              active: () => isProperties.current,
+              properties: {
+                keys: (query, limit) => graph.propertyKeys(query, limit),
+                values: (key, query, limit) =>
+                  graph.propertyValues(key, query, limit),
+                takesRefs: (key) => graph.propertyTakesRefs(key),
+                active: () => isProperties.current,
+              },
             }),
           ),
           Prec.highest(keymap.of(outlinerKeys(id, latest, isProperties))),
@@ -407,26 +402,6 @@ export function BlockEditor({
               {
                 background: 'var(--selection)',
               },
-            // The completion list, in the page's colours.
-            '.cm-tooltip.cm-tooltip-autocomplete': {
-              backgroundColor: 'var(--surface)',
-              color: 'var(--ink)',
-              border: '1px solid var(--border)',
-              borderRadius: '0.375rem',
-              boxShadow: 'var(--shadow-overlay)',
-            },
-            '.cm-tooltip-autocomplete > ul': { fontFamily: 'inherit' },
-            '.cm-tooltip-autocomplete > ul > li': {
-              padding: '0.125rem 0.5rem',
-            },
-            '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-              backgroundColor: 'var(--surface-hover)',
-              color: 'var(--ink)',
-            },
-            '.cm-completionDetail': {
-              color: 'var(--ink-secondary)',
-              marginLeft: '0.75rem',
-            },
           }),
         ],
       }),

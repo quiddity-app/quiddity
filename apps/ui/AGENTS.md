@@ -448,8 +448,10 @@ never writes the `##blob` line: Rust does.
   `createBlock`). A qualified link with no entity yet is `NewEntityLink`, an
   `<a href="#">` drawn like any other, and following it makes the entity
   (`graph.followLink`).
-- **Links are completed in the editor** (`lib/link-completion.ts`, with
-  `lib/auto-brackets.ts` pairing `[`). **The search is not part of the
+- **Completion is one engine** (`lib/completion.ts`, with `lib/auto-brackets.ts`
+  pairing `[`), for links and for an entity's properties block alike: a `Target`
+  says what the caret is in, what choosing replaces and which entries to offer,
+  and the engine does the rest. **The search is not part of the
   keystroke**: a plugin runs it a frame later, for what is typed by then, and
   the list keeps its last answer until it lands. Down and Up (`find`) search
   first if it hasn't, so they never choose from an answer to older text. It
@@ -478,12 +480,19 @@ never writes the `##blob` line: Rust does.
   is none, and remembers the block it made (`offered`): leaving it with no text
   deletes it (`graph.dropEmptyFirstBlock`, one undo step of its own). Any other
   empty first block is left alone.
-  **Completion in it is `@codemirror/autocomplete`** (`lib/property-completion.ts`):
-  keys at the start of a line and a key's values after `::`, from
-  `graph.propertyKeys` and `propertyValues`, which are Rust (`completion.rs`) and
-  not cached. The source is `Prec.highest` before the outliner's keys so Enter
-  chooses an entry, with `interactionDelay: 0`: the default ignores keys for
-  75 ms after the list opens, and a quick Enter would then split the block.
+  **Completion in it is the same engine** (`lib/property-completion.ts` finds
+  the target): keys at the start of a line, a key's values after `::`, and for a
+  reference property the pages for the item after the last comma, written as
+  links, from `graph.propertyKeys` and `propertyValues`, which are Rust
+  (`completion.rs`) and not cached. These targets are `highlight`, not `preview`:
+  the first entry is marked, arrows and Page Up/Down move the mark, and Enter
+  writes it, so Ctrl-Space asks for a list before anything is typed. Enter is
+  the list's only while an entry is marked (with nothing offered it is the
+  outliner's, which adds a line), and Escape closes a list that is showing and
+  is otherwise the outliner's. The editor's `aria-activedescendant` names the
+  marked entry, since the focus never leaves it, and a click on a row whose list
+  is for older text only refreshes the list. Its keys sit above the outliner's, and the search
+  is after the keystroke like a link's, so Enter searches first if it hasn't.
   **Enter in a properties block adds a line** (the outliner's Enter would split
   the block), except on an empty last line, which is removed as the body's
   first block is made after it.

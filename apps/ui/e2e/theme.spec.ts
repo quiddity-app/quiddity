@@ -25,7 +25,7 @@ test('the link list and the search panel are the same kind of layer', async ({
   await page.locator('main article > ul').getByText('Local-first').click();
   await page.keyboard.press('End');
   await page.keyboard.type(' [[Lo');
-  const list = page.locator('.cm-tooltip.cm-link-completions');
+  const list = page.locator('.cm-tooltip.cm-completions');
   await expect(list).toBeVisible();
   // CodeMirror may replace the tooltip's element as the list is refreshed, and a
   // detached element has no computed style (every property reads as ""), so read

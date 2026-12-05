@@ -1,0 +1,712 @@
+import {
+  Annotation,
+  EditorSelection,
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Extension,
+} from '@codemirror/state';
+import {
+  EditorView,
+  ViewPlugin,
+  keymap,
+  showTooltip,
+  type KeyBinding,
+  type Tooltip,
+  type ViewUpdate,
+} from '@codemirror/view';
+
+import { fromGraph } from './cm-annotations';
+import { propertyTarget, type PropertySource } from './property-completion';
+
+import type { TitleHit } from './model';
+
+/** How many pages the list offers. */
+const MAX_HITS = 8;
+
+/** A `[[link]]` in a document: the text between the brackets. */
+export interface LinkSpan {
+  from: number;
+  to: number;
+  /** Where the name ends and the qualifiers (`#key(value)`) start. */
+  nameEnd: number;
+}
+
+const qualifierStart = /[\p{L}\p{N}_[]/u;
+
+/** Where a link that opens at `from` ends, or null if it is never closed. */
+function scanLink(
+  line: string,
+  from: number,
+): { to: number; nameEnd: number } | null {
+  let to = from;
+  let nameEnd = -1;
+  while (to < line.length && !(line[to] === ']' && line[to + 1] === ']')) {
+    if (line[to] === '\\') {
+      to++;
+    } else if (
+      nameEnd < 0 &&
+      line[to] === '#' &&
+      qualifierStart.test(line[to + 1] ?? '')
+    ) {
+      nameEnd = to;
+    }
+    to++;
+  }
+  if (to >= line.length) {
+    return null;
+  }
+  return { to, nameEnd: nameEnd < 0 ? to : nameEnd };
+}
+
+/** The links in one line of text, as offsets into it. A backslash escapes the
+ * next character, as it does for the parser. */
+export function linksIn(line: string): LinkSpan[] {
+  const out: LinkSpan[] = [];
+  let i = 0;
+  while (i < line.length - 1) {
+    if (line[i] === '\\') {
+      i += 2;
+    } else if (line[i] === '[' && line[i + 1] === '[') {
+      const from = i + 2;
+      const found = scanLink(line, from);
+      if (found) {
+        out.push({ from, ...found });
+        i = found.to + 2;
+      } else {
+        i = from; // Never closed, so not a link; there may be one inside.
+      }
+    } else {
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The link whose text (or edges) the caret is in. */
+export function linkAt(state: EditorState, pos: number): LinkSpan | null {
+  const line = state.doc.lineAt(pos);
+  const at = pos - line.from;
+  const found = linksIn(line.text).find((l) => at >= l.from && at <= l.to);
+  if (!found) {
+    return null;
+  }
+  return {
+    from: line.from + found.from,
+    to: line.from + found.to,
+    nameEnd: line.from + found.nameEnd,
+  };
+}
+
+/** How many completions have been made, to give each list an id of its own. */
+let lists = 0;
+
+/** One entry of a list. Page text is untrusted, so it only ever goes in as
+ * text. */
+export interface Entry {
+  /** What choosing it writes. */
+  insert: string;
+  /** What it is called, with `ranges` of it that matched marked. */
+  label: string;
+  ranges: [number, number][];
+  /** The title an alias stands for, which is what a link to it is written with. */
+  target: string | null;
+  /** A word or two beside the label: qualifiers, or how many use it. */
+  note: string;
+  /** A line below it: a page's properties. */
+  detail: string;
+}
+
+/** How a list is moved through. */
+export type Mode =
+  /** The entry is written into the text as it is moved to, and "as typed" is
+   * a place past either end: a link's name is what was chosen. */
+  | 'preview'
+  /** The entry is only marked, the first at first, and written when accepted. */
+  | 'highlight';
+
+/** What is being completed where the caret is, and what to offer for it. */
+export interface Target {
+  /** What choosing replaces. */
+  from: number;
+  to: number;
+  /** Where what was typed ends: what is searched for is `from` to here. */
+  nameEnd: number;
+  mode: Mode;
+  /** Whether there is nothing to offer until something is typed (Ctrl-Space
+   * asks all the same). */
+  needsText: boolean;
+  /** What the list is of, for those who can't see it. */
+  label: string;
+  /** What sort of thing is completed, and for what: a list is only ever kept
+   * for a target of the same scope, never for another key's values. */
+  scope: string;
+  /** The entries for what was typed, best first. */
+  list(typed: string): Entry[];
+}
+
+/** The entry for a page: `insert` is what is written for it. */
+export function pageEntry(hit: TitleHit, insert: string): Entry {
+  return {
+    insert,
+    label: hit.alias ?? hit.entity.title,
+    ranges: hit.ranges,
+    target: hit.alias === null ? null : hit.entity.title,
+    note: hit.qualifiers,
+    detail: hit.properties
+      .map((p) => (p.value === null ? `#${p.key}` : `${p.key}: ${p.value}`))
+      .join(' · '),
+  };
+}
+
+/** Whether two targets are the same place: the list for one is the other's. */
+function sameTarget(a: Target, b: Target): boolean {
+  return a.scope === b.scope && a.from === b.from;
+}
+
+/** A list offered for what the caret is in. */
+interface Open {
+  target: Target;
+  /** What the user typed, which is what is searched for. */
+  typed: string;
+  /** What `from` to `to` held before an entry was written into it, which
+   * comes back if they leave the list: `typed` and any qualifiers after it. */
+  restore: string;
+  /** Entries that match, as far as is known: those for an earlier `typed`
+   * until the search for this one has run (`fresh`). */
+  hits: Entry[];
+  /** Whether `hits` are for `typed`. */
+  fresh: boolean;
+  /** The entry the text was replaced by (`preview`) or that Enter would take
+   * (`highlight`), or null. */
+  selected: number | null;
+  /** Whether Ctrl-Space asked for it, so that it is offered with no text. */
+  asked: boolean;
+}
+
+/** Marks our own replacement of the link's text. */
+const previewing = Annotation.define<boolean>();
+const choose = StateEffect.define<number | null>();
+const highlight = StateEffect.define<number>();
+const dismiss = StateEffect.define();
+const ask = StateEffect.define();
+/** What the search for `typed` found. */
+const found = StateEffect.define<{ typed: string; hits: Entry[] }>();
+
+export interface Completion {
+  /** Pages whose titles match, best first. */
+  search(query: string, limit: number): TitleHit[];
+  /** Goes to the page a link reaches, making it if it goes nowhere. */
+  follow(key: string): void;
+  /** The keys and values of an entity's properties block. */
+  properties: PropertySource;
+}
+
+/**
+ * Completion in the editor: the page a `[[link]]` names, and in an entity's
+ * properties block the keys the graph already uses, a key's values, and the
+ * pages a reference property's value lists.
+ *
+ * The list is offered when the text is typed in (or the link is new), not when
+ * the caret merely arrives. In a link, arrow keys or a click move into the list
+ * and put the entry in the link, so what is written is what was chosen; Enter
+ * accepts whatever is written and steps out of the link. Enter in a link that
+ * was not being completed follows it. Elsewhere the first entry is marked,
+ * arrow keys move the mark and Enter writes it (or, with nothing offered, is
+ * the outliner's). Ctrl-Space asks for a list before anything is typed.
+ *
+ * The search isn't part of the keystroke: the character is drawn first, and
+ * the search runs after, once per frame at most and for what is typed by then,
+ * so typing quickly searches for what it has reached rather than for each
+ * step on the way. The list shows the last answer until the new one arrives.
+ * A key that would choose from it searches first, so it never chooses from an
+ * answer to something that has since been changed.
+ */
+export function completion(options: Completion): Extension {
+  // Ids are the document's, and there may be more than one editor.
+  const listId = `cm-completions-${++lists}`;
+  /** Pages for what is typed, without the half-written link that is already
+   * in the graph (a link to a name nobody has made is an entity, `~name`) and
+   * would offer itself. */
+  function pages(typed: string, insert: (link: string) => string): Entry[] {
+    const query = typed.trim();
+    return options
+      .search(query, MAX_HITS)
+      .filter(
+        (hit) =>
+          !(hit.entity.id.startsWith('~') && hit.entity.title.trim() === query),
+      )
+      .map((hit) => pageEntry(hit, insert(hit.link)));
+  }
+
+  /** What the caret is in, if it is anywhere that has a list. */
+  function targetAt(state: EditorState, pos: number): Target | null {
+    const span = linkAt(state, pos);
+    if (span) {
+      return {
+        ...span,
+        mode: 'preview',
+        needsText: true,
+        label: 'Pages',
+        scope: 'link',
+        list: (typed) => pages(typed, (link) => link),
+      };
+    }
+    return propertyTarget(options.properties, state, pos, (typed) =>
+      pages(typed, (link) => `[[${link}]]`),
+    );
+  }
+
+  const field = StateField.define<Open | null>({
+    create: () => null,
+    update(before, tr) {
+      if (tr.effects.some((e) => e.is(dismiss))) {
+        return null;
+      }
+      // What a search found, if it was for what is typed still.
+      let open = before;
+      for (const e of tr.effects) {
+        if (e.is(found) && open?.typed === e.value.typed) {
+          const first =
+            open.target.mode === 'highlight' && e.value.hits.length > 0;
+          open = {
+            ...open,
+            hits: e.value.hits,
+            fresh: true,
+            selected: first ? 0 : open.selected,
+          };
+        } else if (e.is(highlight) && open) {
+          open = { ...open, selected: e.value };
+        }
+      }
+      const head = tr.state.selection.main.head;
+
+      if (tr.annotation(previewing)) {
+        const picked = tr.effects.find((e) => e.is(choose));
+        return (
+          open && {
+            ...open,
+            target: {
+              ...open.target,
+              from: tr.changes.mapPos(open.target.from, -1),
+              to: tr.changes.mapPos(open.target.to, 1),
+            },
+            selected: picked?.value ?? null,
+          }
+        );
+      }
+
+      if (tr.effects.some((e) => e.is(ask))) {
+        const target = targetAt(tr.state, head);
+        // A link being previewed already has the entry in its text: what was
+        // typed is what Escape puts back, not what is written now.
+        if (
+          target &&
+          open?.target.mode === 'preview' &&
+          sameTarget(open.target, target)
+        ) {
+          return { ...open, target, asked: true };
+        }
+        return (
+          target && {
+            target,
+            typed: tr.state.doc.sliceString(target.from, target.nameEnd),
+            restore: tr.state.doc.sliceString(target.from, target.to),
+            hits: [],
+            fresh: false,
+            selected: null,
+            asked: true,
+          }
+        );
+      }
+
+      if (!tr.docChanged) {
+        if (!tr.selection || !open) {
+          return open;
+        }
+        // Moving the caret about within a link is staying in it; anywhere
+        // else the list was for the text that was left.
+        const target = targetAt(tr.state, head);
+        if (
+          !target ||
+          open.target.mode === 'highlight' ||
+          !sameTarget(open.target, target)
+        ) {
+          return null;
+        }
+        return { ...open, target };
+      }
+
+      const target = targetAt(tr.state, head);
+      if (!target) {
+        return null;
+      }
+      // Typed in the item, or the link is new: the brackets are part of what
+      // changed. Changes from elsewhere don't open a list.
+      let touched = false;
+      if (!tr.annotation(fromGraph)) {
+        tr.changes.iterChangedRanges((_a, _b, from, to) => {
+          if (from <= target.to + 2 && to >= target.from - 2) {
+            touched = true;
+          }
+        });
+      }
+      if (!touched) {
+        // The list is for what it was made from: not for another key, and
+        // where entries are only marked, not for text that has since changed.
+        if (
+          open?.target.scope !== target.scope ||
+          (target.mode === 'highlight' &&
+            tr.state.doc.sliceString(target.from, target.nameEnd) !==
+              open.typed)
+        ) {
+          return null;
+        }
+        return { ...open, target };
+      }
+      if (head > target.nameEnd) {
+        return null;
+      }
+
+      const typed = tr.state.doc.sliceString(target.from, target.nameEnd);
+      const nothing = typed.trim() === '' && target.needsText;
+      return {
+        target,
+        typed,
+        restore: tr.state.doc.sliceString(target.from, target.to),
+        // The last answer stays up until the search for this one has run, if it
+        // was of the same sort of thing.
+        hits: nothing || open?.target.scope !== target.scope ? [] : open.hits,
+        fresh: nothing,
+        selected: null,
+        asked: false,
+      };
+    },
+    provide: (f) => showTooltip.from(f, (open) => tooltip(open)),
+  });
+
+  /** Searches for what is typed, if that hasn't been done. */
+  function find(view: EditorView) {
+    const open = view.state.field(field, false);
+    if (!open || open.fresh) {
+      return;
+    }
+    view.dispatch({
+      effects: found.of({
+        typed: open.typed,
+        hits: open.target.list(open.typed),
+      }),
+    });
+  }
+
+  /** Runs the search once the keystroke that wants it has been drawn: on the
+   * next frame, then in a task of its own after it is painted. */
+  const searcher = ViewPlugin.fromClass(
+    class {
+      private frame = 0;
+      private timer: ReturnType<typeof setTimeout> | undefined;
+      constructor(private readonly view: EditorView) {}
+      update(update: ViewUpdate) {
+        const open = update.state.field(field);
+        if (
+          !open ||
+          open.fresh ||
+          this.frame !== 0 ||
+          this.timer !== undefined
+        ) {
+          return;
+        }
+        this.frame = requestAnimationFrame(() => {
+          this.frame = 0;
+          this.timer = setTimeout(() => {
+            this.timer = undefined;
+            find(this.view);
+          }, 0);
+        });
+      }
+      destroy() {
+        cancelAnimationFrame(this.frame);
+        clearTimeout(this.timer);
+      }
+    },
+  );
+
+  /** Writes the entry (or the text as typed) in place of what is being
+   * completed, leaving the list open. */
+  function pick(view: EditorView, open: Open, index: number | null) {
+    const text = index === null ? open.restore : open.hits[index]!.insert;
+    const { from, to } = open.target;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: EditorSelection.cursor(from + text.length),
+      annotations: previewing.of(true),
+      effects: choose.of(index),
+      scrollIntoView: true,
+    });
+  }
+
+  /** Writes the entry and closes the list. */
+  function accept(view: EditorView, open: Open, index: number) {
+    const text = open.hits[index]!.insert;
+    const { from, to } = open.target;
+    view.dispatch({
+      changes: { from, to, insert: text },
+      selection: EditorSelection.cursor(from + text.length),
+      effects: dismiss.of(null),
+      userEvent: 'input.complete',
+      scrollIntoView: true,
+    });
+  }
+
+  /** What a click on an entry does. */
+  function click(view: EditorView, index: number) {
+    const open = current(view);
+    if (!open) {
+      return;
+    }
+    if (open.target.mode === 'preview') {
+      pick(view, open, index);
+    } else if (open.fresh) {
+      accept(view, open, index);
+    } else {
+      // The row shown is for text that has since changed: show the right
+      // ones, and let the click be made again on those.
+      find(view);
+    }
+  }
+
+  function tooltip(open: Open | null): Tooltip | null {
+    if (!open || open.hits.length === 0) {
+      return null;
+    }
+    return {
+      pos: open.target.from,
+      above: false,
+      create(view) {
+        const dom = document.createElement('div');
+        dom.className = 'cm-completions';
+        dom.id = listId;
+        dom.setAttribute('role', 'listbox');
+        dom.setAttribute('aria-label', open.target.label);
+        for (const [index, hit] of open.hits.entries()) {
+          dom.append(
+            row(hit, index === open.selected, `${listId}-${index}`, () =>
+              click(view, index),
+            ),
+          );
+        }
+        return { dom };
+      },
+    };
+  }
+
+  const current = (view: EditorView) => view.state.field(field);
+
+  /** Moves through the entries; in a link, past either end is back to what was
+   * typed. */
+  const move = (delta: 1 | -1) => (view: EditorView) => {
+    // The entries are for what is written now, or the wrong one is chosen.
+    find(view);
+    const open = current(view);
+    if (!open || open.hits.length === 0) {
+      return false;
+    }
+    if (open.target.mode === 'highlight') {
+      const count = open.hits.length;
+      const next = ((open.selected ?? 0) + delta + count) % count;
+      view.dispatch({ effects: highlight.of(next) });
+      return true;
+    }
+    const slots = open.hits.length + 1; // The entries, then "as typed".
+    const at = open.selected ?? open.hits.length;
+    const next = (at + delta + slots) % slots;
+    pick(view, open, next === open.hits.length ? null : next);
+    return true;
+  };
+
+  /** Marks the first or last entry, where entries are only marked. */
+  const jump = (end: 'first' | 'last') => (view: EditorView) => {
+    find(view);
+    const open = current(view);
+    if (open?.target.mode !== 'highlight' || open.hits.length === 0) {
+      return false;
+    }
+    view.dispatch({
+      effects: highlight.of(end === 'first' ? 0 : open.hits.length - 1),
+    });
+    return true;
+  };
+
+  const keys: KeyBinding[] = [
+    { key: 'ArrowDown', run: move(1) },
+    { key: 'ArrowUp', run: move(-1) },
+    { key: 'PageDown', run: jump('last') },
+    { key: 'PageUp', run: jump('first') },
+    {
+      key: 'Ctrl-Space',
+      run: (view) => {
+        if (!targetAt(view.state, view.state.selection.main.head)) {
+          return false;
+        }
+        view.dispatch({ effects: ask.of(null) });
+        return true;
+      },
+    },
+    {
+      key: 'Enter',
+      run: (view) => {
+        const { main } = view.state.selection;
+        if (!main.empty) {
+          return false;
+        }
+        if (current(view)?.target.mode === 'highlight') {
+          // With nothing offered the key isn't ours: Enter in a properties
+          // block starts a line.
+          find(view);
+          const open = current(view);
+          const index = open?.selected ?? null;
+          if (!open || index === null || open.hits.length === 0) {
+            return false;
+          }
+          accept(view, open, index);
+          return true;
+        }
+        const span = linkAt(view.state, main.head);
+        if (!span) {
+          return false;
+        }
+        if (current(view)) {
+          // Accept what is written, and carry on after the link.
+          view.dispatch({
+            selection: EditorSelection.cursor(span.to + 2),
+            effects: dismiss.of(null),
+          });
+        } else {
+          options.follow(view.state.doc.sliceString(span.from, span.to));
+        }
+        return true;
+      },
+    },
+    {
+      // Puts back what was typed if an entry was chosen, or closes a list
+      // that is showing. Otherwise it is the outliner's: leaving the block
+      // leaves the list.
+      key: 'Escape',
+      run: (view) => {
+        const open = current(view);
+        if (!open) {
+          return false;
+        }
+        if (open.target.mode === 'highlight') {
+          if (open.hits.length === 0) {
+            return false;
+          }
+          view.dispatch({ effects: dismiss.of(null) });
+          return true;
+        }
+        if (open.selected === null) {
+          return false;
+        }
+        pick(view, open, null);
+        view.dispatch({ effects: dismiss.of(null) });
+        return true;
+      },
+    },
+  ];
+
+  return [
+    field,
+    searcher,
+    keymap.of(keys),
+    // Focus stays in the editor, so which entry Enter would write has to be
+    // said there. A link's entry is in its text, which is read as it is.
+    EditorView.contentAttributes.from(field, (open): Record<string, string> => {
+      if (open?.target.mode !== 'highlight' || open.hits.length === 0) {
+        return {};
+      }
+      return {
+        'aria-controls': listId,
+        ...(open.selected === null
+          ? {}
+          : { 'aria-activedescendant': `${listId}-${open.selected}` }),
+      };
+    }),
+    EditorView.theme({
+      '.cm-tooltip.cm-completions': {
+        // The same layer as the search panel (docs/Design language.md).
+        backgroundColor: 'var(--surface)',
+        color: 'var(--ink)',
+        border: '1px solid var(--border)',
+        borderRadius: '0.5rem',
+        boxShadow: 'var(--shadow-overlay)',
+        fontSize: '0.875rem',
+        maxWidth: 'min(32rem, 90vw)',
+        padding: '0.25rem',
+        overflow: 'hidden',
+      },
+    }),
+  ];
+}
+
+/** One entry: the label with what was matched marked, what it will be written
+ * as if that isn't what matched, a note, and a line of detail. */
+function row(
+  hit: Entry,
+  selected: boolean,
+  id: string,
+  onChoose: () => void,
+): HTMLElement {
+  const el = document.createElement('div');
+  el.id = id;
+  el.setAttribute('role', 'option');
+  el.setAttribute('aria-selected', String(selected));
+  el.className = 'cm-completion';
+  el.style.cssText = `padding:0.125rem 0.5rem;border-radius:0.25rem;cursor:pointer;${
+    selected ? 'background:var(--surface-hover);' : ''
+  }`;
+  // Keeps the focus in the editor.
+  el.addEventListener('mousedown', (e) => e.preventDefault());
+  el.addEventListener('click', onChoose);
+
+  const title = document.createElement('div');
+  title.style.cssText =
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  let at = 0;
+  for (const [start, end] of hit.ranges) {
+    if (start > at) {
+      title.append(hit.label.slice(at, start));
+    }
+    const mark = document.createElement('mark');
+    mark.textContent = hit.label.slice(start, end);
+    mark.style.cssText =
+      'background:transparent;color:inherit;font-weight:600;text-decoration:underline;';
+    title.append(mark);
+    at = end;
+  }
+  title.append(hit.label.slice(at));
+  if (hit.target !== null) {
+    const target = document.createElement('span');
+    target.textContent = `→ ${hit.target}`;
+    target.className = 'cm-completion-alias';
+    target.style.cssText = 'opacity:0.7;margin-left:0.25rem;';
+    title.append(target);
+  }
+  if (hit.note) {
+    const note = document.createElement('span');
+    note.textContent = hit.note;
+    note.className = 'cm-completion-note';
+    note.style.cssText = 'opacity:0.7;margin-left:0.25rem;';
+    title.append(note);
+  }
+  el.append(title);
+
+  if (hit.detail) {
+    const detail = document.createElement('div');
+    detail.className = 'cm-completion-detail';
+    detail.style.cssText =
+      'opacity:0.6;font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    detail.textContent = hit.detail;
+    el.append(detail);
+  }
+  return el;
+}
