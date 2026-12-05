@@ -357,6 +357,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   this replica lacks changes it holds, or has compacted past it. That is the
   case where a blob has to come from a device that wrote it. A record that names
   other content than was rebuilt is left as it is (`disagreed`).
-- **`gc` doesn't know about these blobs yet.** Nothing in the graph refers to
-  one by a `##blob` line, so `gc` would collect them after its grace. Don't
-  schedule the writer until it does.
+- **`gc` keeps the blobs of the commits still in history** (`kept_by_history`):
+  each commit's manifest and the chunks it lists, since nothing in the graph's
+  text names them. A commit folded away stops protecting its blobs, and they go
+  once nothing else shares them and the usual rule allows it. A manifest that
+  is missing or unreadable protects only itself. Still to do before the writer
+  is scheduled: the store must refuse to compact past a commit whose blob isn't
+  kept.

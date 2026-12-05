@@ -8,6 +8,9 @@
 //! reference to it: either that device has stored what we saw, and so knew,
 //! or it is not yet counted as having, and the file waits.
 //!
+//! What the graph's history keeps is referenced too: the blobs holding the
+//! contents of the commits still in it (see `kept_by_history`).
+//!
 //! When the rule cannot be applied, nothing is deleted: no compaction point
 //! (this replica lacks something another device has stored), a ledger that
 //! cannot be read (the clocks start again), and a graph that has never joined
@@ -20,9 +23,10 @@ use std::path::Path;
 use rusqlite::params;
 
 use jiff::{SignedDuration, Timestamp};
-use quiddity_core::{Graph, Index, Version};
+use quiddity_core::{Content, Graph, Index, Version};
 
 use crate::blobs::{BlobError, Blobs, Hash};
+use crate::history_blobs::hash_of;
 use crate::store::{ACTIVE, Store};
 
 /// How long a file must have gone unreferenced before it may be deleted: as
@@ -247,6 +251,28 @@ fn referenced(index: &Index) -> BTreeSet<Hash> {
     hashes
 }
 
+/// The blobs history's contents are in: the manifest of each commit that has
+/// one, and the chunks it lists. Nothing in the graph's text names them, so
+/// they would be collected otherwise.
+///
+/// A manifest that isn't here lists nothing that can be protected, and one that
+/// can't be read protects only itself: like a damaged `##blob` line, that is a
+/// reason to look, not to delete. A commit folded away is no longer in history,
+/// and its blobs go once nothing else shares them.
+async fn kept_by_history(graph: &Graph, blobs: &Blobs) -> Result<BTreeSet<Hash>, CollectError> {
+    let mut kept = BTreeSet::new();
+    for digest in graph.commits().into_iter().filter_map(|c| c.content) {
+        let manifest = hash_of(digest);
+        kept.insert(manifest);
+        if blobs.has(manifest).await?
+            && let Ok(entities) = Content::read_manifest(&blobs.get(manifest).await?)
+        {
+            kept.extend(entities.into_iter().map(|(_, chunk)| hash_of(chunk)));
+        }
+    }
+    Ok(kept)
+}
+
 /// Deletes the stored files nothing refers to any more, by the rule in the
 /// module's description, and keeps the ledger. With `dry_run` it only says what
 /// it would do, and keeps nothing.
@@ -263,7 +289,8 @@ pub async fn collect(
 ) -> Result<Collected, CollectError> {
     let blobs = Blobs::open(graph_dir).await?;
     let stored = blobs.stored().await?;
-    let referenced = referenced(&Index::build(graph)?);
+    let mut referenced = referenced(&Index::build(graph)?);
+    referenced.extend(kept_by_history(graph, &blobs).await?);
     let unreferenced: BTreeSet<Hash> = stored.difference(&referenced).copied().collect();
 
     let mut ledger = Ledger::load(graph_dir)?;
