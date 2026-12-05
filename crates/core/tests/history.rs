@@ -151,3 +151,51 @@ fn folding_nothing_does_not_end_the_edit_in_progress() {
     assert!(graph.undo().unwrap());
     assert_eq!(graph.text(block).unwrap(), "Page");
 }
+
+/// Compaction is held back to the oldest commit with no content, and no
+/// further than where it was going anyway.
+#[test]
+fn compaction_goes_no_further_than_the_commits_without_content() {
+    let graph = Graph::new_as(NodeId::new(1));
+    let mut keys = Vec::new();
+    let mut versions = Vec::new();
+    for text in ["one", "two", "three"] {
+        graph.create_block(None, None, text).unwrap();
+        graph.commit();
+        let since = graph.recorded_count(graph.node_id());
+        let mut commit = commit_of(&graph, since);
+        commit.content = None;
+        graph.record_commit(&commit).unwrap();
+        keys.push(commit.key);
+        versions.push(commit.version);
+    }
+    let latest = graph.version();
+    // The first commit has no content, so compaction stops at it.
+    assert_eq!(
+        graph.compaction_point_keeping_contents(&latest),
+        versions[0]
+    );
+    // It was going no further than that anyway.
+    assert_eq!(
+        graph.compaction_point_keeping_contents(&versions[0]),
+        versions[0]
+    );
+    // With content recorded for it, the second is the oldest without.
+    graph
+        .record_content(keys[0], Digest::from_bytes([1; 32]))
+        .unwrap();
+    assert_eq!(
+        graph.compaction_point_keeping_contents(&latest),
+        versions[1]
+    );
+    // A commit folded away holds nothing back, and with none left, nothing does.
+    graph.fold_commits(&keys[1..2]).unwrap();
+    assert_eq!(
+        graph.compaction_point_keeping_contents(&latest),
+        versions[2]
+    );
+    graph
+        .record_content(keys[2], Digest::from_bytes([2; 32]))
+        .unwrap();
+    assert_eq!(graph.compaction_point_keeping_contents(&latest), latest);
+}
