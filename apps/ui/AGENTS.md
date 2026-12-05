@@ -560,14 +560,40 @@ calls `draw()` once on mount and `update(data)` when the graph changes.**
   **nothing is saved before the first nodes are drawn**: setting the initial
   zoom ends a zoom, which would otherwise wipe the layout about to be
   restored. Entities with no position are placed beside one they link to.
-  **Entities that have a position are held (`fx`/`fy`) while the new ones find
-  theirs, then let go when the layout ends**: otherwise the link force pulls a
+  **Entities that have a position are held (`Problem.held`, which the layout
+  makes `fx`/`fy`) while the new ones find theirs, then let go when the layout
+  ends**: otherwise the link force pulls a
   settled layout towards its rest length on every load. With nothing new the
-  simulation is stopped (d3 starts one running, at full heat, as it's made). Entities placed by an unfinished run stay free
+  layout is told `cold`, and doesn't run. Entities placed by an unfinished run stay free
   across a second `update`. Positions of entities that have gone are dropped
   when next saved.
 - Dragging lets every node go at the start, so the rest untangles around the
   dragged one, and the dragged node on release (nodes aren't pinned).
+- **The layout runs in a worker** (`lib/layout.ts` is the simulation, with no
+  page in it and tested in Node by `e2e/layout.spec.ts`; `layout.worker.ts` is
+  the worker; `layout-client.ts` starts it). `graph-view.tsx` imports nothing
+  from `d3-force` but types. It speaks in indices and flat typed arrays: `update`
+  sends a `Problem` (a `set` command, with a `generation` and whether it is `hot`
+  or `cold`), the layout answers with a `Frame` each tick, and **`onFrame` copies
+  the positions into the nodes by index, ignoring a frame whose generation isn't
+  the latest** (a frame for entities that have since changed would put them in
+  the wrong places) **and the node being dragged**, which is where the pointer has
+  it. A link's ends are resolved to nodes by the page (`update`), not by d3, and
+  a link whose end isn't there is left as IDs and not sent. A drag is `stir`,
+  then `grab` for each move, then `cool` and `drop`; **the page also moves the
+  dragged node itself**, or it would trail the pointer by a round trip. A `cold`
+  problem says nothing back, so `update` saves and settles itself.
+- **The worker is `new Worker(new URL('layout.worker.ts', import.meta.url), {
+  type: 'module' })`**, the form Next's bundler knows (with or without `./`: the
+  lint rule wants it without); it emits a `turbopack-worker-*.js` chunk (and a stray copy of the `.ts` as an
+  asset, which is why `out` is excluded from `tsconfig.json`: a second build
+  would otherwise type-check it). Don't build the URL any other way.
+  **Where there is no `Worker`, or its script errors, the same `Layout` runs on
+  the page** (`startLayout`), from the last `set`, and `data-layout` on the canvas
+  says `worker` or `page`: a test that the layout works would otherwise pass on
+  the fallback. `e2e/graph.spec.ts` has both fallbacks. The worker's script is
+  same-origin, so the app's CSP (`script-src 'self'`) should allow it; that has
+  not been tried in a built webview.
 - Link strength is d3's default (1 over the fewer links of the two ends), so a
   link between hubs is slack. Don't set a flat strength.
 - **Framing** (`lib/graph-fit.ts`): with no remembered view the graph is framed

@@ -377,6 +377,50 @@ test.describe('on a dense display', () => {
   });
 });
 
+test.describe('the layout', () => {
+  /** The graph is laid out and drawn: every link has its ends, and the entity
+   * links know where their nodes are. */
+  async function laidOut(page: Page) {
+    await page.goto('/');
+    await openGraph(page);
+    await settled(page);
+    await expect(node(page, 'Loro')).toHaveAttribute('data-x', /\d/);
+    await expect(canvas(page)).not.toHaveAttribute('data-drawn', '0');
+  }
+
+  test('runs in a worker, off the page that draws', async ({ page }) => {
+    await laidOut(page);
+    await expect(canvas(page)).toHaveAttribute('data-layout', 'worker');
+  });
+
+  test('runs on the page where the browser has no workers', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'Worker', { value: undefined });
+    });
+    await laidOut(page);
+    await expect(canvas(page)).toHaveAttribute('data-layout', 'page');
+  });
+
+  test('moves to the page when the worker will not start', async ({ page }) => {
+    // A worker whose script is refused (a content security policy, say) is
+    // made, and then fails.
+    await page.addInitScript(() => {
+      window.Worker = class {
+        onerror: ((event: Event) => void) | null = null;
+        constructor() {
+          setTimeout(() => this.onerror?.(new Event('error')), 0);
+        }
+        postMessage() {}
+        terminate() {}
+      } as unknown as typeof Worker;
+    });
+    await laidOut(page);
+    await expect(canvas(page)).toHaveAttribute('data-layout', 'page');
+  });
+});
+
 const options = (page: Page) =>
   graph(page).getByRole('group', { name: 'Graph options' });
 const option = (page: Page, name: string) =>

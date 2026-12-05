@@ -15,6 +15,7 @@
 	- Hidden entities lose their remembered position when the layout is next saved, and are placed afresh when shown. [[Properties]]
 - The drawing is d3 on a canvas, with React owning only the elements.
 	- `d3-force` lays it out, `d3-zoom` pans and zooms and `d3-drag` moves nodes. d3 owns what is drawn.
+	- **The layout runs in a worker**, so the page keeps drawing and answering you while a big graph settles. Each step's positions are sent back and drawn as they arrive. A browser or page that won't run the worker gets the same layout on the page itself, which is slower to settle a big graph but gives the same picture. [[Performance]]
 	- It is a canvas because an element for every node and line, moved on every step of the layout, was slow. The page finds the node under the pointer itself.
 	- Click opens the entity and shift-click opens it at the side. Dragging a node moves it without opening it.
 	- Hovering or focusing a node dims everything that is not its neighbour.
