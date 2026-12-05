@@ -181,7 +181,12 @@ jobs:
     - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
     # As for the Rust benchmarks above: `main` records what a PR is compared
     # with, and the PR starts from `main`'s results and thresholds. The
-    # benchmark writes Bencher's JSON to `--file` as it runs.
+    # benchmark writes Bencher's JSON to `--file` as it runs. A threshold is of
+    # one metric, so there is one for each of the three it reports: `median`
+    # and `p95` of a frame, and `value` for how long the layout took to settle.
+    # `median` is the Criterion step's threshold, which is the same one (a
+    # threshold is of a branch, testbed, measure and metric), so its options
+    # must be the same as there or each run would change the other's.
     - name: Track the base branch
       if: github.event_name == 'push'
       env:
@@ -192,10 +197,24 @@ jobs:
           --branch main \
           --error-on-alert \
           --github-actions "$GITHUB_TOKEN" \
-          --adapter json_v0 \
+          --adapter json_v1 \
           --file apps/ui/bench-results/graph.json \
           --threshold-measure latency \
+          --threshold-metric median \
           --threshold-test t_test \
+          --threshold-min-sample-size 8 \
+          --threshold-max-sample-size 64 \
+          --threshold-upper-boundary 0.99 \
+          --threshold-measure latency \
+          --threshold-metric p95 \
+          --threshold-test t_test \
+          --threshold-min-sample-size 8 \
+          --threshold-max-sample-size 64 \
+          --threshold-upper-boundary 0.99 \
+          --threshold-measure latency \
+          --threshold-metric value \
+          --threshold-test t_test \
+          --threshold-min-sample-size 8 \
           --threshold-max-sample-size 64 \
           --threshold-upper-boundary 0.99 \
           "pnpm ui bench"
@@ -216,7 +235,7 @@ jobs:
           --start-point-reset \
           --error-on-alert \
           --github-actions "$GITHUB_TOKEN" \
-          --adapter json_v0 \
+          --adapter json_v1 \
           --file apps/ui/bench-results/graph.json \
           "pnpm ui bench"
 
