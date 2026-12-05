@@ -6,14 +6,102 @@ mod common;
 use common::{Op, apply, config, layout, op, sync};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::{Content, Graph};
+use quiddity_core::{Chunk, Content, Error, Graph, NodeId};
 
 fn edits() -> impl Strategy<Value = Vec<Op>> {
     vec(op(), 0..12)
 }
 
+/// What a chunk should hold for `graph`: each entity's blocks in document
+/// order, with their depths.
+fn blocks_of(graph: &Graph) -> Vec<Vec<(quiddity_core::BlockId, usize, String)>> {
+    let mut entities: Vec<Vec<_>> = Vec::new();
+    for block in graph.scan().expect("a scan") {
+        let mut depth = 0;
+        let mut up = block.parent;
+        while let Some(p) = up {
+            depth += 1;
+            up = graph.parent(p);
+        }
+        if depth == 0 {
+            entities.push(Vec::new());
+        }
+        entities
+            .last_mut()
+            .expect("a root comes first")
+            .push((block.id, depth, block.text));
+    }
+    entities
+}
+
 proptest! {
     #![proptest_config(config(48))]
+
+    /// A manifest and its chunks read back as the entities and blocks they
+    /// were made from, and each chunk is the one its manifest names.
+    #[test]
+    fn content_reads_back_as_the_graph(a in edits()) {
+        let graph = Graph::new();
+        for op in &a { apply(&graph, op); }
+        let content = Content::of(&graph).unwrap();
+        let entities = Content::read_manifest(&content.manifest()).unwrap();
+        let expected = blocks_of(&graph);
+        prop_assert_eq!(entities.len(), expected.len());
+        for ((chunk, (entity, digest)), blocks) in content.chunks().iter().zip(entities).zip(expected) {
+            prop_assert_eq!(entity, chunk.entity());
+            prop_assert_eq!(digest, chunk.hash());
+            let read: Vec<_> = Chunk::read(chunk.bytes()).unwrap()
+                .into_iter().map(|b| (b.id, b.depth, b.text)).collect();
+            prop_assert_eq!(read, blocks);
+        }
+    }
+
+    /// A chunk or a manifest cut short is refused, or reads as the start of
+    /// what it was (a chunk cut between blocks): never a panic, and never
+    /// something else.
+    #[test]
+    fn readers_refuse_what_was_cut_short(a in edits(), at in any::<prop::sample::Index>()) {
+        let graph = Graph::new();
+        for op in &a { apply(&graph, op); }
+        let content = Content::of(&graph).unwrap();
+        let manifest = content.manifest();
+        let cut = at.index(manifest.len());
+        prop_assert!(Content::read_manifest(&manifest[..cut]).is_err());
+        // Nor is there anything after a manifest's last entity.
+        prop_assert!(Content::read_manifest(&[manifest.clone(), vec![0]].concat()).is_err());
+        for chunk in content.chunks() {
+            let whole = Chunk::read(chunk.bytes()).unwrap();
+            let cut = at.index(chunk.bytes().len());
+            if let Ok(part) = Chunk::read(&chunk.bytes()[..cut]) {
+                prop_assert_eq!(&whole[..part.len()], &part[..]);
+            }
+        }
+    }
+
+    /// Bytes from anywhere are read or refused, and a chunk isn't taken for a
+    /// manifest or the other way round.
+    #[test]
+    fn arbitrary_bytes_are_refused_without_panicking(bytes in vec(any::<u8>(), 0..256)) {
+        drop(Chunk::read(&bytes));
+        drop(Content::read_manifest(&bytes));
+    }
+
+    /// A graph's state at the version it had is its content then, whatever
+    /// has happened since, including what arrived from another replica.
+    #[test]
+    fn the_state_at_a_version_is_the_content_it_had(a in edits(), b in edits()) {
+        let (x, y) = (Graph::new(), Graph::blank());
+        sync(&x, &y).unwrap();
+        let mut seen = Vec::new();
+        let note = |g: &Graph, seen: &mut Vec<_>| seen.push((g.version(), Content::of(g).unwrap()));
+        for op in &a { apply(&x, op); note(&x, &mut seen); }
+        for op in &b { apply(&y, op); }
+        x.import(&y.updates_since(&x.version()).unwrap()).unwrap();
+        note(&x, &mut seen);
+        for (version, content) in seen {
+            prop_assert_eq!(x.content_at(&version).unwrap(), content);
+        }
+    }
 
     /// Two replicas edit apart, then meet in either order, and a third takes
     /// everything in one update: all three have one content.
@@ -48,4 +136,51 @@ proptest! {
             layout(&x) == layout(&y)
         );
     }
+}
+
+#[test]
+fn a_version_this_replica_lacks_has_no_state() {
+    let (x, y) = (Graph::new(), Graph::blank());
+    sync(&x, &y).unwrap();
+    x.create_block(None, None, "only here").unwrap();
+    x.commit();
+    assert!(matches!(y.content_at(&x.version()), Err(Error::NotApplied)));
+}
+
+/// The state at a version from before the history a replica holds can't be
+/// rebuilt, and says so; one since can.
+#[test]
+fn compaction_takes_the_states_before_it() {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_block(None, None, "before").unwrap();
+    graph.commit();
+    let before = graph.version();
+    graph.create_block(None, None, "at").unwrap();
+    graph.commit();
+    let at = graph.version();
+    graph.create_block(None, None, "after").unwrap();
+    graph.commit();
+    let kept = Content::of(&graph).unwrap();
+    let compacted = Graph::from_snapshot(&graph.shallow_snapshot(&at).unwrap()).unwrap();
+    assert!(matches!(
+        compacted.content_at(&before),
+        Err(Error::BeforeHistory)
+    ));
+    assert_eq!(compacted.content_at(&graph.version()).unwrap(), kept);
+    assert_eq!(
+        compacted.content_at(&at).unwrap(),
+        graph.content_at(&at).unwrap()
+    );
+}
+
+#[test]
+fn text_that_is_not_utf8_is_refused() {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_block(None, None, "A").unwrap();
+    let content = Content::of(&graph).unwrap();
+    let mut bytes = content.chunks()[0].bytes().to_vec();
+    assert!(Chunk::read(&bytes).is_ok());
+    // The text is the last byte: a lone continuation byte isn't text.
+    *bytes.last_mut().unwrap() = 0x80;
+    assert!(Chunk::read(&bytes).is_err());
 }

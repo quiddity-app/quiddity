@@ -32,6 +32,8 @@ pub enum Error {
         "those changes are by another replica editing as {0}, as this one has: merging them would leave the two different, so they were refused"
     )]
     Twin(NodeId),
+    #[error("that isn't a chunk or a manifest of a graph's content")]
+    BadContent,
     #[error("in quiddity.toml: {0}")]
     Settings(String),
 }

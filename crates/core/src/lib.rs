@@ -38,7 +38,7 @@ mod tidy;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use check::Flag;
-pub use content::{Chunk, Content, Digest};
+pub use content::{Chunk, ChunkBlock, Content, Digest};
 pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use error::{Error, Result};

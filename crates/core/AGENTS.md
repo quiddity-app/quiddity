@@ -112,6 +112,21 @@ and a device vouches for each newcomer it hands the graph to
 (`vouch_for`). A blank replica must not edit (or vouch) before it joins: an
 edit with nothing beneath it can't be applied by a compacted replica.
 
+## History's contents
+
+- **A `Digest` is the plain BLAKE3 hash of the bytes it names**, so a chunk or
+  manifest is a blob under its own digest in the node's store. Changing a tag or
+  the encoding changes every digest ever recorded.
+- **`Graph::content_at` uses a state-only export, not `fork_at`**: Loro's
+  `fork_at` isn't implemented on a shallow document (`Not implemented: fork_at
+  on shallow docs`), which is a replica that has compacted, exactly where this
+  is needed. `a_commit_after_compaction…` and `compaction_takes_the_states_before_it`
+  pin both ends: a version before the history starts is `BeforeHistory`, one
+  after it is rebuilt.
+- **The readers don't trust their bytes.** A length is checked against what is
+  left, and a varint that doesn't fit is refused, so nothing in a chunk from
+  another device can make one allocate or panic.
+
 ## Undo
 
 - **Opt-in.** `enable_undo` binds Loro's `UndoManager` to this replica; the
