@@ -17,7 +17,7 @@ quiddity-view = { path = "../view" }
 
 [dev-dependencies]
 # `cargo_bench_support` is what `cargo criterion` reads, and all Bencher needs.
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
 gungraun = "0.20"
 
 # Each is its own harness, so that `bencher run` reads one tool's output.
