@@ -16,7 +16,7 @@ use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, 
 
 use crate::blobs::{BlobError, Blobs, Hash};
 
-fn hash_of(digest: Digest) -> Hash {
+pub(crate) fn hash_of(digest: Digest) -> Hash {
     Hash::from_bytes(*digest.as_bytes())
 }
 
