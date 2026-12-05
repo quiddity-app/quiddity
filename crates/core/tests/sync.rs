@@ -288,7 +288,7 @@ proptest! {
                 }
                 Step::Store(r) => replicas[r].record_stored(&r.to_string(), now()).unwrap(),
                 Step::Compact(r) => {
-                    let Some(at) = replicas[r].compaction_point(now(), ACTIVE) else { continue };
+                    let Some(at) = replicas[r].compaction_point(now(), ACTIVE, u64::MAX) else { continue };
                     let before = layout(&replicas[r]);
                     replicas[r] = Graph::from_snapshot(&replicas[r].shallow_snapshot(&at).unwrap()).unwrap();
                     prop_assert_eq!(layout(&replicas[r]), before);
