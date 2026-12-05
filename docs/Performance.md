@@ -55,7 +55,6 @@
 	- **That is a small change, and the interaction was not slow to begin with** in this setup: about 8 to 12 ms a key on a real CPU. It did not show the stall that makes adding, indenting and outdenting feel slow in the app, so the cause there is not found. The first query after a structural edit rebuilds the index, 219 ms native in the `scale` example above (see "Not done"), which the browser run did not reach; the real shell, a real graph and a webview other than Chromium are all different. Measure there before changing more.
 	- Not done, in the order it would pay
 		- **Search and completion in a worker**, which has its own replica fed with the updates the page makes, so that a search of 3,150 pages (120 ms of text search) never holds up a keystroke. A facet may already return a promise, and link completion already takes its answer after the key, so neither changes shape. The cost is a second copy of the graph in memory and an answer a moment behind.
-		- **The graph view's layout in a worker.** `d3-force` ticks in the page, and restarts at full heat when entities arrive.
 		- **The whole replica in a worker** would need every read to be asynchronous, which `useSyncExternalStore` and the kept reads don't allow. Not planned.
 - Code: `Graph::scan`, `scan_reusing` and `Index::from_scan` in `quiddity-core`, `Corpus` and `Change` in `crates/view/src/lib.rs`.
 - The graph view
@@ -68,12 +67,13 @@
 		  | zoomed in, pan | 7 and 11 | 10 and 18 |
 		  | zoomed in, zoom | 9 and 28 | 14 and 43 |
 		  | zoomed in, hover over nodes | 7 and 8 | 17 and 39 |
-		  | settling, from page start | 10 s | 77 s |
+		  | settling, from page start | 10 s | 77 s (most of it the benchmark making the graph, below) |
 	- What the numbers say
 		- **A frame costs by the size of the graph, not by what is on screen.** `paint` builds a path for every link and every node and strokes them, whatever the zoom, so zoomed in on a few nodes costs about what zoomed out does. Nothing is left out for being off screen or too small to see: zoomed out, a node is a fraction of a pixel across and is still an arc, filled and stroked.
 		- **Hovering scans the whole graph several times** while a node is focused: two scans of the nodes and the focused node drawn again, and four scans of the links, filtered by weight, so each link is drawn at most twice.
 		- **Zoom has spikes of 100 to 400 ms, a frame or two at a time, which pan never has, and a dense display is slow all the time.** Both were how wide a link was. Skia strokes a line of a device pixel or less as a hairline, and anything wider with its full stroker, which for 6,000 links costs about six times as much: a frame was 10 ms one way and 60 ms the other. A link was exactly one CSS pixel wide. At a pixel ratio of 1 that sits on the edge, and as the zoom changed the rounding put some frames on each side (pan never changes the zoom, so it never had them); at a pixel ratio of 2 it is two device pixels, so every frame was the slow kind. Found by turning off one kind of draw call at a time on the 3,000-page graph: only the link stroke's removal took the spikes away, and then a width of 0.98 pixels had none while 1.02 had a median of 60 ms.
-		- **The layout is slow to settle**: `d3-force` ticks once a frame, each tick is a repaint, and 3,000 pages took over a minute from the page starting to the layout being settled (startup is a few seconds of that). It only runs for entities with no remembered place.
+		- **The layout took the page's frames while it ran**: `d3-force` ticked in the page, about 30 ms a tick at 3,000 pages (6 ms at 1,000), and it takes about 300 ticks to settle, each one a frame the page could not draw. It only runs for entities with no remembered place.
+		- **The 77 seconds above was mostly not the layout.** Split in the browser, 3,000 pages took about 50 s before the first draw, in one task: that is the benchmark's own graph, which `?crowded` makes entity by entity through the WASM replica, and not something a real graph does, since it loads a snapshot. The layout was 16 s of it (6 s at 1,000 pages).
 	- What was done, and what it bought. Milliseconds a frame at 3,000 pages, median and 95th percentile, before and after
 		- | | before | after |
 		  |---|---|---|
@@ -96,4 +96,15 @@
 		  | pixel ratio 2, 1,000 pages, zoom: median and 95th percentile | 34 and 166 ms | 8 and about 40 ms |
 		- **On a dense display a link is half as thick on screen** as it was (one device pixel, not two), so a little fainter. That is the price of the hairline; the nodes' outlines stay a CSS pixel, since they cost almost nothing to stroke.
 		- The benchmark runs at a pixel ratio of 1, so it would not have found the dense-display cost, and the Bencher series do not show it. The `links are hairlines` tests in `e2e/graph.spec.ts` hold the width instead, at both ratios.
-	- Not done, in the order it would pay: zoomed in with hover, where `drawFocused` scans every node twice (those that are dimmed, then those that aren't); laying out in a worker, so that the layout isn't a repaint a frame.
+	- The layout in a worker. `lib/layout.ts` is the simulation with nothing of the page in it, `layout.worker.ts` runs it, and the page copies each frame's positions into its nodes. Measured by loading `?crowded=<n>` in headless Chromium and watching the frames between the first draw and the layout being settled, and the tasks over 50 ms from the page starting to load (so including the benchmark making its graph before the first draw)
+		- | | before | after |
+		  |---|---|---|
+		  | 1,000 pages: frame, median and 95th percentile | 16.7 and 33 ms | 16.7 and 16.7 ms |
+		  | 3,000 pages: frame, median and 95th percentile | 50 and 83 ms | 16.7 and 50 ms |
+		  | 3,000 pages: tasks over 50 ms, from page start | 166, 60 s in all | 5: one of 50 s, the benchmark making the graph, and four of 0.4 s in all |
+		  | 3,000 pages: first draw to settled | 16.4 s | 12.3 s |
+		- **The page keeps its frames while the graph settles**, which is what the change is for. It does not make the layout much quicker: it is still about 300 ticks, so 6 to 12 s at these sizes, and a worker is its own thread but no faster than the page's. That also answers whether to run some ticks before the first render: no, the first draw does not wait for the layout, and the graph is drawn as it settles.
+		- **A drag goes to the worker as the pointer moves** (the dragged node is held where the pointer is, and drawn there at once), so the rest untangles around it a frame or so behind.
+		- **Where there is no worker, or it will not start, the layout runs in the page as it did**, from the problem it was last given; the canvas says which (`data-layout`). The static export's worker is a same-origin script, which the app's content security policy (`script-src 'self'`) allows, but that has not been tried in a built webview.
+	- Hover while zoomed in was looked at and left alone. It is 17 and 39 ms a frame against 10 and 18 for a pan, so about 7 ms more, and `drawFocused`'s two scans of the nodes are not where it goes: with each of `stroke`, `fill` and `fillText` turned off in turn on the 3,000-page graph, only the links' stroke moved the frame (to about 8 ms), and the nodes' strokes and fills moved it by under a millisecond. Dimming the links is not it either (the same stroke at full alpha costs the same). A hover frame repaints the whole graph, and the stroke of the links is most of what that costs
+	- Not done, in the order it would pay: **a cached layer for the links**, so that a hover or a pan doesn't stroke thousands of hairlines again for a picture that hasn't changed (it has to be redrawn when the view or the layout changes, and a focus dims it, so there would be two); fewer ticks to settle, or each one cheaper, since the worker only hides the cost.

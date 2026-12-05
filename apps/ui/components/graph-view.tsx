@@ -4,17 +4,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { useRouter } from 'next/navigation';
 import { drag, type D3DragEvent } from 'd3-drag';
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type Simulation,
-  type SimulationLinkDatum,
-  type SimulationNodeDatum,
-} from 'd3-force';
 import { pointer, select, type Selection } from 'd3-selection';
 import 'd3-transition';
 import {
@@ -28,20 +17,15 @@ import { Region, Skeleton } from './boundary';
 import { useView } from './use-view';
 import { Button } from './ui';
 
+import type { SimulationLinkDatum, SimulationNodeDatum } from 'd3-force';
 import type { Connections } from '@/lib/model';
+import type { Frame, Problem } from '@/lib/layout';
 
-import {
-  filterConnections,
-  HIDE_ALL,
-  type GraphShow,
-} from '@/lib/graph-filter';
 import { fitTransform, largestGroup } from '@/lib/graph-fit';
 import {
   LABEL_PX,
   LINK_DEVICE_PX,
   labelFits,
-  linkStrength,
-  linkWeight,
   radius as nodeRadius,
 } from '@/lib/graph-style';
 import {
@@ -49,6 +33,12 @@ import {
   cachedTransform as cachedTransformOf,
   remember,
 } from '@/lib/graph-layout';
+import {
+  filterConnections,
+  HIDE_ALL,
+  type GraphShow,
+} from '@/lib/graph-filter';
+import { startLayout } from '@/lib/layout-client';
 import { useRead } from '@/lib/use-graph';
 
 interface Node extends SimulationNodeDatum {
@@ -302,29 +292,21 @@ export function draw(
   let incident = new Map<string, Link[]>();
   let edges: Connections['edges'] = [];
   let view: ZoomTransform = zoomIdentity;
-  const simulation: Simulation<Node, Link> = forceSimulation<Node>()
-    // d3's default strength, 1 / the fewer links of the two ends, scaled by
-    // the link's weight: a spring between two hubs is slack, so hubs don't
-    // drag each other into a knot.
-    .force(
-      'link',
-      forceLink<Node, Link>()
-        .id((n) => n.id)
-        .distance(60)
-        .strength((l) => {
-          const { source: a, target: b } = l as { source: Node; target: Node };
-          return linkStrength(linkWeight(l.weak), a.degree, b.degree);
-        }),
-    )
-    .force('charge', forceManyBody<Node>().strength(-40))
-    .force(
-      'collide',
-      forceCollide<Node>().radius((n) => radius(n) * 1.25),
-    )
-    // Loose islands drift towards the middle rather than away for good.
-    .force('x', forceX<Node>().strength(0.02))
-    .force('y', forceY<Node>().strength(0.02))
-    .stop();
+  // The layout runs off this thread, and reports where everything is: `frame`
+  // copies that into the nodes (by index, in the order `update` gave them).
+  const layout = startLayout(
+    (frame) => {
+      onFrame(frame);
+    },
+    () => {
+      // A cold problem sends no frame, so nothing else would say it moved.
+      canvas.dataset.layout = 'page';
+    },
+  );
+  // Which problem the layout was last given, and the nodes it was for: a frame
+  // for an earlier one has the wrong entities in its places.
+  let generation = 0;
+  let laidOut: Node[] = [];
 
   let neighbours = new Map<string, Set<string>>();
   let focused: string | null = null;
@@ -517,12 +499,6 @@ export function draw(
   // Entities placed by this layout run and not yet settled: they are the only
   // ones free to move.
   const unsettled = new Set<string>();
-  const release = () => {
-    for (const n of nodes) {
-      n.fx = null;
-      n.fy = null;
-    }
-  };
 
   let items:
     Selection<HTMLAnchorElement, Node, HTMLElement, unknown> | undefined;
@@ -530,6 +506,9 @@ export function draw(
   // `settled` says when. Nothing in the page reads them, but tests do.
   const settle = (still: boolean) => {
     canvas.dataset.settled = String(still);
+    // For tests: whether the layout is in a worker, as it should be, or has
+    // fallen back to the page's own thread.
+    canvas.dataset.layout = layout.where();
     if (!still) {
       return;
     }
@@ -538,11 +517,28 @@ export function draw(
       .attr('data-y', (n) => n.y ?? null);
   };
 
-  simulation.on('tick', repaint);
-  simulation.on('end', () => {
-    simulation.stop();
+  const onFrame = (frame: Frame) => {
+    if (frame.generation !== generation) {
+      return;
+    }
+    const { position } = frame;
+    for (const [i, n] of laidOut.entries()) {
+      // A node being dragged is where the pointer has it, which is newer than
+      // anything the layout has heard.
+      if (n === dragged && moved) {
+        continue;
+      }
+      n.x = position[2 * i];
+      n.y = position[2 * i + 1];
+    }
+    // A `done` that was already on its way when the drag began says nothing
+    // about the layout now: `stir` has it moving again, and it says so itself
+    // once the drag lets go.
+    if (frame.state === 'running' || (dragged && moved)) {
+      repaint();
+      return;
+    }
     unsettled.clear();
-    release();
     save();
     settle(true);
     repaint();
@@ -552,7 +548,7 @@ export function draw(
       tracking = false;
       fit(null, true);
     }
-  });
+  };
 
   // True while the view is ours to frame: no remembered view, and no pan or zoom yet.
   let tracking = cachedTransform() === null;
@@ -575,6 +571,11 @@ export function draw(
     }
     return best;
   };
+
+  /** Whether the layout's entity at this node's index is still this node: an
+   * update that removed it gives the index to another. */
+  const holds = (n: Node): n is Node & { index: number } =>
+    n.index !== undefined && nodes[n.index] === n;
 
   const behaviour: ZoomBehavior<HTMLCanvasElement, unknown> = zoom<
     HTMLCanvasElement,
@@ -732,20 +733,25 @@ export function draw(
       if (!moved) {
         moved = true;
         settle(false);
-        simulation.alphaTarget(0.2).restart();
         // Let everything go, so the rest can untangle around the dragged node.
-        release();
+        layout.send({ kind: 'stir' });
       }
-      n.fx = (event.x - view.x) / view.k;
-      n.fy = (event.y - view.y) / view.k;
+      n.x = (event.x - view.x) / view.k;
+      n.y = (event.y - view.y) / view.k;
+      repaint();
+      if (holds(n)) {
+        layout.send({ kind: 'grab', index: n.index, x: n.x, y: n.y });
+      }
       canvas.dataset.grabbed = `${event.x},${event.y}`;
     })
     .on('end', (event: Drag) => {
       if (moved) {
-        simulation.alphaTarget(0);
+        layout.send({ kind: 'cool' });
       }
-      event.subject.node.fx = null;
-      event.subject.node.fy = null;
+      const n = event.subject.node;
+      if (holds(n)) {
+        layout.send({ kind: 'drop', index: n.index });
+      }
       dragged = null;
       delete canvas.dataset.grabbed;
     });
@@ -791,13 +797,21 @@ export function draw(
           }
         }
       }
-      // Whether or not anything moves, the simulation is told what there is:
-      // it is what turns a link's ends from IDs into the nodes `paint` draws
-      // between, and a link left as IDs is not drawn.
-      simulation.nodes(nodes);
-      simulation
-        .force<ReturnType<typeof forceLink<Node, Link>>>('link')
-        ?.links(links);
+      // A link's ends are IDs until they are found: `paint` draws a link
+      // between the nodes, and one left as IDs is not drawn. Whether or not
+      // anything moves, every link whose ends are there is joined to them.
+      for (const [i, n] of nodes.entries()) {
+        n.index = i;
+      }
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+      for (const l of links) {
+        const from = byId.get(l.source as string);
+        const to = byId.get(l.target as string);
+        if (from && to) {
+          l.source = from;
+          l.target = to;
+        }
+      }
       // For tests: how many links are drawn (those whose ends were found), and
       // how many of them are weak.
       const drawn = links.filter((l) => typeof l.source === 'object');
@@ -826,34 +840,58 @@ export function draw(
         .attr('aria-current', (n) => (n.id === current ? 'page' : null))
         .text((n) => n.title);
 
-      // The simulation is what turns a link's IDs into the nodes it joins, so
-      // it must always be given them: when every entity has a remembered place
-      // nothing is unsettled, and without this the links stay as IDs and are
-      // never drawn.
-      simulation.nodes(nodes);
-      simulation
-        .force<ReturnType<typeof forceLink<Node, Link>>>('link')
-        ?.links(links);
-
-      if (unsettled.size > 0) {
-        for (const n of nodes) {
-          if (unsettled.has(n.id)) {
+      // Entities that have a position are held there while the new ones find
+      // theirs; with nothing new the layout is left still.
+      const held = new Uint8Array(nodes.length);
+      const hot = unsettled.size > 0;
+      if (hot) {
+        for (const [i, n] of nodes.entries()) {
+          // The node under the pointer is where the pointer has it, not where
+          // it was last saved.
+          if (unsettled.has(n.id) || n === dragged) {
             continue;
           }
           const remembered = cachedPosition(n.id);
-          n.fx = remembered?.x ?? n.x;
-          n.fy = remembered?.y ?? n.y;
-          if (n.fx !== undefined) {
-            n.x = n.fx;
-          }
-          if (n.fy !== undefined) {
-            n.y = n.fy;
-          }
+          n.x = remembered?.x ?? n.x;
+          n.y = remembered?.y ?? n.y;
+          held[i] = 1;
         }
+      }
+      const wired = links.filter(
+        (l) => typeof l.source === 'object' && typeof l.target === 'object',
+      );
+      const problem: Problem = {
+        degree: nodes.map((n) => n.degree),
+        position: Float64Array.from(nodes.flatMap((n) => [n.x ?? 0, n.y ?? 0])),
+        held,
+        ends: Uint32Array.from(
+          wired.flatMap((l) => [
+            (l.source as Node).index ?? 0,
+            (l.target as Node).index ?? 0,
+          ]),
+        ),
+        weak: Uint8Array.from(wired, (l) => (l.weak ? 1 : 0)),
+      };
+      generation += 1;
+      laidOut = nodes;
+      layout.send({
+        kind: 'set',
+        generation,
+        problem,
+        heat: hot ? 'hot' : 'cold',
+      });
+      // A drag in progress is held again, at its node's index in this problem.
+      if (dragged && holds(dragged)) {
+        layout.send({
+          kind: 'grab',
+          index: dragged.index,
+          x: dragged.x ?? 0,
+          y: dragged.y ?? 0,
+        });
+      }
+      if (hot) {
         settle(false);
-        simulation.alpha(1).restart();
       } else {
-        simulation.alpha(0).stop();
         save();
         settle(true);
       }
@@ -872,7 +910,7 @@ export function draw(
       repaint();
     },
     stop() {
-      simulation.stop();
+      layout.close();
       save();
       cancelAnimationFrame(frame);
       observer.disconnect();
