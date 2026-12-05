@@ -62,6 +62,10 @@ jobs:
     # threshold of the branch and testbed that the run doesn't name, so the
     # second run would remove the first's. A threshold that is no longer wanted
     # is removed on Bencher.
+    # With two runs of history a t-test has almost no spread to measure, and its
+    # limit sits next to the baseline: the first alert on Bencher was a benchmark
+    # on its third run. It waits for 8, so that a new benchmark isn't judged
+    # before it has been seen to vary.
     - name: Track the base branch (timed)
       if: github.event_name == 'push'
       env:
@@ -76,6 +80,7 @@ jobs:
           --threshold-measure latency \
           --threshold-metric median \
           --threshold-test t_test \
+          --threshold-min-sample-size 8 \
           --threshold-max-sample-size 64 \
           --threshold-upper-boundary 0.99 \
           "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
