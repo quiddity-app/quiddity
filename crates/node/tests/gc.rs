@@ -13,9 +13,12 @@ use std::process::Command;
 use jiff::{SignedDuration, Timestamp};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::{Asset, BlockId, Graph, Index, Version};
+use quiddity_core::{Asset, BlockId, Commit, Content, Digest, Graph, Index, Session, Version};
 use quiddity_node::blobs::{Blobs, Hash};
 use quiddity_node::gc::{Collected, Ledger, collect};
+use quiddity_node::history_blobs::write_contents;
+use quiddity_node::keyring::Keyring;
+use quiddity_node::store::Store;
 
 const DAY: SignedDuration = SignedDuration::from_hours(24);
 
@@ -257,6 +260,149 @@ async fn the_grace_period_is_waited_out_even_when_everyone_has_seen_it() {
     let early = w.collect(t0() + DAY * 2, DAY * 3, false).await;
     assert!(early.removed.is_empty());
     assert_eq!(w.stored().await.len(), 2);
+}
+
+impl World {
+    /// Records the graph's commits and writes their contents, and returns the
+    /// commits and every blob that holds them.
+    async fn with_history(&self) -> (Vec<Commit>, BTreeSet<Hash>) {
+        let blobs = Blobs::open(self.path()).await.unwrap();
+        let before = blobs.stored().await.unwrap();
+        let commits = self
+            .graph
+            .cut_commits(self.graph.node_id(), Session::Begins, t0())
+            .unwrap();
+        for commit in &commits {
+            self.graph.record_commit(commit).unwrap();
+        }
+        let done = write_contents(&self.graph, &blobs, &self.graph.commits())
+            .await
+            .unwrap();
+        assert_eq!(done.written, commits.len());
+        let history = &blobs.stored().await.unwrap() - &before;
+        blobs.shutdown().await.unwrap();
+        (self.graph.commits(), history)
+    }
+}
+
+/// History's blobs are named by nothing in the graph's text, and are kept
+/// all the same while their commits are, and go once the commits are folded
+/// away and the grace has passed, like any other file nothing refers to.
+#[tokio::test]
+async fn the_blobs_of_history_are_kept_until_their_commits_are_folded() {
+    let w = World::new().await;
+    let (commits, history) = w.with_history().await;
+    assert!(history.len() > 1, "chunks and manifests");
+
+    w.collect(t0(), DAY, false).await;
+    w.everyone_stores(t0() + DAY * 2);
+    let kept = w.collect(t0() + DAY * 2, DAY, false).await;
+    assert_eq!(kept.removed, BTreeSet::from([w.dropped]));
+    assert!(w.stored().await.is_superset(&history));
+
+    let keys: Vec<_> = commits.iter().map(|c| c.key).collect();
+    w.graph.fold_commits(&keys).unwrap();
+    w.collect(t0() + DAY * 3, DAY, false).await;
+    w.everyone_stores(t0() + DAY * 5);
+    let gone = w.collect(t0() + DAY * 5, DAY, false).await;
+    assert_eq!(gone.removed, history);
+    assert_eq!(w.stored().await, BTreeSet::from([w.kept]));
+}
+
+/// The store falls back to its previous generation when the current snapshot
+/// can't be decoded, and that may still list a commit the graph has since
+/// folded away: the blobs of such a commit stay, so that what it falls back to
+/// can read its own history.
+#[tokio::test]
+async fn the_blobs_of_a_commit_the_previous_generation_lists_are_kept() {
+    let w = World::new().await;
+    let (commits, history) = w.with_history().await;
+    let store = Store::new(w.path(), Keyring::new(w.path()));
+    store.save(&w.graph).unwrap();
+    // Enough to push the log past half the snapshot, so that the next save
+    // writes a snapshot afresh and leaves this one as the previous generation.
+    for i in 0..400 {
+        w.graph
+            .create_block(None, None, &format!("filler {i}"))
+            .unwrap();
+    }
+    store.save(&w.graph).unwrap();
+    assert!(store.previous().unwrap().is_some());
+
+    let keys: Vec<_> = commits.iter().map(|c| c.key).collect();
+    w.graph.fold_commits(&keys).unwrap();
+    // The store's own device counts too, and has to have seen the sighting.
+    let me = store.key().unwrap().public().to_string();
+    w.collect(t0(), DAY, false).await;
+    w.everyone_stores(t0() + DAY * 5);
+    w.graph.record_stored(&me, t0() + DAY * 5).unwrap();
+    let done = w.collect(t0() + DAY * 5, DAY, false).await;
+    assert_eq!(done.removed, BTreeSet::from([w.dropped]));
+    assert!(w.stored().await.is_superset(&history));
+}
+
+/// A chunk two commits share stays while either is in history: folding the
+/// first takes its own blobs and leaves the second's whole.
+#[tokio::test]
+async fn a_chunk_a_folded_commit_shared_stays_for_the_one_that_remains() {
+    let w = World::new().await;
+    let (first, first_blobs) = w.with_history().await;
+    w.graph.create_block(None, None, "later").unwrap();
+    w.graph.commit();
+    let blobs = Blobs::open(w.path()).await.unwrap();
+    let node = w.graph.node_id();
+    let later = w.graph.cut_commits(node, Session::Continues, t0()).unwrap();
+    assert_eq!(later.len(), 1);
+    for commit in &later {
+        w.graph.record_commit(commit).unwrap();
+    }
+    write_contents(&w.graph, &blobs, &w.graph.commits())
+        .await
+        .unwrap();
+    blobs.shutdown().await.unwrap();
+
+    let keys: Vec<_> = first.iter().map(|c| c.key).collect();
+    w.graph.fold_commits(&keys).unwrap();
+    w.collect(t0(), DAY, false).await;
+    w.everyone_stores(t0() + DAY * 2);
+    w.collect(t0() + DAY * 2, DAY, false).await;
+
+    let remaining = w.graph.commits();
+    assert_eq!(remaining.len(), 1);
+    let blobs = Blobs::open(w.path()).await.unwrap();
+    let state = blobs
+        .read_content(remaining[0].content.unwrap())
+        .await
+        .unwrap();
+    blobs.shutdown().await.unwrap();
+    assert!(state.len() > 1, "its shared chunks are all still there");
+    // What only the folded commits held has gone.
+    let stored = w.stored().await;
+    assert!(first_blobs.iter().any(|h| !stored.contains(h)));
+}
+
+/// A manifest that can't be read protects itself and nothing else, and isn't
+/// an error: that is a reason to look, not to delete.
+#[tokio::test]
+async fn a_manifest_that_cannot_be_read_is_kept_and_is_not_an_error() {
+    let w = World::new().await;
+    let blobs = Blobs::open(w.path()).await.unwrap();
+    let stray = blobs.put(&b"not a manifest"[..]).await.unwrap();
+    blobs.shutdown().await.unwrap();
+    let mut commit = w
+        .graph
+        .cut_commits(w.graph.node_id(), Session::Begins, t0())
+        .unwrap()
+        .remove(0);
+    commit.content = Some(Digest::from_bytes(*stray.as_bytes()));
+    w.graph.record_commit(&commit).unwrap();
+    w.collect(t0(), DAY, false).await;
+    w.everyone_stores(t0() + DAY * 2);
+    let done = w.collect(t0() + DAY * 2, DAY, false).await;
+    assert_eq!(done.removed, BTreeSet::from([w.dropped]));
+    assert!(w.stored().await.contains(&stray));
+    // The content it names isn't any content at all.
+    assert!(Content::read_manifest(b"not a manifest").is_err());
 }
 
 /// A device that hasn't stored a version from after the file was dropped may

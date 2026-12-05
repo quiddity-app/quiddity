@@ -315,31 +315,9 @@ impl Store {
         if verdict != "ok" {
             return Err(self.not_ours(format!("it is damaged: {verdict}")));
         }
-        // A generation is its snapshot and the chunks of updates saved since.
-        let generation = |id: i64| -> Result<Option<Generation>, StoreError> {
-            let Some(base) = db
-                .query_row("SELECT data FROM snapshot WHERE id = ?1", [id], |r| {
-                    r.get(0)
-                })
-                .optional()?
-            else {
-                return Ok(None);
-            };
-            let log = db
-                .prepare("SELECT data FROM update_log WHERE generation = ?1 ORDER BY seq")?
-                .query_map([id], |r| r.get(0))?
-                .collect::<Result<_, _>>()?;
-            Ok(Some(Generation { base, log }))
-        };
-        let assemble = |held: &Generation| {
-            let graph = Graph::from_snapshot(&held.base)?;
-            for chunk in &held.log {
-                graph.import(chunk)?;
-            }
-            Ok::<_, quiddity_core::Error>(graph)
-        };
         // A file with a key and no graph is a device that has none yet.
-        let current = generation(CURRENT)?.ok_or_else(|| StoreError::Missing(self.dir.clone()))?;
+        let current =
+            read_generation(&db, CURRENT)?.ok_or_else(|| StoreError::Missing(self.dir.clone()))?;
         debug!(
             bytes = current.base.len(),
             updates = current.log.len(),
@@ -360,7 +338,7 @@ impl Store {
                 // empty graph, but the previous generation is better than
                 // refusing to start. It may be behind what peers know this
                 // device stored: they will say so.
-                let Some(previous) = generation(PREVIOUS)? else {
+                let Some(previous) = read_generation(&db, PREVIOUS)? else {
                     return Err(e.into());
                 };
                 let graph = assemble(&previous).map_err(|_| e)?;
@@ -370,6 +348,14 @@ impl Store {
                 Ok(graph)
             }
         }
+    }
+
+    /// The previous generation as a graph, if there is one and it can be read:
+    /// what [`Store::load`] falls back to when the current snapshot can't be
+    /// decoded. Nothing is kept of it, and it isn't the graph this device edits.
+    pub fn previous(&self) -> Result<Option<Graph>, StoreError> {
+        let db = self.open()?;
+        Ok(read_generation(&db, PREVIOUS)?.and_then(|held| assemble(&held).ok()))
     }
 
     fn durable(&self) -> MutexGuard<'_, Version> {
@@ -1074,6 +1060,32 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// A generation is its snapshot and the chunks of updates saved since.
+fn read_generation(db: &Connection, id: i64) -> Result<Option<Generation>, StoreError> {
+    let Some(base) = db
+        .query_row("SELECT data FROM snapshot WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let log = db
+        .prepare("SELECT data FROM update_log WHERE generation = ?1 ORDER BY seq")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(Some(Generation { base, log }))
+}
+
+/// The graph a generation holds.
+fn assemble(held: &Generation) -> Result<Graph, quiddity_core::Error> {
+    let graph = Graph::from_snapshot(&held.base)?;
+    for chunk in &held.log {
+        graph.import(chunk)?;
+    }
+    Ok(graph)
 }
 
 /// A snapshot and the chunks of updates saved after it, as read.
