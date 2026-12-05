@@ -9,15 +9,21 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use loro::{ExportMode, LoroDoc, UpdateOptions};
+use loro::{ExportMode, LoroDoc, LoroValue, UpdateOptions, ValueOrContainer};
 
 use crate::error::Result;
 use crate::graph::{BlockId, Graph, Scanned};
 
+/// The map in the document from the ID of a block a rebase made again to the
+/// block made for it.
+pub(crate) const REWRITTEN: &str = "rewritten";
+
 /// What a rebase did that its caller has to know about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rebased {
-    /// Each block `ours` created, and the block made for it here.
+    /// Each block `ours` created, and the block here that stands for it: one
+    /// made now, or one an earlier rebase of the same state made, which is
+    /// found again rather than made twice.
     pub renamed: BTreeMap<BlockId, BlockId>,
     /// Blocks `ours` moved that couldn't be put where it put them, because the
     /// place had gone or the move would have made a cycle. They stay where
@@ -61,9 +67,25 @@ impl Graph {
             let before = before.map(|b| done.renamed.get(&b).copied().unwrap_or(b));
             match base_by.get(&block.id) {
                 None => {
-                    let parent = self.nearest(block.parent, &ours_by, &done.renamed);
-                    let at = self.place(block.id, parent, before, index);
-                    let made = self.create_block(parent, Some(at), &block.text)?;
+                    // Two devices that were away together and synced with each
+                    // other hold the same new blocks: the second to come back
+                    // finds what the first made.
+                    let found = self
+                        .rewrite_record(block.id)
+                        .filter(|(made, _)| self.contains(*made));
+                    let made = if let Some((made, source)) = found {
+                        // The second to come back may have typed more into it
+                        // since: bring that over, on top of what the first
+                        // left, as for a block that was always here.
+                        self.replay_text(made, &source, &block.text, &mut done)?;
+                        made
+                    } else {
+                        let parent = self.nearest(block.parent, &ours_by, &done.renamed);
+                        let at = self.place(block.id, parent, before, index);
+                        let made = self.create_block(parent, Some(at), &block.text)?;
+                        self.record_rewrite(block.id, made, &block.text)?;
+                        made
+                    };
                     done.renamed.insert(block.id, made);
                 }
                 Some(was) => {
@@ -98,6 +120,36 @@ impl Graph {
         self.children(block)
             .into_iter()
             .any(|child| wanted(child) || self.holds_any(child, wanted))
+    }
+
+    /// Records that `new` was made for `old` by a rebase, from `text`,
+    /// replacing an earlier record whose block has since gone. The text is
+    /// what a later rebase of the same block measures its own changes from.
+    fn record_rewrite(&self, old: BlockId, new: BlockId, text: &str) -> Result<()> {
+        // Edits not yet committed are the user's, and stay undoable.
+        self.commit();
+        self.doc()
+            .get_map(REWRITTEN)
+            .insert(&old.to_string(), format!("{new}\n{text}"))?;
+        self.commit_history();
+        Ok(())
+    }
+
+    /// The block a rebase made for `old`, if one has.
+    #[must_use]
+    pub fn rewrite_of(&self, old: BlockId) -> Option<BlockId> {
+        self.rewrite_record(old).map(|(new, _)| new)
+    }
+
+    /// The block a rebase made for `old` and the text it was made from.
+    fn rewrite_record(&self, old: BlockId) -> Option<(BlockId, String)> {
+        let Some(ValueOrContainer::Value(LoroValue::String(record))) =
+            self.doc().get_map(REWRITTEN).get(&old.to_string())
+        else {
+            return None;
+        };
+        let (new, text) = record.split_once('\n')?;
+        Some((new.parse().ok()?, text.to_owned()))
     }
 
     /// Moves `block` to where `ours` put it, if this graph hasn't moved it.
