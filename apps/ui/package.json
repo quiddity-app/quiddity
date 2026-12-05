@@ -15,7 +15,8 @@
     "prelint": "pnpm wasm",
     "lint": "eslint",
     "format": "eslint --fix",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bench": "playwright test -c playwright.bench.config.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

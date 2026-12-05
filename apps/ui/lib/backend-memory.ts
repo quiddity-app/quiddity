@@ -99,6 +99,45 @@ function seeded(): Replica {
   return replica;
 }
 
+/**
+ * A large made-up graph, for measuring the graph view: `count` pages, each
+ * linking to one to three earlier ones, picked in proportion to how many links
+ * a page already has, so a few become hubs and most stay leaves, as in a real
+ * graph. The same pages and links every time, so runs can be compared.
+ */
+function crowded(count: number): Replica {
+  const replica = Replica.empty();
+  let state = 0x2_f6_e2_b1;
+  const random = () => {
+    // mulberry32: small, and the same sequence on every machine.
+    state = (state + 0x6d_2b_79_f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+  // Every end of every link so far, so a pick from it is a pick by degree.
+  const ends: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const wanted = i === 0 ? 0 : 1 + (i % 3);
+    const chosen = new Set<number>();
+    for (let j = 0; j < wanted; j++) {
+      const pick =
+        ends.length > 0 && random() < 0.8
+          ? ends[Math.floor(random() * ends.length)]!
+          : Math.floor(random() * i);
+      chosen.add(pick);
+    }
+    const links = [...chosen].map((n) => `[[Page ${n}]]`).join(', ');
+    entity(replica, `Page ${i}`, [
+      b(links === '' ? 'The first.' : `See ${links}.`),
+    ]);
+    for (const n of chosen) {
+      ends.push(n, i);
+    }
+  }
+  return replica;
+}
+
 /** What the page was started from, which another device would have too. */
 let started: Uint8Array | undefined;
 
@@ -182,6 +221,24 @@ function library(): GraphList | null {
 function keepLibrary(graphs: GraphList) {
   sessionStorage.setItem(LIBRARY_KEY, JSON.stringify(graphs));
 }
+/** The most pages `?crowded` will make. */
+const MAX_CROWDED = 10_000;
+
+/**
+ * What the page starts with: the small made-up graph, or with `?crowded=<n>`
+ * one of `n` pages, to see how the graph view copes with a big one.
+ */
+function startingReplica(): Replica {
+  const count = Number(
+    new URLSearchParams(window.location.search).get('crowded'),
+  );
+  // A link can name any size, so there is a limit: it is a way to look at a
+  // big graph, not to hang the page.
+  return Number.isInteger(count) && count > 0 && count <= MAX_CROWDED
+    ? crowded(count)
+    : seeded();
+}
+
 /** What `?firstrun` said, once the page has been asked. */
 let firstRun: string | false | undefined;
 
@@ -198,7 +255,7 @@ export const memoryBackend: Backend = {
     // `?blank` is a device that has joined nothing yet.
     started = new URLSearchParams(window.location.search).has('blank')
       ? Replica.blank().snapshot()
-      : seeded().snapshot();
+      : startingReplica().snapshot();
     return started;
   },
   // `?damaged` is a graph the shell couldn't open, and `?damaged=stubborn`

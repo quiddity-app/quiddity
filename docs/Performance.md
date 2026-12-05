@@ -58,3 +58,20 @@
 		- **The graph view's layout in a worker.** `d3-force` ticks in the page, and restarts at full heat when entities arrive.
 		- **The whole replica in a worker** would need every read to be asynchronous, which `useSyncExternalStore` and the kept reads don't allow. Not planned.
 - Code: `Graph::scan`, `scan_reusing` and `Index::from_scan` in `quiddity-core`, `Corpus` and `Change` in `crates/view/src/lib.rs`.
+- The graph view
+	- The [[Graph view]] is janky zoomed out and smooth zoomed in. Measured with the graph benchmark (`pnpm ui bench`, [[Benchmarks]]) in headless Chromium, on 1,000 pages with 2,000 links and on 3,000 with 6,000. Milliseconds a frame, median and 95th percentile
+		- | | 1,000 pages | 3,000 pages |
+		  |---|---|---|
+		  | zoomed out, pan | 6 and 6 | 13 and 25 |
+		  | zoomed out, zoom | 5 and 18 | 15 and 62 |
+		  | zoomed out, hover over nodes | 4 and 7 | 13 and 17 |
+		  | zoomed in, pan | 7 and 11 | 10 and 18 |
+		  | zoomed in, zoom | 9 and 28 | 14 and 43 |
+		  | zoomed in, hover over nodes | 7 and 8 | 17 and 39 |
+		  | settling, from page start | 10 s | 77 s |
+	- What the numbers say
+		- **A frame costs by the size of the graph, not by what is on screen.** `paint` builds a path for every link and every node and strokes them, whatever the zoom, so zoomed in on a few nodes costs about what zoomed out does. Nothing is left out for being off screen or too small to see: zoomed out, a node is a fraction of a pixel across and is still an arc, filled and stroked.
+		- **Hovering scans the whole graph several times** while a node is focused: two scans of the nodes and the focused node drawn again, and four scans of the links, filtered by weight, so each link is drawn at most twice.
+		- **Zoom has spikes of 100 to 300 ms**, a frame or two at a time, which pan never has. They are not at a zoom level that labels start at, and the same ones come with the labels' text turned off, so the cause is not found: a trace shows the time inside the canvas's rasterisation, with nothing under it.
+		- **The layout is slow to settle**: `d3-force` ticks once a frame, each tick is a repaint, and 3,000 pages took over a minute from the page starting to the layout being settled (startup is a few seconds of that). It only runs for entities with no remembered place.
+	- Not done, in the order it would pay: what makes zoom spike; laying out in a worker, so that the layout isn't a repaint a frame; paint hover once.
