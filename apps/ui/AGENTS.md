@@ -582,6 +582,12 @@ calls `draw()` once on mount and `update(data)` when the graph changes.**
   the links whose ends were found, which is what lets a test notice one that
   wasn't. Choices
   aren't remembered, and a hidden node's position is forgotten when next saved.
+- **`pnpm ui bench` times it** (`bench/graph.bench.ts`, `docs/Benchmarks.md`) on
+  `?crowded=<n>`, a made-up graph of `n` pages that the memory backend makes
+  instead of the small one. It runs in the page one event a frame, and reads a
+  pixel back to wait for the canvas to be drawn; a paint is otherwise rasterised
+  out of the page's sight and looks free. Run it before and after a change to
+  `paint`.
 - Labels are not drawn when a node is under `LABEL_DIAMETER` (10px) across
   on screen, except for the node hovered or focused. The canvas carries
   `data-labels`, how many the last paint drew, for tests.

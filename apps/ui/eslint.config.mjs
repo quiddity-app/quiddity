@@ -107,7 +107,7 @@ export default tseslint.config(
   {
     // The page under test is reached through `evaluate`, which hands back
     // whatever the page has, and `window.__quiddityRemote` has no types here.
-    files: ['e2e/**', 'e2e-dev/**'],
+    files: ['e2e/**', 'e2e-dev/**', 'bench/**'],
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off',
       '@typescript-eslint/no-unsafe-member-access': 'off',
@@ -121,7 +121,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['e2e/**', 'e2e-dev/**', 'playwright.config.ts'],
+    files: [
+      'e2e/**',
+      'e2e-dev/**',
+      'bench/**',
+      'playwright.config.ts',
+      'playwright.bench.config.ts',
+    ],
     rules: {
       'import/no-extraneous-dependencies': ['error', { devDependencies: true }],
       'import/export': 'off',

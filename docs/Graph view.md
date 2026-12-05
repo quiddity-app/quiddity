@@ -38,3 +38,5 @@
 	- The forces follow the Logseq graph viewer's: links 60 apart, repulsion −40, a collision radius of 1.25 times a node's, and a pull of 0.02 towards the middle, which is gentle enough not to disturb positions already settled.
 	- Dragging lets every node go first, so the rest can untangle around the dragged one, but only once the pointer moves, so a click does not stir the layout.
 	- The canvas, its hit-testing and its repaint once per frame follow a similar graph viewer of Logseq pages. A drawing is seen only by sight, so what a screen reader gets is the list of links, not the drawing.
+- How fast it is
+	- Measured by a benchmark on a made-up graph of any size, `?crowded=<n>` on the in-memory backend. What it found, and what has been done, is in [[Performance]]. [[Benchmarks]]

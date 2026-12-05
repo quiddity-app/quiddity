@@ -137,6 +137,72 @@ jobs:
           --adapter rust_gungraun \
           "GUNGRAUN_OUTPUT_FORMAT=json cargo bench -p quiddity-bench --bench hot"
 
+  # The graph view in a browser, timed by `pnpm ui bench` (docs/Benchmarks.md).
+  # Its own job: it needs Node, the WASM replica and Chromium, none of which the
+  # Rust benchmarks do, and a slow browser run shouldn't hold them up.
+  graph-view:
+    if: >-
+      github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: $/.github/actions/setup
+      with:
+        node: true
+    - run: pnpm install --frozen-lockfile
+    # Builds the replica's WASM, then the static export the benchmark serves.
+    - run: pnpm ui build
+    - run: pnpm --filter @quiddity/ui exec playwright install --with-deps chromium
+    - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
+    # As for the Rust benchmarks above: `main` records what a PR is compared
+    # with, and the PR starts from `main`'s results and thresholds. The
+    # benchmark writes Bencher's JSON to `--file` as it runs.
+    - name: Track the base branch
+      if: github.event_name == 'push'
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        bencher run \
+          --branch main \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter json_v0 \
+          --file apps/ui/bench-results/graph.json \
+          --threshold-measure latency \
+          --threshold-metric median \
+          --threshold-test t_test \
+          --threshold-max-sample-size 64 \
+          --threshold-upper-boundary 0.99 \
+          "pnpm ui bench"
+    - name: Compare the pull request with its base
+      if: github.event_name == 'pull_request'
+      env:
+        BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        bencher run \
+          --branch "$GITHUB_HEAD_REF" \
+          --hash "$HEAD_SHA" \
+          --start-point "$GITHUB_BASE_REF" \
+          --start-point-hash "$BASE_SHA" \
+          --start-point-clone-thresholds \
+          --start-point-reset \
+          --error-on-alert \
+          --github-actions "$GITHUB_TOKEN" \
+          --adapter json_v0 \
+          --file apps/ui/bench-results/graph.json \
+          "pnpm ui bench"
+
   archive:
     # A closed PR's branch is no longer compared with anything. `main` is the
     # baseline, and is never archived, even by a PR that has it as its head.
