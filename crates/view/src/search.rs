@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use quiddity_core::syntax::{
-    Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, nfc,
+    Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, nfc, normalise_name,
 };
 use quiddity_core::{BlockId, Index};
 use serde::Serialize;
@@ -298,18 +298,18 @@ pub struct TitleHit {
     pub score: i32,
     /// As [`Match::ranges`], in the title, or in `alias` when there is one.
     pub ranges: Vec<(usize, usize)>,
-    /// The alias that matched, when it beat the title: what the entity was
-    /// called, or is also called. The `link` is still to the title, which
-    /// the alias reaches.
+    /// The alias this hit is for, when it is not the title: what the entity
+    /// was called, or is also called. The `link` is to the alias, so that
+    /// choosing it writes the name that was picked.
     pub alias: Option<String>,
     /// The entity's properties, without repeats, in the order written.
     pub properties: Vec<HitProperty>,
-    /// The `#key(value)` qualifiers that make a link to this title reach this
+    /// The `#key(value)` qualifiers that make a link to this name reach this
     /// entity and no other, as they are written after the name. Empty when
     /// the title is not shared, or when nothing tells the entities apart.
     pub qualifiers: String,
-    /// What to write between the brackets to link here: the title, escaped
-    /// as needed, then the qualifiers.
+    /// What to write between the brackets to link here: the title or alias,
+    /// escaped as needed, then the qualifiers.
     pub link: String,
 }
 
@@ -400,10 +400,11 @@ fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qualifier> {
 }
 
 impl View {
-    /// The entities whose titles or aliases match `query` (see
-    /// [`fuzzy_match`]), best first and at most `limit`. An entity is found
-    /// once, by whichever of its names matches best, the title if it ties.
-    /// Equal scores are in title order.
+    /// The names that match `query` (see [`fuzzy_match`]), best first and at
+    /// most `limit`: each title, and each alias of an entity, is a hit of its
+    /// own, so an entity can be found by several names. An alias that is the
+    /// title as names are compared, or one the entity repeats, is left out.
+    /// Equal scores are in name order.
     pub fn search_titles(&self, query: &str, limit: usize) -> Result<Vec<TitleHit>> {
         let index = self.index()?;
         // Real entities come with the ID the index holds them by, so nothing
@@ -411,18 +412,20 @@ impl View {
         // ID, no aliases, no properties and no rivals to tell apart.
         let mut hits: Vec<(EntityRef, Option<BlockId>, Match, Option<String>)> = Vec::new();
         let mut consider = |entity: EntityRef, id: Option<BlockId>, aliases: Vec<&Value>| {
-            let mut best = fuzzy_match(query, &entity.title).map(|m| (m, None));
+            if let Some(m) = fuzzy_match(query, &entity.title) {
+                hits.push((entity.clone(), id, m, None));
+            }
+            let mut seen = vec![normalise_name(&entity.title)];
             for alias in aliases {
                 let alias = plain(alias);
-                let Some(m) = fuzzy_match(query, &alias) else {
+                let name = normalise_name(&alias);
+                if seen.contains(&name) {
                     continue;
-                };
-                if best.as_ref().is_none_or(|(b, _)| m.score > b.score) {
-                    best = Some((m, Some(alias)));
                 }
-            }
-            if let Some((m, alias)) = best {
-                hits.push((entity, id, m, alias));
+                seen.push(name);
+                if let Some(m) = fuzzy_match(query, &alias) {
+                    hits.push((entity.clone(), id, m, Some(alias)));
+                }
             }
         };
         for entity in index.entities() {
@@ -448,17 +451,18 @@ impl View {
             let cutoff = nth.2.score;
             hits.retain(|(_, _, m, _)| m.score >= cutoff);
         }
-        hits.sort_by_cached_key(|(e, _, m, _)| {
-            (Reverse(m.score), e.title.to_lowercase(), e.id.clone())
+        hits.sort_by_cached_key(|(e, _, m, alias)| {
+            let name = alias.as_ref().unwrap_or(&e.title).to_lowercase();
+            (Reverse(m.score), name, e.id.clone())
         });
         hits.truncate(limit);
         Ok(hits
             .into_iter()
             .map(|(entity, id, m, alias)| {
+                let name = alias.as_ref().unwrap_or(&entity.title);
                 let link = Link {
-                    name: entity.title.clone(),
-                    qualifiers: id
-                        .map_or_else(Vec::new, |id| qualifiers_for(&index, id, &entity.title)),
+                    name: name.clone(),
+                    qualifiers: id.map_or_else(Vec::new, |id| qualifiers_for(&index, id, name)),
                 };
                 TitleHit {
                     properties: id.map_or_else(Vec::new, |id| properties_of(&index, id)),

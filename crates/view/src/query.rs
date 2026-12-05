@@ -18,7 +18,7 @@ use crate::virtual_entity::Named;
 use crate::meta::{Inherited, Inverse};
 use crate::{Error, Facts, Result, TextFacts, View};
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityRef {
     pub id: String,
