@@ -14,7 +14,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   memory, into `DIR.new` (assets too, through the `Blobs` handle `serve` already holds: opening a second would fail) and then swapped over `DIR` by moving the old one to `DIR.old` first (a `DIR.old` with no `DIR` is put back before anything else, since it is then the only export). It refuses a `DIR` with files but no `quiddity.json`. It prints
   `exported N entities to DIR` when done: the signal can't report that, so
   callers wait for the line. Without `--export` the signal is logged and
-  ignored (the default action would kill the process).
+  ignored (the default action would kill the process). **The handler is
+  installed (`Stop::listen`) before `serving` is printed**, since callers send
+  the signal as soon as they read that line, and one that arrives first kills
+  the node; a test reads the process's caught signals rather than racing it.
 - **`serve --debug-http ADDR` is `debug_http.rs`**: a hand-written HTTP/1.1
   responder (no HTTP dependency, one request per connection, `GET /` or
   `/status` only) over tokio's `TcpListener`. It is how anything learns about a

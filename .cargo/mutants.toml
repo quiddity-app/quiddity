@@ -11,7 +11,11 @@ gitignore = true
 # number, not a result.
 exclude_globs = ["crates/wasm/**", "crates/bench/**"]
 
-# The non-Unix `wait_for_stop` is compiled out on every platform CI runs on, so
-# no test can notice it being replaced. The Unix one has the same name, but the
-# SIGUSR1 CLI test kills the mutant: the server would exit before it exported.
-exclude_re = ["replace wait_for_stop -> anyhow::Result<\\(\\)> with Ok\\(\\(\\)\\)"]
+# The non-Unix `Stop` is compiled out on every platform CI runs on, so no test
+# can notice its methods being replaced. The Unix ones have the same names, but
+# the SIGUSR1 CLI tests kill a `wait` that does nothing (the server would exit
+# before it exported), and `listen` has no `Default` to be replaced with.
+exclude_re = [
+  "replace Stop::listen -> std::io::Result<Self> with Ok\\(Default::default\\(\\)\\)",
+  "replace Stop::wait -> anyhow::Result<\\(\\)> with Ok\\(\\(\\)\\)",
+]
