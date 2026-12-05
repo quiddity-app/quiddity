@@ -79,7 +79,9 @@ jobs:
     # Doctests can't be archived, and rustdoc can't link them against
     # instrumented libraries, so they are built and run here, uninstrumented and
     # in a target directory of their own: only the workspace's own crates are
-    # compiled again (mbx has the dependencies).
+    # compiled again (mbx has the dependencies). That step is what fills this
+    # job's mbx cache: cargo-llvm-cov sets RUSTC_WRAPPER, so mbx defers to it
+    # and the instrumented build above is not cached.
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
@@ -555,9 +557,11 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
-        # The build job's cache. cargo-llvm-cov instruments only the
-        # workspace's own crates, so the dependencies' compilations should be
-        # hits; the mutated crates are built afresh, which is the job.
+        # The build job's cache. Its instrumented build isn't in it (mbx
+        # defers to cargo-llvm-cov's RUSTC_WRAPPER), but its doctest step is
+        # plain cargo and compiles the same dependencies as this job does, so
+        # those should be hits; the mutated crates are built afresh, which is
+        # the job.
         cache: build
     - run: git diff "origin/${GITHUB_BASE_REF}..." > pr.diff
     - run: cargo mutants --in-place --in-diff pr.diff --timeout-multiplier 3
