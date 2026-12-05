@@ -106,6 +106,9 @@ let lists = 0;
 export interface Entry {
   /** What choosing it writes. */
   insert: string;
+  /** How many characters at the start of what was typed it leaves as they
+   * are: a reference property's earlier items, which choosing doesn't touch. */
+  skip: number;
   /** What it is called, with `ranges` of it that matched marked. */
   label: string;
   ranges: [number, number][];
@@ -125,6 +128,10 @@ export type Mode =
   /** The entry is only marked, the first at first, and written when accepted. */
   | 'highlight';
 
+/** What a list is asked for: what has been typed, or Ctrl-Space, which wants
+ * entries even where nothing has been typed. */
+export type Request = 'typing' | 'asked';
+
 /** What is being completed where the caret is, and what to offer for it. */
 export interface Target {
   /** What choosing replaces. */
@@ -142,13 +149,14 @@ export interface Target {
    * for a target of the same scope, never for another key's values. */
   scope: string;
   /** The entries for what was typed, best first. */
-  list(typed: string): Entry[];
+  list(typed: string, request: Request): Entry[];
 }
 
 /** The entry for a page: `insert` is what is written for it. */
 export function pageEntry(hit: TitleHit, insert: string): Entry {
   return {
     insert,
+    skip: 0,
     label: hit.alias ?? hit.entity.title,
     ranges: hit.ranges,
     target: hit.alias === null ? null : hit.entity.title,
@@ -394,7 +402,7 @@ export function completion(options: Completion): Extension {
     view.dispatch({
       effects: found.of({
         typed: open.typed,
-        hits: open.target.list(open.typed),
+        hits: open.target.list(open.typed, open.asked ? 'asked' : 'typing'),
       }),
     });
   }
@@ -431,11 +439,17 @@ export function completion(options: Completion): Extension {
     },
   );
 
+  /** What writing the entry (or, with none, the text as typed) replaces. */
+  function replaced(open: Open, index: number | null) {
+    const { from, to } = open.target;
+    return { from: from + (index === null ? 0 : open.hits[index]!.skip), to };
+  }
+
   /** Writes the entry (or the text as typed) in place of what is being
    * completed, leaving the list open. */
   function pick(view: EditorView, open: Open, index: number | null) {
     const text = index === null ? open.restore : open.hits[index]!.insert;
-    const { from, to } = open.target;
+    const { from, to } = replaced(open, index);
     view.dispatch({
       changes: { from, to, insert: text },
       selection: EditorSelection.cursor(from + text.length),
@@ -448,7 +462,7 @@ export function completion(options: Completion): Extension {
   /** Writes the entry and closes the list. */
   function accept(view: EditorView, open: Open, index: number) {
     const text = open.hits[index]!.insert;
-    const { from, to } = open.target;
+    const { from, to } = replaced(open, index);
     view.dispatch({
       changes: { from, to, insert: text },
       selection: EditorSelection.cursor(from + text.length),

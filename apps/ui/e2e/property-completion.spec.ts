@@ -83,6 +83,19 @@ test('Ctrl-Space on an empty line offers the keys in use, and arrows move the ma
   await expect(editor(page)).toBeFocused();
 });
 
+test('only the item after the last comma of a reference property is replaced', async ({
+  page,
+}) => {
+  await editProperties(page);
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('type:: iroh, ir');
+  await expect(
+    page.getByRole('listbox').getByRole('option', { name: /^iroh/ }),
+  ).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(editor(page)).toContainText('type:: iroh, [[iroh]]');
+});
+
 test('Enter in a properties block starts a line, and on an empty last line starts the body', async ({
   page,
 }) => {
