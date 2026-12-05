@@ -446,11 +446,44 @@ fn a_title_is_found_by_an_alias() {
     assert_eq!(titles(&hits), ["Quiddity"]);
     assert_eq!(hits[0].alias.as_deref(), Some("Whatness"));
     assert_eq!(hits[0].ranges, vec![(0, 5)]);
-    assert_eq!(hits[0].link, "Quiddity", "the link goes to the title");
+    assert_eq!(hits[0].link, "Whatness", "the link is to the alias");
+    assert_eq!(hits[0].entity.title, "Quiddity");
 }
 
 #[test]
-fn the_title_wins_a_tie_and_an_entity_is_found_once() {
+fn an_entity_and_its_aliases_are_separate_completions() {
+    let v = view_with(|g| {
+        g.create_entity(
+            "Loro",
+            &[(
+                "alias",
+                Some(Value::List(vec![Value::Text("Lorem".into())])),
+            )],
+        )
+        .unwrap();
+        // Another entity that an unqualified "Lorem" would also reach.
+        g.create_entity("Lorem", &[("kind", text_value("filler"))])
+            .unwrap();
+    });
+    let hits = v.search_titles("lor", 10).unwrap();
+    let names: Vec<_> = hits
+        .iter()
+        .map(|h| (h.entity.title.as_str(), h.alias.as_deref(), h.link.as_str()))
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(names.contains(&("Loro", None, "Loro")));
+    assert!(
+        names.contains(&("Lorem", None, "Lorem#kind(filler)")),
+        "{names:?}"
+    );
+    // The alias is written as the alias, told apart from the page it shares it with.
+    let alias = hits.iter().find(|h| h.alias.is_some()).unwrap();
+    assert_eq!(alias.entity.title, "Loro");
+    assert!(alias.link.starts_with("Lorem#"), "{}", alias.link);
+}
+
+#[test]
+fn an_alias_that_repeats_the_title_or_itself_is_left_out() {
     let v = view_with(|g| {
         g.create_entity("Loro", &[("alias", text_value("Loro"))])
             .unwrap();
@@ -469,12 +502,12 @@ fn the_title_wins_a_tie_and_an_entity_is_found_once() {
     let hits = v.search_titles("loro", 10).unwrap();
     assert_eq!(titles(&hits), ["Loro", "Doc"]);
     assert_eq!(hits[0].alias, None);
-    // `lore` doesn't match `loro`, and the one that does is the better alias.
+    // `lore` doesn't match `loro`; the alias that does is a hit of its own.
     assert_eq!(hits[1].alias.as_deref(), Some("loro crdt"));
 }
 
 #[test]
-fn the_better_scoring_name_is_the_one_shown() {
+fn each_matching_name_is_shown_with_its_own_ranges() {
     // Both names match `loro`, the one a lot better than the other.
     let score = |q, n| fuzzy_match(q, n).unwrap().score;
     assert!(score("loro", "Loro") > score("loro", "Lorem Roo"));
@@ -485,9 +518,14 @@ fn the_better_scoring_name_is_the_one_shown() {
             .unwrap();
     });
     let hits = v.search_titles("loro", 10).unwrap();
-    let by_title = |t: &str| hits.iter().find(|h| h.entity.title == t).unwrap();
-    assert_eq!(by_title("Lorem Roo").alias.as_deref(), Some("Loro"));
-    assert_eq!(by_title("Lorem Roo").ranges, vec![(0, 4)]);
-    assert_eq!(by_title("Loro").alias, None);
-    assert_eq!(by_title("Loro").ranges, vec![(0, 4)]);
+    // Four hits: each entity by its title and by the other's name.
+    assert_eq!(hits.len(), 4);
+    let find = |t: &str, a: Option<&str>| {
+        hits.iter()
+            .find(|h| h.entity.title == t && h.alias.as_deref() == a)
+            .unwrap()
+    };
+    assert_eq!(find("Lorem Roo", Some("Loro")).ranges, vec![(0, 4)]);
+    assert_eq!(find("Loro", None).ranges, vec![(0, 4)]);
+    assert!(find("Loro", None).score > find("Loro", Some("Lorem Roo")).score);
 }
