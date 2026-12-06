@@ -4,8 +4,8 @@ Benchmarks, and the made-up graph they run on. Nothing else depends on it.
 `docs/Benchmarks.md` says what each measures and how CI tracks them with
 Bencher; read it before adding or renaming one.
 
-- **Two harnesses, three targets, one `bencher run` for each harness.**
-  `scale` and `text` are Criterion, timed, and share a run; `hot` is Gungraun,
+- **Two harnesses, two targets, one `bencher run` for each harness.**
+  `scale` is Criterion and timed; `hot` is Gungraun,
   counted, and has its own. Bencher reads one tool's output at a time, so a
   benchmark goes in the target whose tool it suits and the two are never
   mixed in a file.

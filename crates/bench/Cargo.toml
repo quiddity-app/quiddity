@@ -26,9 +26,5 @@ name = "scale"
 harness = false
 
 [[bench]]
-name = "text"
-harness = false
-
-[[bench]]
 name = "hot"
 harness = false
