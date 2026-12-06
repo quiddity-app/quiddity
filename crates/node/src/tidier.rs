@@ -12,9 +12,9 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
-use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, Version, tidy};
+use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, tidy};
 
-use crate::store::ACTIVE;
+use crate::store::{ACTIVE, EVICT_BEYOND};
 
 /// Folds away a device's old commits.
 #[derive(Debug)]
@@ -23,6 +23,11 @@ pub(crate) struct Tidier {
     /// When, on the monotonic clock, each commit still in history was first
     /// seen here.
     first_seen: Mutex<BTreeMap<CommitKey, Duration>>,
+    /// How many changes behind a device can be and still be waited for, as in
+    /// compaction: a device it lets go of mustn't hold up settling either, or
+    /// the commits it lacks would never be written and compaction would stop
+    /// at them.
+    budget: u64,
 }
 
 impl Tidier {
@@ -30,6 +35,7 @@ impl Tidier {
         Self {
             start: Instant::now(),
             first_seen: Mutex::new(BTreeMap::new()),
+            budget: EVICT_BEYOND,
         }
     }
 
@@ -44,8 +50,8 @@ impl Tidier {
         self.tidy_at(graph, now, self.elapsed(), &Rules::default())
     }
 
-    /// The commits tidying has had its full say on: every active device has
-    /// stored them, and they are as old as the longest rule, so the ones that
+    /// The commits tidying has had its full say on: every device that holds
+    /// compaction back has stored them, and they are as old as the longest rule, so the ones that
     /// are still in history are the ones that stay for a while, and worth
     /// writing down.
     pub(crate) fn settled(&self, graph: &Graph, now: Timestamp, at: Duration) -> Vec<CommitKey> {
@@ -80,12 +86,7 @@ impl Tidier {
         }
         *first_seen = seen;
 
-        let stored: Vec<Version> = graph
-            .devices()
-            .into_iter()
-            .filter(|d| now.duration_since(d.seen) <= ACTIVE)
-            .map(|d| d.stored)
-            .collect();
+        let stored = graph.stored_by_holders(now, ACTIVE, self.budget);
         // With no device listed there is no one to say who has seen what.
         let ages = commits
             .iter()
@@ -122,7 +123,7 @@ impl Tidier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quiddity_core::{NodeId, Session};
+    use quiddity_core::{NodeId, Session, Version};
 
     const HOUR: Duration = Duration::from_hours(1);
 
@@ -258,5 +259,34 @@ mod tests {
         let tidier = Tidier::new();
         assert!(tidier.settled(&lacking, now, Duration::ZERO).is_empty());
         assert!(tidier.settled(&lacking, now, day * 2).is_empty());
+    }
+
+    /// A device that compaction lets go of for being too far behind doesn't
+    /// hold up settling, or the commits it lacks would stay unwritten and
+    /// hold compaction back after all.
+    #[test]
+    fn a_device_let_go_of_for_being_behind_does_not_hold_up_settling() {
+        let day = Duration::from_hours(24);
+        let now = Timestamp::now();
+        let (graph, _) = run_of_two_stored(Graph::version);
+        graph.vouch_for("far", &Version::default(), now).unwrap();
+        // Seen at the start, so that a day on is a day old.
+        let waits = Tidier::new();
+        assert!(waits.settled(&graph, now, Duration::ZERO).is_empty());
+        assert!(waits.settled(&graph, now, day).is_empty());
+
+        // Everyone but `far` is within this many changes of the graph.
+        let nearest = graph
+            .devices()
+            .iter()
+            .filter(|d| d.id != "far")
+            .map(|d| graph.changes_beyond_version(&d.stored))
+            .max()
+            .unwrap();
+        assert!(graph.changes_beyond_version(&Version::default()) > nearest);
+        let mut tidier = Tidier::new();
+        tidier.budget = nearest;
+        assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
+        assert_eq!(tidier.settled(&graph, now, day).len(), 3);
     }
 }

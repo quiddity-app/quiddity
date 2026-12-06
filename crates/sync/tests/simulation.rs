@@ -225,7 +225,7 @@ proptest! {
                 Step::Store(device) => net.devices[device].record_stored(&device.to_string(), now()).unwrap(),
                 Step::Compact(device) => {
                     let graph = &net.devices[device];
-                    if let Some(at) = graph.compaction_point(now(), ACTIVE) {
+                    if let Some(at) = graph.compaction_point(now(), ACTIVE, u64::MAX) {
                         net.devices[device] = Graph::from_snapshot(&graph.shallow_snapshot(&at).unwrap()).unwrap();
                     }
                 }
