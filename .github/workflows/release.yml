@@ -477,7 +477,7 @@ jobs:
       id-token: write # Sign with the workflow's identity.
       attestations: write
     steps:
-    - uses: jdx/packslip@e0340e0c1d10c90a434de2b90f3a1ba345923564 # v1.11.4
+    - uses: jdx/packslip@85105b1b987eb6f1e7c90e8a7bb84ac204370749 # v1.11.6
       id: packslip
       with:
         # Only the node is an archive of a binary. The installers are not
