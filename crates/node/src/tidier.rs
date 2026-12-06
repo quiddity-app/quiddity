@@ -11,10 +11,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::SignedDuration;
 use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, Version, tidy};
+use tokio::time::Instant;
 
 use crate::store::evict_beyond;
 
@@ -57,6 +58,22 @@ impl Tidier {
             .filter(|(_, age)| *age >= limit)
             .map(|(key, _)| key)
             .collect()
+    }
+
+    /// How long until the first commit that has no content and is not yet
+    /// settled does settle (see `settled`), if every device still waited for
+    /// has stored one. Nothing else settles with time alone: a commit one of
+    /// them lacks settles only once it has stored it, which is a change.
+    pub(crate) fn settles_in(&self, graph: &Graph, device: &str, at: Duration) -> Option<Duration> {
+        let (commits, ages) = self.ages(graph, device, at);
+        let limit = Rules::default().session;
+        commits
+            .iter()
+            .filter(|c| c.content.is_none())
+            .filter_map(|c| ages.get(&c.key))
+            .filter(|age| **age < limit)
+            .filter_map(|age| Duration::try_from(limit - *age).ok())
+            .min()
     }
 
     /// The commits in history, and for each that every device still being
@@ -271,5 +288,26 @@ mod tests {
         let tidier = Tidier::new();
         assert!(tidier.settled(&lacking, "me", Duration::ZERO).is_empty());
         assert!(tidier.settled(&lacking, "me", day * 2).is_empty());
+    }
+
+    /// Until a commit settles, the time left is what the longest rule asks
+    /// less the time it has been seen for, and nothing is due once it has
+    /// settled, or if a device still waited for lacks it.
+    #[test]
+    fn the_time_until_a_commit_settles_counts_down() {
+        let day = Duration::from_hours(24);
+        let (graph, _) = run_of_two_stored(Graph::version);
+        let tidier = Tidier::new();
+        assert_eq!(tidier.settles_in(&graph, "me", Duration::ZERO), Some(day));
+        assert_eq!(
+            tidier.settles_in(&graph, "me", HOUR),
+            Some(Duration::from_hours(23)),
+            "counted from the first sight"
+        );
+        assert_eq!(tidier.settles_in(&graph, "me", day), None);
+
+        let (lacking, _) = run_of_two_stored(|_| Version::default());
+        let tidier = Tidier::new();
+        assert_eq!(tidier.settles_in(&lacking, "me", Duration::ZERO), None);
     }
 }
