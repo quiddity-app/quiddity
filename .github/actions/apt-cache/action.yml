@@ -30,7 +30,20 @@ runs:
   # root's.
   - shell: bash
     run: sudo chown "$(id -un)" /var/cache/apt/archives
-  - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  # Only `main` saves. A pull request's or merge queue entry's ref can't be
+  # read by any other ref, so what it saved would only sit there until it
+  # expired; they restore `main`'s entry instead. The post step that saves is
+  # skipped when its step is, so the two are separate steps.
+  - if: github.event_name == 'push'
+    uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    with:
+      path: /var/cache/apt/archives
+      key: ${{ steps.key.outputs.prefix }}-${{ inputs.hash }}-${{ steps.key.outputs.week }}
+      restore-keys: |
+        ${{ steps.key.outputs.prefix }}-${{ inputs.hash }}-
+        ${{ steps.key.outputs.prefix }}-
+  - if: github.event_name != 'push'
+    uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
     with:
       path: /var/cache/apt/archives
       key: ${{ steps.key.outputs.prefix }}-${{ inputs.hash }}-${{ steps.key.outputs.week }}

@@ -30,8 +30,26 @@ runs:
     uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
     with:
       node-version-file: mise.toml
-      cache: pnpm
-      cache-dependency-path: pnpm-lock.yaml
+      package-manager-cache: false
+  # setup-node's own cache saves from every ref, and a pull request's or merge
+  # queue entry's can't be read by any other. Only `main` saves the pnpm
+  # store; the rest restore it.
+  - id: pnpm-store
+    if: inputs.node == 'true'
+    shell: bash
+    run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+  - if: inputs.node == 'true' && github.event_name == 'push'
+    uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    with:
+      path: ${{ steps.pnpm-store.outputs.path }}
+      key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+  - if: inputs.node == 'true' && github.event_name != 'push'
+    uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    with:
+      path: ${{ steps.pnpm-store.outputs.path }}
+      key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
   # The toolchain must already be on PATH: the cache key includes rustc's.
   # The generation is in both the cache key and the prefix a miss restores
   # from, so naming the cache there keeps each job to its own; a suffix
