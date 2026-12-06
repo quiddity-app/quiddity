@@ -679,7 +679,11 @@ jobs:
     # couldn't be analysed, and those skip it (and the gate counts a skip as a
     # pass). The merge queue has already had the PR's result.
     needs: [test, ui, android]
-    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # `!cancelled()`, and the results by name: without a status function, GitHub
+    # adds `success()`, which is false if any job upstream was skipped. `reuse`
+    # is skipped everywhere but the merge queue, so the job never ran, and the
+    # `gate` counts a skip as a pass.
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.test.result == 'success' && needs.ui.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
