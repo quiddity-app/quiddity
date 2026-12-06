@@ -295,16 +295,25 @@ jobs:
     - uses: $/.github/actions/apt-cache
       with:
         hash: ${{ steps.playwright.outputs.version }}
+    # Only `main` saves: no other ref could read what a pull request or merge
+    # queue entry saved (see the apt-cache action).
     - id: browsers
+      if: github.event_name == 'push'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-    - if: steps.browsers.outputs.cache-hit != 'true'
+    - id: browsers-restored
+      if: github.event_name != 'push'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+    - if: (steps.browsers.outputs.cache-hit || steps.browsers-restored.outputs.cache-hit) != 'true'
       run: pnpm --filter @quiddity/ui exec playwright install --with-deps chromium
     # The browser is cached, but the system libraries it needs are installed
     # each time, from the packages cached above.
-    - if: steps.browsers.outputs.cache-hit == 'true'
+    - if: (steps.browsers.outputs.cache-hit || steps.browsers-restored.outputs.cache-hit) == 'true'
       run: pnpm --filter @quiddity/ui exec playwright install-deps chromium
     - run: sudo scripts/apt-prune.sh
     - run: pnpm ui test:e2e
