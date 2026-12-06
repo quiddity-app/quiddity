@@ -509,9 +509,29 @@ impl Store {
         } else {
             Self::updates_to_append(&db, graph, &durable)?
         };
-        // Immediate, so that the scan of the kept contents reads the same
-        // database the save then writes to: a deferred transaction could lose
-        // the upgrade to a writer to another connection's commit.
+        // Where a fold compacts to, and how far the contents kept here allow
+        // it. Both are worked out before the transaction, so that reading
+        // every manifest (a second each to rebuild, and as many megabytes as
+        // there are commits) doesn't hold the write lock against blob writes
+        // and the other saves. The scan reads only blobs, which are never
+        // removed while a graph is saved (`gc` must not run beside a save), so
+        // one written since can only make it hold history back a little longer.
+        //
+        // Only a save that writes a snapshot has anywhere to compact to: one
+        // that appends, or a blank replica's, saves what it has.
+        let compaction = match (appended.is_some(), blank) {
+            (false, false) => graph.compaction_point_as(evict_beyond(graph), &id, &saved),
+            _ => None,
+        };
+        let kept = match (&compaction, self.contents) {
+            (Some(at), Contents::Kept) => {
+                Some(local_content_point(&db, graph.commits(), at.clone())?)
+            }
+            _ => None,
+        };
+        // Immediate, so that the save takes the write lock when it begins,
+        // not by upgrading a read that another connection's commit could
+        // have made stale.
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(updates) = appended {
             debug!(bytes = updates.len(), "appending to the log");
@@ -521,22 +541,13 @@ impl Store {
                 params![CURRENT, updates],
             )?;
         } else {
-            let snapshot = if blank {
-                graph.snapshot()?
-            } else {
-                match graph.compaction_point_as(evict_beyond(graph), &id, &saved) {
-                    Some(at) => match self.contents {
-                        Contents::Kept => {
-                            let kept = local_content_point(&tx, graph.commits(), at)?;
-                            snapshot_after_content_scan(graph, &kept, &saved)?
-                        }
-                        Contents::Ignored => {
-                            debug!(?at, "compacting history");
-                            graph.shallow_snapshot(&at)?
-                        }
-                    },
-                    None => graph.snapshot()?,
+            let snapshot = match (compaction, kept) {
+                (None, _) => graph.snapshot()?,
+                (Some(at), None) => {
+                    debug!(?at, "compacting history");
+                    graph.shallow_snapshot(&at)?
                 }
+                (Some(_), Some(point)) => snapshot_after_content_scan(graph, &point, &saved)?,
             };
             debug!(bytes = snapshot.len(), "saving the snapshot");
             // The generation before this one goes, and this one becomes it,
