@@ -250,6 +250,18 @@ fn folding_can_bring_two_commits_on_one_entity_together() {
 }
 
 #[test]
+fn concurrent_replicas_in_one_lane_keep_both_states() {
+    let commits = [1, 2].map(|node| {
+        let graph = Graph::new_as(NodeId::new(node));
+        graph.create_block(None, None, "x").expect("a block");
+        let mut commit = commit_of(&graph, 0);
+        commit.entity = Some("0@99".parse().unwrap());
+        commit
+    });
+    assert!(folded_of(&commits, &[Some(24 * 60); 2]).is_empty());
+}
+
+#[test]
 fn a_lane_is_in_order_of_what_its_commits_had_seen() {
     // A device that starts again under a node ID that sorts before its old one.
     let graph = Graph::new_as(NodeId::new(5));
