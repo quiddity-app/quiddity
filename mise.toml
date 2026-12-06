@@ -1,7 +1,7 @@
 # Dev tooling for working on quiddity itself.
 [tools]
 # mr_boxington runs cargo through mbx, a shared compilation cache; it needs mr-boxington.
-rust = { version = "1.100.0", profile = "default", targets = "wasm32-unknown-unknown", mr_boxington = true }
+rust = { version = "1.100.1", profile = "default", targets = "wasm32-unknown-unknown", mr_boxington = true }
 mr-boxington = "1.31.0"
 # `lazy` tools are left by a bare `mise install` and installed on first use.
 node = { version = "22", lazy = true }
