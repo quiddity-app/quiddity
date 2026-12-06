@@ -14,7 +14,7 @@ pinact = { version = "5.0.2", lazy = true }
 # these prebuilt rather than compile them.
 cargo-binstall = "1.28.0"
 "cargo:cargo-nextest" = "0.9.152"
-"cargo:cargo-llvm-cov" = "0.9.3"
+"cargo:cargo-llvm-cov" = "0.9.4"
 "cargo:cargo-mutants" = "27.1.0"
 "cargo:cargo-fuzz" = "0.13.2"
 # What the Gungraun benchmarks run under (docs/Benchmarks.md). The runner must
