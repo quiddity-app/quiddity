@@ -23,6 +23,7 @@ alias:: headless node
 	- `mise run node -- --help` runs it from a checkout. [[mise]]
 - Saving records this device and compacts what it writes. [[Compaction]]
 - It cuts and records the device's [[History]] commits (`Peer::record_history`): before importing others' changes, and after the UI's, claiming the UI's node ID for the device. Sessions are timed by a monotonic clock.
+- It can write the contents of commits as blobs (`write_contents`), so that a commit can be read once the op log that rebuilds it is dropped. Nothing calls it yet, and it must not be scheduled until garbage collection keeps these blobs: as it stands it would collect them. [[History]] [[Blob transfer]]
 - It also holds the [[Publish gate]], and routes [[Presence]] between connections.
 - It says how the device stands with the others (`Peer::sync_state`), for [[The shell]] to tell the UI: alone, connecting, offline, behind, synced or present. [[Sync status]]
 - A peer given a blob store offers its blobs to the devices that may connect, and fetches the ones the graph names that it lacks. [[Blob transfer]]
