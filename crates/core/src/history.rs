@@ -201,6 +201,21 @@ impl Graph {
         Ok(new.len())
     }
 
+    /// How far history may be compacted if it is not to lose the means of
+    /// rebuilding a commit that has no content recorded: `at`, or the meet of
+    /// `at` and those commits' versions if that is less. Compacting at the
+    /// result keeps every such commit's state rebuildable, since only a version
+    /// that includes the point can be once history before it has gone. A commit
+    /// that has content has its blob to be read instead, and one folded away is
+    /// not in history, so neither holds compaction back.
+    #[must_use]
+    pub fn compaction_point_keeping_contents(&self, at: &Version) -> Version {
+        self.commits()
+            .into_iter()
+            .filter(|c| c.content.is_none())
+            .fold(at.clone(), |point, c| point.meet(&c.version))
+    }
+
     /// The commits still in history, in order of their keys. A record this
     /// build can't read is skipped.
     #[must_use]

@@ -369,6 +369,16 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   read. Each distinct manifest is read once, however many commits name it. A
   commit folded away from both stops protecting its blobs, and they go once
   nothing else shares them and the usual rule allows it. A manifest that
-  is missing or unreadable protects only itself. Still to do before the writer
-  is scheduled: the store must refuse to compact past a commit whose blob isn't
-  kept.
+  is missing or unreadable protects only itself.
+- **A store built with `Contents::Kept`** retains the changes needed to
+  rebuild any commit whose manifest or chunks are absent from the local graph
+  file, and any commit with no content recorded (`local_content_point`): history
+  from there on stays in the file, which is larger for it, and the debug log says
+  where it compacted. A hash in a synced record alone does not release history,
+  since it can arrive before its bytes. A save that finds the graph changed while
+  it scanned keeps all its history (`snapshot_after_content_scan`) rather than
+  compact past a commit recorded in the meantime. A `Store` is built with
+  `Contents::Ignored` by default, because nothing writes contents yet and every
+  graph with records would stop compacting at its first commit. Turn it on, for the
+  CLI's and the app's stores, in the same change that schedules the writer, never
+  before.
