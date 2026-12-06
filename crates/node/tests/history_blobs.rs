@@ -62,6 +62,22 @@ async fn content_is_kept_under_its_digests_and_reads_back() {
     assert_eq!(read, as_read(&content));
 }
 
+/// A commit's content, read back as a scan, is the scan of the graph it was
+/// made from, so a device that has only the content can rebase from it.
+#[tokio::test]
+async fn the_base_reads_back_as_the_graph_scanned() {
+    let (_dir, blobs) = blobs().await;
+    let graph = graph();
+    let digest = blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        blobs.read_base(digest).await.unwrap(),
+        graph.scan().unwrap()
+    );
+}
+
 /// A state that changes one entity adds that entity's chunk and a manifest,
 /// and nothing else.
 #[tokio::test]
