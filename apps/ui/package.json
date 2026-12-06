@@ -50,7 +50,7 @@
     "@types/d3-transition": "3.0.9",
     "@types/d3-zoom": "3.0.9",
     "@types/mdast": "4.0.4",
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@typescript-eslint/eslint-plugin": "8.73.0",
