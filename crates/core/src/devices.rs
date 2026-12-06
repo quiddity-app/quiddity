@@ -1,7 +1,8 @@
 //! The devices holding replicas of a graph, and what each has stored.
 //!
 //! This is sync metadata rather than content: it lives in its own map in the
-//! graph's document, not in any block, so it is never exported. Each device
+//! graph's document, not in any block, so it is left out of what is published
+//! ([`Graph::publishable_snapshot`]) and of the Markdown export. Each device
 //! writes only its own entry, so entries never conflict.
 
 use jiff::{SignedDuration, Timestamp};
@@ -9,7 +10,7 @@ use loro::{Container, LoroValue, ValueOrContainer};
 
 use crate::{Graph, Result, Version};
 
-const DEVICES: &str = "devices";
+pub(crate) const DEVICES: &str = "devices";
 const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";
@@ -154,12 +155,17 @@ impl Graph {
     ///
     /// A device that is still running records itself again the next time it
     /// saves, so removing one that is still in use only lasts until then. It
-    /// comes back with the name it had, since Loro keeps a mergeable map's
-    /// contents under its key.
+    /// comes back without its name: the entry is a mergeable map, which Loro
+    /// keeps under its key after the key is deleted, so the map is emptied
+    /// first, or the name would stay in the document for anyone who knew the
+    /// ID to read back (and in what [`Graph::publishable_snapshot`] publishes).
     pub fn remove_device(&self, id: &str) -> Result<bool> {
         let devices = self.doc().get_map(DEVICES);
-        if devices.get(id).is_none() {
+        let Some(entry) = devices.get(id) else {
             return Ok(false);
+        };
+        if let ValueOrContainer::Container(Container::Map(entry)) = entry {
+            entry.clear()?;
         }
         devices.delete(id)?;
         self.commit();
@@ -470,7 +476,7 @@ mod tests {
 
     /// Removing a device takes its record and name, no longer holds back
     /// compaction, and reaches other replicas like any edit. A device that
-    /// saves again is listed again, with the name it had.
+    /// saves again is listed again, without the name it had.
     #[test]
     fn removing_a_device_syncs_and_a_later_record_relists_it() -> Result<()> {
         let now = at("2026-10-26T00:00Z");
@@ -493,7 +499,7 @@ mod tests {
 
         a.record_stored("b", now)?;
         let again = a.devices().into_iter().find(|d| d.id == "b").unwrap();
-        assert_eq!(again.name.as_deref(), Some("Phone"));
+        assert_eq!(again.name, None);
         Ok(())
     }
 }
