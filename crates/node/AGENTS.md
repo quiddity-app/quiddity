@@ -399,7 +399,14 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file, and any commit with no content recorded (`local_content_point`): history
   from there on stays in the file, which is larger for it, and the debug log says
   where it compacted. A hash in a synced record alone does not release history,
-  since it can arrive before its bytes. A save that finds the graph changed while
+  since it can arrive before its bytes. The scan runs *before* the save's
+  write transaction, not in it: it reads every manifest (about 170 kB each at
+  38,000 blocks), and holding the write lock for that would stall blob writes
+  and other saves. It reads only blobs, which nothing removes while a graph is
+  saved, so a blob written since can only make it hold history back longer.
+  It reads one manifest at a time and checks each of its chunks with a query;
+  commits that share chunks repeat those queries, which is slow for a long
+  history and not yet cached. A save that finds the graph changed while
   it scanned keeps all its history (`snapshot_after_content_scan`) rather than
   compact past a commit recorded in the meantime. A `Store` is built with
   `Contents::Ignored` by default; the CLI builds every command's store with
