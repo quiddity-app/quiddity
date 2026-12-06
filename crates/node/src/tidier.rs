@@ -33,19 +33,38 @@ impl Tidier {
         }
     }
 
+    /// How long this device has been going, on the clock the ages are on.
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.start.elapsed()
+    }
+
     /// Folds the commits the rules allow, and returns how many were newly
     /// folded.
     pub(crate) fn tidy(&self, graph: &Graph, now: Timestamp) -> Result<usize, Error> {
-        self.tidy_at(graph, now, self.start.elapsed(), &Rules::default())
+        self.tidy_at(graph, now, self.elapsed(), &Rules::default())
     }
 
-    fn tidy_at(
+    /// The commits tidying has had its full say on: every active device has
+    /// stored them, and they are as old as the longest rule, so the ones that
+    /// are still in history are the ones that stay for a while, and worth
+    /// writing down.
+    pub(crate) fn settled(&self, graph: &Graph, now: Timestamp, at: Duration) -> Vec<CommitKey> {
+        let (_, ages) = self.ages(graph, now, at);
+        let limit = Rules::default().session;
+        ages.into_iter()
+            .filter(|(_, age)| *age >= limit)
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// The commits in history, and for each that every active device has
+    /// stored, how long ago this device first saw it.
+    fn ages(
         &self,
         graph: &Graph,
         now: Timestamp,
         at: Duration,
-        rules: &Rules,
-    ) -> Result<usize, Error> {
+    ) -> (Vec<Commit>, HashMap<CommitKey, SignedDuration>) {
         let commits = graph.commits();
         let mut first_seen = self
             .first_seen
@@ -67,22 +86,35 @@ impl Tidier {
             .filter(|d| now.duration_since(d.seen) <= ACTIVE)
             .map(|d| d.stored)
             .collect();
-        let by_key: HashMap<CommitKey, &Commit> = commits.iter().map(|c| (c.key, c)).collect();
         // With no device listed there is no one to say who has seen what.
-        let age = |key: CommitKey| {
-            let commit = by_key.get(&key)?;
-            let everyone = !stored.is_empty() && stored.iter().all(|s| s.includes(&commit.version));
-            let first = first_seen.get(&key)?;
-            everyone.then(|| {
-                SignedDuration::try_from(at.saturating_sub(*first)).unwrap_or(SignedDuration::MAX)
+        let ages = commits
+            .iter()
+            .filter(|c| !stored.is_empty() && stored.iter().all(|s| s.includes(&c.version)))
+            .map(|c| {
+                let age = at.saturating_sub(first_seen[&c.key]);
+                (
+                    c.key,
+                    SignedDuration::try_from(age).unwrap_or(SignedDuration::MAX),
+                )
             })
-        };
+            .collect();
+        (commits, ages)
+    }
+
+    fn tidy_at(
+        &self,
+        graph: &Graph,
+        now: Timestamp,
+        at: Duration,
+        rules: &Rules,
+    ) -> Result<usize, Error> {
+        let (commits, ages) = self.ages(graph, now, at);
         let lane = |node| {
             graph
                 .device_of(node)
                 .unwrap_or_else(|| format!("node {}", node.get()))
         };
-        let fold = tidy(&commits, lane, age, rules);
+        let fold = tidy(&commits, lane, |key| ages.get(&key).copied(), rules);
         graph.fold_commits(&fold)
     }
 }
@@ -204,5 +236,27 @@ mod tests {
         assert_eq!(tidy_after(&tidier, &graph, Duration::ZERO), 0);
         assert_eq!(tidy_after(&tidier, &graph, HOUR * 48), 0);
         assert_eq!(graph.commits().len(), 3);
+    }
+
+    /// What has settled is what every active device has stored and that has
+    /// been seen for as long as the longest rule.
+    #[test]
+    fn a_commit_settles_when_everyone_has_it_and_it_is_a_day_old() {
+        let day = Duration::from_hours(24);
+        let (graph, _) = run_of_two_stored(Graph::version);
+        let tidier = Tidier::new();
+        let now = Timestamp::now();
+        assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
+        assert!(
+            tidier
+                .settled(&graph, now, Duration::from_secs(86_399))
+                .is_empty()
+        );
+        assert_eq!(tidier.settled(&graph, now, day).len(), 3);
+
+        let (lacking, _) = run_of_two_stored(|_| Version::default());
+        let tidier = Tidier::new();
+        assert!(tidier.settled(&lacking, now, Duration::ZERO).is_empty());
+        assert!(tidier.settled(&lacking, now, day * 2).is_empty());
     }
 }

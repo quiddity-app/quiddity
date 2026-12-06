@@ -378,10 +378,24 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   since it can arrive before its bytes. A save that finds the graph changed while
   it scanned keeps all its history (`snapshot_after_content_scan`) rather than
   compact past a commit recorded in the meantime. A `Store` is built with
-  `Contents::Ignored` by default, because nothing writes contents yet and every
-  graph with records would stop compacting at its first commit. Turn it on, for the
-  CLI's and the app's stores, in the same change that schedules the writer, never
-  before.
+  `Contents::Ignored` by default; the CLI builds every command's store with
+  `Kept`, so a one-shot save can't compact history away before `serve` has
+  written it, and `save_on_change` turns it on for a peer that keeps a blob store,
+  in the same place it starts the writer: never one without the other, or a graph
+  would stop compacting at its first commit. **The app is the exception**: it
+  builds its store `Kept` (`Session::from_graph`) whatever it does next, so one
+  that starts with no blob store (on a metered network, say) has no writer and
+  compacts no further than its first unwritten commit until it gets one.
+- **The writer is `write_on_change`, a task of its own** that `save_on_change`
+  starts and stops with itself (a `JoinSet` dropped with the saving task). A
+  minute after a change it writes the commits that have settled and have no
+  content, or whose manifest or a chunk is missing from this device's blobs, which
+  it rebuilds (`Peer::write_settled`): every active device has stored them and this
+  device has seen them for a day (`Tidier::settled`). Rebuilding costs about a
+  second a commit at 38,000 blocks, on that task, so it never holds up saving.
+  Settling takes time, not a change, so a commit that settles between changes is
+  written at the next one. A peer given a blob store after `save_on_change` is
+  called saves as one without.
 
 ## Tidying history
 
@@ -396,6 +410,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
   not on a timer: an old commit is folded at the next change after it is old
   enough. The folds are sent with whatever is published next, like commits.
-- **Tidying must come before the writer.** Rebuilding a commit's state costs about
+- **Tidying comes before the writer, but doesn't guarantee what it sees.** A
+  session can reach a day old during the writer's minute's delay, after the
+  save's tidy ran, so the writer can rebuild commits the next tidy would fold.
+  Rebuilding a commit's state costs about
   a second at 38,000 blocks, so writing every commit cut would be far too much;
   the commits tidy leaves are the ones to write.
