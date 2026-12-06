@@ -12,7 +12,9 @@
 //! tidies history, since rebuilding a commit's state costs about a second on
 //! a graph of tens of thousands of blocks and its manifest lists every entity.
 
-use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph};
+use std::collections::HashSet;
+
+use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph, Scanned};
 
 use crate::blobs::{BlobError, Blobs, Hash};
 
@@ -55,6 +57,32 @@ impl Blobs {
             });
         }
         Ok(entities)
+    }
+
+    /// The blocks of the content with this digest, as a scan of the graph
+    /// that made it read them: the base for [`Graph::rebase`], which needs no
+    /// op log, only what a device that wrote the commit's content left here.
+    ///
+    /// The blobs may have come from another device, and `Graph::rebase` looks
+    /// blocks up by ID, so content that would make two blocks one is refused:
+    /// an entity whose chunk doesn't begin with that entity, and an ID that
+    /// appears twice, within a chunk or across chunks.
+    pub async fn read_base(&self, digest: Digest) -> Result<Vec<Scanned>, BlobError> {
+        let mut base = Vec::new();
+        let mut seen = HashSet::new();
+        for entity in self.read_content(digest).await? {
+            let blocks = Chunk::scan(entity.blocks)?;
+            if blocks.first().map(|root| root.id) != Some(entity.entity) {
+                return Err(Error::BadContent.into());
+            }
+            for block in &blocks {
+                if !seen.insert(block.id) {
+                    return Err(Error::BadContent.into());
+                }
+            }
+            base.extend(blocks);
+        }
+        Ok(base)
     }
 }
 
