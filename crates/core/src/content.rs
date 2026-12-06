@@ -18,7 +18,7 @@ use std::fmt;
 
 use loro::ExportMode;
 
-use crate::{BlockId, Error, Graph, Result, Version};
+use crate::{BlockId, Error, Graph, Result, Scanned, Version};
 
 /// What a chunk and a manifest begin with, so that one can't pass for the
 /// other and neither for anything else that happens to be kept as a blob.
@@ -241,6 +241,40 @@ impl Chunk {
             blocks.push(ChunkBlock { id, depth, text });
         }
         Ok(blocks)
+    }
+}
+
+impl Chunk {
+    /// An entity's blocks, as [`Graph::scan`] read them when the chunk was
+    /// made: each block with the parent its depth puts it under. This is the
+    /// base a returning replica rebases from, so that it needs only the
+    /// content of the commit it shares with the others, not the op log that
+    /// would rebuild it.
+    ///
+    /// The blocks may have come from another device, so a chunk that isn't an
+    /// outline is refused: it must begin with the entity's root, which is the
+    /// only block at depth 0, and no block may be more than one level below
+    /// the one before it.
+    pub fn scan(blocks: Vec<ChunkBlock>) -> Result<Vec<Scanned>> {
+        if blocks.is_empty() {
+            return Err(Error::BadContent);
+        }
+        // The blocks from the root down to the last one dealt with.
+        let mut path: Vec<BlockId> = Vec::new();
+        let mut scanned = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.into_iter().enumerate() {
+            if (block.depth == 0) != (index == 0) || block.depth > path.len() {
+                return Err(Error::BadContent);
+            }
+            path.truncate(block.depth);
+            scanned.push(Scanned {
+                id: block.id,
+                parent: path.last().copied(),
+                text: block.text,
+            });
+            path.push(block.id);
+        }
+        Ok(scanned)
     }
 }
 

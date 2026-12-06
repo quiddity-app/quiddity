@@ -350,6 +350,11 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   `Hash::from_bytes(*digest.as_bytes())` is the blob's hash. A chunk already
   here isn't written again, which is how a commit shares what it didn't change,
   and the manifest goes last, so one that is there has its chunks.
+- **`read_base` is what a returning device rebases from**: the commit's blocks
+  as a scan read them, with no op log needed, so it works on a commit this
+  device compacted past, so long as the content's blobs are here. A blob that
+  isn't is `BlobError::Missing`, and one whose bytes aren't an outline is
+  `BadContent`, not a panic: they may have come from another device.
 - **`write_contents` takes the commits to write; it doesn't choose them.** A
   rebuild costs about a second at 38,000 blocks and a manifest lists every
   entity, so writing every commit cut would be hours of CPU a day. Nothing calls
