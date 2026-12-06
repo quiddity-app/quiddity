@@ -62,6 +62,22 @@ async fn content_is_kept_under_its_digests_and_reads_back() {
     assert_eq!(read, as_read(&content));
 }
 
+/// A commit's content, read back as a scan, is the scan of the graph it was
+/// made from, so a device that has only the content can rebase from it.
+#[tokio::test]
+async fn the_base_reads_back_as_the_graph_scanned() {
+    let (_dir, blobs) = blobs().await;
+    let graph = graph();
+    let digest = blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        blobs.read_base(digest).await.unwrap(),
+        graph.scan().unwrap()
+    );
+}
+
 /// A state that changes one entity adds that entity's chunk and a manifest,
 /// and nothing else.
 #[tokio::test]
@@ -81,6 +97,37 @@ async fn a_commit_shares_what_it_did_not_change() {
         .await
         .unwrap();
     assert_eq!(blobs.stored().await.unwrap().len(), 6);
+}
+
+/// The base is what `Graph::rebase` looks blocks up in by ID, so content from
+/// another device that would make two blocks one, or that names an entity
+/// other than the one its chunk holds, is refused rather than trusted.
+#[tokio::test]
+async fn a_base_that_confuses_blocks_is_refused() {
+    let (_dir, blobs) = blobs().await;
+    let content = Content::of(&graph()).unwrap();
+    blobs.put_content(&content).await.unwrap();
+    // Each entry is an entity's ID (12 bytes) and its chunk's hash (32), after
+    // the tag and a one-byte count.
+    let manifest = content.manifest();
+    let start = manifest.len() - 3 * 44;
+    let entry = |n: usize| start + n * 44..start + (n + 1) * 44;
+    let mut swapped = manifest.clone();
+    // The first two entities swap IDs, so each names the other's chunk.
+    swapped[start..start + 12].copy_from_slice(&manifest[entry(1)][..12]);
+    swapped[entry(1).start..entry(1).start + 12].copy_from_slice(&manifest[entry(0)][..12]);
+    // The first chunk twice, so every ID in it appears twice.
+    let mut repeated = manifest.clone();
+    repeated.splice(entry(1), manifest[entry(0)].to_vec());
+    for bad in [swapped, repeated] {
+        let digest = blobs.put(bad).await.unwrap();
+        assert!(matches!(
+            blobs
+                .read_base(Digest::from_bytes(*digest.as_bytes()))
+                .await,
+            Err(BlobError::Graph(Error::BadContent))
+        ));
+    }
 }
 
 /// A part that isn't here is reported as missing, by its hash, whichever it is.

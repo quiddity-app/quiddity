@@ -6,7 +6,7 @@ mod common;
 use common::{Op, apply, config, layout, op, sync};
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::{Chunk, Content, Error, Graph, NodeId};
+use quiddity_core::{BlockId, Chunk, ChunkBlock, Content, Error, Graph, NodeId};
 
 fn edits() -> impl Strategy<Value = Vec<Op>> {
     vec(op(), 0..12)
@@ -14,7 +14,7 @@ fn edits() -> impl Strategy<Value = Vec<Op>> {
 
 /// What a chunk should hold for `graph`: each entity's blocks in document
 /// order, with their depths.
-fn blocks_of(graph: &Graph) -> Vec<Vec<(quiddity_core::BlockId, usize, String)>> {
+fn blocks_of(graph: &Graph) -> Vec<Vec<(BlockId, usize, String)>> {
     let mut entities: Vec<Vec<_>> = Vec::new();
     for block in graph.scan().expect("a scan") {
         let mut depth = 0;
@@ -53,6 +53,48 @@ proptest! {
             let read: Vec<_> = Chunk::read(chunk.bytes()).unwrap()
                 .into_iter().map(|b| (b.id, b.depth, b.text)).collect();
             prop_assert_eq!(read, blocks);
+        }
+    }
+
+    /// The chunks of a graph's content, scanned and put end to end, are the
+    /// scan the graph gave: the base a rebase takes can be had from the
+    /// content alone.
+    #[test]
+    fn chunks_scan_as_the_graph_did(a in edits()) {
+        let graph = Graph::new();
+        for op in &a { apply(&graph, op); }
+        let content = Content::of(&graph).unwrap();
+        let scanned: Vec<_> = content.chunks().iter()
+            .flat_map(|chunk| Chunk::scan(Chunk::read(chunk.bytes()).unwrap()).unwrap())
+            .collect();
+        prop_assert_eq!(scanned, graph.scan().unwrap());
+    }
+
+    /// Whatever depths a chunk claims, it is scanned into an outline or
+    /// refused: a block's parent is the nearest block above it that is one
+    /// level shallower, and the first block is the only root.
+    #[test]
+    fn a_chunk_is_scanned_into_an_outline_or_refused(depths in vec(0usize..5, 0..10)) {
+        let blocks: Vec<_> = depths.iter().enumerate().map(|(n, &depth)| ChunkBlock {
+            id: format!("{}@1", n + 1).parse::<BlockId>().unwrap(),
+            depth,
+            text: n.to_string(),
+        }).collect();
+        let outline = depths.first() == Some(&0)
+            && depths.windows(2).all(|w| w[1] != 0 && w[1] <= w[0] + 1);
+        match Chunk::scan(blocks.clone()) {
+            Ok(scanned) => {
+                prop_assert!(outline);
+                for (at, block) in scanned.iter().enumerate() {
+                    prop_assert_eq!(block.id, blocks[at].id);
+                    let expected = (0..at).rev().find(|&i| depths[i] + 1 == depths[at]);
+                    prop_assert_eq!(block.parent, expected.map(|i| blocks[i].id));
+                }
+            }
+            Err(e) => {
+                prop_assert!(!outline);
+                prop_assert!(matches!(e, Error::BadContent));
+            }
         }
     }
 
