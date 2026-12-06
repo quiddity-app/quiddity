@@ -6,8 +6,8 @@
 	- The UI gets bytes through a [[Tauri]] command and shows them from object URLs. The published site has no store, so it shows a placeholder.
 	- An export writes blobs to `assets/`, named `<blake3>.<ext>`, and the Markdown refers to them by that path. [[Export and import]]
 - Garbage collection, by `quiddity-node gc`
-	- A file is deleted only when all of these hold: the graph refers to it nowhere now; it has gone unreferenced for the grace period (30 days); and it was first seen unreferenced at a version of the graph that every device [[Compaction]] still waits for has since stored.
-	- The last is what makes it safe. A device that has not heard that a file was dropped may be about to refer to it again; either it has stored a version from after the drop, and so knew, or it is not yet counted as having, and the file waits. A device that has fallen too far behind stops being waited for, as it does for compaction.
+	- A file can be collected after 30 days unreferenced if every device within the change budget by **stored version** has stored the version where the removal was first seen.
+	- [[Compaction]] on save also considers a device's recent horizon. A device over budget by stored version alone may therefore still hold back a save while GC deletes the file before that device has stored the removal.
 	- Nothing is deleted when the rule can't be applied: this replica lacks something another device has stored (there is no compaction point), the graph has never joined one (a blank replica), or the record of sightings can't be read, which only starts the clocks again.
 	- A `##blob` line that can't be read whole still protects the file whose hash it begins with. A damaged line is a reason to look, not to delete.
 	- The first run only notes what is unreferenced, in the graph's file (an `unreferenced` table; it was a text file, `unreferenced-blobs.txt`, which is taken in once and set aside as `unreferenced-blobs.txt.migrated`); later runs delete what has come due. `--dry-run` says what would happen and changes nothing, not even that table. `--grace-days` changes the 30.
