@@ -91,7 +91,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.9.0")
     // The type of the activity Tauri hands a plugin's lifecycle callbacks. Its
     // own module keeps it to itself, so it is declared here for what we override.
-    implementation("androidx.appcompat:appcompat:1.6.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.work:work-runtime:2.9.1")
     implementation(project(":tauri-android"))
 
