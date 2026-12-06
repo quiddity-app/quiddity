@@ -310,7 +310,7 @@ pub async fn collect(
 
     let mut ledger = Ledger::load(graph_dir)?;
     ledger.observe(&unreferenced, now, &graph.version());
-    let due = match graph.compaction_point(now, ACTIVE, evict_beyond(graph)) {
+    let due = match graph.compaction_point(evict_beyond(graph)) {
         Some(point) => ledger.due(now, grace, &point),
         None => BTreeSet::new(),
     };

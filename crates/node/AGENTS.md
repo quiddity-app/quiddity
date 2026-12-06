@@ -158,12 +158,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file will hold it. A one-shot CLI command therefore records what it loaded.
 - **Saving records and compacts.** `Store::save` records this device (its
   endpoint ID) in the graph's device list, then writes a shallow snapshot
-  at the compaction point (devices silent for `ACTIVE`, 30 days, or more than
-  the graph's `evict_beyond` setting, `EVICT_BEYOND` by default, changes short
-  of the graph, don't count; `Tidier` waits for the same devices, or one that
-  compaction let go of would stop its commits settling). The graph in memory
-  keeps its history, so open sessions aren't affected; only what's on disk is
-  compacted. A blank replica records
+  at the compaction point (devices more than the graph's `evict_beyond`
+  setting, `EVICT_BEYOND` by default, changes short of the graph don't count,
+  however long they have been silent; `Tidier` waits for the devices within that
+  budget, and still only those heard of within `ACTIVE`, or one that compaction
+  let go of would stop its commits settling). The graph in memory keeps its
+  history, so open sessions aren't affected; only what's on disk is compacted.
+  A blank replica records
   nothing, and `import` refuses one: it must join by syncing first.
 - **The graph's device list is the allow list.** `accept` lets in a device
   that is listed (checked on each connection) or in `Allowed::Only`.
