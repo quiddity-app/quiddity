@@ -7,6 +7,10 @@
 //! ```toml
 //! # Where the app opens: "journals", "all", "graph", or a link to an entity.
 //! home = "[[Quiddity]]"
+//!
+//! # How many changes behind a device may fall before it stops holding
+//! # history back.
+//! evict_beyond = 50000
 //! ```
 
 use std::fmt;
@@ -20,6 +24,7 @@ use crate::{Error, Graph, Result};
 
 const SETTINGS: &str = "settings";
 const HOME: &str = "home";
+const EVICT_BEYOND: &str = "evict_beyond";
 
 /// Where the UI opens when it is given nowhere in particular.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +77,9 @@ impl FromStr for Home {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub home: Option<Home>,
+    /// How many changes behind what the graph holds a device may be before it
+    /// stops holding compaction back (see [`Graph::compaction_point`]).
+    pub evict_beyond: Option<u32>,
 }
 
 /// `quiddity.toml` as written: strings, checked when converted.
@@ -80,6 +88,8 @@ pub struct Settings {
 struct File {
     #[serde(skip_serializing_if = "Option::is_none")]
     home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evict_beyond: Option<u32>,
 }
 
 impl Settings {
@@ -89,6 +99,7 @@ impl Settings {
         let file: File = toml::from_str(text).map_err(|e| Error::Settings(e.to_string()))?;
         Ok(Self {
             home: file.home.as_deref().map(str::parse).transpose()?,
+            evict_beyond: file.evict_beyond,
         })
     }
 
@@ -96,6 +107,7 @@ impl Settings {
     pub fn to_toml(&self) -> String {
         let file = File {
             home: self.home.as_ref().map(Home::to_string),
+            evict_beyond: self.evict_beyond,
         };
         toml::to_string(&file).expect("a table of strings always serialises")
     }
@@ -118,6 +130,10 @@ impl Graph {
         };
         Settings {
             home: text(HOME).and_then(|s| s.parse().ok()),
+            evict_beyond: match map.get(EVICT_BEYOND) {
+                Some(ValueOrContainer::Value(LoroValue::I64(n))) => u32::try_from(n).ok(),
+                _ => None,
+            },
         }
     }
 
@@ -128,6 +144,9 @@ impl Graph {
         let map = self.doc().get_map(SETTINGS);
         if let Some(home) = &settings.home {
             map.insert(HOME, home.to_string())?;
+        }
+        if let Some(budget) = settings.evict_beyond {
+            map.insert(EVICT_BEYOND, i64::from(budget))?;
         }
         self.commit();
         Ok(())
@@ -145,6 +164,12 @@ mod tests {
         map.insert(HOME, "somewhere new").unwrap();
         assert_eq!(graph.settings(), Settings::default());
         map.insert(HOME, 7).unwrap();
+        assert_eq!(graph.settings(), Settings::default());
+        map.insert(EVICT_BEYOND, -1).unwrap();
+        assert_eq!(graph.settings(), Settings::default());
+        map.insert(EVICT_BEYOND, i64::MAX).unwrap();
+        assert_eq!(graph.settings(), Settings::default());
+        map.insert(EVICT_BEYOND, "many").unwrap();
         assert_eq!(graph.settings(), Settings::default());
     }
 }

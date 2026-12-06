@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use quiddity_core::{Commit, CommitKey, Error, Graph, Rules, tidy};
 
-use crate::store::{ACTIVE, EVICT_BEYOND};
+use crate::store::{ACTIVE, evict_beyond};
 
 /// Folds away a device's old commits.
 #[derive(Debug)]
@@ -23,11 +23,6 @@ pub(crate) struct Tidier {
     /// When, on the monotonic clock, each commit still in history was first
     /// seen here.
     first_seen: Mutex<BTreeMap<CommitKey, Duration>>,
-    /// How many changes behind a device can be and still be waited for, as in
-    /// compaction: a device it lets go of mustn't hold up settling either, or
-    /// the commits it lacks would never be written and compaction would stop
-    /// at them.
-    budget: u64,
     /// This device, whose horizons measure how far behind the others are, as
     /// they do when it compacts.
     device: String,
@@ -39,7 +34,6 @@ impl Tidier {
             device: device.to_owned(),
             start: Instant::now(),
             first_seen: Mutex::new(BTreeMap::new()),
-            budget: EVICT_BEYOND,
         }
     }
 
@@ -67,7 +61,7 @@ impl Tidier {
             .collect()
     }
 
-    /// The commits in history, and for each that every active device has
+    /// The commits in history, and for each that every device holding compaction back has
     /// stored, how long ago this device first saw it.
     fn ages(
         &self,
@@ -90,7 +84,10 @@ impl Tidier {
         }
         *first_seen = seen;
 
-        let stored = graph.stored_by_holders(now, ACTIVE, self.budget, &self.device);
+        // The devices compaction waits for, by its budget: one it lets go of
+        // mustn't hold up settling either, or the commits it lacks would never
+        // be written and compaction would stop at them.
+        let stored = graph.stored_by_holders(now, ACTIVE, evict_beyond(graph), &self.device);
         // With no device listed there is no one to say who has seen what.
         let ages = commits
             .iter()
@@ -279,17 +276,19 @@ mod tests {
         assert!(waits.settled(&graph, now, Duration::ZERO).is_empty());
         assert!(waits.settled(&graph, now, day).is_empty());
 
-        // Everyone but `far` is within this many changes of the graph.
-        let nearest = graph
-            .devices()
-            .iter()
-            .filter(|d| d.id != "far")
-            .map(|d| graph.changes_beyond_version(&d.stored))
-            .max()
+        // Everyone but `far` is within the budget, and `far` is not.
+        let budget = 30;
+        graph
+            .apply_settings(&quiddity_core::Settings {
+                evict_beyond: Some(budget),
+                ..Default::default()
+            })
             .unwrap();
-        assert!(graph.changes_beyond_version(&Version::default()) > nearest);
-        let mut tidier = Tidier::new("me");
-        tidier.budget = nearest;
+        for device in graph.devices() {
+            let behind = graph.changes_beyond_version(&device.stored);
+            assert_eq!(behind <= u64::from(budget), device.id != "far");
+        }
+        let tidier = Tidier::new("me");
         assert!(tidier.settled(&graph, now, Duration::ZERO).is_empty());
         assert_eq!(tidier.settled(&graph, now, day).len(), 3);
     }
