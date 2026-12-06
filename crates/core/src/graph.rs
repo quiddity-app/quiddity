@@ -29,6 +29,11 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub struct BlockId(TreeID);
 
 impl BlockId {
+    /// The ID with this node and counter: the other way from [`BlockId::parts`].
+    pub(crate) fn from_parts(node: u64, counter: i32) -> Self {
+        Self(TreeID::new(node, counter))
+    }
+
     /// The node that made the block and its counter there: what the ID is,
     /// without Loro's types, for encodings that must not change with them.
     pub(crate) fn parts(self) -> (u64, i32) {
