@@ -319,3 +319,26 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **`--local ADDR`** binds to that address only, with no relays or address
   lookup. The tests use it on `127.0.0.1:0`, and iroh tests use
   `presets::Minimal` with relays disabled, so nothing leaves the machine.
+
+## Recording history
+
+- **The shell cuts commits, in `recorder.rs`** (`Peer::record_history`), since
+  the editor has no clock or device ID. Cutting is `Graph::cut_commits`; the
+  recorder adds what only a device knows: which nodes are its own, and sessions.
+- **Cut before importing what others changed.** `cut_commits` reads a commit's
+  entity from the tree as it is now, so a move that arrived since would put an
+  earlier edit under the block's new entity. `connect` records just before each
+  `receive`, and `apply_updates` records straight after the UI's import, with
+  `new_authors` naming the UI's replica, which the recorder then claims for
+  the device. A change that arrives between the cut and the import is a small,
+  accepted race.
+- **Claim, cut and record are one step** under the recorder's lock, so two cuts
+  never overlap and record the same change twice.
+- **Recording saves but doesn't publish** (`changes`, not `changed()`): the
+  records go out with the next publish, since `changed()` also sends edits
+  held back as typing, and recording must not end one.
+- **A blank replica stays blank**: it records nothing, since an edit with
+  nothing beneath it couldn't be applied by a compacted replica.
+- **Sessions use the process's monotonic clock** (`Instant`), 30 minutes' gap or
+  2 hours' length, and only a call that records something counts as activity.
+  One session begins on one commit, whichever node it was cut for.
