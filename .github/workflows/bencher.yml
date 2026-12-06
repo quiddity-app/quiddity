@@ -83,7 +83,7 @@ jobs:
           --threshold-min-sample-size 8 \
           --threshold-max-sample-size 64 \
           --threshold-upper-boundary 0.99 \
-          "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
+          "cargo criterion -p quiddity-bench --bench scale --message-format=json"
     # A count is the same on every run (instructions move by about 0.3% between
     # commits, estimated cycles by about 0.5%), so the limits are tight: 1% and
     # 2%. A percentage is of the mean of the last `--threshold-max-sample-size`
@@ -134,7 +134,7 @@ jobs:
           --error-on-alert \
           --github-actions "$GITHUB_TOKEN" \
           --adapter rust_criterion \
-          "cargo criterion -p quiddity-bench --bench scale --bench text --message-format=json"
+          "cargo criterion -p quiddity-bench --bench scale --message-format=json"
     - name: Compare the pull request with its base (counted)
       if: ${{ !cancelled() && github.event_name == 'pull_request' }}
       env:

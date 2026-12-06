@@ -22,7 +22,7 @@ use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use quiddity_bench::{block_text, indexed, snapshot, typed_in};
-use quiddity_core::outline::{Indent, parse_outline};
+use quiddity_core::outline::{Indent, Outline, format_outline, parse_outline};
 use quiddity_core::syntax::{Block, parse_block};
 use quiddity_view::View;
 
@@ -52,6 +52,45 @@ fn parse_one_outline(src: String) {
     black_box(parse_outline(black_box(&src), Indent::Tabs));
 }
 
+/// A page as the file it is exported to, which is what an import reads: the
+/// title and properties, a blank line, then twenty blocks with a child each,
+/// like `graph`'s.
+fn page_file() -> String {
+    let mut file = vec!["title:: Topic 7\ntype:: note\nalias:: Alias 7\n\n".to_owned()];
+    for b in 0..20 {
+        file.push("- ".to_owned());
+        file.push(block_text(100, 20, 7, b));
+        file.push("\n\t- a nested child with words\n".to_owned());
+    }
+    file.concat()
+}
+
+fn page_outline() -> Outline {
+    parse_outline(&page_file(), Indent::Tabs)
+}
+
+#[library_benchmark]
+#[bench::page(page_file())]
+fn parse_a_page(file: String) -> Outline {
+    black_box(parse_outline(black_box(&file), Indent::Tabs))
+}
+
+// What an import of another tool's files does: it has to work out the indent.
+#[library_benchmark]
+#[bench::page(page_file())]
+fn parse_a_page_from_another_tool(file: String) -> Outline {
+    black_box(parse_outline(black_box(&file), Indent::Auto))
+}
+
+// The outline is returned, so that it is dropped after the count stops: freeing
+// every block would otherwise be counted as part of writing the page.
+#[library_benchmark(setup = page_outline)]
+#[bench::page()]
+fn format_a_page(outline: Outline) -> (String, Outline) {
+    let file = black_box(format_outline(black_box(&outline)));
+    (file, outline)
+}
+
 // The view is returned, so that it is dropped after the count stops: freeing
 // a whole graph is most of what the benchmark would otherwise measure.
 #[library_benchmark(setup = typing_view)]
@@ -64,7 +103,7 @@ fn typing_in_an_ordinary_block((view, block): (View, String)) -> (View, Vec<Stri
 
 library_benchmark_group!(
     name = hot;
-    benchmarks = parse_one_block, parse_one_outline, typing_in_an_ordinary_block
+    benchmarks = parse_one_block, parse_one_outline, parse_a_page, parse_a_page_from_another_tool, format_a_page, typing_in_an_ordinary_block
 );
 
 main!(library_benchmark_groups = hot);
