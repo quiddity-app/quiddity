@@ -286,16 +286,18 @@ test("every block has a track, and the last sibling's ends with its row", async 
 }) => {
   await openEntity(page, 'Quiddity');
   // Where each row's track ends, measured from the row's bottom (positive is
-  // below it); every row has one, nested or not.
+  // below it); every row but the properties block has one, nested or not.
   const ends = () =>
-    page.locator('main article li').evaluateAll((rows) =>
-      rows.map((row) => {
-        const track = getComputedStyle(row, '::after');
-        return track.display === 'none'
-          ? null
-          : 0 - Number.parseFloat(track.bottom);
-      }),
-    );
+    page
+      .locator('main article li:not([data-properties-block])')
+      .evaluateAll((rows) =>
+        rows.map((row) => {
+          const track = getComputedStyle(row, '::after');
+          return track.display === 'none'
+            ? null
+            : 0 - Number.parseFloat(track.bottom);
+        }),
+      );
   await expect.poll(async () => (await ends()).length).toBeGreaterThan(5);
   for (const end of await ends()) {
     expect(end).not.toBeNull();
@@ -312,4 +314,15 @@ test("every block has a track, and the last sibling's ends with its row", async 
       Number.parseFloat(getComputedStyle(row, '::after').bottom),
     ),
   ).toBe(0);
+});
+
+test('the properties block has no track', async ({ page }) => {
+  await openEntity(page, 'Quiddity');
+  const properties = page.locator('main article [data-properties-block]');
+  await expect(properties).toBeVisible();
+  expect(
+    await properties.evaluate(
+      (row) => getComputedStyle(row, '::after').display,
+    ),
+  ).toBe('none');
 });

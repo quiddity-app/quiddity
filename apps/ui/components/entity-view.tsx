@@ -36,12 +36,14 @@ function BlockRow({
       // next one: the 4px between rows cancels the 4px of clearance, so it runs
       // past this row's bottom by exactly the dot's offset. The last sibling
       // has no next dot, so its track runs to the foot of its last descendant,
-      // the row's own bottom, however few children it has. A file's dot sits at a fixed place instead.
+      // the row's own bottom, however few children it has. A file's dot sits at a
+      // fixed place instead. The properties block has no track: it is a tinted
+      // panel of its own, not a bullet in the outline.
       className={`relative flex items-baseline gap-2 after:absolute after:w-px after:bg-track after:content-[''] after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) last:after:bottom-0 ${
         block.blob
           ? '[--bullet-top:13px]'
           : '[--bullet-top:calc(0.867em-1.5px)]'
-      } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 after:left-[calc(0.5rem+2.5px)]' : 'after:left-[2.5px]'}`}
+      } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 after:hidden' : 'after:left-[2.5px]'}`}
       data-properties-block={block.propertiesBlock ? '' : undefined}
       data-block-id={editing ? block.id : undefined}
       data-outline={editing?.scope}
