@@ -145,14 +145,18 @@ pub fn format_outline(outline: &Outline) -> String {
         out.push('\n');
     }
     fn write(out: &mut String, block: &OutlineBlock, depth: usize) {
-        let tabs = "\t".repeat(depth);
+        // Indent in place: building a `"\t".repeat(depth)` string per block
+        // costs an allocation each time, and whether the compiler inlines it
+        // varies between toolchains.
         let mut lines = block.text.split('\n');
+        out.extend(std::iter::repeat_n('\t', depth));
         match lines.next().unwrap_or("") {
-            "" => writeln!(out, "{tabs}-").expect("formatting into a String failed"),
-            first => writeln!(out, "{tabs}- {first}").expect("formatting into a String failed"),
+            "" => writeln!(out, "-").expect("formatting into a String failed"),
+            first => writeln!(out, "- {first}").expect("formatting into a String failed"),
         }
         for line in lines {
-            writeln!(out, "{tabs}  {line}").expect("formatting into a String failed");
+            out.extend(std::iter::repeat_n('\t', depth));
+            writeln!(out, "  {line}").expect("formatting into a String failed");
         }
         for child in &block.children {
             write(out, child, depth + 1);
