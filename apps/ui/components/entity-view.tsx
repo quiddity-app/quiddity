@@ -34,13 +34,14 @@ function BlockRow({
       // baseline less half the x-height, with the text's padding). The track
       // starts 4px below the dot, which is 6px tall, and ends 4px above the
       // next one: the 4px between rows cancels the 4px of clearance, so it runs
-      // past this row's bottom by exactly the dot's offset. A file's dot sits at
-      // a fixed place instead.
-      className={`relative flex items-baseline gap-2 not-last:after:absolute not-last:after:w-px not-last:after:bg-track not-last:after:content-[''] not-last:after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) ${
+      // past this row's bottom by exactly the dot's offset. The last sibling
+      // has no next dot, so its track runs to the foot of its last descendant,
+      // the row's own bottom, however few children it has. A file's dot sits at a fixed place instead.
+      className={`relative flex items-baseline gap-2 after:absolute after:w-px after:bg-track after:content-[''] after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) last:after:bottom-0 ${
         block.blob
           ? '[--bullet-top:13px]'
           : '[--bullet-top:calc(0.867em-1.5px)]'
-      } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 not-last:after:left-[calc(0.5rem+2.5px)]' : 'not-last:after:left-[2.5px]'}`}
+      } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 after:left-[calc(0.5rem+2.5px)]' : 'after:left-[2.5px]'}`}
       data-properties-block={block.propertiesBlock ? '' : undefined}
       data-block-id={editing ? block.id : undefined}
       data-outline={editing?.scope}

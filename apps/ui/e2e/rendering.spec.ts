@@ -280,3 +280,36 @@ test("a link's qualifiers are in its tooltip, not its text", async ({
   await expect(block.getByText('#type(library)')).toHaveCount(0);
   await expect(link).toHaveAttribute('title', /#type\(library\)/);
 });
+
+test("every block has a track, and the last sibling's ends with its row", async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  // Where each row's track ends, measured from the row's bottom (positive is
+  // below it); every row has one, nested or not.
+  const ends = () =>
+    page.locator('main article li').evaluateAll((rows) =>
+      rows.map((row) => {
+        const track = getComputedStyle(row, '::after');
+        return track.display === 'none'
+          ? null
+          : 0 - Number.parseFloat(track.bottom);
+      }),
+    );
+  await expect.poll(async () => (await ends()).length).toBeGreaterThan(5);
+  for (const end of await ends()) {
+    expect(end).not.toBeNull();
+  }
+  // A last sibling's track ends at its row's bottom, with no next dot to stop short of.
+  const nested = page
+    .locator('main article > ul > li')
+    .nth(1)
+    .locator('ul > li')
+    .last();
+  await expect(nested).toContainText('Shift-click');
+  expect(
+    await nested.evaluate((row) =>
+      Number.parseFloat(getComputedStyle(row, '::after').bottom),
+    ),
+  ).toBe(0);
+});
