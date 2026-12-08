@@ -15,6 +15,16 @@ inputs:
     description: Whose build cache to keep. Each job has its own by default, since each builds different things; a job that builds what another does can name that job to share its cache.
     default: ${{ github.job }}
 
+  tailscale-client-id:
+    description: The Tailscale OAuth client's ID. With the secret, joins the tailnet so that mbx can use its shared cache; without them mbx uses only the runner's own cache.
+    default: ""
+  tailscale-secret:
+    description: The Tailscale OAuth client's secret.
+    default: ""
+  mbx-cache-token:
+    description: The shared cache's write token. Only a job on `main` has it (an environment secret), so every other job reads anonymously.
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -50,6 +60,19 @@ runs:
       path: ${{ steps.pnpm-store.outputs.path }}
       key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+  # The shared cache is an extra: a pull request from a fork has no secrets, and
+  # the tailnet can be down, so a failure to join leaves mbx on its own cache
+  # (continue-on-error) rather than failing the job. The ping makes "joined but
+  # can't reach the cache" a failure here too, not a slow build later.
+  - id: tailnet
+    if: inputs.mbx == 'true' && inputs.tailscale-client-id != '' && inputs.tailscale-secret != ''
+    continue-on-error: true
+    uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+    with:
+      oauth-client-id: ${{ inputs.tailscale-client-id }}
+      oauth-secret: ${{ inputs.tailscale-secret }}
+      tags: tag:ci
+      ping: mbx-cache.dropbear-beaver.ts.net
   # The toolchain must already be on PATH: the cache key includes rustc's.
   # The generation is in both the cache key and the prefix a miss restores
   # from, so naming the cache there keeps each job to its own; a suffix
@@ -59,6 +82,22 @@ runs:
     with:
       working-directory: ${{ inputs.cargo-workspace }}
       cache-generation: v1-${{ inputs.cache }}
+  # mbx reads MBX_REMOTE_* from the environment. This comes after the
+  # mr-boxington action, whose default mode exports an empty MBX_REMOTE_URL.
+  # The cache allows anonymous reads and wants a token to write, which only a
+  # job on `main` has (see the `cache-writer` environment in ci.yml); mbx also
+  # forces the remote read-only itself outside a push to a protected branch.
+  - if: steps.tailnet.outcome == 'success'
+    shell: bash
+    env:
+      NAMESPACE: ${{ github.repository }}
+      TOKEN: ${{ inputs.mbx-cache-token }}
+    run: | # zizmor: ignore[github-env]
+      {
+        echo "MBX_REMOTE_URL=https://mbx-cache.dropbear-beaver.ts.net/"
+        echo "MBX_REMOTE_NAMESPACE=${NAMESPACE}"
+        test -z "${TOKEN}" || echo "MBX_REMOTE_TOKEN=${TOKEN}"
+      } >> "$GITHUB_ENV"
   # mbx's cargo shim sits first on PATH, so plain `cargo` (including the
   # calls scripts, cargo-mutants and cargo-fuzz make) goes through mbx too.
   # The directory is built from runner-set variables only, never from input.
