@@ -15,7 +15,7 @@ favourite:: true
 	- [[Link hints]]: the corner toast naming where a link goes, and the preview of an entity's properties.
 	- [[Links to nowhere]]: how a link makes the entity it names.
 	- [[Disambiguation]]: choosing between entities that share a name.
-	- [[Actions menu]]: Alt-Enter for what can be done at the caret, such as narrowing an ambiguous link or swapping a name for an alias.
+	- [[Actions menu]]: Alt-Enter for what can be done at the caret: narrowing an ambiguous link, swapping a name for an alias, or adding a likely property.
 	- [[Block references]]: `((id))`.
 	- [[Renaming]], and the [[alias]] it leaves behind.
 	- [[Undo]]: across the whole graph.

@@ -78,3 +78,30 @@ test('Escape closes the menu without leaving the block, and says when there is n
   await page.keyboard.type('x');
   await expect(menu(page)).toHaveCount(0);
 });
+
+test('Alt-Enter in a properties block offers the properties it is likeliest to lack', async ({
+  page,
+}) => {
+  await page.goto('/all/');
+  await page
+    .locator('main')
+    .getByRole('link', { name: 'Quiddity', exact: true })
+    .first()
+    .click();
+  await page
+    .locator('main article [data-properties-block] [data-block-text]')
+    .first()
+    .click();
+  await page.keyboard.press('Alt+Enter');
+  // Quiddity has `favourite` and `type`. Loro, which has `favourite` with the
+  // same value, has `kind of`, so that comes before `merges`, which only a
+  // page that shares nothing with it has. Neither of its own is offered.
+  const items = menu(page).getByRole('menuitem');
+  await expect(items).toHaveText([/^kind of::/, /^merges::/]);
+  await items.first().click();
+  await expect(menu(page)).toHaveCount(0);
+  await expect(editor(page)).toContainText(/type:: project\s*kind of:: $/);
+  // The value is typed next, where the caret is.
+  await page.keyboard.type('x');
+  await expect(editor(page)).toContainText('kind of:: x');
+});

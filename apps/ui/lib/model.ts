@@ -347,6 +347,15 @@ export interface LinkChoice {
   properties: { key: string; value: string | null }[];
 }
 
+/** A property key a properties block probably lacks. */
+export interface KeySuggestion {
+  key: string;
+  /** How many entities write it. */
+  uses: number;
+  /** The start of a line that adds it, `key::`, bracketed if it needs to be. */
+  line: string;
+}
+
 /** A block whose text matched a search. */
 export interface BlockHit {
   /** The entity the block is on. */
@@ -364,6 +373,8 @@ export interface KeyHit {
   key: string;
   /** How many entities write it. */
   uses: number;
+  /** The start of a line that adds it, `key::`, bracketed if it needs to be. */
+  line: string;
 }
 
 /** A value to offer for a key, as it is written after `key::`. */

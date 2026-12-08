@@ -506,7 +506,10 @@ never writes the `##blob` line: Rust does.
   marked `fromAction`** (`lib/cm-annotations.ts`), which closes the completion
   list and keeps the text it wrote from opening one. The link actions
   (`lib/link-actions.ts`) read `graph.linkChoices`, which is Rust and not
-  cached; a link that isn't one throws, which they take as no actions.
+  cached; a link that isn't one throws, which they take as no actions. The
+  property actions (`lib/property-actions.ts`) ask `graph.suggestProperties`
+  for the block's id when the menu opens, and only where `isProperties` says
+  the editor is the properties block.
   **Enter in a properties block adds a line** (the outliner's Enter would split
   the block), except on an empty last line, which is removed as the body's
   first block is made after it.

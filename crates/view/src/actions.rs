@@ -1,11 +1,16 @@
 //! What the editor's actions menu offers for the text at the caret: other
-//! ways to write the link it is in.
+//! ways to write the link it is in, and the properties a properties block
+//! probably lacks.
 //!
 //! Like completion, these come from what the graph holds, so they follow its
 //! habits, and are read from the index.
 
-use quiddity_core::Resolution;
-use quiddity_core::syntax::{Link, normalise_name};
+use std::collections::BTreeMap;
+
+use quiddity_core::syntax::{
+    Link, PropertyStyle, format_property_line, normalise_name, parse_property_line,
+};
+use quiddity_core::{Resolution, canonical_value};
 use serde::Serialize;
 
 use crate::links::parse_link_key;
@@ -33,6 +38,27 @@ pub struct LinkChoice {
     /// The entity's properties, which tell it from others of the same name.
     pub properties: Vec<HitProperty>,
 }
+
+/// A property key a properties block might want.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySuggestion {
+    /// As the first entity to use it wrote it.
+    pub key: String,
+    /// How many entities write it.
+    pub uses: usize,
+    /// The start of a line that adds it, `key::`, with the key bracketed if
+    /// a bare line couldn't hold it (`[[x:y]]::`).
+    pub line: String,
+}
+
+/// What an entity counts for when working out what a block is likely to be
+/// missing: everything counts a little, so a block with no properties is
+/// offered the keys most used, and an entity sharing a key counts for more
+/// than one that doesn't, and sharing the key's value for most.
+const BASE: usize = 1;
+const SAME_KEY: usize = 10;
+const SAME_VALUE: usize = 20;
 
 impl View {
     /// Every way of writing the link `key` (the text between its brackets,
@@ -102,6 +128,103 @@ impl View {
             }
         }
         Ok(out)
+    }
+
+    /// The property keys the properties block `block` probably lacks, most
+    /// likely first and at most `limit`. Each other entity votes for the keys
+    /// it has, as much as it resembles the block: one that has a key the
+    /// block has counts for more, and one that has the same value under it
+    /// for more again. So a block that says `type:: person` is offered what
+    /// people have, and one with nothing yet is offered what everything has.
+    /// Nothing for a block that is not an entity's properties block.
+    pub fn suggest_properties(&self, block: &str, limit: usize) -> Result<Vec<KeySuggestion>> {
+        let block = self.block_id(block)?;
+        let index = self.index()?;
+        // The empty block that "Add properties" offers is not yet a properties
+        // block as far as the index can tell, but it is where one will start.
+        let offered = self.graph.text(block)?.trim().is_empty()
+            && index
+                .entity_of(block)
+                .is_some_and(|owner| self.graph.children(owner).first() == Some(&block));
+        if !index.is_properties_block(block) && !offered {
+            return Ok(Vec::new());
+        }
+        let Some(me) = index.entity_of(block) else {
+            return Ok(Vec::new());
+        };
+        let Some(mine) = index.entity(me) else {
+            return Ok(Vec::new());
+        };
+        // What the block says: each key, with the values it has.
+        let mut said: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for p in mine
+            .properties
+            .iter()
+            .filter(|p| p.style == PropertyStyle::Line)
+        {
+            let values = said.entry(normalise_name(&p.key)).or_default();
+            values.extend(p.value.iter().map(canonical_value));
+        }
+
+        // The key as first written, how many entities write it, and how
+        // much the entities that do resemble the block.
+        let mut keys: BTreeMap<String, (String, usize, usize)> = BTreeMap::new();
+        for entity in index.entities() {
+            // The block's own entity has every key it says, which are skipped
+            // below, so it needs no separate check.
+            if index.canonical(entity.id) != entity.id {
+                continue;
+            }
+            let mut theirs: BTreeMap<String, (&str, Vec<String>)> = BTreeMap::new();
+            for p in entity
+                .properties
+                .iter()
+                .filter(|p| p.style == PropertyStyle::Line)
+            {
+                let key = normalise_name(&p.key);
+                if key.is_empty() {
+                    continue;
+                }
+                let slot = theirs.entry(key).or_insert((p.key.trim(), Vec::new()));
+                slot.1.extend(p.value.iter().map(canonical_value));
+            }
+            let mut weight = BASE;
+            for (key, values) in &said {
+                if let Some((_, have)) = theirs.get(key) {
+                    weight += SAME_KEY;
+                    if values.iter().any(|v| have.contains(v)) {
+                        weight += SAME_VALUE;
+                    }
+                }
+            }
+            for (key, (written, _)) in theirs {
+                if said.contains_key(&key) {
+                    continue;
+                }
+                let slot = keys
+                    .entry(key)
+                    .or_insert_with(|| (written.to_owned(), 0, 0));
+                slot.1 += 1;
+                slot.2 += weight;
+            }
+        }
+        let mut hits: Vec<(usize, KeySuggestion)> = keys
+            .into_values()
+            .filter_map(|(key, uses, weight)| {
+                let line = format_property_line(&key, None);
+                // A key that doesn't read back as itself (one with a bracket in
+                // it, say) can't be added by a line.
+                let (read, _) = parse_property_line(&line)?;
+                (read == key).then_some((weight, KeySuggestion { key, uses, line }))
+            })
+            .collect();
+        hits.sort_by(|(a, x), (b, y)| {
+            b.cmp(a)
+                .then(y.uses.cmp(&x.uses))
+                .then_with(|| normalise_name(&x.key).cmp(&normalise_name(&y.key)))
+        });
+        hits.truncate(limit);
+        Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
 }
 
