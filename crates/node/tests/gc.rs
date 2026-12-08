@@ -405,6 +405,52 @@ async fn a_manifest_that_cannot_be_read_is_kept_and_is_not_an_error() {
     assert!(Content::read_manifest(b"not a manifest").is_err());
 }
 
+#[tokio::test]
+async fn a_late_manifest_protects_its_chunks_before_they_are_collected() {
+    let w = World::new().await;
+    let mut commit = w
+        .graph
+        .cut_commits(w.graph.node_id(), Session::Begins, t0())
+        .unwrap()
+        .remove(0);
+    let content = w.graph.content_at(&commit.version).unwrap();
+    assert!(!content.chunks().is_empty());
+    commit.content = Some(content.hash());
+    assert!(w.graph.record_commit(&commit).unwrap());
+
+    let manifest = content.manifest();
+    let manifest_hash = Hash::new(manifest.as_slice());
+    let blobs = Blobs::open(w.path()).await.unwrap();
+    let mut chunks = BTreeSet::new();
+    for chunk in content.chunks() {
+        chunks.insert(blobs.put(chunk.bytes().to_vec()).await.unwrap());
+    }
+    assert!(!blobs.has(manifest_hash).await.unwrap());
+    blobs.shutdown().await.unwrap();
+
+    // With no manifest, GC cannot know which chunks the commit needs.
+    let first = w.collect(t0(), DAY, false).await;
+    assert_eq!(first.in_use, 1);
+    assert_eq!(first.waiting, chunks.len() + 1);
+    assert!(first.removed.is_empty());
+
+    w.everyone_stores(t0() + DAY * 2);
+    let preview = w.collect(t0() + DAY * 2, DAY, true).await;
+    let mut due = chunks.clone();
+    due.insert(w.dropped);
+    assert_eq!(preview.removed, due);
+
+    let blobs = Blobs::open(w.path()).await.unwrap();
+    assert_eq!(blobs.put(manifest).await.unwrap(), manifest_hash);
+    blobs.shutdown().await.unwrap();
+
+    let collected = w.collect(t0() + DAY * 2, DAY, false).await;
+    assert_eq!(collected.removed, BTreeSet::from([w.dropped]));
+    assert!(Ledger::load(w.path()).unwrap().is_empty());
+    chunks.extend([w.kept, manifest_hash]);
+    assert_eq!(w.stored().await, chunks);
+}
+
 /// A device that hasn't stored a version from after the file was dropped may
 /// be about to refer to it: the file waits for that device, however long.
 #[tokio::test]
