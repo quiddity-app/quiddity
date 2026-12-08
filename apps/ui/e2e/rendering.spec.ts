@@ -1,6 +1,6 @@
 import { expect, test, editBlock, openEntity } from './fixtures';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** Replaces the first block of Reading list with `markdown`, then stops editing. */
 async function write(page: Page, markdown: string) {
@@ -281,39 +281,62 @@ test("a link's qualifiers are in its tooltip, not its text", async ({
   await expect(link).toHaveAttribute('title', /#type\(library\)/);
 });
 
-test("every block has a track, and the last sibling's ends with its row", async ({
+/**
+ * How tall a row's track is, and how far its bottom edge is above the row's
+ * bottom, with how far the baseline of the last line of text in the row is
+ * above it: the two should be the same.
+ */
+const trackAgainstBaseline = (row: Locator) =>
+  row.evaluate((li) => {
+    const track = getComputedStyle(li, '::after');
+    const texts = [...li.querySelectorAll('[data-block-text]')];
+    const last = texts.at(-1)!;
+    // A zero-sized inline box sits on the baseline of the line it ends.
+    const mark = document.createElement('span');
+    mark.style.cssText =
+      'display:inline-block;width:0;height:0;vertical-align:baseline';
+    (last.querySelector('p') ?? last).append(mark);
+    const baseline = mark.getBoundingClientRect().bottom;
+    mark.remove();
+    return {
+      height: Number.parseFloat(track.height) || 0,
+      edge: Number.parseFloat(track.bottom),
+      baseline: li.getBoundingClientRect().bottom - baseline,
+    };
+  });
+
+test("a last sibling's track ends at the baseline of its last line, if there is more than one", async ({
+  page,
+}) => {
+  await openEntity(page, 'Reading list');
+  const rows = page.locator('main article > ul > li');
+  // The first row has a next sibling, so its track runs on to the next dot.
+  expect((await trackAgainstBaseline(rows.first())).height).toBeGreaterThan(10);
+  // The last is a single line, which has no track.
+  expect((await trackAgainstBaseline(rows.last())).height).toBe(0);
+  // Wrapped on to a second line, it has one, ending on that line's baseline.
+  await editBlock(page, 'Notes on loro and other CRDTs');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('first line');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('second line');
+  await page.keyboard.press('Escape');
+  const wrapped = await trackAgainstBaseline(rows.last());
+  expect(wrapped.height).toBeGreaterThan(10);
+  expect(wrapped.edge).toBeCloseTo(wrapped.baseline, 0);
+});
+
+test("a last sibling's track runs to the baseline of its last descendant", async ({
   page,
 }) => {
   await openEntity(page, 'Quiddity');
-  // Where each row's track ends, measured from the row's bottom (positive is
-  // below it); every row but the properties block has one, nested or not.
-  const ends = () =>
-    page
-      .locator('main article li:not([data-properties-block])')
-      .evaluateAll((rows) =>
-        rows.map((row) => {
-          const track = getComputedStyle(row, '::after');
-          return track.display === 'none'
-            ? null
-            : 0 - Number.parseFloat(track.bottom);
-        }),
-      );
-  await expect.poll(async () => (await ends()).length).toBeGreaterThan(5);
-  for (const end of await ends()) {
-    expect(end).not.toBeNull();
-  }
-  // A last sibling's track ends at its row's bottom, with no next dot to stop short of.
-  const nested = page
+  const open = page
     .locator('main article > ul > li')
-    .nth(1)
-    .locator('ul > li')
-    .last();
-  await expect(nested).toContainText('Shift-click');
-  expect(
-    await nested.evaluate((row) =>
-      Number.parseFloat(getComputedStyle(row, '::after').bottom),
-    ),
-  ).toBe(0);
+    .filter({ hasText: 'Open questions' });
+  await expect(open).toContainText('Eviction of unsynced edits');
+  const track = await trackAgainstBaseline(open);
+  expect(track.height).toBeGreaterThan(10);
+  expect(track.edge).toBeCloseTo(track.baseline, 0);
 });
 
 test('the properties block has no track', async ({ page }) => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useContext } from 'react';
+import { useContext, type CSSProperties } from 'react';
 
 import { BlockEditor } from './block-editor';
 import { EditableOutline } from './editing';
@@ -10,6 +10,12 @@ import { RenderedBlock, splitBlock } from './rendered-block';
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
 
 import { useRead } from '@/lib/use-graph';
+
+/** How many blocks down the chain of last children goes from `block`. */
+function lastChain(block: Block): number {
+  const last = block.children.at(-1);
+  return last === undefined ? 0 : 1 + lastChain(last);
+}
 
 /** One block: its text, rendered or being edited, then its children. */
 function BlockRow({
@@ -35,15 +41,24 @@ function BlockRow({
       // starts 4px below the dot, which is 6px tall, and ends 4px above the
       // next one: the 4px between rows cancels the 4px of clearance, so it runs
       // past this row's bottom by exactly the dot's offset. The last sibling
-      // has no next dot, so its track runs to the foot of its last descendant,
-      // the row's own bottom, however few children it has. A file's dot sits at a
-      // fixed place instead. The properties block has no track: it is a tinted
-      // panel of its own, not a bullet in the outline.
-      className={`relative flex items-baseline gap-2 after:absolute after:w-px after:bg-track after:content-[''] after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) last:after:bottom-0 ${
+      // has no next dot, so its track ends at the baseline of the last line in
+      // the block, however deep: `--foot` is what lies between that baseline
+      // and the row's bottom, which is the descent below it plus 2px of padding
+      // for each block the chain of last children passes through. A block of a
+      // single line ends above where its track would start, so it has none:
+      // the bottom edge is above the top and the box has no height. A file's
+      // dot sits at a fixed place instead. The properties block has no track:
+      // it is a tinted panel of its own, not a bullet in the outline.
+      className={`relative flex items-baseline gap-2 after:absolute after:w-px after:bg-track after:content-[''] after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) last:after:bottom-(--foot) [--descent:0.385em] ${
         block.blob
           ? '[--bullet-top:13px]'
           : '[--bullet-top:calc(0.867em-1.5px)]'
       } ${block.propertiesBlock ? 'rounded bg-surface-properties px-2 after:hidden' : 'after:left-[2.5px]'}`}
+      style={
+        {
+          '--foot': `calc(${2 * (lastChain(block) + 1)}px + var(--descent))`,
+        } as CSSProperties
+      }
       data-properties-block={block.propertiesBlock ? '' : undefined}
       data-block-id={editing ? block.id : undefined}
       data-outline={editing?.scope}
