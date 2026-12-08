@@ -91,7 +91,7 @@ apply(from = "../../robolectric.gradle.kts")
 // what they resolve to.
 val junitVersion = "4.13.2"
 val robolectricVersion = "4.14.1"
-val androidxTestVersion = "1.6.1"
+val androidxTestVersion = "1.7.0"
 
 dependencies {
     implementation(project(":tauri-android"))
