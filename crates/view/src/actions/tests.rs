@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 use crate::tests::view_with;
 use quiddity_core::syntax::Value;
@@ -10,6 +12,34 @@ fn aliased(aliases: &[&str]) -> Option<Value> {
     Some(Value::List(
         aliases.iter().map(|a| Value::Text((*a).into())).collect(),
     ))
+}
+
+/// The id of the properties block of the first entity with this title.
+fn properties_block(v: &View, title: &str) -> String {
+    let id = v
+        .entities()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.title == title)
+        .unwrap()
+        .id;
+    let entity = v.entity(&id).unwrap();
+    entity
+        .blocks
+        .iter()
+        .find(|b| b.properties_block)
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn keys(v: &View, title: &str) -> Vec<String> {
+    let block = properties_block(v, title);
+    v.suggest_properties(&block, 20)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.key)
+        .collect()
 }
 
 fn links(choices: &[LinkChoice]) -> Vec<(&str, &str)> {
@@ -136,4 +166,224 @@ fn entities_nothing_tells_apart_are_not_offered_as_choices() {
         g.create_entity("Twin", &[("type", text("same"))]).unwrap();
     });
     assert!(v.link_choices("Twin").unwrap().is_empty());
+}
+
+#[test]
+fn missing_properties_are_offered_by_how_much_the_block_resembles_others() {
+    let v = view_with(|g| {
+        // People have a birthday and an employer; places have a country.
+        for name in ["Ann", "Bob", "Cy"] {
+            g.create_entity(
+                name,
+                &[
+                    ("type", text("person")),
+                    ("birthday", text("1990")),
+                    ("employer", text("Acme")),
+                ],
+            )
+            .unwrap();
+        }
+        for name in ["Rome", "Oslo", "Lima", "Kyiv"] {
+            g.create_entity(name, &[("type", text("place")), ("country", text("X"))])
+                .unwrap();
+        }
+        g.create_entity("Dee", &[("type", text("person"))]).unwrap();
+    });
+    // Places outnumber people, but Dee says she is a person.
+    assert_eq!(keys(&v, "Dee"), ["birthday", "employer", "country"]);
+}
+
+#[test]
+fn a_block_with_one_property_is_offered_the_most_used_other_keys() {
+    let v = view_with(|g| {
+        g.create_entity("A", &[("rare", text("1"))]).unwrap();
+        g.create_entity("B", &[("common", text("1"))]).unwrap();
+        g.create_entity("C", &[("common", text("2"))]).unwrap();
+        g.create_entity("D", &[("x", text("1"))]).unwrap();
+    });
+    assert_eq!(keys(&v, "D"), ["common", "rare"]);
+}
+
+#[test]
+fn a_matching_value_counts_for_more_than_a_matching_key() {
+    let v = view_with(|g| {
+        // Two share the key `type` with other values and have `a`; one
+        // shares the value and has `b`.
+        for name in ["P", "Q"] {
+            g.create_entity(name, &[("type", text("other")), ("a", text("1"))])
+                .unwrap();
+        }
+        g.create_entity("S", &[("type", text("mine")), ("b", text("1"))])
+            .unwrap();
+        g.create_entity("Me", &[("type", text("mine"))]).unwrap();
+    });
+    // a: two entities of weight 1 + 10; b: one of weight 1 + 10 + 20, which is more.
+    assert_eq!(keys(&v, "Me"), ["b", "a"]);
+}
+
+#[test]
+fn only_a_properties_block_has_suggestions() {
+    let v = view_with(|g| {
+        let page = g.create_entity("A", &[("k", text("v"))]).unwrap();
+        g.create_entity("B", &[("other", text("v"))]).unwrap();
+        g.create_block(Some(page), None, "prose").unwrap();
+    });
+    let id = v
+        .entities()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.title == "A")
+        .unwrap()
+        .id;
+    let prose = v
+        .entity(&id)
+        .unwrap()
+        .blocks
+        .iter()
+        .find(|b| !b.properties_block)
+        .unwrap()
+        .id
+        .clone();
+    assert!(v.suggest_properties(&prose, 5).unwrap().is_empty());
+    assert!(v.suggest_properties("junk", 5).is_err());
+}
+
+#[test]
+fn the_limit_caps_the_list() {
+    let v = view_with(|g| {
+        g.create_entity("A", &[("a", text("1"))]).unwrap();
+        g.create_entity("B", &[("b", text("1")), ("c", text("1"))])
+            .unwrap();
+        g.create_entity("Me", &[("z", text("1"))]).unwrap();
+    });
+    let block = properties_block(&v, "Me");
+    assert_eq!(v.suggest_properties(&block, 2).unwrap().len(), 2);
+    assert_eq!(v.suggest_properties(&block, 0).unwrap().len(), 0);
+}
+
+proptest! {
+    /// Whatever the graph holds, a suggestion is a key the block lacks, and
+    /// none is offered twice.
+    #[test]
+    fn suggestions_are_new_keys_without_repeats(
+        entities in prop::collection::vec(
+            prop::collection::vec((0u8..5, 0u8..3), 1..4),
+            1..8,
+        ),
+    ) {
+        let key = |k: u8| format!("key{k}");
+        let v = view_with(|g| {
+            for (i, props) in entities.iter().enumerate() {
+                let props: Vec<_> = props
+                    .iter()
+                    .map(|(k, val)| (key(*k), text(&format!("v{val}"))))
+                    .collect();
+                let props: Vec<_> = props.iter().map(|(k, val)| (k.as_str(), val.clone())).collect();
+                g.create_entity(&format!("E{i}"), &props).unwrap();
+            }
+        });
+        let own: Vec<String> = entities[0].iter().map(|(k, _)| key(*k)).collect();
+        let got = keys(&v, "E0");
+        for k in &got {
+            prop_assert!(!own.contains(k), "{k} is already there");
+        }
+        let mut sorted = got.clone();
+        sorted.sort();
+        sorted.dedup();
+        prop_assert_eq!(sorted.len(), got.len());
+    }
+}
+
+#[test]
+fn what_each_suggestion_counts_is_its_uses_and_its_weight() {
+    let v = view_with(|g| {
+        // `a` is had by one entity that shares a key: 1 + 10. `b` by ten that
+        // share nothing: ten of 1 each. A key is worth a little more than
+        // a stranger, so `a` comes first with fewer uses.
+        g.create_entity("Alike", &[("type", text("x")), ("a", text("1"))])
+            .unwrap();
+        for i in 0..10 {
+            g.create_entity(&format!("Stranger{i}"), &[("b", text("1"))])
+                .unwrap();
+        }
+        g.create_entity("Me", &[("type", text("y"))]).unwrap();
+    });
+    let block = properties_block(&v, "Me");
+    let got: Vec<_> = v
+        .suggest_properties(&block, 5)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.key, s.uses))
+        .collect();
+    assert_eq!(got, [("a".to_owned(), 1), ("b".to_owned(), 10)]);
+}
+
+#[test]
+fn a_shared_value_is_worth_less_than_three_shared_keys() {
+    let v = view_with(|g| {
+        // `c` comes from one entity with the key and value: 1 + 10 + 20 = 31.
+        // `d` from three with only the key: 3 * 11 = 33.
+        g.create_entity("Same", &[("type", text("mine")), ("c", text("1"))])
+            .unwrap();
+        for i in 0..3 {
+            g.create_entity(
+                &format!("Other{i}"),
+                &[("type", text("other")), ("d", text("1"))],
+            )
+            .unwrap();
+        }
+        g.create_entity("Me", &[("type", text("mine"))]).unwrap();
+    });
+    assert_eq!(keys(&v, "Me"), ["d", "c"]);
+}
+
+#[test]
+fn a_key_a_bare_line_cannot_hold_is_offered_bracketed() {
+    let v = view_with(|g| {
+        g.create_entity("Other", &[("x:y", text("1")), ("plain", text("1"))])
+            .unwrap();
+        g.create_entity("Me", &[("type", text("a"))]).unwrap();
+    });
+    let block = properties_block(&v, "Me");
+    let lines: Vec<_> = v
+        .suggest_properties(&block, 5)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.key, s.line))
+        .collect();
+    assert!(lines.contains(&("x:y".to_owned(), "[[x:y]]::".to_owned())));
+    assert!(lines.contains(&("plain".to_owned(), "plain::".to_owned())));
+}
+
+#[test]
+fn the_empty_block_add_properties_starts_is_offered_keys_but_no_other_empty_block_is() {
+    let v = view_with(|g| {
+        g.create_entity("Other", &[("kind", text("1"))]).unwrap();
+        let page = g.create_entity("Me", &[]).unwrap();
+        g.create_block(Some(page), None, "prose").unwrap();
+        g.create_block(Some(page), None, "").unwrap();
+        g.create_block(Some(page), Some(0), "").unwrap();
+    });
+    let id = v
+        .entities()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.title == "Me")
+        .unwrap()
+        .id;
+    let blocks: Vec<_> = v
+        .entity(&id)
+        .unwrap()
+        .blocks
+        .iter()
+        .map(|b| b.id.clone())
+        .collect();
+    let empties: Vec<_> = blocks
+        .iter()
+        .filter(|b| v.block_text(b).unwrap().is_empty())
+        .collect();
+    // In document order: the first child is the one that was offered.
+    assert_eq!(empties.len(), 2);
+    assert_eq!(v.suggest_properties(empties[0], 5).unwrap().len(), 1);
+    assert!(v.suggest_properties(empties[1], 5).unwrap().is_empty());
 }

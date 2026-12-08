@@ -368,6 +368,12 @@ impl Replica {
         js(&self.view.link_choices(key)?)
     }
 
+    /// The property keys a properties block probably lacks, likeliest first.
+    #[wasm_bindgen(js_name = suggestProperties)]
+    pub fn suggest_properties(&self, block: &str, limit: usize) -> Result<JsValue, JsError> {
+        js(&self.view.suggest_properties(block, limit)?)
+    }
+
     /// The entity holding the block whose `##id` is `id`: where a block
     /// reference goes. An error if there is no such block.
     #[wasm_bindgen(js_name = followBlockRef)]

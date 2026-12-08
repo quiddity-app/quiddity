@@ -17,6 +17,7 @@ import type {
   Merged,
   PastedText,
   KeyHit,
+  KeySuggestion,
   LinkChoice,
   Reference,
   Use,
@@ -272,6 +273,10 @@ export class Graph {
   /** Every way of writing the link `key` so that it reaches an entity it
    * reaches now. Not cached: asked for when the actions menu opens. */
   linkChoices = (key: string) => this.replica.linkChoices(key) as LinkChoice[];
+
+  /** The keys the properties block `block` probably lacks, likeliest first. */
+  suggestProperties = (block: string, limit: number) =>
+    this.replica.suggestProperties(block, limit) as KeySuggestion[];
 
   searchTitles = (query: string, limit: number) =>
     this.replica.searchTitles(query, limit) as TitleHit[];

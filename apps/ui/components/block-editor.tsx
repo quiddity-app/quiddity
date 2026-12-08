@@ -20,6 +20,7 @@ import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
 import { completion } from '@/lib/completion';
 import { linkActions } from '@/lib/link-actions';
+import { propertyActions } from '@/lib/property-actions';
 import { moveKeyName } from '@/lib/move-keys';
 
 const isHighSurrogate = (s: string, i: number) => {
@@ -305,6 +306,10 @@ export function BlockEditor({
           Prec.highest(
             actionsMenu([
               linkActions({ choices: (key) => graph.linkChoices(key) }),
+              propertyActions({
+                active: () => isProperties.current,
+                suggest: (limit) => graph.suggestProperties(id, limit),
+              }),
             ]),
           ),
           // Before the outliner's keys: in a link the arrows and Enter are the

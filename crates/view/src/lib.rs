@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use quiddity_core::{BlockId, Graph, Index, Scanned, Version};
 
-pub use actions::LinkChoice;
+pub use actions::{KeySuggestion, LinkChoice};
 pub use completion::{KeyHit, ValueHit};
 pub use edit::{Merged, PastedText, classify_paste};
 pub use fts::BlockHit;
