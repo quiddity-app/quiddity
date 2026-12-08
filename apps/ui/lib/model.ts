@@ -330,6 +330,23 @@ export interface TitleHit {
   link: string;
 }
 
+/** One way of writing a link so that it reaches an entity it reaches now. */
+export interface LinkChoice {
+  entity: EntityRef;
+  /** The title, or one of the entity's aliases. */
+  name: string;
+  alias: boolean;
+  /** Whether `name` is the name the link already has. */
+  written: boolean;
+  /** The `#key(value)` qualifiers that tell it from entities of the same
+   * name, as written after it. Empty if it needs none. */
+  qualifiers: string;
+  /** What to write between the brackets. */
+  link: string;
+  /** The entity's properties, each once, in the order written. */
+  properties: { key: string; value: string | null }[];
+}
+
 /** A block whose text matched a search. */
 export interface BlockHit {
   /** The entity the block is on. */

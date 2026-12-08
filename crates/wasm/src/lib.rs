@@ -361,6 +361,13 @@ impl Replica {
         Ok(self.view.link_matches(key)?)
     }
 
+    /// Every way of writing a link so that it reaches an entity it reaches
+    /// now: each title and alias, with the qualifiers that tell it apart.
+    #[wasm_bindgen(js_name = linkChoices)]
+    pub fn link_choices(&self, key: &str) -> Result<JsValue, JsError> {
+        js(&self.view.link_choices(key)?)
+    }
+
     /// The entity holding the block whose `##id` is `id`: where a block
     /// reference goes. An error if there is no such block.
     #[wasm_bindgen(js_name = followBlockRef)]

@@ -1,0 +1,13 @@
+- Alt-Enter (Option-Enter on a Mac) in the editor lists what can be done at the caret, as in a JetBrains IDE. Down and Up move through the list, Enter or a click does one, and Escape, Alt-Enter again, typing or moving the caret closes it. With nothing to offer it says so. [[Editing]]
+	- In a [[Links]] that is ambiguous, it offers each entity the link could mean, written as the name already there with the qualifiers that pick that entity out (`Mercury#type(planet)`), with the entity's properties under it. This is the in-place narrowing that [[Disambiguation]] was missing. Choosing one replaces the link's text.
+	- A link is only rewritten to one that reaches the entity it was offered for, and no other: qualifiers are checked against what the link would resolve to, inherited properties included. Entities that nothing tells apart (the same name and the same properties) get no action, and a menu with nothing else says so.
+	- In a link that reaches one entity, it offers each of the names the entity answers to, its title and every [[alias]], other than the one written. A name that another entity shares gets the qualifiers that keep the link on this one. [[Renaming]]
+	- Neither is offered in a link to nowhere, since there is nothing to choose between.
+- Planned, not built
+	- Adding properties to a properties block, likeliest missing first.
+- How it works
+	- `lib/actions.ts` is the menu, and knows nothing about what it lists. An `ActionProvider` is a function from the caret's context (the editor state and the position) to `Action`s (an `id`, a label, an optional note and detail, and `run(view)`), and returns none where it has nothing to say. The editor is given a list of providers (`components/block-editor.tsx`), so a new kind of action is a new provider in that list. The providers are asked when the menu opens and not while typing, so they may read the graph freely.
+	- A change an action makes is marked `fromAction` (`lib/cm-annotations.ts`), which closes any completion list: it is not typing, so it must not open one for the text it wrote.
+	- The menu's keys sit above the completion list's and take Enter and the arrows only while it is open.
+	- The link actions are `lib/link-actions.ts`, from `View::link_choices` in `quiddity-view` (`crates/view/src/actions.rs`): for every entity a link reaches, each of its names with the qualifiers `qualifiers_for` finds, as search does. Whether the name is the one written is worked out there. [[quiddity-view]] [[Title matching]]
+	- Tested natively in `crates/view/src/actions/tests.rs` and in the browser in `e2e/actions.spec.ts`.

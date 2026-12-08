@@ -17,6 +17,7 @@ import type {
   Merged,
   PastedText,
   KeyHit,
+  LinkChoice,
   Reference,
   Use,
   ValueHit,
@@ -267,6 +268,10 @@ export class Graph {
 
   propertyValues = (key: string, query: string, limit: number) =>
     this.replica.propertyValues(key, query, limit) as ValueHit[];
+
+  /** Every way of writing the link `key` so that it reaches an entity it
+   * reaches now. Not cached: asked for when the actions menu opens. */
+  linkChoices = (key: string) => this.replica.linkChoices(key) as LinkChoice[];
 
   searchTitles = (query: string, limit: number) =>
     this.replica.searchTitles(query, limit) as TitleHit[];

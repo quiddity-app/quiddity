@@ -282,7 +282,7 @@ fn utf16_runs(matched: &[(usize, usize)]) -> Vec<(usize, usize)> {
 }
 
 /// A property of an entity, for showing beside it in a list of choices.
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HitProperty {
     pub key: String,
@@ -314,7 +314,7 @@ pub struct TitleHit {
 }
 
 /// A value as plain text.
-fn plain(value: &Value) -> String {
+pub(crate) fn plain(value: &Value) -> String {
     match value {
         Value::Text(t) => t.clone(),
         Value::Link(l) => l.name.clone(),
@@ -324,7 +324,7 @@ fn plain(value: &Value) -> String {
 }
 
 /// The properties of `id` as shown in a list of choices.
-fn properties_of(index: &Index, id: BlockId) -> Vec<HitProperty> {
+pub(crate) fn properties_of(index: &Index, id: BlockId) -> Vec<HitProperty> {
     let mut out: Vec<HitProperty> = Vec::new();
     for p in index.entity(id).map_or(&[][..], |e| &e.properties) {
         let shown = HitProperty {
@@ -343,7 +343,7 @@ fn properties_of(index: &Index, id: BlockId) -> Vec<HitProperty> {
 /// alias). Greedy: each is the one that rules out most of the entities still
 /// in the running, preferring `#key(value)` to a bare `#key`, which a rival
 /// may come to have. Empty if there are no rivals, or some can't be told apart.
-fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qualifier> {
+pub(crate) fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qualifier> {
     let Some(own) = index.entity(id) else {
         return Vec::new();
     };

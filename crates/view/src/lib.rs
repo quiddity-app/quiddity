@@ -6,6 +6,7 @@
 //! splitting, merging, indenting and moving blocks. The UI runs this compiled
 //! to WASM (`quiddity-wasm`), so every replica answers from its own copy.
 
+mod actions;
 mod completion;
 mod edit;
 mod fts;
@@ -21,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use quiddity_core::{BlockId, Graph, Index, Scanned, Version};
 
+pub use actions::LinkChoice;
 pub use completion::{KeyHit, ValueHit};
 pub use edit::{Merged, PastedText, classify_paste};
 pub use fts::BlockHit;

@@ -16,10 +16,28 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 
-import { fromGraph } from './cm-annotations';
+import { fromAction, fromGraph } from './cm-annotations';
 import { propertyTarget, type PropertySource } from './property-completion';
 
 import type { TitleHit } from './model';
+
+/** The look of a popup list beside the caret (completions, the actions menu),
+ * the same layer as the search panel (docs/Design language.md). */
+export function popupTheme(selector: string): Extension {
+  return EditorView.theme({
+    [selector]: {
+      backgroundColor: 'var(--surface)',
+      color: 'var(--ink)',
+      border: '1px solid var(--border)',
+      borderRadius: '0.5rem',
+      boxShadow: 'var(--shadow-overlay)',
+      fontSize: '0.875rem',
+      maxWidth: 'min(32rem, 90vw)',
+      padding: '0.25rem',
+      overflow: 'hidden',
+    },
+  });
+}
 
 /** How many pages the list offers. */
 const MAX_HITS = 8;
@@ -268,7 +286,8 @@ export function completion(options: Completion): Extension {
   const field = StateField.define<Open | null>({
     create: () => null,
     update(before, tr) {
-      if (tr.effects.some((e) => e.is(dismiss))) {
+      // An action replaced the text, so a list for what it was is moot.
+      if (tr.effects.some((e) => e.is(dismiss)) || tr.annotation(fromAction)) {
         return null;
       }
       // What a search found, if it was for what is typed still.
@@ -645,20 +664,7 @@ export function completion(options: Completion): Extension {
           : { 'aria-activedescendant': `${listId}-${open.selected}` }),
       };
     }),
-    EditorView.theme({
-      '.cm-tooltip.cm-completions': {
-        // The same layer as the search panel (docs/Design language.md).
-        backgroundColor: 'var(--surface)',
-        color: 'var(--ink)',
-        border: '1px solid var(--border)',
-        borderRadius: '0.5rem',
-        boxShadow: 'var(--shadow-overlay)',
-        fontSize: '0.875rem',
-        maxWidth: 'min(32rem, 90vw)',
-        padding: '0.25rem',
-        overflow: 'hidden',
-      },
-    }),
+    popupTheme('.cm-tooltip.cm-completions'),
   ];
 }
 
