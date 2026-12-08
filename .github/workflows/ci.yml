@@ -85,6 +85,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +100,10 @@ jobs:
         sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
+      with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
     - run: rustup component add llvm-tools
     # tauri's generate_context! embeds the UI's build and fails if its
     # directory is missing. Empty is enough to compile.
@@ -138,12 +143,17 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - uses: $/.github/actions/setup
+      with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
     - run: sh apps/ui/scripts/build-wasm.sh
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -162,6 +172,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +185,10 @@ jobs:
         sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
+      with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
     - run: mkdir -p apps/ui/out
     - run: cargo fmt --all --check
     - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -435,6 +450,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 40
     env:
       # mbx's C compiler shims hide the NDK compiler's name, which is where
@@ -467,6 +483,9 @@ jobs:
     # one key would only keep whichever finished first.
     - uses: $/.github/actions/setup
       with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
         node: true
     - run: rustup target add aarch64-linux-android
     - run: pnpm install --frozen-lockfile --filter @quiddity/app...
@@ -565,6 +584,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04-arm
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     # A baseline build and test of about two minutes, then about 14 seconds a
     # mutant: 20 minutes held only about 60, which a PR that adds a store
     # exceeds on its own (105 for the SQLite blob store, which was cancelled,
@@ -577,6 +597,9 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
         # The build job's cache. Its instrumented build isn't in it (mbx
         # defers to cargo-llvm-cov's RUSTC_WRAPPER), but its doctest step is
         # plain cargo and compiles the same dependencies as this job does, so

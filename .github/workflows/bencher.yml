@@ -34,6 +34,7 @@ jobs:
     if: >-
       github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
     runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -52,6 +53,10 @@ jobs:
     # `gungraun-runner` comes from mise.toml, and must be the version of the
     # `gungraun` crate (see Cargo.lock).
     - uses: $/.github/actions/setup
+      with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
     - run: cargo install --locked --version "$CARGO_CRITERION_VERSION" --root "$RUNNER_TEMP/criterion" cargo-criterion
     - run: echo "$RUNNER_TEMP/criterion/bin" >> "$GITHUB_PATH" # zizmor: ignore[github-env]
     - uses: bencherdev/bencher@c1af422ce465c0caec8070ec00e1966ba24c0ef1 # v0.6.19
@@ -162,6 +167,7 @@ jobs:
     if: >-
       github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
     runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -173,6 +179,9 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
+        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
+        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
         node: true
     - run: pnpm install --frozen-lockfile
     # Builds the replica's WASM, then the static export the benchmark serves.
