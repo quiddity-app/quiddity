@@ -210,7 +210,7 @@ async fn export_replacing(peer: &Peer, blobs: &Blobs, dir: &Path) -> anyhow::Res
     restore_interrupted(dir, &old)?;
     for path in [&staging, &old] {
         if path.exists() {
-            std::fs::remove_dir_all(path)?;
+            tokio::fs::remove_dir_all(path).await?;
         }
     }
     let written = export_dir(peer.graph(), &staging)?;
