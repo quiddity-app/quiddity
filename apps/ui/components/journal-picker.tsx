@@ -16,14 +16,17 @@ import { useRouter } from 'next/navigation';
 import { Region } from './boundary';
 import { noteFollowed } from './home';
 import { useView } from './use-view';
-import { iconButtonClass } from './ui';
+import { Input, iconButtonClass } from './ui';
 
 import {
   addDays,
   addMonths,
+  canShift,
   firstOf,
   inMonth,
   longDay,
+  type Month,
+  MONTH_NAMES,
   monthName,
   monthOf,
   shiftMonth,
@@ -51,11 +54,13 @@ function usePlace(): { selected: string | null } | null {
 function Arrow({
   label,
   by,
+  disabled,
   onMove,
   children,
 }: Readonly<{
   label: string;
   by: number;
+  disabled: boolean;
   onMove: (by: number) => void;
   children: string;
 }>) {
@@ -63,6 +68,7 @@ function Arrow({
     <button
       type="button"
       aria-label={label}
+      disabled={disabled}
       className={iconButtonClass}
       onClick={() => {
         onMove(by);
@@ -139,23 +145,93 @@ function Calendar({
     }
   };
 
-  const shift = (by: number) => {
-    const next = shiftMonth(month, by);
+  const show = (next: Month) => {
     setMonth(next);
     setCursor(firstOf(next));
   };
+  const shift = (by: number) => {
+    setTyped(null);
+    show(shiftMonth(month, by));
+  };
+  // What is typed in the year box, until it is a year worth going to.
+  const [typed, setTyped] = useState<string | null>(null);
+  const year = typed ?? String(month.year);
 
   return (
     <div className="w-fit text-sm">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <Arrow label="Previous month" by={-1} onMove={shift}>
+        <Arrow
+          label="Previous year"
+          by={-12}
+          disabled={!canShift(month, -12)}
+          onMove={shift}
+        >
+          «
+        </Arrow>
+        <Arrow
+          label="Previous month"
+          by={-1}
+          disabled={!canShift(month, -1)}
+          onMove={shift}
+        >
           ‹
         </Arrow>
-        <span id={`${id}-month`} aria-live="polite" className="font-semibold">
+        {/* Any month and year can be typed or chosen, so a distant day is
+            two edits away rather than hundreds of clicks. */}
+        <span className="flex items-center gap-1 font-semibold">
+          <select
+            aria-label="Month"
+            value={month.month}
+            className="min-h-8 rounded bg-transparent hover:bg-surface-hover coarse:min-h-11"
+            onChange={(e) => {
+              setTyped(null);
+              show({ year: month.year, month: Number(e.target.value) });
+            }}
+          >
+            {MONTH_NAMES.map((name, i) => (
+              <option key={name} value={i}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <Input
+            aria-label="Year"
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            value={year}
+            className="w-[6ch] tabular-nums hover:bg-surface-hover"
+            onChange={(e) => {
+              const text = e.target.value;
+              setTyped(text);
+              // Years before 1000 are shorter than the days are written.
+              if (/^[1-9]\d{3}$/.test(text)) {
+                show({ year: Number(text), month: month.month });
+              }
+            }}
+            onBlur={() => {
+              setTyped(null);
+            }}
+          />
+        </span>
+        <span id={`${id}-month`} aria-live="polite" className="sr-only">
           {monthName(month)}
         </span>
-        <Arrow label="Next month" by={1} onMove={shift}>
+        <Arrow
+          label="Next month"
+          by={1}
+          disabled={!canShift(month, 1)}
+          onMove={shift}
+        >
           ›
+        </Arrow>
+        <Arrow
+          label="Next year"
+          by={12}
+          disabled={!canShift(month, 12)}
+          onMove={shift}
+        >
+          »
         </Arrow>
       </div>
       {/* The columns are as wide as the widest day, so the calendar is as wide
