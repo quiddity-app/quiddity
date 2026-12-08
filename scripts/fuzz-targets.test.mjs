@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { affectedTargets, lockedDependencies, reachableCrates } from "./fuzz-targets.mjs";
 
 const lock = `
@@ -86,4 +91,14 @@ test("what the targets share affects them all", () => {
 
 test("when the change can't be known, everything is fuzzed", () => {
   assert.deepEqual(affectedTargets(null, targets, graph), ["block", "outline", "peer"]);
+});
+
+test("a range that looks like an option is not one", () => {
+  // `git diff --output=<file>` would write the file. As a revision it is
+  // unknown, so every target is fuzzed and nothing is written.
+  const out = join(mkdtempSync(join(tmpdir(), "fuzz-targets-")), "written");
+  const script = fileURLToPath(new URL("./fuzz-targets.mjs", import.meta.url));
+  const stdout = execFileSync("node", [script, `--output=${out}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  assert.equal(existsSync(out), false);
+  assert.ok(JSON.parse(stdout).length > 0);
 });

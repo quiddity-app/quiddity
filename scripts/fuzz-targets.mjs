@@ -86,7 +86,9 @@ function main(range) {
   let files = null;
   if (range) {
     try {
-      files = execFileSync("git", ["diff", "--name-only", range], {
+      // `--end-of-options`, so that a range that starts with a dash is a
+      // revision git can't find, not an option such as `--output=<file>`.
+      files = execFileSync("git", ["diff", "--name-only", "--end-of-options", range], {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       })
