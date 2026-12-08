@@ -497,6 +497,16 @@ never writes the `##blob` line: Rust does.
   marked entry, since the focus never leaves it, and a click on a row whose list
   is for older text only refreshes the list. Its keys sit above the outliner's, and the search
   is after the keystroke like a link's, so Enter searches first if it hasn't.
+  **The actions menu** (`lib/actions.ts`, Alt-Enter) is separate from
+  completion and knows nothing of what it lists: `actionsMenu(providers)` asks
+  each `ActionProvider` for `Action`s when it opens, so a new kind of action is
+  a provider added to the list in `block-editor.tsx`, not a change to the menu.
+  Its extension comes before `completion`'s so an open menu has the arrows and
+  Enter, and it takes only Alt-Enter when closed. **An action's change is
+  marked `fromAction`** (`lib/cm-annotations.ts`), which closes the completion
+  list and keeps the text it wrote from opening one. The link actions
+  (`lib/link-actions.ts`) read `graph.linkChoices`, which is Rust and not
+  cached; a link that isn't one throws, which they take as no actions.
   **Enter in a properties block adds a line** (the outliner's Enter would split
   the block), except on an empty last line, which is removed as the body's
   first block is made after it.

@@ -34,6 +34,15 @@ fn links_in(text: &str) -> Vec<(String, Link)> {
         .collect()
 }
 
+/// The link written as `key` between its brackets.
+pub(crate) fn parse_link_key(key: &str) -> Result<Link> {
+    links_in(&format!("[[{key}]]"))
+        .into_iter()
+        .next()
+        .map(|(_, link)| link)
+        .ok_or_else(|| Error::NotALink(key.to_owned()))
+}
+
 impl View {
     /// The entity a link goes to. `key` is the text between the brackets, as
     /// [`crate::Entity::links`] has it. A name nobody has made goes to its

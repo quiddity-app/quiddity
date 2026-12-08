@@ -15,9 +15,11 @@ import { useRouter } from 'next/navigation';
 import { useEditing, type Caret, type Editing } from './editing-context';
 import { useView } from './use-view';
 
+import { actionsMenu } from '@/lib/actions';
 import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
 import { completion } from '@/lib/completion';
+import { linkActions } from '@/lib/link-actions';
 import { moveKeyName } from '@/lib/move-keys';
 
 const isHighSurrogate = (s: string, i: number) => {
@@ -297,6 +299,14 @@ export function BlockEditor({
           // are prose, so let it underline.
           EditorView.contentAttributes.of({ spellcheck: 'true' }),
           autoBrackets(),
+          // Before the completion list, so that an open menu has the arrows and
+          // Enter; with none open it takes only Alt-Enter. What it offers is
+          // from the providers: another kind of action is another entry here.
+          Prec.highest(
+            actionsMenu([
+              linkActions({ choices: (key) => graph.linkChoices(key) }),
+            ]),
+          ),
           // Before the outliner's keys: in a link the arrows and Enter are the
           // list's, and so is Enter where an entry is marked in a properties block.
           Prec.highest(
