@@ -70,6 +70,46 @@ test.describe('with room in the margin', () => {
     );
   });
 
+  test('a distant month is reached by choosing it, not stepping to it', async ({
+    page,
+  }) => {
+    await page.goto('/journals/');
+    const calendar = page.getByRole('group', { name: 'Journal calendar' });
+    await calendar.getByRole('textbox', { name: 'Year' }).fill('1972');
+    await calendar
+      .getByRole('combobox', { name: 'Month' })
+      .selectOption({ label: 'March' });
+    await expect(calendar.getByRole('textbox', { name: 'Year' })).toHaveValue(
+      '1972',
+    );
+    await expect(calendar.locator('[data-day]')).toHaveCount(31);
+    await calendar.locator('[data-day="1972-03-14"]').click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: '1972-03-14' }),
+    ).toBeVisible();
+    await calendar.getByRole('button', { name: 'Next year' }).click();
+    await expect(calendar.getByRole('textbox', { name: 'Year' })).toHaveValue(
+      '1973',
+    );
+    await expect(calendar.getByRole('combobox', { name: 'Month' })).toHaveValue(
+      '2',
+    );
+  });
+
+  test('it stops at the last year it can write', async ({ page }) => {
+    await page.goto('/journals/');
+    const calendar = page.getByRole('group', { name: 'Journal calendar' });
+    await calendar.getByRole('textbox', { name: 'Year' }).fill('9999');
+    await calendar.getByRole('combobox', { name: 'Month' }).selectOption('11');
+    await expect(
+      calendar.getByRole('button', { name: 'Next month' }),
+    ).toBeDisabled();
+    await expect(
+      calendar.getByRole('button', { name: 'Next year' }),
+    ).toBeDisabled();
+    await expect(calendar.locator('[data-day]')).toHaveCount(31);
+  });
+
   test('a day with a journal opens it', async ({ page }) => {
     await page.goto('/journals/');
     const calendar = page.getByRole('group', { name: 'Journal calendar' });

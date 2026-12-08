@@ -10,6 +10,16 @@ export interface Month {
   month: number;
 }
 
+/** The years the calendar goes to: days are written with four digits, and the arithmetic is wrong before the year 100. */
+export const FIRST_YEAR = 1000;
+export const LAST_YEAR = 9999;
+
+/** Whether `n` months from `of` is a month the calendar can show. */
+export function canShift(of: Month, n: number): boolean {
+  const { year } = shiftMonth(of, n);
+  return year >= FIRST_YEAR && year <= LAST_YEAR;
+}
+
 /** Monday first: the week as it is kept here. */
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -95,6 +105,13 @@ export function weeks(of: Month): Cell[][] {
     cells.slice(i * 7, i * 7 + 7),
   );
 }
+
+/** January to December, for choosing a month by name. */
+export const MONTH_NAMES = Array.from({ length: 12 }, (_, month) =>
+  new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(2000, month, 1)),
+  ),
+);
 
 const names = new Intl.DateTimeFormat('en-GB', {
   month: 'long',
