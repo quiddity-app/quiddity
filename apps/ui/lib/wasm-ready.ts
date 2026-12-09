@@ -8,5 +8,6 @@ let ready: Promise<unknown> | undefined;
  * the backend, fetching the snapshot) needn't, so it can happen meanwhile.
  */
 export function wasmReady(): Promise<unknown> {
-  return (ready ??= init());
+  ready ??= init();
+  return ready;
 }
