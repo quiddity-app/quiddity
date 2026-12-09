@@ -566,6 +566,7 @@ jobs:
         case "$EVENT" in
           pull_request) range="origin/${BASE_REF}...HEAD" ;;
           push) range="${BEFORE}..HEAD" ;;
+          *) ;; # any other event leaves the range empty: every target
         esac
         echo "targets=$(node scripts/fuzz-targets.mjs "$range")" >> "$GITHUB_OUTPUT"
     # cargo-mutants only mutates the lines a diff changes in Rust files. A change
