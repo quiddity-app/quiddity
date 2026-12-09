@@ -11,7 +11,7 @@ import { samePlace, type Place } from './history';
  * without bound.
  */
 export class ScrollMemory {
-  private tops = new Map<string, number>();
+  private readonly tops = new Map<string, number>();
   private place: Place | undefined;
   private top = 0;
 
