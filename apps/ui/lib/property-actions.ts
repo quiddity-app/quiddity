@@ -7,6 +7,8 @@ import type { KeySuggestion } from './model';
 
 /** How many properties the menu offers. */
 const MAX_OFFERED = 8;
+/** More than any graph has keys, for checking a suggestion still stands. */
+const ALL = 100_000;
 
 /** What the property actions are made from. */
 export interface PropertySuggestions {
@@ -32,6 +34,15 @@ export function propertyActions(source: PropertySuggestions): ActionProvider {
       label: `${suggestion.key}::`,
       note: `${suggestion.uses} ${suggestion.uses === 1 ? 'use' : 'uses'}`,
       run: (view) => {
+        // The menu was built from what the graph held then. Another device may
+        // since have put a block before this one or given the entity the key,
+        // and a line added now would be no property, or a repeat.
+        if (
+          !source.active() ||
+          !source.suggest(ALL).some((s) => s.key === suggestion.key)
+        ) {
+          return;
+        }
         const { doc } = view.state;
         // An empty last line was only waiting for a property.
         const line = `${suggestion.line} `;
