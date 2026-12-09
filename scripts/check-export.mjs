@@ -9,9 +9,25 @@ import { pathToFileURL } from "node:url";
 
 const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#x27;": "'", "&#39;": "'" };
 
+/** `html` without its tags, each running from a `<` to the next `>`. Scanning
+ * for them rather than matching a regex keeps it linear however many `<` there
+ * are, and removes exactly what `/<[^>]*>/g` did. */
+const stripTags = (html) => {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = html.indexOf("<", from);
+    const close = open < 0 ? -1 : html.indexOf(">", open);
+    if (close < 0) {
+      return out + html.slice(from);
+    }
+    out += html.slice(from, open);
+    from = close + 1;
+  }
+};
+
 const text = (html) =>
-  html
-    .replace(/<[^>]*>/g, "")
+  stripTags(html)
     .replace(/&(amp|lt|gt|quot|#x27|#39);/g, (entity) => ENTITIES[entity])
     .trim();
 
