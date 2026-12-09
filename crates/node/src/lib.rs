@@ -21,6 +21,7 @@ pub mod history_blobs;
 pub mod keyring;
 pub mod legacy_blobs;
 mod link_new;
+pub mod mcp;
 pub mod places;
 mod recorder;
 pub mod store;

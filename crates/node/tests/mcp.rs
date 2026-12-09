@@ -1,0 +1,400 @@
+//! The MCP tools, called as a client would over a stream.
+#![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use quiddity_core::{Graph, Index, create_journal};
+use quiddity_node::mcp::Mcp;
+use quiddity_node::{Allowed, Peer};
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt, object};
+
+type Client = RunningService<RoleClient, ()>;
+
+/// A graph with two people, a place they met, and a journal.
+fn graph() -> Graph {
+    let graph = Graph::new();
+    for (name, blocks) in [
+        (
+            "Jane",
+            &["type:: person", "Met at [[Summit]] last year"][..],
+        ),
+        ("Summit", &["A conference in Edinburgh"]),
+        ("Alice", &["type:: person"]),
+    ] {
+        let entity = graph.create_block(None, None, name).unwrap();
+        for text in blocks {
+            graph.create_block(Some(entity), None, text).unwrap();
+        }
+    }
+    create_journal(&graph, "2026-10-25".parse().unwrap()).unwrap();
+    graph.commit();
+    graph
+}
+
+/// The server over `graph`, and a client connected to it.
+async fn connect(graph: Graph) -> (Peer, Client) {
+    let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+    let (server, client) = tokio::io::duplex(64 * 1024);
+    let handler = Mcp::new(peer.clone());
+    tokio::spawn(async move { handler.serve(server).await.unwrap().waiting().await });
+    (peer, ().serve(client).await.unwrap())
+}
+
+/// Calls a tool: whether it failed, and what it said.
+async fn call(client: &Client, tool: &'static str, args: serde_json::Value) -> (bool, String) {
+    let args = match args {
+        serde_json::Value::Object(args) => args,
+        other => panic!("arguments are an object, not {other}"),
+    };
+    // A tool that panics never answers, so a mutant that makes one panic would
+    // wait out cargo-mutants' timeout; failing here is quicker, and counts as caught.
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        client.call_tool(CallToolRequestParams::new(tool).with_arguments(args)),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{tool} did not answer"))
+    .unwrap();
+    let text = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (result.is_error == Some(true), text)
+}
+
+async fn ok(client: &Client, tool: &'static str, args: serde_json::Value) -> String {
+    let (failed, text) = call(client, tool, args).await;
+    assert!(!failed, "{tool} failed: {text}");
+    text
+}
+
+async fn refused(client: &Client, tool: &'static str, args: serde_json::Value) -> String {
+    let (failed, text) = call(client, tool, args).await;
+    assert!(failed, "{tool} should have failed, and said: {text}");
+    text
+}
+
+/// The text of the blocks under the page called `name`.
+fn blocks(peer: &Peer, name: &str) -> Vec<String> {
+    let graph = peer.graph();
+    let index = Index::build(graph).unwrap();
+    let page = index.named(name)[0];
+    graph
+        .children(page)
+        .into_iter()
+        .map(|b| graph.text(b).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn only_the_tools_that_read_are_marked_read_only() {
+    let (_, client) = connect(graph()).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let mut read_only: Vec<_> = tools
+        .iter()
+        .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
+        .map(|t| t.name.to_string())
+        .collect();
+    read_only.sort();
+    assert_eq!(
+        read_only,
+        ["get_journal", "get_page", "list_pages", "query", "search"]
+    );
+    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    all.sort();
+    assert_eq!(
+        all,
+        [
+            "append_to_journal",
+            "append_to_page",
+            "create_page",
+            "get_journal",
+            "get_page",
+            "list_pages",
+            "query",
+            "search"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn search_puts_pages_named_for_it_first_and_shows_what_matched() {
+    let (_, client) = connect(graph()).await;
+    let found = ok(&client, "search", object!({ "query": "SUMMIT" }).into()).await;
+    assert!(found.starts_with("2 pages match"), "{found}");
+    let (summit, jane) = (
+        found.find("## Summit").unwrap(),
+        found.find("## Jane").unwrap(),
+    );
+    // Jane comes first in the graph, but Summit is named for it.
+    assert!(summit < jane, "{found}");
+    assert!(found.contains("- Met at [[Summit]] last year"), "{found}");
+    assert!(!found.contains("Alice"), "{found}");
+    refused(&client, "search", object!({ "query": "  " }).into()).await;
+}
+
+#[tokio::test]
+async fn search_cuts_long_blocks_and_counts_the_ones_it_leaves_out() {
+    let graph = graph();
+    let page = Index::build(&graph).unwrap().named("Alice")[0];
+    for i in 0..5 {
+        let text = format!("needle {i} {}", "x".repeat(300));
+        graph.create_block(Some(page), None, &text).unwrap();
+    }
+    let (_, client) = connect(graph).await;
+    let found = ok(&client, "search", object!({ "query": "needle" }).into()).await;
+    assert_eq!(found.matches("- needle").count(), 3, "{found}");
+    assert!(found.contains("(and 2 more blocks)"), "{found}");
+    assert!(found.contains("…"), "{found}");
+    assert!(!found.contains(&"x".repeat(250)), "{found}");
+
+    // Nothing is left out when every match is shown, so nothing is said of it.
+    let few = ok(&client, "search", object!({ "query": "conference" }).into()).await;
+    assert!(few.contains("- A conference in Edinburgh"), "{few}");
+    assert!(!few.contains("more blocks"), "{few}");
+}
+
+#[tokio::test]
+async fn a_page_is_its_outline_and_the_pages_that_link_to_it() {
+    let (_, client) = connect(graph()).await;
+    let page = ok(&client, "get_page", object!({ "name": "summit" }).into()).await;
+    assert!(page.contains("A conference in Edinburgh"), "{page}");
+    assert!(page.contains("Linked from:\n- [[Jane]]"), "{page}");
+    let jane = ok(&client, "get_page", object!({ "name": "Jane" }).into()).await;
+    assert!(jane.contains("type:: person"), "{jane}");
+    assert!(!jane.contains("Linked from"), "{jane}");
+    let said = refused(&client, "get_page", object!({ "name": "Nobody" }).into()).await;
+    assert!(said.contains("no page called"), "{said}");
+}
+
+#[tokio::test]
+async fn a_name_two_pages_share_is_not_guessed_at() {
+    let graph = graph();
+    graph.create_block(None, None, "Alice").unwrap();
+    let (_, client) = connect(graph).await;
+    let said = refused(&client, "get_page", object!({ "name": "alice" }).into()).await;
+    assert!(said.contains("more than one"), "{said}");
+}
+
+#[tokio::test]
+async fn queries_and_listings_name_pages() {
+    let (_, client) = connect(graph()).await;
+    let people = ok(
+        &client,
+        "query",
+        object!({ "query": "#type(person)" }).into(),
+    )
+    .await;
+    assert_eq!(people, "2 pages found\n- Jane\n- Alice\n");
+    let one = ok(
+        &client,
+        "query",
+        object!({ "query": "#type(person)", "limit": 1 }).into(),
+    )
+    .await;
+    assert_eq!(one, "2 pages found\n- Jane\n");
+    let said = refused(&client, "query", object!({ "query": "#type(" }).into()).await;
+    assert!(said.contains("can't read the query"), "{said}");
+
+    let all = ok(&client, "list_pages", object!({}).into()).await;
+    assert_eq!(all, "4 pages\n- 2026-10-25\n- Alice\n- Jane\n- Summit\n");
+    let later = ok(
+        &client,
+        "list_pages",
+        object!({ "offset": 1, "limit": 2 }).into(),
+    )
+    .await;
+    assert_eq!(later, "4 pages\n- Alice\n- Jane\n");
+}
+
+#[tokio::test]
+async fn a_listing_is_a_page_of_twenty_unless_asked_for_another_size() {
+    let graph = graph();
+    for i in 0..26 {
+        graph
+            .create_block(None, None, &format!("Page {i:02}"))
+            .unwrap();
+    }
+    let (_, client) = connect(graph).await;
+    let lines = |text: String| text.lines().count() - 1;
+    assert_eq!(
+        lines(ok(&client, "list_pages", object!({}).into()).await),
+        20
+    );
+    // At least one, and as many as are asked for.
+    assert_eq!(
+        lines(ok(&client, "list_pages", object!({ "limit": 0 }).into()).await),
+        1
+    );
+    assert_eq!(
+        lines(ok(&client, "list_pages", object!({ "limit": 99 }).into()).await),
+        30
+    );
+    let search = ok(
+        &client,
+        "search",
+        object!({ "query": "page", "limit": 0 }).into(),
+    )
+    .await;
+    assert_eq!(search.matches("\n## ").count(), 1, "{search}");
+}
+
+#[tokio::test]
+async fn a_journal_is_read_by_day() {
+    let (_, client) = connect(graph()).await;
+    let day = ok(
+        &client,
+        "get_journal",
+        object!({ "date": "2026-10-25" }).into(),
+    )
+    .await;
+    assert!(day.contains("##journal(2026-10-25)"), "{day}");
+    let none = ok(
+        &client,
+        "get_journal",
+        object!({ "date": "2026-10-26" }).into(),
+    )
+    .await;
+    assert_eq!(none, "There is no journal for 2026-10-26 yet.");
+    refused(
+        &client,
+        "get_journal",
+        object!({ "date": "yesterday" }).into(),
+    )
+    .await;
+    // Today has no journal in this graph, whatever today is.
+    let today = ok(&client, "get_journal", object!({}).into()).await;
+    assert!(today.starts_with("There is no journal for 20"), "{today}");
+}
+
+#[tokio::test]
+async fn adding_to_a_journal_makes_it_and_tells_the_peer() {
+    let (peer, client) = connect(graph()).await;
+    let mut changes = peer.subscribe();
+    changes.mark_unchanged();
+    ok(
+        &client,
+        "append_to_journal",
+        object!({ "text": " Walked the dog ", "date": "2026-10-26" }).into(),
+    )
+    .await;
+    assert!(changes.has_changed().unwrap(), "the saver was not told");
+    ok(
+        &client,
+        "append_to_journal",
+        object!({ "text": "Then lunch", "date": "2026-10-26" }).into(),
+    )
+    .await;
+    assert_eq!(
+        blocks(&peer, "2026-10-26"),
+        ["##journal(2026-10-26)", "Walked the dog", "Then lunch"]
+    );
+    // One journal for the day, not one for each note.
+    assert_eq!(
+        Index::build(peer.graph())
+            .unwrap()
+            .named("2026-10-26")
+            .len(),
+        1
+    );
+    refused(
+        &client,
+        "append_to_journal",
+        object!({ "text": "  " }).into(),
+    )
+    .await;
+    refused(
+        &client,
+        "append_to_journal",
+        object!({ "text": "x", "date": "soon" }).into(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn adding_to_a_page_goes_at_the_end_and_never_makes_one() {
+    let (peer, client) = connect(graph()).await;
+    ok(
+        &client,
+        "append_to_page",
+        object!({ "page": "summit", "text": "Second day was better" }).into(),
+    )
+    .await;
+    assert_eq!(
+        blocks(&peer, "Summit"),
+        ["A conference in Edinburgh", "Second day was better"]
+    );
+    let said = refused(
+        &client,
+        "append_to_page",
+        object!({ "page": "Nowhere", "text": "x" }).into(),
+    )
+    .await;
+    assert!(said.contains("no page called"), "{said}");
+    assert!(
+        Index::build(peer.graph())
+            .unwrap()
+            .named("Nowhere")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_new_page_has_its_outline_and_an_old_one_is_left_alone() {
+    let (peer, client) = connect(graph()).await;
+    ok(
+        &client,
+        "create_page",
+        object!({ "name": " Trip ", "outline": "- Pack\n\t- Socks\n- Book train" }).into(),
+    )
+    .await;
+    assert_eq!(blocks(&peer, "Trip"), ["Pack", "Book train"]);
+    let graph = peer.graph();
+    let index = Index::build(graph).unwrap();
+    let pack = graph.children(index.named("Trip")[0])[0];
+    assert_eq!(graph.text(graph.children(pack)[0]).unwrap(), "Socks");
+
+    // An outline's own title doesn't rename the page.
+    ok(
+        &client,
+        "create_page",
+        object!({ "name": "Plain", "outline": "title:: Other\n\n- One" }).into(),
+    )
+    .await;
+    assert_eq!(blocks(&peer, "Plain"), ["One"]);
+    ok(&client, "create_page", object!({ "name": "Empty" }).into()).await;
+    assert!(blocks(&peer, "Empty").is_empty());
+
+    for name in ["jane", "  ", "Two\nlines"] {
+        refused(&client, "create_page", object!({ "name": name }).into()).await;
+    }
+    assert_eq!(blocks(&peer, "Jane").len(), 2);
+}
+
+#[tokio::test]
+async fn a_replica_that_has_not_joined_a_graph_is_not_written_to() {
+    let (peer, client) = connect(Graph::blank()).await;
+    let said = refused(
+        &client,
+        "append_to_journal",
+        object!({ "text": "x", "date": "2026-10-26" }).into(),
+    )
+    .await;
+    assert!(said.contains("has not synced"), "{said}");
+    refused(&client, "create_page", object!({ "name": "A" }).into()).await;
+    refused(
+        &client,
+        "append_to_page",
+        object!({ "page": "A", "text": "x" }).into(),
+    )
+    .await;
+    assert!(peer.graph().roots().is_empty());
+    // Reading it is fine.
+    ok(&client, "list_pages", object!({}).into()).await;
+}

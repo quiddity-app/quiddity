@@ -16,9 +16,10 @@ use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
+use quiddity_node::mcp;
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, NetError, Peer, allow_device};
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 #[derive(Parser, Debug)]
 #[command(version, about)]
@@ -117,6 +118,21 @@ enum Command {
         #[command(flatten)]
         net: Net,
     },
+    /// Serve the graph to other devices, as `serve` does, and to an MCP
+    /// client over standard input and output: the node is the server of an
+    /// assistant that can read the graph and add to it. Standard output is
+    /// the protocol and nothing else, so what `serve` prints is logged
+    /// instead (see `-v`). Ends when the client closes its end.
+    Mcp {
+        /// A device allowed to connect. Repeat for more.
+        #[arg(long)]
+        allow: Vec<EndpointId>,
+        /// Allow any device to connect.
+        #[arg(long, conflicts_with = "allow")]
+        allow_any: bool,
+        #[command(flatten)]
+        net: Net,
+    },
     /// Sync with another device until neither has anything more to send.
     Sync {
         peer: EndpointId,
@@ -147,8 +163,7 @@ impl Net {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let args = Cli::parse();
     // What a command reports goes to stdout; the log is for diagnosis, so it
     // goes to stderr, and `-v` and `-q` set how much of it there is.
@@ -156,14 +171,26 @@ async fn main() -> ExitCode {
         .with_max_level(args.verbosity)
         .with_writer(std::io::stderr)
         .init();
-    match run(args).await {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("quiddity-node: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = match runtime.block_on(run(args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             // The command's result, which `-q` must not hide.
             eprintln!("quiddity-node: {e:#}");
             ExitCode::FAILURE
         }
-    }
+    };
+    // Not dropped, which waits for every blocking task: `mcp` may be stopped
+    // by a signal with a read of standard input pending, which would never
+    // finish. Whatever a command was doing is done by now.
+    runtime.shutdown_background();
+    code
 }
 
 /// `dir` with `suffix` added to its name: the places an export is written
@@ -341,6 +368,45 @@ impl Stop {
     }
 }
 
+/// Who may connect: the devices named, or any.
+fn allowed(devices: Vec<EndpointId>, any: bool) -> Allowed {
+    if any {
+        Allowed::Any
+    } else {
+        Allowed::Only(devices.into_iter().collect::<HashSet<_>>())
+    }
+}
+
+/// The graph as a peer that serves its files too, as an always-on node.
+async fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
+    let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
+    // `serve` holds the blob store, so the export reuses this handle.
+    let blobs = Blobs::open(store.dir()).await?;
+    peer.set_blobs(blobs.clone());
+    // A node is the reason to run this: always on.
+    peer.set_tier(AvailabilityTier::Always);
+    Ok((peer, blobs))
+}
+
+/// Finishes when the process is asked to stop: Ctrl-C, or on unix a client
+/// that ends it with SIGTERM.
+async fn interrupted() {
+    #[cfg(unix)]
+    {
+        let Ok(mut term) = signal(SignalKind::terminate()) else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 async fn run(cli: Cli) -> anyhow::Result<()> {
     debug!(graph = %cli.graph.display(), command = ?cli.command, "running");
     let keys = match cli.config_dir.or_else(Keyring::default_dir) {
@@ -505,17 +571,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     "no device is allowed to connect: use `allow`, or --allow or --allow-any"
                 );
             }
-            let allowed = if allow_any {
-                Allowed::Any
-            } else {
-                Allowed::Only(allow.into_iter().collect::<HashSet<_>>())
-            };
-            let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
-            // `serve` holds the blob store, so the export reuses this handle.
-            let blobs = Blobs::open(store.dir()).await?;
-            peer.set_blobs(blobs.clone());
-            // A node is the reason to run this: always on.
-            peer.set_tier(AvailabilityTier::Always);
+            let (peer, blobs) = open_node(&store, allowed(allow, allow_any)).await?;
             let stop = Stop::listen()?;
             let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
             let endpoint = server.endpoint();
@@ -540,6 +596,22 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             if let Some(debug) = debug {
                 debug.abort();
             }
+            self::net(server.shutdown().await)?;
+            store.save(peer.graph())?;
+        }
+        Command::Mcp {
+            allow,
+            allow_any,
+            net,
+        } => {
+            // Unlike `serve`, a node with nobody to talk to is still of use
+            // to the assistant, so no device being allowed is not an error.
+            // The peer holds the blob store, and serves it.
+            let (peer, _) = open_node(&store, allowed(allow, allow_any)).await?;
+            let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
+            info!(id = %server.endpoint().id(), "serving");
+            quiddity_node::save_on_change(peer.clone(), store.clone());
+            mcp::serve_stdio(peer.clone(), interrupted()).await?;
             self::net(server.shutdown().await)?;
             store.save(peer.graph())?;
         }

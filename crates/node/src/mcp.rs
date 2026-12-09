@@ -1,0 +1,451 @@
+//! The node as an MCP server: a way for an AI assistant to read the graph and
+//! add to it.
+//!
+//! The server works on the [`Peer`]'s own graph, the one `serve` syncs and
+//! saves, so what an assistant writes reaches other devices like any other
+//! edit and a client never needs to be told about the store's lock. It is
+//! deliberately small. It reads (search, a page, a day's journal, a query,
+//! the list of pages) and it adds: a block on a page or on a day's journal,
+//! and a new page. It never changes or deletes what is there, since an
+//! assistant's mistake in a synced graph is a mistake on every device.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
+use quiddity_core::syntax::{fold, normalise_name, parse_query};
+use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::transport::stdio_pipes;
+use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use tracing::debug;
+
+use crate::Peer;
+
+/// How many pages a search or listing returns, if it isn't told.
+const DEFAULT_LIMIT: usize = 20;
+/// The most pages one call returns, however many are asked for.
+const MAX_LIMIT: usize = 200;
+/// How many matching blocks a search shows under each page.
+const SNIPPETS: usize = 3;
+/// How much of a block a search shows, in characters.
+const SNIPPET_LEN: usize = 200;
+
+/// What a tool says when it can't do what it was asked: shown to the model,
+/// which can correct itself, so it says what to do instead.
+type Failure = String;
+
+fn failure(e: impl std::fmt::Display) -> Failure {
+    e.to_string()
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct SearchArgs {
+    /// Text to look for, ignoring case and accents. Matches page names and
+    /// the text of blocks.
+    query: String,
+    /// The most pages to return (default 20, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct PageArgs {
+    /// The page's name or one of its aliases, ignoring case.
+    name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct JournalArgs {
+    /// The day, written `2026-10-25`. Today (UTC) if left out.
+    date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct QueryArgs {
+    /// A Quiddity query: `#type(person)` pages with that property value,
+    /// `#key` pages with the property at all, `Name` or `[[Name]]` pages
+    /// called that, combined with `&` (and), `|` (or), `~` (not) and
+    /// parentheses: `#type(person) & ~#archived`.
+    query: String,
+    /// The most pages to return (default 20, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct ListArgs {
+    /// How many pages to skip, in alphabetical order (default 0).
+    offset: Option<usize>,
+    /// The most pages to return (default 20, at most 200).
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AppendJournalArgs {
+    /// The text of the new block. Markdown, with `[[links]]` and `#tags`.
+    text: String,
+    /// The day, written `2026-10-25`. Today (UTC) if left out. The journal
+    /// is made if there is none for that day.
+    date: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AppendPageArgs {
+    /// The page's name or one of its aliases. It must exist: use
+    /// `create_page` for a new one.
+    page: String,
+    /// The text of the new block, added at the end of the page.
+    text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct CreatePageArgs {
+    /// The new page's name: one line, and not the name of a page already
+    /// there.
+    name: String,
+    /// What the page holds, as a Markdown outline: `- ` bullets, children
+    /// indented under their parent. Optional.
+    outline: Option<String>,
+}
+
+/// The tools an assistant is given, over one peer's graph.
+#[derive(Debug, Clone)]
+pub struct Mcp {
+    peer: Peer,
+}
+
+impl Mcp {
+    #[must_use]
+    pub fn new(peer: Peer) -> Self {
+        Self { peer }
+    }
+
+    fn graph(&self) -> &Graph {
+        self.peer.graph()
+    }
+
+    /// The graph and an index of it, as they are now.
+    fn read(&self) -> Result<(&Graph, Index), Failure> {
+        let graph = self.graph();
+        Ok((graph, Index::build(graph).map_err(failure)?))
+    }
+
+    /// The graph and an index, for a write: refused while the graph is a
+    /// blank replica, since an edit with nothing beneath it couldn't be
+    /// applied by a device that has compacted its history.
+    fn write(&self) -> Result<(&Graph, Index), Failure> {
+        if self.graph().version() == Version::default() {
+            return Err(
+                "this graph is empty and has not synced with another device yet: \
+                        it can be written to once it has"
+                    .to_owned(),
+            );
+        }
+        self.read()
+    }
+
+    /// Tells devices and the saver that the graph has changed.
+    fn wrote(&self) {
+        self.graph().commit();
+        self.peer.changed();
+    }
+}
+
+/// The page called `name`: an error saying why not if there is none, or
+/// several.
+fn page(index: &Index, name: &str) -> Result<BlockId, Failure> {
+    let found: BTreeSet<BlockId> = index
+        .named(name)
+        .into_iter()
+        .map(|id| index.canonical(id))
+        .collect();
+    let mut found = found.into_iter();
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(id),
+        (None, _) => Err(format!(
+            "there is no page called {name:?}: `search` finds pages by what is on them"
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "more than one page is called {name:?}, so it can't be told which is meant"
+        )),
+    }
+}
+
+fn day(date: Option<&str>) -> Result<Date, Failure> {
+    match date {
+        Some(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| format!("{text:?} is not a day: write it like 2026-10-25")),
+        None => Ok(jiff::tz::Offset::UTC.to_datetime(Timestamp::now()).date()),
+    }
+}
+
+fn limit(asked: Option<usize>) -> usize {
+    asked.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+}
+
+/// `text` cut to a snippet: one line's worth, ending in an ellipsis if cut.
+fn snippet(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flat.char_indices().nth(SNIPPET_LEN) {
+        Some((end, _)) => format!("{}…", &flat[..end]),
+        None => flat,
+    }
+}
+
+/// A page and what to say about it, in a list.
+fn names(index: &Index, ids: &[BlockId], total: usize, what: &str) -> String {
+    let mut out = format!("{total} {what}\n");
+    for &id in ids {
+        if let Some(info) = index.entity(id) {
+            let _ = writeln!(out, "- {}", info.name);
+        }
+    }
+    out
+}
+
+/// A page as Markdown, and the pages that link to it.
+fn show(graph: &Graph, index: &Index, entity: BlockId) -> Result<String, Failure> {
+    let outline = outline_of(graph, entity).map_err(failure)?;
+    let mut out = quiddity_core::outline::format_outline(&outline);
+    let mut from: BTreeSet<String> = BTreeSet::new();
+    for link in index.backlinks(entity) {
+        if let Some(source) = index.entity_of(link.source).map(|e| index.canonical(e))
+            && source != entity
+            && let Some(info) = index.entity(source)
+        {
+            from.insert(info.name.clone());
+        }
+    }
+    if !from.is_empty() {
+        out.push_str("\nLinked from:\n");
+        for name in from {
+            let _ = writeln!(out, "- [[{name}]]");
+        }
+    }
+    Ok(out)
+}
+
+#[tool_router]
+impl Mcp {
+    #[tool(
+        description = "Find pages by text: the pages whose name, or whose blocks, contain it, \
+                       with the matching blocks. Pages named for it come first.",
+        annotations(read_only_hint = true)
+    )]
+    fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let needle = fold(&args.query);
+        if needle.trim().is_empty() {
+            return Err("say what to search for".to_owned());
+        }
+        // Pages in the order they are first found, and what matched in each.
+        let mut hits: Vec<(BlockId, bool, Vec<String>, usize)> = Vec::new();
+        let mut at: HashMap<BlockId, usize> = HashMap::new();
+        for block in graph.scan().map_err(failure)? {
+            let Some(entity) = index.entity_of(block.id).map(|e| index.canonical(e)) else {
+                continue;
+            };
+            let matched = fold(&block.text).contains(&needle);
+            let slot = *at.entry(entity).or_insert_with(|| {
+                hits.push((entity, false, Vec::new(), 0));
+                hits.len() - 1
+            });
+            let hit = &mut hits[slot];
+            if block.parent.is_none() {
+                // The root block is the name (and anything under its first line).
+                hit.1 |= matched;
+            } else if matched {
+                hit.3 += 1;
+                if hit.2.len() < SNIPPETS {
+                    hit.2.push(snippet(&block.text));
+                }
+            }
+        }
+        hits.retain(|h| h.1 || h.3 > 0);
+        // Stable, so pages stay in document order within each group.
+        hits.sort_by_key(|h| !h.1);
+        let total = hits.len();
+        let mut out = format!("{total} pages match {:?}\n", args.query);
+        for (entity, _, snippets, count) in hits.into_iter().take(limit(args.limit)) {
+            let Some(info) = index.entity(entity) else {
+                continue;
+            };
+            let _ = writeln!(out, "\n## {}", info.name);
+            for s in &snippets {
+                let _ = writeln!(out, "- {s}");
+            }
+            if count > snippets.len() {
+                let _ = writeln!(out, "(and {} more blocks)", count - snippets.len());
+            }
+        }
+        Ok(out)
+    }
+
+    #[tool(
+        description = "Read a page: its properties and blocks as a Markdown outline, and the \
+                       pages that link to it.",
+        annotations(read_only_hint = true)
+    )]
+    fn get_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        show(graph, &index, page(&index, &args.name)?)
+    }
+
+    #[tool(
+        description = "Read a day's journal, as get_page does a page. Today (UTC) if no day is given.",
+        annotations(read_only_hint = true)
+    )]
+    fn get_journal(&self, Parameters(args): Parameters<JournalArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let date = day(args.date.as_deref())?;
+        match index.journal(date) {
+            Some(entity) => show(graph, &index, entity),
+            None => Ok(format!("There is no journal for {date} yet.")),
+        }
+    }
+
+    #[tool(
+        description = "List the pages that a query finds, by name.",
+        annotations(read_only_hint = true)
+    )]
+    fn query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, Failure> {
+        let (_, index) = self.read()?;
+        let query = parse_query(&args.query).map_err(|e| format!("can't read the query: {e}"))?;
+        let found = index.query(&query);
+        let shown: Vec<_> = found.iter().copied().take(limit(args.limit)).collect();
+        Ok(names(&index, &shown, found.len(), "pages found"))
+    }
+
+    #[tool(
+        description = "List the pages, alphabetically by name, a page of them at a time.",
+        annotations(read_only_hint = true)
+    )]
+    fn list_pages(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, Failure> {
+        let (_, index) = self.read()?;
+        let mut all: Vec<_> = index
+            .entities()
+            .map(|e| (normalise_name(&e.name), e.id))
+            .collect();
+        all.sort();
+        let shown: Vec<_> = all
+            .iter()
+            .skip(args.offset.unwrap_or(0))
+            .take(limit(args.limit))
+            .map(|&(_, id)| id)
+            .collect();
+        Ok(names(&index, &shown, all.len(), "pages"))
+    }
+
+    #[tool(
+        description = "Add a block at the end of a day's journal, making the journal if \
+                       there is none. The place for notes and things to remember. Today (UTC) \
+                       if no day is given.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    fn append_to_journal(
+        &self,
+        Parameters(args): Parameters<AppendJournalArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let text = block_text(&args.text)?;
+        let date = day(args.date.as_deref())?;
+        let journal = ensure_journal(graph, &index, date).map_err(failure)?;
+        graph
+            .create_block(Some(journal), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added to the journal for {date}."))
+    }
+
+    #[tool(
+        description = "Add a block at the end of an existing page.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    fn append_to_page(
+        &self,
+        Parameters(args): Parameters<AppendPageArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let text = block_text(&args.text)?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .create_block(Some(entity), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added to {}.", args.page.trim()))
+    }
+
+    #[tool(
+        description = "Make a new page. It is refused if a page or an alias already has the \
+                       name, so nothing is overwritten.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    fn create_page(&self, Parameters(args): Parameters<CreatePageArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let name = args.name.trim();
+        if name.is_empty() || name.contains('\n') {
+            return Err("a page's name is one line, and not empty".to_owned());
+        }
+        if !index.named(name).is_empty() {
+            return Err(format!(
+                "{name:?} is already the name of a page: use append_to_page to add to it"
+            ));
+        }
+        let mut outline = parse_outline(args.outline.as_deref().unwrap_or(""), Indent::Auto);
+        outline.title = Some(name.to_owned());
+        import_outline(graph, &outline, name).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Made the page {name}."))
+    }
+}
+
+/// The text of a block to add: not empty.
+fn block_text(text: &str) -> Result<&str, Failure> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("there is no text to add".to_owned());
+    }
+    Ok(text)
+}
+
+#[tool_handler(
+    name = "quiddity",
+    instructions = "A Quiddity graph: pages (entities) made of blocks, linked with [[double \
+                    brackets]]. Read with search, get_page, get_journal, query and list_pages. \
+                    Add with append_to_journal, append_to_page and create_page; nothing can be \
+                    changed or deleted from here. Changes sync to the user's other devices."
+)]
+#[allow(
+    unknown_lints,
+    reason = "unused_async_trait_impl is newer than the toolchain some environments carry"
+)]
+#[allow(
+    clippy::unused_async_trait_impl,
+    reason = "the macro writes `async fn` for handlers that, here, never await"
+)]
+impl ServerHandler for Mcp {}
+
+/// Serves MCP over this process's standard input and output until the client
+/// closes its end or `stop` finishes.
+///
+/// Standard output carries the protocol and nothing else, so nothing may print
+/// to it while this runs: the log goes to standard error.
+pub async fn serve_stdio(peer: Peer, stop: impl Future<Output = ()>) -> anyhow::Result<()> {
+    let service = Mcp::new(peer).serve(stdio_pipes()).await?;
+    let token = service.cancellation_token();
+    let waiting = service.waiting();
+    tokio::pin!(waiting);
+    tokio::select! {
+        result = &mut waiting => { result?; }
+        () = stop => {
+            debug!("stopping the MCP server");
+            token.cancel();
+            waiting.await?;
+        }
+    }
+    Ok(())
+}
