@@ -85,7 +85,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,6 +101,7 @@ jobs:
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
@@ -143,7 +144,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,6 +152,7 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
@@ -172,7 +174,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04-arm
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,6 +188,7 @@ jobs:
     - run: sudo scripts/apt-prune.sh
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
@@ -450,7 +453,7 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 40
     env:
       # mbx's C compiler shims hide the NDK compiler's name, which is where
@@ -483,6 +486,7 @@ jobs:
     # one key would only keep whichever finished first.
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
@@ -584,7 +588,7 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04-arm
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     # A baseline build and test of about two minutes, then about 14 seconds a
     # mutant: 20 minutes held only about 60, which a PR that adds a store
     # exceeds on its own (105 for the SQLite blob store, which was cancelled,
@@ -597,6 +601,7 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
