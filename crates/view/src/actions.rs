@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use quiddity_core::syntax::{
-    Link, PropertyStyle, format_property_line, normalise_name, parse_property_line,
+    Link, PropertyStyle, format_property_line, normalise_name, parse_properties_block,
+    parse_property_line,
 };
 use quiddity_core::{Resolution, canonical_value};
 use serde::Serialize;
@@ -142,11 +143,15 @@ impl View {
         let index = self.index()?;
         // The empty block that "Add properties" offers is not yet a properties
         // block as far as the index can tell, but it is where one will start.
-        let offered = self.graph.text(block)?.trim().is_empty()
+        let text = self.graph.text(block)?;
+        let offered = text.trim().is_empty()
             && index
                 .entity_of(block)
                 .is_some_and(|owner| self.graph.children(owner).first() == Some(&block));
         if !index.is_properties_block(block) && !offered {
+            return Ok(Vec::new());
+        }
+        if !appending_adds_a_property(&text) {
             return Ok(Vec::new());
         }
         let Some(me) = index.entity_of(block) else {
@@ -211,6 +216,10 @@ impl View {
         let mut hits: Vec<(usize, KeySuggestion)> = keys
             .into_values()
             .filter_map(|(key, uses, weight)| {
+                // The editor would split a key with a line break into lines.
+                if key.contains(['\n', '\r']) {
+                    return None;
+                }
                 let line = format_property_line(&key, None);
                 // A key that doesn't read back as itself (one with a bracket in
                 // it, say) can't be added by a line.
@@ -226,6 +235,15 @@ impl View {
         hits.truncate(limit);
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
+}
+
+/// Whether a property line added at the end of `text`, as the editor adds
+/// one, is read as a property. It isn't when the block ends inside a fenced
+/// code section, which makes what is written there stray.
+fn appending_adds_a_property(text: &str) -> bool {
+    let probe = format!("{text}\nz:: 1");
+    parse_properties_block(&probe)
+        .is_some_and(|read| read.stray.last().is_none_or(|last| last.end != probe.len()))
 }
 
 #[cfg(test)]

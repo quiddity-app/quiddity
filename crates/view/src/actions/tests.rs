@@ -387,3 +387,33 @@ fn the_empty_block_add_properties_starts_is_offered_keys_but_no_other_empty_bloc
     assert_eq!(v.suggest_properties(empties[0], 5).unwrap().len(), 1);
     assert!(v.suggest_properties(empties[1], 5).unwrap().is_empty());
 }
+
+#[test]
+fn nothing_is_offered_where_an_added_line_would_not_be_a_property() {
+    let v = view_with(|g| {
+        g.create_entity("Other", &[("kind", text("1"))]).unwrap();
+        g.create_entity("Fenced", &[("type", text("a"))]).unwrap();
+        g.create_entity("Plain", &[("type", text("a"))]).unwrap();
+    });
+    let fenced = properties_block(&v, "Fenced");
+    let len = v.block_text(&fenced).unwrap().encode_utf16().count();
+    v.splice_text(&fenced, len, 0, "\n```\ncode").unwrap();
+    assert!(v.suggest_properties(&fenced, 5).unwrap().is_empty());
+    let plain = properties_block(&v, "Plain");
+    assert_eq!(v.suggest_properties(&plain, 5).unwrap().len(), 1);
+    // Prose already in the block is stray, but it doesn't stop a property
+    // being added after it.
+    let len = v.block_text(&plain).unwrap().encode_utf16().count();
+    v.splice_text(&plain, len, 0, "\nsome prose").unwrap();
+    assert_eq!(v.suggest_properties(&plain, 5).unwrap().len(), 1);
+}
+
+#[test]
+fn a_key_with_a_line_break_is_not_offered() {
+    let v = view_with(|g| {
+        g.create_entity("Other", &[("a\rb", text("1")), ("fine", text("1"))])
+            .unwrap();
+        g.create_entity("Me", &[("type", text("a"))]).unwrap();
+    });
+    assert_eq!(keys(&v, "Me"), ["fine"]);
+}
