@@ -222,20 +222,24 @@ export function SyncIndicator() {
   // Whatever the connection says, nothing being kept comes first.
   const failing = details.saveProblem !== null;
   const unsent = pushProblem !== null;
-  const { label, dot, about } = unsent
-    ? {
+  const { label, dot, about } = (() => {
+    if (unsent) {
+      return {
         label: "Changes aren't reaching this device's app",
         dot: 'bg-danger',
         about: `The page's edits could not be sent to the app, which is why nothing else shows it: ${pushProblem}. It keeps trying. Until one gets through, they are only in this window, and other devices won't have them.`,
-      }
-    : failing
-      ? {
-          label: "Couldn't save changes on this device",
-          dot: 'bg-danger',
-          about:
-            'The graph could not be written to disk, so changes may be lost if the app closes. Other devices may still receive them while it is open.',
-        }
-      : states[state];
+      };
+    }
+    if (failing) {
+      return {
+        label: "Couldn't save changes on this device",
+        dot: 'bg-danger',
+        about:
+          'The graph could not be written to disk, so changes may be lost if the app closes. Other devices may still receive them while it is open.',
+      };
+    }
+    return states[state];
+  })();
   return (
     <div className="relative">
       <button
