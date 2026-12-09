@@ -16,7 +16,7 @@ use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
-use quiddity_node::mcp;
+use quiddity_node::mcp::{self, Access};
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, NetError, Peer, allow_device};
 use tracing::{debug, error, info, warn};
@@ -130,6 +130,11 @@ enum Command {
         /// Allow any device to connect.
         #[arg(long, conflicts_with = "allow")]
         allow_any: bool,
+        /// Let the assistant edit and delete as well as read and add: change
+        /// a block, add under one, delete one, rename or delete a page. By
+        /// default it can only add, since a mistake syncs to every device.
+        #[arg(long)]
+        editable: bool,
         #[command(flatten)]
         net: Net,
     },
@@ -602,6 +607,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Mcp {
             allow,
             allow_any,
+            editable,
             net,
         } => {
             // Unlike `serve`, a node with nobody to talk to is still of use
@@ -611,7 +617,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
             info!(id = %server.endpoint().id(), "serving");
             quiddity_node::save_on_change(peer.clone(), store.clone());
-            mcp::serve_stdio(peer.clone(), interrupted()).await?;
+            let access = if editable {
+                Access::Editable
+            } else {
+                Access::AddOnly
+            };
+            mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
             self::net(server.shutdown().await)?;
             store.save(peer.graph())?;
         }

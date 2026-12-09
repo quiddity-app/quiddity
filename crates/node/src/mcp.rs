@@ -6,8 +6,10 @@
 //! edit and a client never needs to be told about the store's lock. It is
 //! deliberately small. It reads (search, a page, a day's journal, a query,
 //! the list of pages) and it adds: a block on a page or on a day's journal,
-//! and a new page. It never changes or deletes what is there, since an
-//! assistant's mistake in a synced graph is a mistake on every device.
+//! and a new page. By default it never changes or deletes what is there, since
+//! an assistant's mistake in a synced graph is a mistake on every device. With
+//! [`Access::Editable`] it can also read block IDs, edit, add under, and delete
+//! blocks, and rename and delete pages: for an agent that keeps its memory here.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -17,6 +19,7 @@ use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
 use quiddity_core::syntax::{fold, normalise_name, parse_query};
 use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::transport::stdio_pipes;
 use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
@@ -110,16 +113,79 @@ struct CreatePageArgs {
     outline: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct BlocksArgs {
+    /// The page's name or one of its aliases.
+    page: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct EditBlockArgs {
+    /// The block's ID, as `list_blocks` shows it.
+    id: String,
+    /// What the block's text becomes. Replaces all of it.
+    text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct BlockArgs {
+    /// The block's ID, as `list_blocks` shows it.
+    id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AppendToBlockArgs {
+    /// The block's ID, as `list_blocks` shows it.
+    id: String,
+    /// The text of the new block, added as the last child of that block.
+    text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RenamePageArgs {
+    /// The page's present name or one of its aliases.
+    page: String,
+    /// Its new name: one line, and not the name of another page. The old name
+    /// stays as an alias, so links to it still work.
+    new_name: String,
+}
+
+/// What the tools may do to what is already in the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Read, and add. Nothing is changed or deleted.
+    AddOnly,
+    /// Everything `AddOnly` does, and edit, rename and delete too.
+    Editable,
+}
+
+/// The tools only [`Access::Editable`] offers.
+const EDIT_TOOLS: [&str; 6] = [
+    "list_blocks",
+    "edit_block",
+    "append_to_block",
+    "delete_block",
+    "rename_page",
+    "delete_page",
+];
+
 /// The tools an assistant is given, over one peer's graph.
 #[derive(Debug, Clone)]
 pub struct Mcp {
     peer: Peer,
+    tool_router: ToolRouter<Self>,
 }
 
 impl Mcp {
     #[must_use]
-    pub fn new(peer: Peer) -> Self {
-        Self { peer }
+    pub fn new(peer: Peer, access: Access) -> Self {
+        let mut tool_router = Self::tool_router();
+        if access == Access::AddOnly {
+            for name in EDIT_TOOLS {
+                tool_router.remove_route(name);
+            }
+        }
+        Self { peer, tool_router }
     }
 
     fn graph(&self) -> &Graph {
@@ -401,6 +467,106 @@ impl Mcp {
         self.wrote();
         Ok(format!("Made the page {name}."))
     }
+
+    #[tool(
+        description = "Editable only. A page's blocks as an outline, each with the ID that \
+                       edit_block, append_to_block and delete_block take.",
+        annotations(read_only_hint = true)
+    )]
+    fn list_blocks(&self, Parameters(args): Parameters<BlocksArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let entity = page(&index, &args.page)?;
+        let mut out = String::new();
+        for block in graph.children(entity) {
+            list(graph, block, 0, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    #[tool(
+        description = "Editable only. Replace the text of a block, which keeps its place, \
+                       children and ID.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn edit_block(&self, Parameters(args): Parameters<EditBlockArgs>) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let block = inner_block(graph, &args.id)?;
+        let text = block_text(&args.text)?;
+        graph.set_text(block, text).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Changed block {}.", args.id.trim()))
+    }
+
+    #[tool(
+        description = "Editable only. Add a block as the last child of another block.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    fn append_to_block(
+        &self,
+        Parameters(args): Parameters<AppendToBlockArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let parent = inner_block(graph, &args.id)?;
+        let text = block_text(&args.text)?;
+        graph
+            .create_block(Some(parent), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added under block {}.", args.id.trim()))
+    }
+
+    #[tool(
+        description = "Editable only. Delete a block and everything under it.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn delete_block(&self, Parameters(args): Parameters<BlockArgs>) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let block = inner_block(graph, &args.id)?;
+        graph.delete_block(block).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Deleted block {}.", args.id.trim()))
+    }
+
+    #[tool(
+        description = "Editable only. Rename a page. The old name stays as an alias, so links \
+                       to it still work.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn rename_page(&self, Parameters(args): Parameters<RenamePageArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        let name = args.new_name.trim();
+        if name.is_empty() || name.contains('\n') {
+            return Err("a page's name is one line, and not empty".to_owned());
+        }
+        if index
+            .named(name)
+            .into_iter()
+            .any(|id| index.canonical(id) != entity)
+        {
+            return Err(format!("{name:?} is already the name of another page"));
+        }
+        let changed = graph.rename_entity(entity, name).map_err(failure)?;
+        self.wrote();
+        Ok(if changed {
+            format!("Renamed {} to {name}.", args.page.trim())
+        } else {
+            format!("{name} is already its name.")
+        })
+    }
+
+    #[tool(
+        description = "Editable only. Delete a page and all its blocks. Links to it are left \
+                       as they are and point at nothing.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn delete_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.name)?;
+        graph.delete_block(entity).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Deleted the page {}.", args.name.trim()))
+    }
 }
 
 /// The text of a block to add: not empty.
@@ -412,12 +578,49 @@ fn block_text(text: &str) -> Result<&str, Failure> {
     Ok(text)
 }
 
+/// The block an ID names, which must be in the graph and not a page's own
+/// block: that is the page, whose name is changed by `rename_page` and which
+/// `delete_page` deletes.
+fn inner_block(graph: &Graph, id: &str) -> Result<BlockId, Failure> {
+    let block: BlockId = id
+        .trim()
+        .parse()
+        .map_err(|_| format!("{id:?} is not a block ID: `list_blocks` shows them"))?;
+    if !graph.contains(block) {
+        return Err(format!("there is no block {id}: `list_blocks` shows them"));
+    }
+    if graph.parent(block).is_none() {
+        return Err(format!(
+            "{id} is a page, not a block of one: use rename_page or delete_page"
+        ));
+    }
+    Ok(block)
+}
+
+/// `block` and its children as an indented outline with each block's ID.
+fn list(graph: &Graph, block: BlockId, depth: usize, out: &mut String) -> Result<(), Failure> {
+    let indent = "  ".repeat(depth);
+    let text = graph.text(block).map_err(failure)?;
+    let mut lines = text.split('\n');
+    let _ = writeln!(out, "{indent}- [{block}] {}", lines.next().unwrap_or(""));
+    for line in lines {
+        let _ = writeln!(out, "{indent}  {line}");
+    }
+    for child in graph.children(block) {
+        list(graph, child, depth + 1, out)?;
+    }
+    Ok(())
+}
+
 #[tool_handler(
+    router = self.tool_router,
     name = "quiddity",
     instructions = "A Quiddity graph: pages (entities) made of blocks, linked with [[double \
                     brackets]]. Read with search, get_page, get_journal, query and list_pages. \
-                    Add with append_to_journal, append_to_page and create_page; nothing can be \
-                    changed or deleted from here. Changes sync to the user's other devices."
+                    Add with append_to_journal, append_to_page and create_page. Unless \
+                    list_blocks, edit_block, append_to_block, delete_block, rename_page and \
+                    delete_page are offered, nothing can be changed or deleted from here. \
+                    Changes sync to the user's other devices."
 )]
 #[allow(
     unknown_lints,
@@ -434,8 +637,12 @@ impl ServerHandler for Mcp {}
 ///
 /// Standard output carries the protocol and nothing else, so nothing may print
 /// to it while this runs: the log goes to standard error.
-pub async fn serve_stdio(peer: Peer, stop: impl Future<Output = ()>) -> anyhow::Result<()> {
-    let service = Mcp::new(peer).serve(stdio_pipes()).await?;
+pub async fn serve_stdio(
+    peer: Peer,
+    access: Access,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
+    let service = Mcp::new(peer, access).serve(stdio_pipes()).await?;
     let token = service.cancellation_token();
     let waiting = service.waiting();
     tokio::pin!(waiting);
