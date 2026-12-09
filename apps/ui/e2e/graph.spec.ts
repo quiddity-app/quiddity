@@ -351,9 +351,42 @@ test('links are hairlines at every zoom', async ({ page }) => {
   await linksAreHairlines(page);
 });
 
+test('a hover fades in and out rather than switching', async ({ page }) => {
+  await page.goto('/');
+  await openGraph(page);
+  await settled(page);
+  const box = (await canvas(page).boundingBox())!;
+  const at = await onScreen(page, 'iroh');
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await canvas(page).evaluate((c: HTMLCanvasElement) => {
+    const seen: number[] = [];
+    (window as unknown as { __levels: number[] }).__levels = seen;
+    new MutationObserver(() => {
+      seen.push(Number(c.dataset.emphasis));
+    }).observe(c, { attributes: true, attributeFilter: ['data-emphasis'] });
+  });
+  const between = () =>
+    page.evaluate(() =>
+      (window as unknown as { __levels: number[] }).__levels.some(
+        (v) => v > 0 && v < 1,
+      ),
+    );
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await expect(canvas(page)).toHaveAttribute('data-emphasis', '1.00');
+  expect(await between()).toBe(true);
+  await page.evaluate(() => {
+    (window as unknown as { __levels: number[] }).__levels.length = 0;
+  });
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await expect(canvas(page)).toHaveAttribute('data-emphasis', '0.00');
+  expect(await between()).toBe(true);
+});
+
 test('a hover draws the links from a picture of them, which is the same picture', async ({
   page,
 }) => {
+  // The picture is judged paint by paint, so the highlight is not faded.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await openGraph(page);
   // Both weights of link, which are stroked at different strengths.
@@ -421,6 +454,9 @@ test('a hover draws the links from a picture of them, which is the same picture'
       },
       [name, ROUNDING] as [string, number],
     );
+  // The highlight fades in after the pointer rests, and out after it leaves.
+  const emphasis = (level: string) =>
+    expect(canvas(page)).toHaveAttribute('data-emphasis', level);
   const ROUNDING = 10;
   const STRAYS = 10;
   const DIMMED = 500;
@@ -437,15 +473,18 @@ test('a hover draws the links from a picture of them, which is the same picture'
   // a picture is made, and drawn dimmed behind the node's neighbours.
   const at = await onScreen(page, 'iroh');
   await page.mouse.move(box.x + at.x, box.y + at.y);
+  await emphasis('1.00');
   await frames();
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
   await keep('hoveredDirect');
   await page.mouse.move(box.x + 2, box.y + 2);
+  await emphasis('0.00');
   await frames();
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'built');
   expect(await apart('stroked')).toBeLessThanOrEqual(STRAYS);
 
   await page.mouse.move(box.x + at.x, box.y + at.y);
+  await emphasis('1.00');
   await frames();
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
   // Dimmed, it is the picture the strokes made of the same hover.
@@ -455,9 +494,46 @@ test('a hover draws the links from a picture of them, which is the same picture'
   // Leaving it is every link at full strength again, from the same picture:
   // the canvas is as it was before the hover.
   await page.mouse.move(box.x + 2, box.y + 2);
+  await emphasis('0.00');
   await frames();
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
   expect(await apart('stroked')).toBeLessThanOrEqual(STRAYS);
+
+  // A pointer that only passes over a node lights nothing: it has gone again
+  // before it has rested.
+  await canvas(page).evaluate((c: HTMLCanvasElement) => {
+    const seen: string[] = [];
+    (window as unknown as { __emphasis: string[] }).__emphasis = seen;
+    new MutationObserver(() => {
+      seen.push(c.dataset.emphasis ?? '');
+    }).observe(c, { attributes: true, attributeFilter: ['data-emphasis'] });
+  });
+  // Both moves in one task, so that nothing can come between them.
+  await canvas(page).evaluate(
+    (c: HTMLCanvasElement, [x, y, ax, ay]: number[]) => {
+      for (const [px, py] of [
+        [x, y],
+        [ax, ay],
+      ] as const) {
+        c.dispatchEvent(
+          new MouseEvent('mousemove', {
+            clientX: px,
+            clientY: py,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    },
+    [box.x + at.x, box.y + at.y, box.x + 2, box.y + 2],
+  );
+  await page.waitForTimeout(300);
+  await emphasis('0.00');
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __emphasis: string[] }).__emphasis,
+    ),
+  ).toEqual([]);
 
   // Anything that moves the links asks for them again.
   await page.mouse.wheel(0, 200);
@@ -468,6 +544,8 @@ test('a hover draws the links from a picture of them, which is the same picture'
 test('a picture of the links is not used once a node has moved', async ({
   page,
 }) => {
+  // Each hover is one paint, not a fade, and rests long enough to be shown.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await openGraph(page);
   await settled(page);
@@ -488,8 +566,10 @@ test('a picture of the links is not used once a node has moved', async ({
   const there = [box.x + at.x, box.y + at.y] as const;
   for (let i = 0; i < 3; i++) {
     await page.mouse.move(...there);
+    await expect(canvas(page)).toHaveAttribute('data-emphasis', '1.00');
     await frames();
     await page.mouse.move(box.x + 2, box.y + 2);
+    await expect(canvas(page)).toHaveAttribute('data-emphasis', '0.00');
     await frames();
   }
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
