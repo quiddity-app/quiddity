@@ -445,3 +445,112 @@ fn decode_names_repairs_an_earlier_import() {
         .unwrap();
     assert!(whereto.contains("parent:: [[Where]]"), "{whereto}");
 }
+
+/// An `mcp` process and the client's end of its standard input and output.
+struct McpClient {
+    process: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    replies: BufReader<std::process::ChildStdout>,
+}
+
+impl McpClient {
+    /// Starts it over `graph` and completes the handshake.
+    fn start(graph: &Path) -> Self {
+        let mut process = node(graph)
+            // `-vv` makes the log as loud as it gets: none of it may reach stdout.
+            .args(["-vv", "mcp", "--local", "127.0.0.1:0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut client = Self {
+            stdin: process.stdin.take(),
+            replies: BufReader::new(process.stdout.take().unwrap()),
+            process,
+        };
+        client.send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "0"},
+            },
+        }));
+        let init = client.reply();
+        assert_eq!(init["result"]["serverInfo"]["name"], "quiddity", "{init}");
+        client.send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        client
+    }
+
+    fn send(&mut self, message: serde_json::Value) {
+        use std::io::Write;
+        writeln!(self.stdin.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    /// The next line of stdout, which must be JSON.
+    fn reply(&mut self) -> serde_json::Value {
+        let mut line = String::new();
+        self.replies.read_line(&mut line).unwrap();
+        serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("stdout held something other than JSON ({e}): {line:?}"))
+    }
+
+    /// Adds a page, and waits for the reply that says it was added.
+    fn create_page(&mut self, name: &str) {
+        self.send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "create_page", "arguments": {"name": name, "outline": "- Hello"}},
+        }));
+        let made = self.reply();
+        assert_ne!(made["result"]["isError"], true, "{made}");
+    }
+}
+
+/// The text of the page `name` in `graph`, as exported, once the node is gone.
+fn exported_page(graph: &Path, name: &str) -> String {
+    let out = graph.with_file_name("out");
+    run(node(graph).arg("export").arg(&out));
+    fs::read_to_string(out.join(format!("entities/{name}.md"))).unwrap()
+}
+
+/// What `mcp` must get right to be usable by a client: standard output holds
+/// the protocol and nothing else, an edit made through it is saved by the time
+/// the process has gone, and closing standard input is how it is told to stop.
+#[test]
+fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graph = tmp.path().join("g");
+    run(node(&graph).arg("init"));
+
+    let mut client = McpClient::start(&graph);
+    client.create_page("From an assistant");
+    // The client going away is the end of the session.
+    drop(client.stdin.take());
+    assert!(client.process.wait().unwrap().success());
+    assert!(exported_page(&graph, "From an assistant").contains("- Hello"));
+}
+
+/// A client that stops a server by signal, rather than by closing its input,
+/// still gets what it wrote saved.
+#[cfg(unix)]
+#[test]
+fn mcp_saves_what_is_added_when_it_is_terminated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graph = tmp.path().join("g");
+    run(node(&graph).arg("init"));
+
+    let mut client = McpClient::start(&graph);
+    client.create_page("Before the signal");
+    let pid = client.process.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // A clean exit, not death by the signal.
+    assert!(client.process.wait().unwrap().success());
+    assert!(exported_page(&graph, "Before the signal").contains("- Hello"));
+}

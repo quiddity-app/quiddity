@@ -320,6 +320,22 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   lookup. The tests use it on `127.0.0.1:0`, and iroh tests use
   `presets::Minimal` with relays disabled, so nothing leaves the machine.
 
+## The MCP server
+
+- **`quiddity-node mcp` is `serve` with `mcp.rs` on stdio** (`docs/MCP server.md`).
+  The tools work on the running `Peer`'s graph, and a write is `commit` then
+  `Peer::changed`, so `save_on_change` saves it and connections send it. Never
+  open the store from a tool: the node holds it.
+- **Standard output is the protocol.** Nothing in `mcp` or in what it starts may
+  `println!`; the log is on stderr, and `cli.rs` runs it at `-vv` and checks that
+  every line of stdout is JSON. `serve`'s `println!`s are why `mcp` logs at info
+  instead.
+- **It adds, and never changes or deletes.** That is a decision, not a gap: an
+  assistant's mistake in a synced graph is on every device. Reading tools carry
+  `read_only_hint`, and a test pins which. Writes refuse a blank replica (as
+  `import` does) and a name more than one entity has.
+- **A journal's default day is UTC**: there is no time zone database here.
+
 ## Recording history
 
 - **The shell cuts commits, in `recorder.rs`** (`Peer::record_history`), since
