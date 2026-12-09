@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use quiddity_core::{Graph, Index, create_journal};
-use quiddity_node::mcp::Mcp;
+use quiddity_node::mcp::{Access, Mcp};
 use quiddity_node::{Allowed, Peer};
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
@@ -36,9 +36,14 @@ fn graph() -> Graph {
 
 /// The server over `graph`, and a client connected to it.
 async fn connect(graph: Graph) -> (Peer, Client) {
+    connect_as(graph, Access::AddOnly).await
+}
+
+/// As `connect`, with the given access.
+async fn connect_as(graph: Graph, access: Access) -> (Peer, Client) {
     let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
     let (server, client) = tokio::io::duplex(64 * 1024);
-    let handler = Mcp::new(peer.clone());
+    let handler = Mcp::new(peer.clone(), access);
     tokio::spawn(async move { handler.serve(server).await.unwrap().waiting().await });
     (peer, ().serve(client).await.unwrap())
 }
@@ -397,4 +402,188 @@ async fn a_replica_that_has_not_joined_a_graph_is_not_written_to() {
     assert!(peer.graph().roots().is_empty());
     // Reading it is fine.
     ok(&client, "list_pages", object!({}).into()).await;
+}
+
+/// The ID of the block on `page` whose text is `text`.
+fn id_of(peer: &Peer, page: &str, text: &str) -> String {
+    let graph = peer.graph();
+    let index = Index::build(graph).unwrap();
+    graph
+        .children(index.named(page)[0])
+        .into_iter()
+        .find(|&b| graph.text(b).unwrap() == text)
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn editing_is_offered_only_when_asked_for() {
+    let (_, client) = connect_as(graph(), Access::Editable).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    all.sort();
+    assert_eq!(
+        all,
+        [
+            "append_to_block",
+            "append_to_journal",
+            "append_to_page",
+            "create_page",
+            "delete_block",
+            "delete_page",
+            "edit_block",
+            "get_journal",
+            "get_page",
+            "list_blocks",
+            "list_pages",
+            "query",
+            "rename_page",
+            "search"
+        ]
+    );
+    // Only listing the blocks reads.
+    let read_only = tools
+        .iter()
+        .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
+        .any(|t| t.name == "list_blocks");
+    assert!(read_only);
+    // Asking for one that is not offered fails, rather than quietly working.
+    let (_, client) = connect(graph()).await;
+    let args = object!({ "name": "Alice" });
+    let result = client
+        .call_tool(CallToolRequestParams::new("delete_page").with_arguments(args))
+        .await;
+    assert!(result.is_err() || result.unwrap().is_error == Some(true));
+}
+
+#[tokio::test]
+async fn blocks_are_listed_with_ids_and_edited_in_place() {
+    let (peer, client) = connect_as(graph(), Access::Editable).await;
+    let listing = ok(&client, "list_blocks", object!({ "page": "Jane" }).into()).await;
+    let id = id_of(&peer, "Jane", "type:: person");
+    assert!(
+        listing.contains(&format!("- [{id}] type:: person")),
+        "{listing}"
+    );
+    let met = id_of(&peer, "Jane", "Met at [[Summit]] last year");
+
+    ok(
+        &client,
+        "append_to_block",
+        object!({ "id": met, "text": "In the bar" }).into(),
+    )
+    .await;
+    let listing = ok(&client, "list_blocks", object!({ "page": "Jane" }).into()).await;
+    let child = listing.lines().find(|l| l.contains("In the bar")).unwrap();
+    assert!(
+        child.starts_with("  - ["),
+        "children are indented: {child:?}"
+    );
+
+    ok(
+        &client,
+        "edit_block",
+        object!({ "id": met, "text": "Met at [[Summit]] in 2025" }).into(),
+    )
+    .await;
+    assert_eq!(
+        blocks(&peer, "Jane"),
+        ["type:: person", "Met at [[Summit]] in 2025"]
+    );
+    let graph = peer.graph();
+    let kept = graph.children(graph.children(Index::build(graph).unwrap().named("Jane")[0])[1]);
+    assert_eq!(kept.len(), 1, "editing a block keeps its children");
+
+    ok(&client, "delete_block", object!({ "id": met }).into()).await;
+    assert_eq!(blocks(&peer, "Jane"), ["type:: person"]);
+}
+
+#[tokio::test]
+async fn a_block_that_is_not_one_is_refused() {
+    let (peer, client) = connect_as(graph(), Access::Editable).await;
+    let page = Index::build(peer.graph()).unwrap().named("Jane")[0].to_string();
+    for id in ["nonsense", "", page.as_str()] {
+        refused(
+            &client,
+            "edit_block",
+            object!({ "id": id, "text": "x" }).into(),
+        )
+        .await;
+        refused(&client, "delete_block", object!({ "id": id }).into()).await;
+        refused(
+            &client,
+            "append_to_block",
+            object!({ "id": id, "text": "x" }).into(),
+        )
+        .await;
+    }
+    let id = id_of(&peer, "Jane", "type:: person");
+    refused(
+        &client,
+        "edit_block",
+        object!({ "id": id, "text": " " }).into(),
+    )
+    .await;
+    assert_eq!(blocks(&peer, "Jane").len(), 2);
+}
+
+#[tokio::test]
+async fn a_renamed_page_keeps_its_old_name_and_cannot_take_another_pages() {
+    let (peer, client) = connect_as(graph(), Access::Editable).await;
+    refused(
+        &client,
+        "rename_page",
+        object!({ "page": "Jane", "new_name": "Alice" }).into(),
+    )
+    .await;
+    refused(
+        &client,
+        "rename_page",
+        object!({ "page": "Jane", "new_name": "  " }).into(),
+    )
+    .await;
+    refused(
+        &client,
+        "rename_page",
+        object!({ "page": "Jane", "new_name": "Jane\nDoe" }).into(),
+    )
+    .await;
+    ok(
+        &client,
+        "rename_page",
+        object!({ "page": "Jane", "new_name": "Jane Doe" }).into(),
+    )
+    .await;
+    let index = Index::build(peer.graph()).unwrap();
+    assert_eq!(index.named("Jane Doe"), index.named("Jane"));
+}
+
+#[tokio::test]
+async fn deleting_a_page_removes_it() {
+    let (peer, client) = connect_as(graph(), Access::Editable).await;
+    ok(&client, "delete_page", object!({ "name": "Alice" }).into()).await;
+    assert!(
+        Index::build(peer.graph())
+            .unwrap()
+            .named("Alice")
+            .is_empty()
+    );
+    refused(&client, "delete_page", object!({ "name": "Alice" }).into()).await;
+    assert!(!Index::build(peer.graph()).unwrap().named("Jane").is_empty());
+}
+
+#[tokio::test]
+async fn a_replica_that_has_not_joined_is_not_edited() {
+    let (peer, client) = connect_as(Graph::blank(), Access::Editable).await;
+    for (tool, args) in [
+        ("edit_block", object!({ "id": "x", "text": "y" })),
+        ("delete_block", object!({ "id": "x" })),
+        ("append_to_block", object!({ "id": "x", "text": "y" })),
+        ("rename_page", object!({ "page": "A", "new_name": "B" })),
+        ("delete_page", object!({ "name": "A" })),
+    ] {
+        let said = refused(&client, tool, args.into()).await;
+        assert!(said.contains("has not synced"), "{tool}: {said}");
+    }
+    assert!(peer.graph().roots().is_empty());
 }

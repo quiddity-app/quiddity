@@ -456,9 +456,15 @@ struct McpClient {
 impl McpClient {
     /// Starts it over `graph` and completes the handshake.
     fn start(graph: &Path) -> Self {
+        Self::start_with(graph, &[])
+    }
+
+    /// As `start`, with more arguments for `mcp`.
+    fn start_with(graph: &Path, extra: &[&str]) -> Self {
         let mut process = node(graph)
             // `-vv` makes the log as loud as it gets: none of it may reach stdout.
             .args(["-vv", "mcp", "--local", "127.0.0.1:0"])
+            .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -504,6 +510,20 @@ impl McpClient {
         }));
         let made = self.reply();
         assert_ne!(made["result"]["isError"], true, "{made}");
+    }
+}
+
+/// The names of the tools it offers.
+impl McpClient {
+    fn tools(&mut self) -> Vec<String> {
+        self.send(serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}));
+        let listed = self.reply();
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
     }
 }
 
@@ -553,4 +573,20 @@ fn mcp_saves_what_is_added_when_it_is_terminated() {
     // A clean exit, not death by the signal.
     assert!(client.process.wait().unwrap().success());
     assert!(exported_page(&graph, "Before the signal").contains("- Hello"));
+}
+
+/// `--editable` is what makes the tools that change or delete appear.
+#[test]
+fn mcp_offers_editing_only_with_editable() {
+    let dir = tempfile::tempdir().unwrap();
+    let graph = dir.path().join("graph");
+    run(node(&graph).arg("init"));
+    let mut plain = McpClient::start(&graph);
+    assert!(!plain.tools().contains(&"edit_block".to_owned()));
+    drop(plain.stdin.take());
+    plain.process.wait().unwrap();
+    let mut editable = McpClient::start_with(&graph, &["--editable"]);
+    assert!(editable.tools().contains(&"edit_block".to_owned()));
+    drop(editable.stdin.take());
+    editable.process.wait().unwrap();
 }
