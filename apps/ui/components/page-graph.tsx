@@ -15,7 +15,7 @@ import type { EntityId } from '@/lib/model';
 import { useRead } from '@/lib/use-graph';
 import { pageGraph } from '@/lib/page-graph';
 
-function Canvas({ id }: { id: EntityId }) {
+function Canvas({ id }: Readonly<{ id: EntityId }>) {
   const all = useRead((g) => g.connections());
   const data = useMemo(() => pageGraph(all, id), [all, id]);
   const view = useView();
@@ -76,7 +76,7 @@ function Canvas({ id }: { id: EntityId }) {
  * (`lib/page-graph.ts`), with the entity picked out. Its header sits outside
  * the region that suspends so it can always be closed.
  */
-export function PageGraph({ id }: { id: EntityId }) {
+export function PageGraph({ id }: Readonly<{ id: EntityId }>) {
   const view = useView();
   return (
     <section
