@@ -52,6 +52,10 @@ type Link = SimulationLinkDatum<Node> & { weak: boolean };
 
 /** How much fainter a weak link is drawn. */
 const WEAK_ALPHA = 0.35;
+/** How long the highlight takes to fade in or out, so a passing pointer is a glimmer. */
+const FADE_MS = 150;
+/** How long the pointer rests on a node before it is highlighted from nothing. */
+const INTENT_MS = 60;
 
 const radius = (n: Node) => nodeRadius(n.degree);
 
@@ -223,8 +227,8 @@ function strokeLinks(
 }
 
 /**
- * The nodes with the focus dimmed except for it and its neighbours, the focus
- * itself ringed more heavily. Lines are a fixed size on screen, so the
+ * The nodes with the focus dimmed (to `far` of their strength) except for it
+ * and its neighbours, the focus itself ringed more heavily. Lines are a fixed size on screen, so the
  * viewport's `px` is the zoom divided out.
  */
 function drawFocused(
@@ -232,11 +236,12 @@ function drawFocused(
   nodes: Node[],
   focused: string,
   near: ReadonlySet<string>,
+  far: number,
   port: Viewport,
 ) {
   const { px } = port;
   ctx.lineWidth = px;
-  ctx.globalAlpha = 0.25;
+  ctx.globalAlpha = far;
   circles(ctx, nodes, (n) => n.id !== focused && !near.has(n.id), port);
   ctx.globalAlpha = 1;
   circles(ctx, nodes, (n) => n.id !== focused && near.has(n.id), port);
@@ -314,7 +319,13 @@ export function draw(
   let laidOut: Node[] = [];
 
   let neighbours = new Map<string, Set<string>>();
+  // The entity being highlighted, which stays set while the highlight fades
+  // out. `emphasis` is how strongly it shows, from 0 to 1, and moves towards
+  // `target` over `FADE_MS`.
   let focused: string | null = null;
+  let emphasis = 0;
+  let target = 0;
+  let lastFrame = 0;
   let dragged: Node | null = null;
   let moved = false;
   let ratio = 1;
@@ -495,10 +506,37 @@ export function draw(
 
   // Repaints at most once per animation frame, however often it is asked, and
   // not at all while the page is hidden: the layout carries on, the GPU doesn't.
-  const paint = () => {
+  const paint = (now: number) => {
     frame = 0;
     if (document.hidden) {
+      lastFrame = 0;
       return;
+    }
+    if (emphasis === target) {
+      lastFrame = 0;
+    } else {
+      // The first paint of a fade only starts its clock.
+      const step = reducedMotion()
+        ? 1
+        : lastFrame === 0
+          ? 0
+          : Math.min(1, (now - lastFrame) / FADE_MS);
+      emphasis =
+        target > emphasis
+          ? Math.min(target, emphasis + step)
+          : Math.max(target, emphasis - step);
+      lastFrame = now;
+    }
+    // Once nothing shows and nothing is wanted, the node is let go of. Not
+    // before: the first frame of a fade in starts at zero with it still held.
+    if (emphasis === 0 && target === 0) {
+      focused = null;
+    }
+    const fading = emphasis !== target;
+    // For tests: how strongly the highlight shows, which they wait on.
+    const emphasisStr = emphasis.toFixed(2);
+    if (canvas.dataset.emphasis !== emphasisStr) {
+      canvas.dataset.emphasis = emphasisStr;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -537,7 +575,7 @@ export function draw(
     if (canvas.dataset.linkpx !== linkPx) {
       canvas.dataset.linkpx = linkPx;
     }
-    const dim = focused === null ? 1 : 0.1;
+    const dim = 1 - 0.9 * emphasis;
     const drawn = paintLinks(ctx, dim, port);
     // For tests: how many links the last paint drew, as `data-links` is only
     // how many there are to draw.
@@ -549,13 +587,13 @@ export function draw(
       strokeLinks(
         ctx,
         touching.filter((l) => !l.weak),
-        1,
+        emphasis,
         port,
       );
       strokeLinks(
         ctx,
         touching.filter((l) => l.weak),
-        WEAK_ALPHA,
+        WEAK_ALPHA * emphasis,
         port,
       );
     }
@@ -568,7 +606,14 @@ export function draw(
       ctx.lineWidth = px;
       circles(ctx, nodes, () => true, port);
     } else {
-      drawFocused(ctx, nodes, focused, near ?? new Set<string>(), port);
+      drawFocused(
+        ctx,
+        nodes,
+        focused,
+        near ?? new Set<string>(),
+        1 - 0.75 * emphasis,
+        port,
+      );
     }
 
     // The entity the graph is about, over the rest and always at full strength.
@@ -610,7 +655,8 @@ export function draw(
         continue;
       }
       labels++;
-      ctx.globalAlpha = near && n.id !== focused && !near.has(n.id) ? 0.25 : 1;
+      ctx.globalAlpha =
+        near && n.id !== focused && !near.has(n.id) ? 1 - 0.75 * emphasis : 1;
       ctx.fillText(
         n.title,
         snap(n.x * view.k + view.x + radius(n) * view.k + 3),
@@ -621,6 +667,9 @@ export function draw(
     const countStr = String(labels);
     if (canvas.dataset.labels !== countStr) {
       canvas.dataset.labels = countStr;
+    }
+    if (fading) {
+      repaint();
     }
   };
   const repaint = () => {
@@ -837,12 +886,51 @@ export function draw(
     }
   });
 
-  const focus = (id: string | null) => {
-    if (focused === id) {
+  const reducedMotion = () =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // A pointer that only passes over a node shouldn't light the graph up, so
+  // a highlight from nothing waits for it to rest. Moving from one node to
+  // another, or back onto one that is fading out, is a change of what is
+  // already showing and so is not held back.
+  let intent: { id: string; timer: number } | undefined;
+  const forget = () => {
+    if (intent) {
+      clearTimeout(intent.timer);
+      intent = undefined;
+    }
+  };
+  const highlightNow = (id: string) => {
+    focused = id;
+    target = 1;
+    repaint();
+  };
+  const focus = (id: string | null, wait: 'rest' | 'now' = 'rest') => {
+    if (id === null) {
+      forget();
+      if (target !== 0) {
+        target = 0;
+        repaint();
+      }
       return;
     }
-    focused = id;
-    repaint();
+    if (intent?.id === id && wait === 'rest') {
+      return;
+    }
+    forget();
+    if (focused === id && target === 1) {
+      return;
+    }
+    if (wait === 'now' || emphasis > 0) {
+      highlightNow(id);
+    } else {
+      intent = {
+        id,
+        timer: window.setTimeout(() => {
+          intent = undefined;
+          highlightNow(id);
+        }, INTENT_MS),
+      };
+    }
   };
   root.on('mousemove.focus', (event: MouseEvent) => {
     if (dragged) {
@@ -900,7 +988,7 @@ export function draw(
     .on('start', (event: Drag) => {
       dragged = event.subject.node;
       moved = false;
-      focus(dragged.id);
+      focus(dragged.id, 'now');
     })
     .on('drag', (event: Drag) => {
       const n = event.subject.node;
@@ -1084,6 +1172,7 @@ export function draw(
       repaint();
     },
     stop() {
+      forget();
       layout.close();
       save();
       linkLayer = null;

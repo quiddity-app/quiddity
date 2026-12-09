@@ -83,6 +83,25 @@ async function interact(
     );
   }
   const grab = what === 'pan' ? await emptySpot(page) : ([0, 0] as const);
+  if (what === 'hover') {
+    // A highlight from nothing waits for the pointer to rest, so rest on a node
+    // until it shows: what is timed is then the moves between nodes, which
+    // are not held back, and not a pointer that never stops moving.
+    // Not under a button laid over the graph, which would take the pointer.
+    const [x, y] =
+      (await page.evaluate(
+        (candidates) =>
+          candidates.find(
+            ([px, py]) =>
+              document.elementFromPoint(px, py)?.tagName === 'CANVAS',
+          ),
+        points,
+      )) ?? points[0]!;
+    await page.mouse.move(x, y);
+    await page
+      .locator('canvas[data-emphasis="1.00"]')
+      .waitFor({ timeout: 5000 });
+  }
   return page.evaluate(
     ({ what, ms, points, grab }) =>
       new Promise<Frames>((resolve) => {
