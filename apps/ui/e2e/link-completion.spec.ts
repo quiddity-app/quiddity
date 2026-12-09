@@ -31,6 +31,18 @@ test('[ makes a pair, [[ a double pair, and a selection is wrapped', async ({
   expect(await editor(page).textContent()).toMatch(/ \[\[x\]\] \[word\]$/);
 });
 
+test('( makes a pair too, which ) steps over and Backspace removes', async ({
+  page,
+}) => {
+  await typeAtEnd(page, ' (');
+  expect(await editor(page).textContent()).toMatch(/ \(\)$/);
+  await page.keyboard.type('x)');
+  expect(await editor(page).textContent()).toMatch(/ \(x\)$/);
+  await page.keyboard.type(' (');
+  await page.keyboard.press('Backspace');
+  expect(await editor(page).textContent()).toMatch(/ \(x\) $/);
+});
+
 test('Backspace inside an empty pair removes both', async ({ page }) => {
   await typeAtEnd(page, ' [[');
   await page.keyboard.press('Backspace');

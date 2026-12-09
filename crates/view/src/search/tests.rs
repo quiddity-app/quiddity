@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::tests::view_with;
 use quiddity_core::Resolution;
-use quiddity_core::syntax::{Value, parse_block};
+use quiddity_core::syntax::{Link, Value, parse_block};
 
 /// Characters the matcher treats specially: both cases, a separator, digits
 /// and punctuation, with a few that need more than one UTF-16 unit or byte.
@@ -291,6 +291,25 @@ fn same_titled_entities_are_told_apart_by_a_property_value() {
     assert_eq!(hits.len(), 2);
     hit(&hits, "#type(planet)");
     hit(&hits, "#type(element)");
+}
+
+#[test]
+fn a_link_value_is_written_without_brackets_in_a_qualifier() {
+    let link = |name: &str| {
+        Some(Value::Link(Link {
+            name: name.into(),
+            qualifiers: vec![],
+        }))
+    };
+    let v = view_with(|g| {
+        g.create_entity("Mercury", &[("class", link("planet"))])
+            .unwrap();
+        g.create_entity("Mercury", &[("class", link("element"))])
+            .unwrap();
+    });
+    let hits = v.search_titles("mercury", 10).unwrap();
+    hit(&hits, "#class(planet)");
+    hit(&hits, "#class(element)");
 }
 
 #[test]

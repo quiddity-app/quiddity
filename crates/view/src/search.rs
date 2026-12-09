@@ -377,7 +377,13 @@ fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qualifier> {
             .into_iter()
             .filter(|i| !matches!(i, Value::BlockRef(_)))
         {
-            add(Some(item));
+            // A link matches by its name alone, so it is written as the name:
+            // `#class(foo)`, not `#class([[foo]])`, which is easier to read
+            // and to parse than brackets inside a link.
+            add(Some(match item {
+                Value::Link(link) => Value::Text(link.name),
+                item => item,
+            }));
         }
     }
     let mut chosen = Vec::new();

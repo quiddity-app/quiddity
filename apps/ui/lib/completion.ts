@@ -34,29 +34,93 @@ export interface LinkSpan {
 
 const qualifierStart = /[\p{L}\p{N}_[]/u;
 
-/** Where a link that opens at `from` ends, or null if it is never closed. */
+/** Where a link that opens at `from` ends, or null if it is never closed.
+ * Brackets and parentheses in a qualifier's value, and quoted text, nest
+ * inside it, so a value may hold a `]]` (`[[a #b([[c]])]]`). A link whose
+ * qualifiers never close is taken to end at the first `]]`, as the parser does. */
 function scanLink(
   line: string,
   from: number,
 ): { to: number; nameEnd: number } | null {
-  let to = from;
-  let nameEnd = -1;
-  while (to < line.length && !(line[to] === ']' && line[to + 1] === ']')) {
-    if (line[to] === '\\') {
-      to++;
-    } else if (
-      nameEnd < 0 &&
-      line[to] === '#' &&
-      qualifierStart.test(line[to + 1] ?? '')
-    ) {
-      nameEnd = to;
-    }
-    to++;
+  const nested = scanNested(line, from);
+  if (nested) {
+    return nested;
   }
-  if (to >= line.length) {
+  const to = line.indexOf(']]', from);
+  if (to === -1) {
     return null;
   }
+  const nameEnd = firstQualifier(line, from, to);
   return { to, nameEnd: nameEnd < 0 ? to : nameEnd };
+}
+
+/** Where the first `#` that starts a qualifier is in `from` to `to`, or -1. */
+function firstQualifier(line: string, from: number, to: number): number {
+  for (let i = from; i < to; i++) {
+    if (line[i] === '\\') {
+      i++;
+    } else if (line[i] === '#' && qualifierStart.test(line[i + 1] ?? '')) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** The link that closes at the first `]]` outside any bracket or parenthesis
+ * opened since its qualifiers began, and outside quotes. As in the parser, a
+ * quote only opens text at the start of a value or list item, so `6" pipe`
+ * has none, and a closer that doesn't match the innermost opener is just a
+ * character. */
+function scanNested(
+  line: string,
+  from: number,
+): { to: number; nameEnd: number } | null {
+  let nameEnd = -1;
+  const open: string[] = [];
+  let quoted = false;
+  let before = '';
+  for (let to = from; to < line.length; to++) {
+    const c = line[to]!;
+    if (c === '\\') {
+      to++;
+    } else if (quoted) {
+      quoted = c !== '"';
+    } else if (nameEnd === -1) {
+      if (c === ']' && line[to + 1] === ']') {
+        return { to, nameEnd: to };
+      }
+      if (c === '#' && qualifierStart.test(line[to + 1] ?? '')) {
+        nameEnd = to;
+      }
+    } else {
+      if (c === '"' && ['(', '[', ','].includes(before)) {
+        quoted = true;
+      } else if (c === '(' || c === '[') {
+        open.push(c);
+      } else if (c === ')' || c === ']') {
+        if (open.at(-1) === (c === ')' ? '(' : '[')) {
+          open.pop();
+          // A qualifier's value closed: only another qualifier or the end of
+          // the link may follow, or the parser doesn't read it as one link.
+          const next = line[to + 1];
+          if (
+            open.length === 0 &&
+            c === ')' &&
+            next !== '#' &&
+            !(next === ']' && line[to + 2] === ']')
+          ) {
+            return null;
+          }
+        } else if (open.length === 0 && c === ']' && line[to + 1] === ']') {
+          return { to, nameEnd };
+        }
+      }
+    }
+    if (c !== ' ') {
+      before = c;
+    }
+  }
+  return null;
 }
 
 /** The links in one line of text, as offsets into it. A backslash escapes the
