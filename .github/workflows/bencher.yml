@@ -34,7 +34,7 @@ jobs:
     if: >-
       github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -54,6 +54,7 @@ jobs:
     # `gungraun` crate (see Cargo.lock).
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
@@ -167,7 +168,7 @@ jobs:
     if: >-
       github.event_name == 'push' || (github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'main')
     runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
+    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -179,6 +180,7 @@ jobs:
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
+        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}

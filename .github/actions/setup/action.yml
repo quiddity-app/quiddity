@@ -15,6 +15,9 @@ inputs:
     description: Whose build cache to keep. Each job has its own by default, since each builds different things; a job that builds what another does can name that job to share its cache.
     default: ${{ github.job }}
 
+  mbx-remote:
+    description: Whether to use the shared remote cache on the tailnet ("true" or "false"). Off by default, since it was slower than building (see docs/mbx.md). The workflows pass the MBX_REMOTE_CACHE repository variable.
+    default: "false"
   tailscale-client-id:
     description: The Tailscale OAuth client's ID. With the secret, joins the tailnet so that mbx can use its shared cache; without them mbx uses only the runner's own cache.
     default: ""
@@ -60,12 +63,13 @@ runs:
       path: ${{ steps.pnpm-store.outputs.path }}
       key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
-  # The shared cache is an extra: a pull request from a fork has no secrets, and
-  # the tailnet can be down, so a failure to join leaves mbx on its own cache
+  # The shared cache is off unless the MBX_REMOTE_CACHE variable is "true", and
+  # even then it is an extra: a pull request from a fork has no secrets, and the
+  # tailnet can be down, so a failure to join leaves mbx on its own cache
   # (continue-on-error) rather than failing the job. The ping makes "joined but
   # can't reach the cache" a failure here too, not a slow build later.
   - id: tailnet
-    if: inputs.mbx == 'true' && inputs.tailscale-client-id != '' && inputs.tailscale-secret != ''
+    if: inputs.mbx == 'true' && inputs.mbx-remote == 'true' && inputs.tailscale-client-id != '' && inputs.tailscale-secret != ''
     continue-on-error: true
     uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
     with:
