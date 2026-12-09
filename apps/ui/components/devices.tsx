@@ -72,13 +72,17 @@ function Connection({ id }: Readonly<{ id: string }>) {
         aria-hidden="true"
         className={`h-2 w-2 rounded-full ${link === undefined ? 'bg-sync-offline' : 'bg-sync-synced'}`}
       />
-      {link === undefined
-        ? 'not connected'
-        : link.ahead
-          ? 'connected, has more than this'
-          : 'connected'}
+      {linkText(link)}
     </span>
   );
+}
+
+/** How a device's connection to this one reads, in words. */
+function linkText(link: { ahead: boolean } | undefined): string {
+  if (link === undefined) {
+    return 'not connected';
+  }
+  return link.ahead ? 'connected, has more than this' : 'connected';
 }
 
 function DeviceRow({
