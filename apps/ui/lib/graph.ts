@@ -140,7 +140,7 @@ export class Graph {
   private readonly handed = new Handed();
   private pushed: Uint8Array;
   /** Blocks typed in since the last push, and whether anything else changed. */
-  private typed = new Set<string>();
+  private readonly typed = new Set<string>();
   private structural = false;
   /** The block being edited, as other devices are told. */
   private focused: string | undefined;
