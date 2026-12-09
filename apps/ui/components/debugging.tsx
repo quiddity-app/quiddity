@@ -20,6 +20,22 @@ import type { Check, Outcome } from '@/lib/model';
 
 import { useGraph, useRead } from '@/lib/use-graph';
 
+/** What a check's problem count reads as: none, one, or several. */
+function problemSummary(n: number): string {
+  if (n === 0) {
+    return 'Passed';
+  }
+  return n === 1 ? '1 problem' : `${n} problems`;
+}
+
+/** The verdict on the whole graph, from how many faults a check found. */
+function faultSummary(faults: number): string {
+  if (faults === 0) {
+    return 'The graph agrees with itself.';
+  }
+  return `${faults} ${faults === 1 ? 'fault' : 'faults'} found.`;
+}
+
 function Outcomes({
   title,
   outcomes,
@@ -38,7 +54,7 @@ function Outcomes({
                     n === 0 ? 'text-ink-secondary' : 'font-medium text-danger'
                   }
                 >
-                  {n === 0 ? 'Passed' : n === 1 ? '1 problem' : `${n} problems`}
+                  {problemSummary(n)}
                 </span>
                 {': '}
                 {outcome.name}
@@ -115,9 +131,7 @@ function Consistency() {
       {ran ? (
         <div aria-live="polite">
           <p role="status" className="mb-3 font-medium">
-            {faults === 0
-              ? 'The graph agrees with itself.'
-              : `${faults} ${faults === 1 ? 'fault' : 'faults'} found.`}
+            {faultSummary(faults)}
           </p>
           <Outcomes title="Integrity" outcomes={ran.check.integrity} />
           <Outcomes title="Content" outcomes={ran.check.content} />
