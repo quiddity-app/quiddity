@@ -14,7 +14,7 @@
 - The answer says where it matched, as runs in UTF-16 units of the name as written, because that is what JavaScript counts in, for highlighting. A name that isn't NFC (from before text was stored composed) is composed a letter and its marks at a time, so a highlight covers whatever was written. [[quiddity-view]]
 - Each hit also carries what is needed to link to it. [[Editing]]
 	- Its properties, each once, to show beside it.
-	- The link to write between the brackets: the name (title or alias), escaped, and if other entities share it (as title or alias) the fewest qualifiers that rule every one of them out. Each step takes the qualifier that rules out most of those left, preferring `#key(value)` to a bare `#key`, which a rival may later gain. If some entity cannot be told apart, no qualifiers are written.
+	- The link to write between the brackets: the name (title or alias), escaped, and if other entities share it (as title or alias) the fewest qualifiers that rule every one of them out. Each step takes the qualifier that rules out most of those left, preferring `#key(value)` to a bare `#key`, which a rival may later gain. A value that is a link is written as its name, `#class(foo)` rather than `#class([[foo]])`, which matches the same entities. If some entity cannot be told apart, no qualifiers are written.
 - Code: `fuzzy_match` and `View::search_titles` in `crates/view/src/search.rs`.
 - Testing [[Testing]]
 	- Properties: a title matches itself; a lower-case query without spaces matches exactly when it is a subsequence; the ranges spell the query; the capitals of a title's words find those word starts and nothing else.
