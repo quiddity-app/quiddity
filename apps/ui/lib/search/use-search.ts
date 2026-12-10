@@ -16,6 +16,20 @@ export interface Section {
   hits: Hit[];
 }
 
+/** One facet's hits, or none if it fails: one broken facet mustn't blank the rest. */
+async function searchFacet(
+  facet: Facet,
+  query: string,
+  graph: ReturnType<typeof useGraph>,
+): Promise<Hit[]> {
+  try {
+    return await facet.search(query, graph);
+  } catch (error: unknown) {
+    console.error(`Search of ${facet.id} failed`, error);
+    return [];
+  }
+}
+
 /**
  * Runs every facet on `query` and keeps each one's latest answer, so the
  * panel fills in as facets finish and an old answer stays up (rather than
@@ -50,17 +64,11 @@ export function useSearch(facets: Facet[], query: string): Section[] {
     let stale = false;
     const timers = facets.map((facet) =>
       setTimeout(() => {
-        void Promise.resolve()
-          .then(() => facet.search(deferred, graph))
-          .catch((error: unknown) => {
-            console.error(`Search of ${facet.id} failed`, error);
-            return [];
-          })
-          .then((hits) => {
-            if (!stale) {
-              setAnswers((old) => ({ ...old, [facet.id]: hits }));
-            }
-          });
+        void searchFacet(facet, deferred, graph).then((hits) => {
+          if (!stale) {
+            setAnswers((old) => ({ ...old, [facet.id]: hits }));
+          }
+        });
       }, 0),
     );
     return () => {
