@@ -895,3 +895,64 @@ fn a_journal_is_of_its_own_day() -> Result<()> {
     assert_eq!(date_of(&index, "2026-11-27").as_deref(), Some("2026-11-27"));
     Ok(())
 }
+
+/// The names of the entities whose properties block links to `name`, by
+/// backlinks, in order.
+fn linked_from(index: &Index, name: &str) -> Vec<String> {
+    let target = index.named(name)[0];
+    index
+        .backlinks(target)
+        .iter()
+        .map(|b| {
+            index
+                .entity(index.entity_of(b.source).unwrap())
+                .unwrap()
+                .name
+                .clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_day_is_a_backlink_on_that_day_of_every_year() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "birthday", "type:: property\n##value-type(day)")?;
+    entity(&graph, "born", "type:: property\n##value-type(anniversary)")?;
+    for day in [
+        "2025-03-01",
+        "2026-03-01",
+        "2026-03-02",
+        "2027-02-28",
+        "2028-02-28",
+        "2028-02-29",
+    ] {
+        quiddity_core::create_journal(&graph, day.parse().unwrap())?;
+    }
+    entity(&graph, "Ada", "birthday:: March 1")?;
+    entity(&graph, "Grace", "born:: 1906-12-09\nbirthday:: soon")?;
+    entity(&graph, "Bede", "born:: 1984-03-01")?;
+    entity(&graph, "Leap", "birthday:: [29 Feb, 2nd March]")?;
+    entity(&graph, "Linked", "born:: [[2025-03-01]]")?;
+    let index = Index::build(&graph)?;
+    let on = |day| linked_from(&index, day);
+    assert_eq!(on("2025-03-01"), ["Ada", "Bede", "Linked"]);
+    assert_eq!(on("2026-03-01"), ["Ada", "Bede", "Linked"]);
+    assert_eq!(on("2026-03-02"), ["Leap"]);
+    assert_eq!(on("2027-02-28"), ["Leap"], "no 29th that year");
+    assert_eq!(on("2028-02-28"), Vec::<String>::new());
+    assert_eq!(on("2028-02-29"), ["Leap"]);
+    Ok(())
+}
+
+#[test]
+fn a_day_that_cannot_be_read_is_flagged() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "birthday", "type:: property\n##value-type(day)")?;
+    entity(&graph, "Ada", "birthday:: 1/3")?;
+    entity(&graph, "Bede", "birthday:: 1st Mar")?;
+    let index = Index::build(&graph)?;
+    let flags = |name| index.flags(index.named(name)[0]);
+    assert!(matches!(flags("Ada").as_slice(), [Flag::Mismatch { .. }]));
+    assert!(flags("Bede").is_empty());
+    Ok(())
+}

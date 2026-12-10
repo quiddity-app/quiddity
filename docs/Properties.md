@@ -16,7 +16,7 @@ alias:: property
 	- It can be renamed. The old name stays as an alias, so the key still finds it. [[Renaming]]
 - Schemas
 	- A property entity says how its property's values are read, and how it relates entities, with [[Built-in properties]]: `##value-type`, `##values`, `##applies-to` and `##cardinality` for what a property holds, and `##transitive`, `##inherits`, `##through`, `##inverse` and `##symmetric` for how it relates entities.
-	- Value types: `text`, `number` (a double), `boolean` (`true`, `false`, `yes` or `no`), `date` (an ISO 8601 date), `datetime` (RFC 3339, with an offset) or `ref`. More will come, such as `blob`. [[Binaries]]
+	- Value types: `text`, `number` (a double), `boolean` (`true`, `false`, `yes` or `no`), `date` (an ISO 8601 date), `datetime` (RFC 3339, with an offset), `day` or `anniversary` (see [[Recurring days]]) or `ref`. More will come, such as `blob`. [[Binaries]]
 	- A property nobody has described is text, with any number of values. A value may always be a list.
 	- References: for a `ref` property, bare text is a name, so `type:: person` means `type:: [[person]]`. [[Links]]
 	- A `ref` property's value is its items, written with or without brackets: `knows:: Jane, [[Smith, John]]`, `knows:: [Jane, [[Smith, John]]]` and `knows:: [[Jane]], [[Smith, John]]` are the same, in the page and in queries. Bare text is split on commas outside `[[…]]` and trimmed, so a name with a comma in it is written in brackets. A quoted or escaped comma splits too, as quotes and escapes are gone by then.

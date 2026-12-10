@@ -10,7 +10,7 @@ use quiddity_syntax::{
 use crate::effective::Effective;
 use crate::schema::{PropertySchema, ValueType};
 use crate::tags;
-use crate::{BlockId, Flag, Graph, Result, Scanned};
+use crate::{BlockId, Day, Flag, Graph, Result, Scanned};
 
 /// What the index reads from one block's text.
 struct Read {
@@ -276,6 +276,8 @@ impl Index {
         index.read_schemas();
 
         let mut references = Vec::new();
+        // Properties blocks and their entities, for the days that recur.
+        let mut owners = Vec::new();
         for (at, scanned) in blocks.iter().enumerate() {
             if scanned.parent.is_none() {
                 continue;
@@ -313,10 +315,21 @@ impl Index {
                         .into_iter()
                         .map(|link| (block, link)),
                 );
+                owners.push((block, entity));
             }
         }
         // Before the backlinks, which resolve links by what entities inherit.
         index.compute_effective();
+        // After the effective properties, which a link's qualifiers may use.
+        let annual: Vec<_> = owners
+            .iter()
+            .flat_map(|&(block, entity)| {
+                index
+                    .annual_journals(entity)
+                    .into_iter()
+                    .map(move |journal| (block, journal))
+            })
+            .collect();
         let references_for_mentions = references.clone();
         for (source, link) in references {
             let Some((targets, ambiguous)) = index.targets(&link) else {
@@ -333,7 +346,46 @@ impl Index {
         for &(source, ref link) in &references_for_mentions {
             index.add_mention(source, link, None);
         }
+        // Each list stays in document order, with these where they belong.
+        for (source, journal) in annual {
+            let links = index.backlinks.entry(journal).or_default();
+            if !links.iter().any(|b| b.source == source) {
+                links.push(Backlink {
+                    source,
+                    ambiguous: false,
+                });
+            }
+            links.sort_by_key(|b| index.position[&b.source]);
+        }
         index
+    }
+
+    /// The journals of the days an entity's `day` and `anniversary`
+    /// properties fall on, in every year there is a journal for. Such a value
+    /// has no year to link to, so it is a backlink from each of them.
+    fn annual_journals(&self, entity: BlockId) -> Vec<BlockId> {
+        let Some(info) = self.entities.get(&entity) else {
+            return Vec::new();
+        };
+        let mut days = BTreeSet::new();
+        for property in &info.properties {
+            let Some(value) = &property.value else {
+                continue;
+            };
+            let value_type = self.schema(&property.key).value_type;
+            if matches!(value_type, ValueType::Day | ValueType::Anniversary) {
+                collect_days(&self.read_days(value), value_type, &mut days);
+            }
+        }
+        if days.is_empty() {
+            return Vec::new();
+        }
+        self.by_identity
+            .iter()
+            .filter_map(|(identity, ids)| match identity {
+                Identity::Journal(date) => days.iter().any(|d| d.falls_on(*date)).then_some(ids[0]),
+            })
+            .collect()
     }
 
     /// The links an entity's properties make without brackets: the names in
@@ -789,6 +841,19 @@ impl Index {
             .values()
             .filter(|g| g.len() > 1)
             .map(Vec::as_slice)
+    }
+}
+
+/// The days a `day` or `anniversary` property's value gives, ignoring what
+/// can't be read, which is flagged elsewhere.
+fn collect_days(value: &Value, value_type: ValueType, days: &mut BTreeSet<Day>) {
+    match value {
+        Value::List(items) => items.iter().for_each(|v| collect_days(v, value_type, days)),
+        Value::Text(text) => days.extend(match value_type {
+            ValueType::Day => text.parse().ok(),
+            _ => text.trim().parse().ok().map(Day::of),
+        }),
+        _ => {}
     }
 }
 

@@ -25,3 +25,4 @@ alias:: journals
 	- The other way round, a link to a journal is that journal's day, so `born:: [[2026-10-20]]` is a date and isn't flagged as a mismatch. A link to anything else still is.
 	- Such a value is a link in the graph too, so the journal shows among a property's weak edges. [[Graph view]]
 - This documentation has journals too: [[Journal entries]].
+- A day or an anniversary is on that day's journal every year. [[Recurring days]]

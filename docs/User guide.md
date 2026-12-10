@@ -5,6 +5,7 @@ favourite:: true
 	- Your [[Graph]] is everything you keep, and every device has all of it.
 	- An [[Entity]] is a page. Its body is an outline, and each bullet is a [[Block]].
 	- Each day has a [[Journal]] page, and the journals are where the app opens, unless the graph's [[Graph settings]] say otherwise.
+	- A birthday or an anniversary can recur on that day's journal every year. [[Recurring days]]
 - Writing
 	- [[Editing]]: the outliner, and its keys.
 	- [[Rendering]]: how a block looks when you aren't editing it.
