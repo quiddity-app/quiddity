@@ -94,28 +94,9 @@ function DeviceRow({
   const [name, setName] = useState(device.name ?? '');
   const date = new Date(device.seen);
   const label = device.name ?? 'Unnamed device';
-  return (
-    <li className="space-y-1">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <span
-          className={device.name === null ? 'text-ink-muted' : 'font-medium'}
-        >
-          {label}
-        </span>
-        {isThis ? (
-          <span className="font-medium">this device</span>
-        ) : (
-          <Connection id={device.id} />
-        )}
-        <span className="text-ink-muted">
-          last saved{' '}
-          <time dateTime={date.toISOString()}>{when.format(date)}</time>
-        </span>
-      </div>
-      <div>
-        <Id id={device.id} />
-      </div>
-      {mode === 'renaming' ? (
+  const controls = (() => {
+    if (mode === 'renaming') {
+      return (
         <form
           className="flex flex-wrap items-center gap-3"
           onSubmit={(event) => {
@@ -145,7 +126,10 @@ function DeviceRow({
             Cancel
           </Button>
         </form>
-      ) : mode === 'removing' ? (
+      );
+    }
+    if (mode === 'removing') {
+      return (
         <div
           role="alertdialog"
           aria-label={`Remove ${label}`}
@@ -171,29 +155,54 @@ function DeviceRow({
             Remove
           </Button>
         </div>
-      ) : (
-        <div className="flex gap-3">
+      );
+    }
+    return (
+      <div className="flex gap-3">
+        <Button
+          aria-label={`Rename ${label}`}
+          onClick={() => {
+            setName(device.name ?? '');
+            setMode('renaming');
+          }}
+        >
+          Rename
+        </Button>
+        {isThis ? null : (
           <Button
-            aria-label={`Rename ${label}`}
+            aria-label={`Remove ${label}`}
             onClick={() => {
-              setName(device.name ?? '');
-              setMode('renaming');
+              setMode('removing');
             }}
           >
-            Rename
+            Remove
           </Button>
-          {isThis ? null : (
-            <Button
-              aria-label={`Remove ${label}`}
-              onClick={() => {
-                setMode('removing');
-              }}
-            >
-              Remove
-            </Button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
+    );
+  })();
+  return (
+    <li className="space-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <span
+          className={device.name === null ? 'text-ink-muted' : 'font-medium'}
+        >
+          {label}
+        </span>
+        {isThis ? (
+          <span className="font-medium">this device</span>
+        ) : (
+          <Connection id={device.id} />
+        )}
+        <span className="text-ink-muted">
+          last saved{' '}
+          <time dateTime={date.toISOString()}>{when.format(date)}</time>
+        </span>
+      </div>
+      <div>
+        <Id id={device.id} />
+      </div>
+      {controls}
     </li>
   );
 }
