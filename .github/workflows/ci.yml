@@ -774,7 +774,9 @@ jobs:
         args: |
           -Dsonar.rust.lcov.reportPaths=${{ github.workspace }}/rust-coverage/lcov.info,${{ github.workspace }}/app-coverage/lcov.info
           -Dsonar.testExecutionReportPaths=${{ github.workspace }}/ui-test-results/sonar-tests.xml
-          -Dsonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage/report.xml,${{ github.workspace }}/kotlin-coverage-connectivity/report.xml
+          -Dapps-app-plugins-background-sync.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage/report.xml
+          -Dapps-app-plugins-connectivity.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage-connectivity/report.xml
+          -Dsonar.log.level=DEBUG
 
   gate:
     # The one check to require, so that adding, splitting or renaming a job
