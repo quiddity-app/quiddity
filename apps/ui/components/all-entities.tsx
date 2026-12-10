@@ -315,7 +315,7 @@ export function AllEntities() {
               checked={!journals}
               onChange={(e) => setJournals(!e.target.checked)}
             />
-            Hide journals
+            <span>Hide journals</span>
           </label>
         </form>
         <List filter={filter} journals={journals} />
