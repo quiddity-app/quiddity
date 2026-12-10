@@ -93,52 +93,83 @@ function scanNested(
   line: string,
   from: number,
 ): { to: number; nameEnd: number } | null {
-  let nameEnd = -1;
-  const open: string[] = [];
-  let quoted = false;
-  let before = '';
+  const scan: Scan = { nameEnd: -1, open: [], quoted: false, before: '' };
   for (let to = from; to < line.length; to++) {
     const c = line[to]!;
     if (c === '\\') {
       to++;
-    } else if (quoted) {
-      quoted = c !== '"';
-    } else if (nameEnd === -1) {
-      if (c === ']' && line[to + 1] === ']') {
-        return { to, nameEnd: to };
-      }
-      if (c === '#' && qualifierStart.test(line[to + 1] ?? '')) {
-        nameEnd = to;
-      }
     } else {
-      if (c === '"' && ['(', '[', ','].includes(before)) {
-        quoted = true;
-      } else if (c === '(' || c === '[') {
-        open.push(c);
-      } else if (c === ')' || c === ']') {
-        if (open.at(-1) === (c === ')' ? '(' : '[')) {
-          open.pop();
-          // A qualifier's value closed: only another qualifier or the end of
-          // the link may follow, or the parser doesn't read it as one link.
-          const next = line[to + 1];
-          if (
-            open.length === 0 &&
-            c === ')' &&
-            next !== '#' &&
-            !(next === ']' && line[to + 2] === ']')
-          ) {
-            return null;
-          }
-        } else if (open.length === 0 && c === ']' && line[to + 1] === ']') {
-          return { to, nameEnd };
-        }
+      const result = scanStep(line, to, c, scan);
+      if (result !== 'next') {
+        return result;
       }
     }
     if (c !== ' ') {
-      before = c;
+      scan.before = c;
     }
   }
   return null;
+}
+
+/** Where `scanNested` has got to. `before` is the last character that wasn't
+ * a space. */
+interface Scan {
+  nameEnd: number;
+  open: string[];
+  quoted: boolean;
+  before: string;
+}
+
+/** What one character decides: the link's end, that there is no link, or
+ * (`'next'`) nothing yet. */
+type Step = { to: number; nameEnd: number } | null | 'next';
+
+function scanStep(line: string, to: number, c: string, scan: Scan): Step {
+  if (scan.quoted) {
+    scan.quoted = c !== '"';
+    return 'next';
+  }
+  if (scan.nameEnd !== -1) {
+    return scanQualifiers(line, to, c, scan);
+  }
+  if (c === ']' && line[to + 1] === ']') {
+    return { to, nameEnd: to };
+  }
+  if (c === '#' && qualifierStart.test(line[to + 1] ?? '')) {
+    scan.nameEnd = to;
+  }
+  return 'next';
+}
+
+/** One character of the qualifiers, after the link's name. */
+function scanQualifiers(line: string, to: number, c: string, scan: Scan): Step {
+  if (c === '"' && ['(', '[', ','].includes(scan.before)) {
+    scan.quoted = true;
+  } else if (c === '(' || c === '[') {
+    scan.open.push(c);
+  } else if (c === ')' || c === ']') {
+    return scanCloser(line, to, c, scan);
+  }
+  return 'next';
+}
+
+/** A `)` or `]` among the qualifiers. */
+function scanCloser(line: string, to: number, c: string, scan: Scan): Step {
+  const { open } = scan;
+  if (open.at(-1) === (c === ')' ? '(' : '[')) {
+    open.pop();
+    // A qualifier's value closed: only another qualifier or the end of
+    // the link may follow, or the parser doesn't read it as one link.
+    const next = line[to + 1];
+    const endsLink = next === ']' && line[to + 2] === ']';
+    return open.length === 0 && c === ')' && next !== '#' && !endsLink
+      ? null
+      : 'next';
+  }
+  if (open.length === 0 && c === ']' && line[to + 1] === ']') {
+    return { to, nameEnd: scan.nameEnd };
+  }
+  return 'next';
 }
 
 /** The links in one line of text, as offsets into it. A backslash escapes the
