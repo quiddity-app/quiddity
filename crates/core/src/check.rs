@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use quiddity_syntax::{Value, normalise_name};
 
+use crate::effective::Effective;
+use crate::index::EntityInfo;
 use crate::schema::{Cardinality, Mismatch, ValueType, coerce};
 use crate::tags;
 use crate::{BlockId, Index};
@@ -47,6 +49,7 @@ pub enum Flag {
 
 impl Index {
     /// What doesn't fit about an entity's own properties and meta-properties.
+    #[must_use]
     pub fn flags(&self, id: BlockId) -> Vec<Flag> {
         let id = self.canonical(id);
         let Some(info) = self.entity(id) else {
@@ -54,6 +57,54 @@ impl Index {
         };
         let mut flags = Vec::new();
 
+        let written = self.mismatch_flags(info, &mut flags);
+        let own = self.own_items(id);
+
+        self.key_flags(id, &written, &own, &mut flags);
+
+        for (key, items) in self.effective.get(&id).into_iter().flatten() {
+            if self.schema(key).transitive && items.iter().any(|i| i.target == Some(id)) {
+                let key = written.get(key).map_or(key.as_str(), |w| w).to_owned();
+                flags.push(Flag::Cycle { key });
+            }
+        }
+
+        flags.extend(
+            info.stray
+                .iter()
+                .map(|text| Flag::StrayLine { text: text.clone() }),
+        );
+
+        flags.extend(
+            info.meta
+                .iter()
+                .filter(|m| tags::is_tag(m) && m.value.is_none())
+                .map(|_| Flag::BadMeta {
+                    key: tags::KEY.to_owned(),
+                    message: "needs a value: ##tag:: [a, b]".to_owned(),
+                }),
+        );
+
+        flags.extend(
+            crate::journal::problems(&info.meta)
+                .into_iter()
+                .map(|message| Flag::BadMeta {
+                    key: crate::journal::KEY.to_owned(),
+                    message: message.to_owned(),
+                }),
+        );
+
+        self.definition_flags(id, info, &mut flags);
+        flags
+    }
+
+    /// Flags for property values that don't fit their schema, and the keys
+    /// the entity writes (normalised, with the spelling first used).
+    fn mismatch_flags<'a>(
+        &self,
+        info: &'a EntityInfo,
+        flags: &mut Vec<Flag>,
+    ) -> BTreeMap<String, &'a str> {
         let mut written: BTreeMap<String, &str> = BTreeMap::new();
         for p in &info.properties {
             let key = normalise_name(&p.key);
@@ -70,8 +121,18 @@ impl Index {
             }
             written.entry(key).or_insert(&p.key);
         }
-        let own = self.own_items(id);
+        written
+    }
 
+    /// Flags for values outside a property's `##values`, properties that
+    /// don't apply, and counts that break the cardinality.
+    fn key_flags(
+        &self,
+        id: BlockId,
+        written: &BTreeMap<String, &str>,
+        own: &Effective,
+        flags: &mut Vec<Flag>,
+    ) {
         // Every property written, and every one whose `##applies-to` finds
         // the entity, for cardinality.
         let mut keys: BTreeMap<String, String> = written
@@ -117,39 +178,10 @@ impl Index {
                 });
             }
         }
+    }
 
-        for (key, items) in self.effective.get(&id).into_iter().flatten() {
-            if self.schema(key).transitive && items.iter().any(|i| i.target == Some(id)) {
-                let key = written.get(key).map_or(key.as_str(), |w| w).to_owned();
-                flags.push(Flag::Cycle { key });
-            }
-        }
-
-        flags.extend(
-            info.stray
-                .iter()
-                .map(|text| Flag::StrayLine { text: text.clone() }),
-        );
-
-        flags.extend(
-            info.meta
-                .iter()
-                .filter(|m| tags::is_tag(m) && m.value.is_none())
-                .map(|_| Flag::BadMeta {
-                    key: tags::KEY.to_owned(),
-                    message: "needs a value: ##tag:: [a, b]".to_owned(),
-                }),
-        );
-
-        flags.extend(
-            crate::journal::problems(&info.meta)
-                .into_iter()
-                .map(|message| Flag::BadMeta {
-                    key: crate::journal::KEY.to_owned(),
-                    message: message.to_owned(),
-                }),
-        );
-
+    /// Flags for meta-properties, which only a property entity may have.
+    fn definition_flags(&self, id: BlockId, info: &EntityInfo, flags: &mut Vec<Flag>) {
         let defines = self.defines_property(id);
         if !defines
             && info.meta.iter().any(|m| {
@@ -170,6 +202,5 @@ impl Index {
                 });
             }
         }
-        flags
     }
 }
