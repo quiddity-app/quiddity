@@ -774,8 +774,8 @@ jobs:
         args: |
           -Dsonar.rust.lcov.reportPaths=${{ github.workspace }}/rust-coverage/lcov.info,${{ github.workspace }}/app-coverage/lcov.info
           -Dsonar.testExecutionReportPaths=${{ github.workspace }}/ui-test-results/sonar-tests.xml
-          -Dapps-app-plugins-background-sync.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage/report.xml
-          -Dapps-app-plugins-connectivity.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage-connectivity/report.xml
+          -Dtauri-plugin-background-sync.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage/report.xml
+          -Dtauri-plugin-connectivity.sonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage-connectivity/report.xml
           -Dsonar.log.level=DEBUG
 
   gate:
