@@ -153,7 +153,6 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
         aria-modal="true"
         aria-label="Search"
         className="relative flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-overlay"
-        onKeyDown={onKeyDown}
       >
         <input
           ref={input}
@@ -169,6 +168,7 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           placeholder="Search"
           autoComplete="off"
           spellCheck={false}
+          onKeyDown={onKeyDown}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -180,6 +180,10 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           id={`${id}-results`}
           role="listbox"
           aria-label="Results"
+          // Chrome lets a scrolling list take focus, and the keys must still
+          // work. Saying so with tabIndex keeps it out of the tab order.
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
           className="overflow-y-auto"
         >
           {query.trim() && flat.length === 0 && (
