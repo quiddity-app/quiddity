@@ -10,7 +10,7 @@ use quiddity_core::syntax::{
     is_properties_block, normalise_name, parse_block, parse_properties_block, ref_items,
     text_with_links,
 };
-use quiddity_core::{BlockId, Home, Identity, Index, Resolution, Version, ensure_journal};
+use quiddity_core::{BlockId, Day, Home, Identity, Index, Resolution, Version, ensure_journal};
 use serde::Serialize;
 
 use crate::virtual_entity::Named;
@@ -246,7 +246,7 @@ pub(crate) fn add_ref_links(
     links: &mut BTreeMap<String, ResolvedLink>,
 ) {
     let value_type = index.schema(key).value_type;
-    if value_type == ValueType::Date {
+    if matches!(value_type, ValueType::Date | ValueType::Anniversary) {
         for (day, journal) in day_items(value)
             .into_iter()
             .filter_map(|v| day_journal(index, v))
@@ -303,13 +303,34 @@ pub(crate) fn typed_property_value(index: &Index, key: &str, value: &Value) -> P
             _ => PropertyValue::List { items },
         };
     }
-    if index.schema(key).value_type == ValueType::Date {
+    if matches!(
+        index.schema(key).value_type,
+        ValueType::Date | ValueType::Anniversary
+    ) {
         let item = |v: &Value| match day_journal(index, v) {
             Some((day, _)) => PropertyValue::Link {
                 key: day.clone(),
                 name: day,
             },
             None => property_value(v),
+        };
+        return match value {
+            Value::List(items) => PropertyValue::List {
+                items: items.iter().map(item).collect(),
+            },
+            v => item(v),
+        };
+    }
+    if index.schema(key).value_type == ValueType::Day {
+        // Shown in its canonical form, whichever way it was written.
+        let item = |v: &Value| match v {
+            Value::Text(text) => text.parse::<Day>().map_or_else(
+                |_| property_value(v),
+                |day| PropertyValue::Text {
+                    text: day.to_string(),
+                },
+            ),
+            v => property_value(v),
         };
         return match value {
             Value::List(items) => PropertyValue::List {
@@ -484,7 +505,10 @@ pub struct Use {
 /// reference property the names written without, and for a date property the
 /// journal of each day, as [`typed_property_value`] reads them.
 fn value_links(index: &Index, key: &str, value: &Value) -> Vec<Link> {
-    if index.schema(key).value_type == ValueType::Date {
+    if matches!(
+        index.schema(key).value_type,
+        ValueType::Date | ValueType::Anniversary
+    ) {
         let mut links: Vec<Link> = links_of(value).into_iter().cloned().collect();
         links.extend(
             day_items(value)

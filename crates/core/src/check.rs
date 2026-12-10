@@ -59,7 +59,7 @@ impl Index {
             let key = normalise_name(&p.key);
             let schema = self.schema(&key);
             let read = |v: &Value| match schema.value_type {
-                ValueType::Date => coerce(&self.read_days(v), &schema),
+                ValueType::Date | ValueType::Anniversary => coerce(&self.read_days(v), &schema),
                 _ => coerce(v, &schema),
             };
             if let Some(Err(mismatch)) = p.value.as_ref().map(read) {

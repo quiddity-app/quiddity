@@ -20,7 +20,7 @@ alias:: [Meta-properties, meta-property, ## properties]
 - The meta-properties
 	- | Written | Says |
 	  |---|---|
-	  | `##value-type(date)` | how values are read: `text`, `number`, `boolean`, `date`, `datetime` or `ref` |
+	  | `##value-type(date)` | how values are read: `text`, `number`, `boolean`, `date`, `datetime`, `day`, `anniversary` or `ref` |
 	  | `##values(query)` | which entities a value may refer to |
 	  | `##applies-to(query)` | which entities may have the property |
 	  | `##cardinality(0..1)` | how many values an entity may have |

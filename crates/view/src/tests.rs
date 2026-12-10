@@ -4662,6 +4662,54 @@ mod dates {
         assert_eq!(page.blocks[0].properties[0].flags.len(), 1);
     }
 
+    /// A page with `birthday` a day and `wed` an anniversary, and journals
+    /// for two Marches.
+    fn annual() -> (View, Entity) {
+        let v = view_with(|g| {
+            let day = g.create_entity("birthday", &[]).unwrap();
+            note(g, day, "##value-type(day)");
+            let wed = g.create_entity("wed", &[]).unwrap();
+            note(g, wed, "##value-type(anniversary)");
+            for date in ["2025-03-01", "2026-03-01"] {
+                quiddity_core::create_journal(g, date.parse().unwrap()).unwrap();
+            }
+            let page = g.create_entity("Page", &[]).unwrap();
+            note(g, page, "birthday:: Mar 1\nwed:: 2026-03-01");
+        });
+        let page = v.entity(&id_of(&v, "Page")).unwrap();
+        (v, page)
+    }
+
+    #[test]
+    fn a_day_is_shown_in_its_canonical_form() {
+        let (_, page) = annual();
+        assert_eq!(
+            page.blocks[0].properties[0].value,
+            Some(PropertyValue::Text {
+                text: "1st March".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_anniversary_links_to_its_own_journal() {
+        let (_, page) = annual();
+        assert!(matches!(
+            page.blocks[0].properties[1].value,
+            Some(PropertyValue::Link { .. })
+        ));
+    }
+
+    #[test]
+    fn every_years_journal_lists_the_page_as_a_reference() {
+        let (v, _) = annual();
+        for day in ["2025-03-01", "2026-03-01"] {
+            let references = v.references(&id_of(&v, day)).unwrap();
+            assert_eq!(references.len(), 1, "{day}");
+            assert_eq!(references[0].source.title, "Page");
+        }
+    }
+
     #[test]
     fn the_journal_is_connected_to_the_property() {
         let (v, _) = born("2026-10-20");

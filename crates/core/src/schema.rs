@@ -14,7 +14,7 @@ use quiddity_syntax::{
     Link, MetaProperty, Query, Value, format_link, normalise_name, parse_query, ref_items,
 };
 
-use crate::Flag;
+use crate::{Day, Flag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueType {
@@ -23,6 +23,11 @@ pub enum ValueType {
     Boolean,
     Date,
     DateTime,
+    /// A day of the year with no year: `1st March`. See [`Day`].
+    Day,
+    /// A full date that is marked again every year, on the day it falls on:
+    /// a birth, a wedding.
+    Anniversary,
     /// A link to an entity, or a reference to a block.
     Ref,
 }
@@ -179,9 +184,10 @@ impl PropertySchema {
                         typed = true;
                         None
                     }
-                    None => {
-                        Some("expected text, number, boolean, date, datetime or ref".to_owned())
-                    }
+                    None => Some(
+                        "expected text, number, boolean, date, datetime, day, anniversary or ref"
+                            .to_owned(),
+                    ),
                 },
                 (Meta::Values | Meta::AppliesTo | Meta::DateFor, Some(p)) => match parse_query(p) {
                     Ok(q) => {
@@ -281,6 +287,8 @@ const VALUE_TYPES: &[(&str, ValueType)] = &[
     ("boolean", ValueType::Boolean),
     ("date", ValueType::Date),
     ("datetime", ValueType::DateTime),
+    ("day", ValueType::Day),
+    ("anniversary", ValueType::Anniversary),
     ("ref", ValueType::Ref),
 ];
 
@@ -296,6 +304,8 @@ pub enum Typed {
     Boolean(bool),
     Date(Date),
     DateTime(Timestamp),
+    Day(Day),
+    Anniversary(Date),
     Link(Link),
     BlockRef(String),
     List(Vec<Typed>),
@@ -361,6 +371,8 @@ fn coerce_scalar(value: &Value, value_type: ValueType) -> Result<Typed, Mismatch
             _ => None,
         },
         (ValueType::Date, Value::Text(s)) => s.trim().parse().ok().map(Typed::Date),
+        (ValueType::Day, Value::Text(s)) => s.parse().ok().map(Typed::Day),
+        (ValueType::Anniversary, Value::Text(s)) => s.trim().parse().ok().map(Typed::Anniversary),
         (ValueType::DateTime, Value::Text(s)) => s.trim().parse().ok().map(Typed::DateTime),
         (ValueType::Ref, Value::Link(link)) => Some(Typed::Link(link.clone())),
         (ValueType::Ref, Value::BlockRef(id)) => Some(Typed::BlockRef(id.clone())),
@@ -596,6 +608,18 @@ mod tests {
             (Timestamp::MIN.as_second()..=Timestamp::MAX.as_second()).prop_map(|secs| {
                 let at = Timestamp::from_second(secs).unwrap();
                 (ValueType::DateTime, Typed::DateTime(at), t(&at.to_string()))
+            }),
+            (1i8..=12, 1i8..=31).prop_filter_map("a day", |(m, d)| {
+                let day = Day::new(m, d)?;
+                Some((ValueType::Day, Typed::Day(day), t(&day.to_string())))
+            }),
+            (1i16..=9999, 1i8..=12, 1i8..=28).prop_map(|(y, m, d)| {
+                let date = Date::new(y, m, d).unwrap();
+                (
+                    ValueType::Anniversary,
+                    Typed::Anniversary(date),
+                    t(&date.to_string()),
+                )
             }),
             link.prop_map(|l| (ValueType::Ref, Typed::Link(l.clone()), Value::Link(l))),
             "[a-z0-9-]{1,8}".prop_map(|id| (
