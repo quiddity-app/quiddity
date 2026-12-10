@@ -198,16 +198,21 @@ function ConfirmDelete({
 }>) {
   const { title } = useRead((g) => g.entity(entity));
   const heading = useId();
+  // The dialog is modal, so Escape cancels wherever focus has got to.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onCancel]);
   return (
-    <div
-      className="fixed inset-0 z-(--z-overlay) flex items-start justify-center p-4 pt-[12vh]"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onCancel();
-        }
-      }}
-    >
+    <div className="fixed inset-0 z-(--z-overlay) flex items-start justify-center p-4 pt-[12vh]">
       <button
         type="button"
         tabIndex={-1}
