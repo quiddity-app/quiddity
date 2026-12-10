@@ -276,8 +276,15 @@ pub fn parse_outline(src: &str, indent: Indent) -> Outline {
         blocks: build_tree(flat),
         ..Outline::default()
     };
-    let pre: Vec<&str> = lines[..first_bullet].to_vec();
-    let (title, rest) = take_title(&pre);
+    take_preamble(&mut outline, &lines[..first_bullet]);
+    lift_first_bullet_properties(&mut outline);
+    outline
+}
+
+/// Reads the title and properties from the lines before the first bullet; any
+/// other text there becomes a block of its own.
+fn take_preamble(outline: &mut Outline, pre: &[&str]) {
+    let (title, rest) = take_title(pre);
     outline.title = title;
     if is_properties_block(&rest) {
         outline.properties = Some(rest);
@@ -290,6 +297,10 @@ pub fn parse_outline(src: &str, indent: Indent) -> Outline {
             },
         );
     }
+}
+
+/// Lifts a title from a first bullet that is a properties block.
+fn lift_first_bullet_properties(outline: &mut Outline) {
     // Logseq sometimes writes page properties as the first bullet instead.
     if outline.title.is_none()
         && outline.properties.is_none()
@@ -312,7 +323,6 @@ pub fn parse_outline(src: &str, indent: Indent) -> Outline {
             }
         }
     }
-    outline
 }
 
 /// Whether the text has line breaks and every one is `\r\n`.
