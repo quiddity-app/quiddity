@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { EntityId } from '@/lib/model';
 
@@ -17,6 +17,15 @@ export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
   const graph = useGraph();
   const { title, renamable } = useRead((g) => g.entity(id));
   const [draft, setDraft] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const editing = draft !== null;
+  // Focus the field when renaming starts, not on every keystroke: the focus
+  // handler selects the whole name.
+  useEffect(() => {
+    if (editing) {
+      field.current?.focus();
+    }
+  }, [editing]);
   if (!renamable) {
     return <>{title}</>;
   }
@@ -42,7 +51,7 @@ export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
     </button>
   ) : (
     <input
-      autoFocus
+      ref={field}
       aria-label="Name"
       value={draft}
       className="w-full rounded bg-transparent outline outline-1 outline-edit-outline"
