@@ -4,7 +4,7 @@ import { useContext, type CSSProperties } from 'react';
 
 import { BlockEditor } from './block-editor';
 import { EditableOutline } from './editing';
-import { EditingContext } from './editing-context';
+import { EditingContext, type Editing } from './editing-context';
 import { RenderedBlock, splitBlock } from './rendered-block';
 
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
@@ -15,6 +15,52 @@ import { useRead } from '@/lib/use-graph';
 function lastChain(block: Block): number {
   const last = block.children.at(-1);
   return last === undefined ? 0 : 1 + lastChain(last);
+}
+
+/**
+ * A block's rendered text, which starts an edit when clicked or when Enter is
+ * pressed on it, if the outline can be edited.
+ */
+function BlockText({
+  block,
+  links,
+  editing,
+  selected,
+}: Readonly<{
+  block: Block;
+  links: Record<string, ResolvedLink>;
+  editing: Editing | null;
+  selected: boolean;
+}>) {
+  return (
+    <div
+      data-block-text
+      // The block's own text, not its children's, so a selected parent and
+      // child aren't painted twice.
+      data-selected={selected ? '' : undefined}
+      className={`min-h-[1.5em] break-words [&>*+*]:mt-1 ${editing ? 'cursor-text' : ''} ${selected ? 'rounded bg-selection' : ''}`}
+      tabIndex={editing ? 0 : undefined}
+      onClick={(e) => {
+        // Links and chips do their own thing, and so does selecting text.
+        const target = e.target as HTMLElement;
+        if (!editing || target.closest('a, button, input')) {
+          return;
+        }
+        if (window.getSelection()?.toString()) {
+          return;
+        }
+        editing.edit(block.id, 'end');
+      }}
+      onKeyDown={(e) => {
+        if (editing && e.target === e.currentTarget && e.key === 'Enter') {
+          e.preventDefault();
+          editing.edit(block.id, 'end');
+        }
+      }}
+    >
+      <RenderedBlock block={block} links={links} />
+    </div>
+  );
 }
 
 /** One block: its text, rendered or being edited, then its children. */
@@ -90,37 +136,12 @@ function BlockRow({
             }
           />
         ) : (
-          <div
-            data-block-text
-            // The block's own text, not its children's, so a selected parent and
-            // child aren't painted twice.
-            data-selected={selected ? '' : undefined}
-            className={`min-h-[1.5em] break-words [&>*+*]:mt-1 ${editing ? 'cursor-text' : ''} ${selected ? 'rounded bg-selection' : ''}`}
-            tabIndex={editing ? 0 : undefined}
-            onClick={(e) => {
-              // Links and chips do their own thing, and so does selecting text.
-              const target = e.target as HTMLElement;
-              if (!editing || target.closest('a, button, input')) {
-                return;
-              }
-              if (window.getSelection()?.toString()) {
-                return;
-              }
-              editing.edit(block.id, 'end');
-            }}
-            onKeyDown={(e) => {
-              if (
-                editing &&
-                e.target === e.currentTarget &&
-                e.key === 'Enter'
-              ) {
-                e.preventDefault();
-                editing.edit(block.id, 'end');
-              }
-            }}
-          >
-            <RenderedBlock block={block} links={links} />
-          </div>
+          <BlockText
+            block={block}
+            links={links}
+            editing={editing}
+            selected={selected}
+          />
         )}
         {block.children.length > 0 && (
           <div className="mt-1">
