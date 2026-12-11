@@ -191,7 +191,11 @@ test('back to a disambiguation page shows the same page again', async ({
     .filter({ hasText: 'metal' })
     .getByRole('link', { name: 'Mercury' })
     .click();
-  await expect(heading(page, 'Mercury')).toBeVisible();
+  // The disambiguation heading also says Mercury, so wait for the entity itself.
+  await expect(page).toHaveURL(/\/entity\//);
+  await expect(
+    page.getByRole('heading', { name: 'Mercury', exact: true, level: 1 }),
+  ).toBeVisible();
 
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(page.getByRole('heading', { name: /Which/ })).toContainText(
