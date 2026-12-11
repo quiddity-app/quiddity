@@ -10,6 +10,7 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 
+import { DEFAULT_FORCES, type Forces } from './graph-forces';
 import { linkStrength, linkWeight, radius } from './graph-style';
 
 /**
@@ -52,6 +53,7 @@ export type Command =
   | { kind: 'set'; generation: number; problem: Problem; heat: Heat }
   | { kind: 'grab'; index: number; x: number; y: number }
   | { kind: 'drop'; index: number }
+  | { kind: 'tune'; forces: Forces }
   | { kind: 'stir' }
   | { kind: 'cool' }
   | { kind: 'stop' };
@@ -72,31 +74,15 @@ export class Layout {
 
   constructor(private readonly report: (frame: Frame) => void) {
     this.simulation = forceSimulation<Body>()
-      // d3's default strength, 1 / the fewer links of the two ends, scaled by
-      // the link's weight: a spring between two hubs is slack, so hubs don't
-      // drag each other into a knot.
-      .force(
-        'link',
-        // A link names its ends by index, which is d3's default.
-        forceLink<Body, Spring>()
-          .distance(60)
-          .strength((l) => {
-            const { source: a, target: b } = l as {
-              source: Body;
-              target: Body;
-            };
-            return linkStrength(linkWeight(l.weak), a.degree, b.degree);
-          }),
-      )
-      .force('charge', forceManyBody<Body>().strength(-40))
-      .force(
-        'collide',
-        forceCollide<Body>().radius((n) => radius(n.degree) * 1.25),
-      )
+      // A link names its ends by index, which is d3's default.
+      .force('link', forceLink<Body, Spring>())
+      .force('charge', forceManyBody<Body>())
+      .force('collide', forceCollide<Body>())
       // Loose islands drift towards the middle rather than away for good.
-      .force('x', forceX<Body>().strength(0.02))
-      .force('y', forceY<Body>().strength(0.02))
+      .force('x', forceX<Body>())
+      .force('y', forceY<Body>())
       .stop();
+    this.weigh(DEFAULT_FORCES);
     this.simulation.on('tick', () => {
       this.send('running');
     });
@@ -140,6 +126,49 @@ export class Layout {
       this.simulation.alpha(1).restart();
     } else {
       this.simulation.alpha(0).stop();
+    }
+  }
+
+  /** Gives each force its weight. A link's strength is d3's default, 1 over
+   * the fewer links of the two ends, scaled by the link's weight: a spring
+   * between two hubs is slack, so hubs don't drag each other into a knot. */
+  private weigh(forces: Forces) {
+    this.simulation
+      .force<ReturnType<typeof forceLink<Body, Spring>>>('link')
+      ?.distance(forces.linkDistance)
+      .strength((l) => {
+        const { source: a, target: b } = l as { source: Body; target: Body };
+        return (
+          forces.linkStrength *
+          linkStrength(
+            linkWeight(l.weak),
+            a.degree,
+            b.degree,
+            forces.linkDegreeScaling,
+          )
+        );
+      });
+    this.simulation
+      .force<ReturnType<typeof forceManyBody<Body>>>('charge')
+      ?.strength(-forces.repulsion);
+    this.simulation
+      .force<ReturnType<typeof forceCollide<Body>>>('collide')
+      ?.radius((n) => radius(n.degree) * forces.spacing);
+    this.simulation
+      .force<ReturnType<typeof forceX<Body>>>('x')
+      ?.strength(forces.centring);
+    this.simulation
+      .force<ReturnType<typeof forceY<Body>>>('y')
+      ?.strength(forces.centring);
+  }
+
+  /** Runs on new weights, and sets what is laid out moving again, so the
+   * change can be seen; a layout with nothing to move is left still. */
+  tune(forces: Forces) {
+    this.weigh(forces);
+    if (this.bodies.length > 0) {
+      this.release();
+      this.simulation.alpha(0.5).restart();
     }
   }
 
@@ -224,6 +253,10 @@ export class Layout {
       }
       case 'drop': {
         this.drop(command.index);
+        break;
+      }
+      case 'tune': {
+        this.tune(command.forces);
         break;
       }
       case 'stir': {

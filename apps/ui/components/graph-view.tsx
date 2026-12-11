@@ -21,6 +21,13 @@ import type { SimulationLinkDatum, SimulationNodeDatum } from 'd3-force';
 import type { Connections } from '@/lib/model';
 import type { Frame, Problem } from '@/lib/layout';
 
+import {
+  DEFAULT_FORCES,
+  FORCE_CONTROLS,
+  loadForces,
+  saveForces,
+  type Forces,
+} from '@/lib/graph-forces';
 import { fitTransform, largestGroup } from '@/lib/graph-fit';
 import {
   LABEL_PX,
@@ -78,6 +85,8 @@ const readColours = () => {
 /** How the graph draws itself, kept apart from React. */
 interface Drawing {
   update(data: Connections): void;
+  /** Runs the layout on these weights. */
+  tune(forces: Forces): void;
   /** Frames the main body of the graph. */
   fit(): void;
   /** Picks out one entity as the one the graph is about, or none. */
@@ -1162,6 +1171,9 @@ export function draw(
       }
       repaint();
     },
+    tune(forces) {
+      layout.send({ kind: 'tune', forces });
+    },
     fit: () => {
       fit(null, true);
     },
@@ -1204,6 +1216,7 @@ function Canvas() {
   const all = useRead((g) => g.connections());
   const [show, setShow] = useState<GraphShow>(HIDE_ALL);
   const [panel, setPanel] = useState(false);
+  const [forces, setForces] = useState<Forces>(loadForces);
   const panelId = useId();
   const data = useMemo(() => filterConnections(all, show), [all, show]);
   const view = useView();
@@ -1234,6 +1247,11 @@ function Canvas() {
       list.replaceChildren();
     };
   }, []);
+
+  useEffect(() => {
+    drawing.current?.tune(forces);
+    saveForces(forces);
+  }, [forces]);
 
   useEffect(() => drawing.current?.update(data), [data]);
 
@@ -1289,6 +1307,37 @@ function Canvas() {
               {label}
             </label>
           ))}
+          {FORCE_CONTROLS.map(({ key, label, min, max, step }) => (
+            <label
+              key={key}
+              className="flex items-center justify-between gap-2"
+            >
+              {label}
+              <input
+                type="range"
+                className="coarse:min-h-11"
+                min={min}
+                max={max}
+                step={step}
+                value={forces[key]}
+                onChange={(e) => {
+                  setForces({ ...forces, [key]: e.target.valueAsNumber });
+                }}
+              />
+            </label>
+          ))}
+          <Button
+            compact
+            variant="overlay"
+            disabled={FORCE_CONTROLS.every(
+              ({ key }) => forces[key] === DEFAULT_FORCES[key],
+            )}
+            onClick={() => {
+              setForces(DEFAULT_FORCES);
+            }}
+          >
+            Reset forces
+          </Button>
         </div>
       </div>
       {data.nodes.length === 0 && (

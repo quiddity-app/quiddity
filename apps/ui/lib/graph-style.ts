@@ -39,7 +39,12 @@ export const LINK_DEVICE_PX = 0.98;
 export const linkWeight = (weak: boolean): number => (weak ? 0.7 : 1);
 
 /** A spring's strength: d3's default, 1 over the fewer links of its two
- * ends, scaled by the link's weight, so a link between two hubs is slack. The
- * floor of 1 stops an unlinked end from making it infinite. */
-export const linkStrength = (weight: number, a: number, b: number): number =>
-  weight / Math.max(Math.min(a, b), 1);
+ * ends (to the power `scaling`, 1 unless it is being tuned), scaled by the
+ * link's weight, so a link between two hubs is slack. The floor of 1 stops an
+ * unlinked end from making it infinite. */
+export const linkStrength = (
+  weight: number,
+  a: number,
+  b: number,
+  scaling = 1,
+): number => weight / Math.max(Math.min(a, b), 1) ** scaling;
