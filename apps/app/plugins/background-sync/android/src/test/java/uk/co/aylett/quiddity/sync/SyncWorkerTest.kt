@@ -12,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,6 +43,46 @@ class SyncWorkerTest {
             blobs = true,
         )
         assertEquals(listOf(expected), backend.calls)
+    }
+
+    @Test
+    fun holdsTheMulticastLockForTheRunAndNoLonger() {
+        val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+        var heldDuring = -1
+        Sync.backend = FakeBackend(during = { heldDuring = shadowOf(wifi).activeLockCount })
+        Sync.metered = { false }
+
+        worker().doWork()
+
+        assertEquals(1, heldDuring)
+        assertEquals(0, shadowOf(wifi).activeLockCount)
+    }
+
+    @Test
+    fun syncsWithoutTheLockWhereWifiWillNotGiveOne() {
+        for (trouble in WifiTroubleContext.Wifi.values()) {
+            val backend = FakeBackend()
+            Sync.backend = backend
+            Sync.metered = { false }
+            val troubled = WifiTroubleContext(context, trouble)
+
+            val result = TestWorkerBuilder.from(troubled, SyncWorker::class.java, Executors.newSingleThreadExecutor())
+                .build()
+                .doWork()
+
+            assertEquals(Result.success(), result)
+        }
+    }
+
+    @Test
+    fun letsGoOfTheLockWhenTheLibraryIsMissing() {
+        val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+        Sync.backend = FakeBackend(failure = UnsatisfiedLinkError("no sync"))
+        Sync.metered = { false }
+
+        assertEquals(Result.failure(), worker().doWork())
+
+        assertEquals(0, shadowOf(wifi).activeLockCount)
     }
 
     @Test

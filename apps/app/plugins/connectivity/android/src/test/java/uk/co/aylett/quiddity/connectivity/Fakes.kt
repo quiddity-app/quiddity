@@ -1,5 +1,7 @@
 package uk.co.aylett.quiddity.connectivity
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.LinkAddress
 import android.net.LinkProperties
 import java.net.InetAddress
@@ -9,6 +11,11 @@ import org.junit.runner.Description
 /** What a test says the library does: it counts being told. */
 class FakeBackend(var failure: Throwable? = null) : ConnectivityBackend {
     var told = 0
+    var attached = 0
+
+    override fun attach() {
+        attached += 1
+    }
 
     override fun networkChanged() {
         failure?.let { throw it }
@@ -19,6 +26,11 @@ class FakeBackend(var failure: Throwable? = null) : ConnectivityBackend {
 /** Puts [Connectivity] back as it was, so that a test that started it leaves nothing behind. */
 class ConnectivityRule : TestWatcher() {
     private val backend = Connectivity.backend
+
+    init {
+        // The real one needs the library, which only an Android process has.
+        Connectivity.backend = FakeBackend()
+    }
 
     override fun finished(description: Description?) {
         Connectivity.stop()
@@ -40,4 +52,23 @@ fun linkProperties(vararg addresses: String): LinkProperties {
         add.invoke(properties, make.newInstance(InetAddress.getByName(address), 24))
     }
     return properties
+}
+
+/**
+ * A context whose wifi service is missing ([Wifi.Missing]) or refuses a lock
+ * ([Wifi.Refuses]), as a phone without wifi or one that has taken the
+ * permission away would be.
+ */
+class WifiTroubleContext(base: Context, private val trouble: Wifi) : ContextWrapper(base) {
+    enum class Wifi { Missing, Refuses }
+
+    override fun getApplicationContext(): Context = this
+
+    override fun getSystemService(name: String): Any? {
+        if (name != Context.WIFI_SERVICE) return super.getSystemService(name)
+        return when (trouble) {
+            Wifi.Missing -> null
+            Wifi.Refuses -> throw SecurityException("no multicast for you")
+        }
+    }
 }

@@ -12,6 +12,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 clap-verbosity-flag = { version = "3", default-features = false, features = ["tracing"] }
 iroh = "1.4"
+iroh-mdns-address-lookup = "0.6"
 iroh-blobs = { version = "0.105", default-features = false, features = ["fs-store"] }
 bytes = "1"
 bao-tree = "0.17"

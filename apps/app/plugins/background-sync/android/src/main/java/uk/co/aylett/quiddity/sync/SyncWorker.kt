@@ -1,6 +1,7 @@
 package uk.co.aylett.quiddity.sync
 
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.util.Log
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -15,6 +16,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
         val context = applicationContext
         // Files can be large: on a metered network only the graph is synced.
         val metered = Sync.metered(context)
+        // A run has no window, so the connectivity plugin isn't there to hold the
+        // lock that lets mDNS through: held for this run and no longer.
+        val multicast = holdMulticast(context)
         val outcome = try {
             Sync.backend.syncOnce(
                 context.dataDir.absolutePath,
@@ -25,6 +29,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
         } catch (e: UnsatisfiedLinkError) {
             Log.e(TAG, "the library has no sync call: ${e.message}")
             return Result.failure()
+        } finally {
+            multicast?.release()
         }
         Log.i(TAG, "synced: outcome $outcome${if (metered) " (metered, no files)" else ""}")
         return when (SyncPolicy.verdict(outcome, runAttemptCount)) {
@@ -32,6 +38,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
             Verdict.DONE -> Result.success()
         }
     }
+
+    /**
+     * Android's wifi chip drops multicast packets unless an app holds this, and
+     * mDNS (devices on the same network, found without a relay) is multicast.
+     * Null if it can't be taken: the relay finds devices as it did.
+     */
+    private fun holdMulticast(context: Context): WifiManager.MulticastLock? =
+        try {
+            context.getSystemService(WifiManager::class.java)?.createMulticastLock("quiddity-sync")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Couldn't take the multicast lock", e)
+            null
+        }
 
     private companion object {
         const val TAG = "QuiddityBackgroundSync"

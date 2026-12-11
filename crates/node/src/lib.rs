@@ -42,6 +42,7 @@ use iroh::endpoint::{
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
+use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
 use quiddity_core::{
     AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, merge_duplicates,
@@ -1794,6 +1795,8 @@ pub type NetError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Binds an endpoint with `key`. With `local` it listens on that address
 /// only, with no relays or address lookup: for a local network, or testing.
+/// Otherwise it looks devices up through n0's servers and by mDNS on the local
+/// network.
 pub async fn bind(key: SecretKey, local: Option<SocketAddr>) -> Result<Endpoint, NetError> {
     debug!(?local, "binding an endpoint");
     let builder = match local {
@@ -1802,11 +1805,34 @@ pub async fn bind(key: SecretKey, local: Option<SocketAddr>) -> Result<Endpoint,
             .bind_addr(addr)?,
         None => Endpoint::builder(presets::N0),
     };
-    Ok(builder
+    let endpoint = builder
         .secret_key(key)
         .alpns(vec![ALPN.to_vec(), blobs::ALPN.to_vec()])
         .bind()
-        .await?)
+        .await?;
+    if local.is_none() {
+        add_mdns(&endpoint);
+    }
+    Ok(endpoint)
+}
+
+/// Adds mDNS lookup beside the n0 ones, so that devices on the same network
+/// are found with no relay or internet, and all are tried at once. It is added
+/// after binding, not as part of it: a host that allows no multicast fails to
+/// start it, and that must cost the local lookup only, not the endpoint.
+fn add_mdns(endpoint: &Endpoint) {
+    let added = MdnsAddressLookup::builder()
+        .build(endpoint.id())
+        .map_err(|e| e.to_string())
+        .and_then(|mdns| {
+            endpoint
+                .address_lookup()
+                .map(|lookup| lookup.add(mdns))
+                .map_err(|e| e.to_string())
+        });
+    if let Err(error) = added {
+        warn!(%error, "no local network lookup: devices are found through n0 only");
+    }
 }
 
 /// A peer on the network: an endpoint that serves it and, unless it is
@@ -2536,5 +2562,16 @@ mod tests {
         })
         .await
         .expect("the dialler is aborted");
+    }
+
+    /// Binding without `--local` starts the endpoint with its lookups (n0's and
+    /// mDNS) and the ALPNs it serves. It reaches no one, so this checks only
+    /// that the lookups can be set up here.
+    #[tokio::test]
+    async fn a_networked_endpoint_binds_with_its_lookups() {
+        let key = SecretKey::generate();
+        let endpoint = bind(key.clone(), None).await.unwrap();
+        assert_eq!(endpoint.id(), key.public());
+        endpoint.close().await;
     }
 }

@@ -19,13 +19,15 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use jni::JNIEnv;
-use jni::objects::{JClass, JString};
+use jni::objects::{GlobalRef, JClass, JString, JValue};
 use jni::sys::{jboolean, jint};
+use jni::{JNIEnv, JavaVM};
 use tauri::Manager;
 
+use crate::multicast::{self, Multicast};
 use crate::{background, process};
 
 /// Warns if Tauri keeps the app's data and configuration anywhere but where a
@@ -118,4 +120,55 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_networkCha
     drop(catch_unwind(|| {
         tauri::async_runtime::spawn(process::network_changed());
     }));
+}
+
+/// The JVM and the plugin's `Native` class, kept so that the library can call
+/// `Native.setMulticast` from its own threads: a thread the library made can't
+/// look a class up by name (it has no app class loader), so the class is kept
+/// from a call that Java made.
+static NATIVE: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+
+/// The connectivity plugin has started and can be told when the endpoint is
+/// listening: tells it now, since the endpoint may be up already.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_attach<'local>(
+    env: JNIEnv<'local>,
+    class: JClass<'local>,
+) {
+    // A panic must not unwind into the JVM.
+    drop(catch_unwind(AssertUnwindSafe(|| {
+        if let (Ok(vm), Ok(class)) = (env.get_java_vm(), env.new_global_ref(&class)) {
+            // A second call (the process outlives the plugin only in tests)
+            // finds the first's, which is the same JVM and class.
+            drop(NATIVE.set((vm, class)));
+        }
+        multicast::replay();
+    })));
+}
+
+/// Tells the plugin to hold the multicast lock, or let it go
+/// (`multicast::up` and `down`). Does nothing before the plugin has called `attach`,
+/// which then says what the state is.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(
+        dead_code,
+        reason = "only the tests compile this elsewhere, to check it builds"
+    )
+)]
+pub fn set_multicast(state: Multicast) {
+    let Some((vm, class)) = NATIVE.get() else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    // SAFETY: the global reference is to a class, and outlives this borrow.
+    let class = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
+    let held = JValue::Bool(jboolean::from(state == Multicast::Held));
+    if let Err(e) = env.call_static_method(&class, "setMulticast", "(Z)V", &[held]) {
+        // A Kotlin exception left pending would be thrown in the next JNI call.
+        drop(env.exception_clear());
+        tracing::warn!(error = %e, "couldn't tell the plugin about the multicast lock");
+    }
 }

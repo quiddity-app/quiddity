@@ -2,6 +2,8 @@ package uk.co.aylett.quiddity.connectivity
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import android.util.Log
 
 /**
  * The app's library, which is the graph and the network. The name is what
@@ -9,8 +11,9 @@ import android.net.ConnectivityManager
  * (`Java_uk_co_aylett_quiddity_connectivity_Native_networkChanged`), so
  * changing one means changing the other.
  *
- * Nothing but [NativeBackend] calls it, so that everything else can be tested
- * without the library, which only an Android process has.
+ * Nothing but [NativeBackend] calls it (apart from the library calling
+ * [setMulticast]), so that everything else can be tested without the library,
+ * which only an Android process has.
  */
 object Native {
     init {
@@ -26,16 +29,36 @@ object Native {
      */
     @JvmStatic
     external fun networkChanged()
+
+    /**
+     * Gives the library the means to call [setMulticast], and has it say at
+     * once whether it is listening, since its endpoint may have come up before
+     * this was called.
+     */
+    @JvmStatic
+    external fun attach()
+
+    /**
+     * Called by the library when its endpoint starts listening (`held`) and when
+     * it stops: the multicast lock is held for exactly that long. On a thread
+     * of the library's, not the system's.
+     */
+    @JvmStatic
+    fun setMulticast(held: Boolean) = Connectivity.setMulticast(held)
 }
 
 /** What the plugin asks of the library, so that tests can stand in for it. */
-fun interface ConnectivityBackend {
+interface ConnectivityBackend {
     fun networkChanged()
+
+    fun attach()
 }
 
 /** The library itself, through JNI. */
 class NativeBackend : ConnectivityBackend {
     override fun networkChanged() = Native.networkChanged()
+
+    override fun attach() = Native.attach()
 }
 
 /**
@@ -49,14 +72,39 @@ object Connectivity {
     var backend: ConnectivityBackend = NativeBackend()
 
     private var watcher: NetworkWatcher? = null
+    private var multicast: WifiManager.MulticastLock? = null
+    private var app: Context? = null
+    private var listening = false
 
     /** Starts watching the default network, once for the process. */
-    @Synchronized
     fun start(context: Context) {
-        if (watcher != null) return
-        val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
-            ?: return
+        if (!begin(context)) return
+        // The library says whether it is listening, now and whenever that changes.
+        // Not under the monitor: the library calls [setMulticast], which takes it,
+        // while holding a lock of its own that this call takes too, so holding
+        // the monitor here would have each wait for the other.
+        backend.attach()
+    }
+
+    @Synchronized
+    private fun begin(context: Context): Boolean {
+        if (watcher != null) return false
+        val app = context.applicationContext
+        val manager = app.getSystemService(ConnectivityManager::class.java) ?: return false
         watcher = NetworkWatcher(manager).also { it.start() }
+        this.app = app
+        if (listening) holdMulticast()
+        return true
+    }
+
+    /**
+     * The library is listening ([held]) or has stopped: the lock is held for that
+     * long. If it says so before [start] has run, [start] takes the lock then.
+     */
+    @Synchronized
+    fun setMulticast(held: Boolean) {
+        listening = held
+        if (held) holdMulticast() else releaseMulticast()
     }
 
     /** Stops watching. Nothing in the app does: it is for a test to start again. */
@@ -64,5 +112,36 @@ object Connectivity {
     fun stop() {
         watcher?.stop()
         watcher = null
+        app = null
+        listening = false
+        releaseMulticast()
+    }
+
+    /**
+     * Android's wifi chip drops multicast packets to save power unless an app
+     * holds a multicast lock, and mDNS (how the library finds devices on the
+     * same network without a relay) is multicast. Held while the library's
+     * endpoint is listening and no longer: the lock costs some battery on wifi,
+     * and nothing elsewhere.
+     */
+    private fun holdMulticast() {
+        val app = app ?: return
+        if (multicast != null) return
+        try {
+            val wifi = app.getSystemService(WifiManager::class.java) ?: return
+            multicast = wifi.createMulticastLock("quiddity-mdns").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: RuntimeException) {
+            // No permission: devices on the same network are then found through
+            // the relay, as before.
+            Log.w("QuiddityConnectivity", "Couldn't take the multicast lock", e)
+        }
+    }
+
+    private fun releaseMulticast() {
+        multicast?.release()
+        multicast = null
     }
 }

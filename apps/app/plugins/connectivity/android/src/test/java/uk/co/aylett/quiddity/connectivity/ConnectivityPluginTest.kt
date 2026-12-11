@@ -36,6 +36,56 @@ class ConnectivityPluginTest {
         assertEquals(1, shadowOf(manager).networkCallbacks.size)
     }
 
+    private val wifi = ApplicationProvider.getApplicationContext<android.app.Application>()
+        .getSystemService(android.net.wifi.WifiManager::class.java)
+
+    @Test
+    fun holdsOneMulticastLockWhileTheLibraryListens() {
+        load()
+        assertEquals("not before it listens", 0, shadowOf(wifi).activeLockCount)
+
+        Connectivity.setMulticast(true)
+        Connectivity.setMulticast(true)
+        assertEquals(1, shadowOf(wifi).activeLockCount)
+
+        Connectivity.setMulticast(false)
+        assertEquals(0, shadowOf(wifi).activeLockCount)
+    }
+
+    @Test
+    fun takesTheLockAtStartIfTheLibraryWasListeningFirst() {
+        Connectivity.setMulticast(true)
+        assertEquals("nothing to take it with yet", 0, shadowOf(wifi).activeLockCount)
+
+        load()
+        assertEquals(1, shadowOf(wifi).activeLockCount)
+    }
+
+    @Test
+    fun letsTheLibraryKnowItIsThereToBeAskedAndLetsGoWhenStopped() {
+        val backend = Connectivity.backend as FakeBackend
+        load()
+        load()
+        assertEquals(1, backend.attached)
+
+        Connectivity.setMulticast(true)
+        Connectivity.stop()
+        assertEquals(0, shadowOf(wifi).activeLockCount)
+    }
+
+    @Test
+    fun goesWithoutTheLockWhereWifiWillNotGiveOne() {
+        val base = ApplicationProvider.getApplicationContext<android.app.Application>()
+        for (trouble in WifiTroubleContext.Wifi.values()) {
+            Connectivity.stop()
+            Connectivity.start(WifiTroubleContext(base, trouble))
+            Connectivity.setMulticast(true)
+            Connectivity.setMulticast(false)
+        }
+
+        assertEquals(0, shadowOf(wifi).activeLockCount)
+    }
+
     @Test
     fun anActivityMadeAgainFindsItAlreadyWatching() {
         load()

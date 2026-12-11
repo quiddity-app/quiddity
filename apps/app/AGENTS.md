@@ -140,6 +140,21 @@ holds its own replica and answers its own queries (see `apps/ui` and
   its plain values, and a test calls the callback by hand. The same rules as the
   other plugin apply: the Kotlin never calls `Native` except through
   `Connectivity.backend`, and the plugin's dependencies are locked (below).
+  **The multicast lock follows the endpoint**: `start_network` calls
+  `multicast::up` and `down` when an endpoint comes up and goes, counting them (two
+  can overlap while a graph is switched, and the lock goes with the last), which on Android calls
+  `Native.setMulticast` through JNI (`android::set_multicast`) and so
+  `Connectivity.setMulticast`. A thread the library made can't look a class up
+  by name, so `android::attach` (called by `Connectivity.start`) keeps the JVM
+  and a global reference to `Native`; it also pushes the state remembered in
+  `multicast.rs`, since the endpoint may be up before the plugin. The Kotlin
+  **Lock order: the library's `LISTENING` lock, then Kotlin's `Connectivity`
+  monitor, never the other way**: `multicast::up`/`down`/`replay` tell Kotlin
+  while holding `LISTENING`, so `Connectivity.start` calls `attach` outside its
+  monitor, or the two would wait for each other.
+  tests' `ConnectivityRule` installs a fake backend, since `Native` needs the
+  library. **A background run has no plugin**, so `SyncWorker` takes its own
+  lock around `syncOnce`.
   **None of it has run on a device**, and the tests of the classes that use
   Android had not been run when this was written, only CI's `android` job runs
   them.

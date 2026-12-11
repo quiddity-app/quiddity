@@ -12,6 +12,7 @@ mod appearance;
 pub mod background;
 mod library;
 mod menu;
+mod multicast;
 mod process;
 mod running;
 mod session;
@@ -443,10 +444,17 @@ fn start_network(session: &Session, running: &Running) {
                 );
                 let saver = quiddity_node::save_on_change(peer, store);
                 *slot.lock().expect("endpoint lock poisoned") = Some(server.endpoint().clone());
+                // Local only has no lookup to hear: nothing to hold the lock for.
+                if local.is_none() {
+                    multicast::up();
+                }
                 // The endpoint lives until the graph is switched away from
                 // (or the app ends, which drops the sender).
                 let _ = stopped.await;
                 slot.lock().expect("endpoint lock poisoned").take();
+                if local.is_none() {
+                    multicast::down();
+                }
                 saver.abort();
                 if let Err(e) = server.shutdown().await {
                     warn!(error = %e, "couldn't close the endpoint");
