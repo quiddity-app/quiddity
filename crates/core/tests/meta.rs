@@ -956,3 +956,29 @@ fn a_day_that_cannot_be_read_is_flagged() -> Result<()> {
     assert!(flags("Bede").is_empty());
     Ok(())
 }
+
+#[test]
+fn a_date_is_a_backlink_on_its_own_day_only() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "opened", "type:: property\n##value-type(date)")?;
+    entity(&graph, "seen", "type:: property\n##value-type(datetime)")?;
+    for day in ["2026-10-25", "2026-10-26", "2027-10-25"] {
+        quiddity_core::create_journal(&graph, day.parse().unwrap())?;
+    }
+    entity(&graph, "Plain", "opened:: 2026-10-25")?;
+    entity(&graph, "Linked", "opened:: [[2026-10-25]]")?;
+    entity(&graph, "Later", "opened:: [2026-10-26, 2027-10-25]")?;
+    entity(&graph, "Stamped", "seen:: 2026-10-26T00:30:00+01:00")?;
+    entity(&graph, "Compact", "seen:: 20261026T233000Z")?;
+    entity(&graph, "Nonsense", "opened:: soon\nseen:: 2026-10-25")?;
+    let index = Index::build(&graph)?;
+    let on = |day| linked_from(&index, day);
+    assert_eq!(on("2026-10-25"), ["Plain", "Linked"], "once each");
+    assert_eq!(
+        on("2026-10-26"),
+        ["Later", "Stamped", "Compact"],
+        "the day as written"
+    );
+    assert_eq!(on("2027-10-25"), ["Later"], "not every year");
+    Ok(())
+}
