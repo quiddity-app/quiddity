@@ -390,6 +390,15 @@ export function draw(
   /** What the links look like, apart from where their ends are, and so when a
    * picture of them is still true: where the view is, the size and density of
    * the canvas, and their colour. */
+  /** Says something to the tests through a `data-` attribute, writing it only
+   * if it has changed, as a write that changes nothing still costs a style
+   * recalculation. */
+  const setData = (name: string, value: string) => {
+    if (canvas.dataset[name] !== value) {
+      canvas.dataset[name] = value;
+    }
+  };
+
   const linkKey = () =>
     [
       canvas.width,
@@ -428,6 +437,63 @@ export function draw(
     }
   };
 
+  /** Makes the picture of the links: each sort on a canvas of its own, as
+   * they stand now. Says how many were drawn, or null if it couldn't be made
+   * (a canvas was lost, or has no context). */
+  const buildLinkLayer = (
+    ctx: CanvasRenderingContext2D,
+    port: Viewport,
+  ): number | null => {
+    // The weak links' canvas is left alone when there are none, which is
+    // how the graph starts: it would be a second canvas of the same size
+    // with nothing on it.
+    const made = [
+      [layerCanvases.strong, strong] as const,
+      ...(loose.length > 0 ? [[layerCanvases.loose, loose] as const] : []),
+    ];
+    const contexts = made.map(([layer]) => {
+      sizeLike(layer);
+      return layer.getContext('2d');
+    });
+    if (lostLayers.size > 0 || contexts.includes(null)) {
+      return null;
+    }
+    let drawn = 0;
+    for (const [i, [layer, which]] of made.entries()) {
+      const lctx = contexts[i];
+      if (!lctx) {
+        continue;
+      }
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.clearRect(0, 0, layer.width, layer.height);
+      lctx.setTransform(
+        ratio * view.k,
+        0,
+        0,
+        ratio * view.k,
+        ratio * view.x,
+        ratio * view.y,
+      );
+      lctx.strokeStyle = ctx.strokeStyle;
+      lctx.lineWidth = ctx.lineWidth;
+      drawn += strokeLinks(lctx, which, 1, port);
+    }
+    return drawn;
+  };
+
+  /** Draws the pictures of the links onto `ctx`, in screen space. */
+  const blitLinkLayers = (ctx: CanvasRenderingContext2D, dim: number) => {
+    const { a, b, c, d, e, f } = ctx.getTransform();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = dim;
+    ctx.drawImage(layerCanvases.strong, 0, 0);
+    if (loose.length > 0) {
+      ctx.globalAlpha = dim * WEAK_ALPHA;
+      ctx.drawImage(layerCanvases.loose, 0, 0);
+    }
+    ctx.setTransform(a, b, c, d, e, f);
+  };
+
   /** Draws the links on `ctx` at `dim` of their strength, from the picture of
    * them if there is one, or once they have held still long enough to make one,
    * and says how many it drew. */
@@ -453,53 +519,16 @@ export function draw(
       how = 'cached';
       drawn = linkLayer.drawn;
     } else if (still >= STILL_PAINTS) {
-      // The weak links' canvas is left alone when there are none, which is
-      // how the graph starts: it would be a second canvas of the same size
-      // with nothing on it.
-      const made = [
-        [layerCanvases.strong, strong] as const,
-        ...(loose.length > 0 ? [[layerCanvases.loose, loose] as const] : []),
-      ];
       linkLayer = null;
-      const contexts = made.map(([layer]) => {
-        sizeLike(layer);
-        return layer.getContext('2d');
-      });
-      if (lostLayers.size === 0 && contexts.every((c) => c !== null)) {
-        drawn = 0;
-        for (const [i, [layer, which]] of made.entries()) {
-          const lctx = contexts[i];
-          if (!lctx) {
-            continue;
-          }
-          lctx.setTransform(1, 0, 0, 1, 0, 0);
-          lctx.clearRect(0, 0, layer.width, layer.height);
-          lctx.setTransform(
-            ratio * view.k,
-            0,
-            0,
-            ratio * view.k,
-            ratio * view.x,
-            ratio * view.y,
-          );
-          lctx.strokeStyle = ctx.strokeStyle;
-          lctx.lineWidth = ctx.lineWidth;
-          drawn += strokeLinks(lctx, which, 1, port);
-        }
+      const built = buildLinkLayer(ctx, port);
+      if (built !== null) {
+        drawn = built;
         linkLayer = { key, links, at: Float64Array.from(seen), drawn };
         how = 'built';
       }
     }
     if (linkLayer && (how === 'cached' || how === 'built')) {
-      const { a, b, c, d, e, f } = ctx.getTransform();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalAlpha = dim;
-      ctx.drawImage(layerCanvases.strong, 0, 0);
-      if (loose.length > 0) {
-        ctx.globalAlpha = dim * WEAK_ALPHA;
-        ctx.drawImage(layerCanvases.loose, 0, 0);
-      }
-      ctx.setTransform(a, b, c, d, e, f);
+      blitLinkLayers(ctx, dim);
     } else {
       drawn =
         strokeLinks(ctx, strong, dim, port) +
@@ -507,10 +536,84 @@ export function draw(
     }
     // For tests: whether the links were stroked, were stroked into a picture
     // for next time, or came from one.
-    if (canvas.dataset.linklayer !== how) {
-      canvas.dataset.linklayer = how;
-    }
+    setData('linklayer', how);
     return drawn;
+  };
+
+  /** Moves the fade a step on from the last frame, or starts its clock. */
+  const stepFade = (now: number) => {
+    if (emphasis === target) {
+      lastFrame = 0;
+      return;
+    }
+    // The first paint of a fade only starts its clock.
+    let step = 1;
+    if (!reducedMotion()) {
+      step = lastFrame === 0 ? 0 : Math.min(1, (now - lastFrame) / FADE_MS);
+    }
+    emphasis =
+      target > emphasis
+        ? Math.min(target, emphasis + step)
+        : Math.max(target, emphasis - step);
+    lastFrame = now;
+  };
+
+  /** The entity the graph is about, over the rest and always at full
+   * strength. */
+  const paintSubject = (ctx: CanvasRenderingContext2D, px: number) => {
+    const subject =
+      current === null ? undefined : nodes.find((n) => n.id === current);
+    if (subject?.x === undefined) {
+      return;
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = colours.current;
+    ctx.strokeStyle = colours.stroke;
+    ctx.lineWidth = 2 * px;
+    ctx.beginPath();
+    ctx.arc(subject.x, subject.y ?? 0, radius(subject) + 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  /** Whether a node's label is drawn: it is on screen, and either the node
+   * matters or is big enough at this zoom to be worth naming. */
+  const labelled = (n: Node, port: Viewport) =>
+    n.x !== undefined &&
+    inLabelRange(n.x, n.y ?? 0, port.x0, port.x1, port.y0, port.y1) &&
+    (n.id === focused || n.id === current || labelFits(radius(n), view.k));
+
+  /** Draws the labels, and says how many. Text is drawn in screen space: the
+   * same font at every zoom, so the glyphs are made once and reused, where a
+   * size that follows the zoom needs them made again on every step of a
+   * wheel. Positions are rounded to the display's pixels, as the glyphs are
+   * placed on them anyway. */
+  const paintLabels = (
+    ctx: CanvasRenderingContext2D,
+    port: Viewport,
+    near: Set<string> | null,
+  ): number => {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.font = `${LABEL_PX}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = colours.text;
+    const snap = (v: number) => Math.round(v * ratio) / ratio;
+    let labels = 0;
+    for (const n of nodes) {
+      if (n.x === undefined || !labelled(n, port)) {
+        continue;
+      }
+      labels++;
+      ctx.globalAlpha =
+        near && n.id !== focused && !near.has(n.id) ? 1 - 0.75 * emphasis : 1;
+      ctx.fillText(
+        n.title,
+        snap(n.x * view.k + view.x + radius(n) * view.k + 3),
+        snap((n.y ?? 0) * view.k + view.y),
+      );
+    }
+    ctx.globalAlpha = 1;
+    return labels;
   };
 
   // Repaints at most once per animation frame, however often it is asked, and
@@ -521,21 +624,7 @@ export function draw(
       lastFrame = 0;
       return;
     }
-    if (emphasis === target) {
-      lastFrame = 0;
-    } else {
-      // The first paint of a fade only starts its clock.
-      const step = reducedMotion()
-        ? 1
-        : lastFrame === 0
-          ? 0
-          : Math.min(1, (now - lastFrame) / FADE_MS);
-      emphasis =
-        target > emphasis
-          ? Math.min(target, emphasis + step)
-          : Math.max(target, emphasis - step);
-      lastFrame = now;
-    }
+    stepFade(now);
     // Once nothing shows and nothing is wanted, the node is let go of. Not
     // before: the first frame of a fade in starts at zero with it still held.
     if (emphasis === 0 && target === 0) {
@@ -543,10 +632,7 @@ export function draw(
     }
     const fading = emphasis !== target;
     // For tests: how strongly the highlight shows, which they wait on.
-    const emphasisStr = emphasis.toFixed(2);
-    if (canvas.dataset.emphasis !== emphasisStr) {
-      canvas.dataset.emphasis = emphasisStr;
-    }
+    setData('emphasis', emphasis.toFixed(2));
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       return;
@@ -581,16 +667,12 @@ export function draw(
     ctx.lineWidth = (px * LINK_DEVICE_PX) / ratio;
     // For tests: how wide a link is on the display's pixels.
     const linkPx = (ctx.lineWidth * view.k * ratio).toFixed(3);
-    if (canvas.dataset.linkpx !== linkPx) {
-      canvas.dataset.linkpx = linkPx;
-    }
+    setData('linkpx', linkPx);
     const dim = 1 - 0.9 * emphasis;
     const drawn = paintLinks(ctx, dim, port);
     // For tests: how many links the last paint drew, as `data-links` is only
     // how many there are to draw.
-    if (canvas.dataset.drawn !== String(drawn)) {
-      canvas.dataset.drawn = String(drawn);
-    }
+    setData('drawn', String(drawn));
     if (focused !== null) {
       const touching = incident.get(focused) ?? [];
       strokeLinks(
@@ -625,58 +707,9 @@ export function draw(
       );
     }
 
-    // The entity the graph is about, over the rest and always at full strength.
-    const subject =
-      current === null ? undefined : nodes.find((n) => n.id === current);
-    if (subject?.x !== undefined) {
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = colours.current;
-      ctx.strokeStyle = colours.stroke;
-      ctx.lineWidth = 2 * px;
-      ctx.beginPath();
-      ctx.arc(subject.x, subject.y ?? 0, radius(subject) + 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Text is drawn in screen space: the same font at every zoom, so the
-    // glyphs are made once and reused, where a size that follows the zoom
-    // needs them made again on every step of a wheel. Positions are rounded
-    // to the display's pixels, as the glyphs are placed on them anyway.
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.font = `${LABEL_PX}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = colours.text;
-    const snap = (v: number) => Math.round(v * ratio) / ratio;
-    let labels = 0;
-    for (const n of nodes) {
-      if (
-        n.x === undefined ||
-        !inLabelRange(n.x, n.y ?? 0, port.x0, port.x1, port.y0, port.y1)
-      ) {
-        continue;
-      }
-      if (
-        n.id !== focused &&
-        n.id !== current &&
-        !labelFits(radius(n), view.k)
-      ) {
-        continue;
-      }
-      labels++;
-      ctx.globalAlpha =
-        near && n.id !== focused && !near.has(n.id) ? 1 - 0.75 * emphasis : 1;
-      ctx.fillText(
-        n.title,
-        snap(n.x * view.k + view.x + radius(n) * view.k + 3),
-        snap((n.y ?? 0) * view.k + view.y),
-      );
-    }
-    ctx.globalAlpha = 1;
-    const countStr = String(labels);
-    if (canvas.dataset.labels !== countStr) {
-      canvas.dataset.labels = countStr;
-    }
+    paintSubject(ctx, px);
+    // For tests: how many labels were drawn.
+    setData('labels', String(paintLabels(ctx, port, near)));
     if (fading) {
       repaint();
     }
@@ -1028,61 +1061,112 @@ export function draw(
     });
   root.call(dragging);
 
+  /** The nodes for `data`: those already here are kept as they were, with the
+   * new title and degree, and the rest start where they were last put. */
+  const adoptNodes = (data: Connections) => {
+    const known = new Map(nodes.map((n) => [n.id, n]));
+    const degree = new Map<string, number>();
+    neighbours = neighbourhood(data.edges, degree);
+    nodes = data.nodes.map(({ id, title }) => {
+      const node: Node = known.get(id) ?? { id, title, degree: 0 };
+      node.title = title;
+      node.degree = degree.get(id) ?? 0;
+      if (node.x === undefined || node.y === undefined) {
+        const remembered = cachedPosition(id);
+        if (remembered) {
+          node.x = remembered.x;
+          node.y = remembered.y;
+        }
+      }
+      return node;
+    });
+    // A new entity starts beside one it links to, if that has a place, or
+    // near the middle, so it doesn't fly in from nowhere and shove the rest.
+    placeNew(nodes, neighbours, unsettled, cachedPosition);
+  };
+
+  /** The links for `data`, with each node's links to hand. */
+  const adoptLinks = (data: Connections) => {
+    edges = data.edges;
+    links = data.edges.map(({ source, target, weak }) => ({
+      source,
+      target,
+      weak,
+    }));
+    strong = links.filter((l) => !l.weak);
+    loose = links.filter((l) => l.weak);
+    incident = new Map();
+    for (const l of links) {
+      for (const end of [l.source, l.target] as string[]) {
+        const list = incident.get(end);
+        if (list) {
+          list.push(l);
+        } else {
+          incident.set(end, [l]);
+        }
+      }
+    }
+    // A link's ends are IDs until they are found: `paint` draws a link
+    // between the nodes, and one left as IDs is not drawn. Whether or not
+    // anything moves, every link whose ends are there is joined to them.
+    for (const [i, n] of nodes.entries()) {
+      n.index = i;
+    }
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    for (const l of links) {
+      const from = byId.get(l.source as string);
+      const to = byId.get(l.target as string);
+      if (from && to) {
+        l.source = from;
+        l.target = to;
+      }
+    }
+  };
+
+  /** Which nodes are held where they are while the new ones find their places
+   * (none, with nothing new, so the layout is left still). */
+  const heldNodes = (hot: boolean): Uint8Array => {
+    const held = new Uint8Array(nodes.length);
+    if (!hot) {
+      return held;
+    }
+    for (const [i, n] of nodes.entries()) {
+      // The node under the pointer is where the pointer has it, not where
+      // it was last saved.
+      if (unsettled.has(n.id) || n === dragged) {
+        continue;
+      }
+      const remembered = cachedPosition(n.id);
+      n.x = remembered?.x ?? n.x;
+      n.y = remembered?.y ?? n.y;
+      held[i] = 1;
+    }
+    return held;
+  };
+
+  /** The layout's problem: the nodes and the links whose ends are found. */
+  const problemFor = (held: Uint8Array): Problem => {
+    const wired = links.filter(
+      (l) => typeof l.source === 'object' && typeof l.target === 'object',
+    );
+    return {
+      degree: nodes.map((n) => n.degree),
+      position: Float64Array.from(nodes.flatMap((n) => [n.x ?? 0, n.y ?? 0])),
+      held,
+      ends: Uint32Array.from(
+        wired.flatMap((l) => [
+          (l.source as Node).index ?? 0,
+          (l.target as Node).index ?? 0,
+        ]),
+      ),
+      weak: Uint8Array.from(wired, (l) => (l.weak ? 1 : 0)),
+    };
+  };
+
   return {
     update(data) {
-      const known = new Map(nodes.map((n) => [n.id, n]));
-      const degree = new Map<string, number>();
-      neighbours = neighbourhood(data.edges, degree);
-      nodes = data.nodes.map(({ id, title }) => {
-        const node: Node = known.get(id) ?? { id, title, degree: 0 };
-        node.title = title;
-        node.degree = degree.get(id) ?? 0;
-        if (node.x === undefined || node.y === undefined) {
-          const remembered = cachedPosition(id);
-          if (remembered) {
-            node.x = remembered.x;
-            node.y = remembered.y;
-          }
-        }
-        return node;
-      });
-      // A new entity starts beside one it links to, if that has a place, or
-      // near the middle, so it doesn't fly in from nowhere and shove the rest.
-      placeNew(nodes, neighbours, unsettled, cachedPosition);
-      edges = data.edges;
-      links = data.edges.map(({ source, target, weak }) => ({
-        source,
-        target,
-        weak,
-      }));
-      strong = links.filter((l) => !l.weak);
-      loose = links.filter((l) => l.weak);
-      incident = new Map();
-      for (const l of links) {
-        for (const end of [l.source, l.target] as string[]) {
-          const list = incident.get(end);
-          if (list) {
-            list.push(l);
-          } else {
-            incident.set(end, [l]);
-          }
-        }
-      }
-      // A link's ends are IDs until they are found: `paint` draws a link
-      // between the nodes, and one left as IDs is not drawn. Whether or not
-      // anything moves, every link whose ends are there is joined to them.
-      for (const [i, n] of nodes.entries()) {
-        n.index = i;
-      }
-      const byId = new Map(nodes.map((n) => [n.id, n]));
-      for (const l of links) {
-        const from = byId.get(l.source as string);
-        const to = byId.get(l.target as string);
-        if (from && to) {
-          l.source = from;
-          l.target = to;
-        }
-      }
+      adoptNodes(data);
+      adoptLinks(data);
       // For tests: how many links are drawn (those whose ends were found), and
       // how many of them are weak.
       const drawn = links.filter((l) => typeof l.source === 'object');
@@ -1113,36 +1197,8 @@ export function draw(
 
       // Entities that have a position are held there while the new ones find
       // theirs; with nothing new the layout is left still.
-      const held = new Uint8Array(nodes.length);
       const hot = unsettled.size > 0;
-      if (hot) {
-        for (const [i, n] of nodes.entries()) {
-          // The node under the pointer is where the pointer has it, not where
-          // it was last saved.
-          if (unsettled.has(n.id) || n === dragged) {
-            continue;
-          }
-          const remembered = cachedPosition(n.id);
-          n.x = remembered?.x ?? n.x;
-          n.y = remembered?.y ?? n.y;
-          held[i] = 1;
-        }
-      }
-      const wired = links.filter(
-        (l) => typeof l.source === 'object' && typeof l.target === 'object',
-      );
-      const problem: Problem = {
-        degree: nodes.map((n) => n.degree),
-        position: Float64Array.from(nodes.flatMap((n) => [n.x ?? 0, n.y ?? 0])),
-        held,
-        ends: Uint32Array.from(
-          wired.flatMap((l) => [
-            (l.source as Node).index ?? 0,
-            (l.target as Node).index ?? 0,
-          ]),
-        ),
-        weak: Uint8Array.from(wired, (l) => (l.weak ? 1 : 0)),
-      };
+      const problem = problemFor(heldNodes(hot));
       generation += 1;
       laidOut = nodes;
       layout.send({
