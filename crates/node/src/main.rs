@@ -446,119 +446,18 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             store.init(blank)?;
             println!("{}", store.key()?.public());
         }
-        Command::Import { dir } => {
-            let graph = store.load()?;
-            if graph.version() == quiddity_core::Version::default() {
-                // Edits made before joining rest on nothing a compacted
-                // device could apply.
-                anyhow::bail!("this is a blank replica: sync it before importing into it");
-            }
-            let imported = import_dir(&graph, &dir)?;
-            merge_duplicates(&graph, &Index::build(&graph)?)?;
-            store.save(&graph)?;
-            println!("imported {} entities", imported.len());
-            if dir.join("assets").is_dir() {
-                let blobs = Blobs::open(store.dir()).await?;
-                let files = blobs.import_assets(&dir).await?;
-                blobs.shutdown().await?;
-                print!("imported {} files", files.stored);
-                if files.skipped > 0 {
-                    print!(", left {} that are not named for their hash", files.skipped);
-                }
-                println!();
-            }
-        }
-        Command::DecodeNames { dry_run } => {
-            let graph = store.load()?;
-            if graph.version() == quiddity_core::Version::default() {
-                anyhow::bail!("this is a blank replica: sync it before renaming in it");
-            }
-            let done = decode_page_names(&graph, dry_run)?;
-            for (was, now) in &done.renamed {
-                println!("{was} -> {now}");
-            }
-            for (was, now) in &done.clashing {
-                println!("left {was}: {now} is another entity's name");
-            }
-            for (name, parent) in &done.reparented {
-                println!("{name}: parent is {parent}");
-            }
-            if !dry_run {
-                store.save(&graph)?;
-            }
-            let verb = if dry_run { "would rename" } else { "renamed" };
-            println!("{verb} {} entities", done.renamed.len());
-        }
-        Command::Export { dir } => {
-            let graph = store.load()?;
-            let existed = dir.exists();
-            // `export_dir` takes out its own failures, and leaves alone a
-            // directory it refused. Past it, `dir` held nothing before, so
-            // a failure to add the files takes out the entities as well: an
-            // export without its files would pass for a whole one.
-            let written = export_dir(&graph, &dir)?;
-            let files = match export_files(&store, &graph, &dir).await {
-                Ok(files) => files,
-                Err(e) => {
-                    discard_export(&dir, existed);
-                    return Err(e);
-                }
-            };
-            println!("exported {written} entities");
-            if let Some(files) = files {
-                print!("exported {} files", files.written);
-                if files.missing > 0 {
-                    print!(", {} not on this device yet", files.missing);
-                }
-                println!();
-            }
-        }
+        Command::Import { dir } => import(&store, &dir).await?,
+        Command::DecodeNames { dry_run } => decode_names(&store, Mode::of(dry_run))?,
+        Command::Export { dir } => export(&store, &dir).await?,
         Command::Snapshot { file } => {
             tokio::fs::write(&file, store.load()?.publishable_snapshot()?).await?;
             println!("wrote {}", file.display());
         }
-        Command::Names { file } => {
-            let names = quiddity_core::page_names(&store.load()?)?;
-            // Control characters are not allowed in a name, newlines included.
-            tokio::fs::write(
-                &file,
-                names
-                    .iter()
-                    .flat_map(|n| [n.as_str(), "\n"])
-                    .collect::<String>(),
-            )
-            .await?;
-            println!("wrote {} names to {}", names.len(), file.display());
-        }
+        Command::Names { file } => names(&store, &file).await?,
         Command::Gc {
             dry_run,
             grace_days,
-        } => {
-            let graph = store.load()?;
-            if graph.version() == quiddity_core::Version::default() {
-                anyhow::bail!("this is a blank replica: sync it before collecting its files");
-            }
-            let grace = jiff::SignedDuration::from_hours(24 * i64::from(grace_days));
-            let me = store.key()?.public().to_string();
-            let found = gc::collect(
-                store.dir(),
-                &graph,
-                &me,
-                jiff::Timestamp::now(),
-                grace,
-                dry_run,
-            )
-            .await?;
-            // This device has now seen what it judged, which other devices
-            // wait for before they delete.
-            if !dry_run {
-                store.save(&graph)?;
-            }
-            println!("{} files in use", found.in_use);
-            println!("{} unreferenced, not yet due", found.waiting);
-            let verb = if dry_run { "would delete" } else { "deleted" };
-            println!("{verb} {} files", found.removed.len());
-        }
+        } => collect_files(&store, Mode::of(dry_run), grace_days).await?,
         Command::Allow { device } => {
             let graph = store.load()?;
             allow_device(&graph, &device.to_string(), jiff::Timestamp::now())?;
@@ -566,72 +465,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{device} may connect");
         }
         Command::Id => println!("{}", store.key()?.public()),
-        Command::Identify => {
-            let graph = store.load()?;
-            let id = if let Some(id) = graph.graph_id() {
-                id
-            } else {
-                let id = graph.assign_graph_id()?;
-                store.save(&graph)?;
-                id
-            };
-            println!("{id}");
-        }
-        Command::Devices => {
-            let me = store.key()?.public().to_string();
-            let mut devices = store.load()?.devices();
-            devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
-            for device in devices {
-                let this = if device.id == me {
-                    " (this device)"
-                } else {
-                    ""
-                };
-                println!("{} {}{this}", device.id, device.seen);
-            }
-        }
+        Command::Identify => identify(&store)?,
+        Command::Devices => devices(&store)?,
         Command::Serve {
             allow,
             allow_any,
             export,
             debug_http,
             net,
-        } => {
-            let me = store.key()?.public().to_string();
-            let others = store.load()?.devices().iter().any(|d| d.id != me);
-            if allow.is_empty() && !allow_any && !others {
-                anyhow::bail!(
-                    "no device is allowed to connect: use `allow`, or --allow or --allow-any"
-                );
-            }
-            let (peer, blobs) = open_node(&store, allowed(allow, allow_any)).await?;
-            let stop = Stop::listen()?;
-            let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
-            let endpoint = server.endpoint();
-            match net.local {
-                Some(_) => println!(
-                    "serving {} at {}",
-                    endpoint.id(),
-                    endpoint.bound_sockets()[0]
-                ),
-                None => println!("serving {}", endpoint.id()),
-            }
-            quiddity_node::save_on_change(peer.clone(), store.clone());
-            let debug = match debug_http {
-                Some(addr) => {
-                    let listener = tokio::net::TcpListener::bind(addr).await?;
-                    println!("debug http at {}", listener.local_addr()?);
-                    Some(debug_http::spawn(listener, peer.clone(), me))
-                }
-                None => None,
-            };
-            stop.wait(&peer, &blobs, export.as_deref()).await?;
-            if let Some(debug) = debug {
-                debug.abort();
-            }
-            self::net(server.shutdown().await)?;
-            store.save(peer.graph())?;
-        }
+        } => serve(&store, allowed(allow, allow_any), export, debug_http, net).await?,
         Command::Mcp {
             allow,
             allow_any,
@@ -640,55 +482,302 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             allow_host,
             net,
         } => {
-            // Unlike `serve`, a node with nobody to talk to is still of use
-            // to the assistant, so no device being allowed is not an error.
-            // The peer holds the blob store, and serves it.
-            let (peer, _) = open_node(&store, allowed(allow, allow_any)).await?;
-            let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
-            info!(id = %server.endpoint().id(), "serving");
-            quiddity_node::save_on_change(peer.clone(), store.clone());
             let access = if editable {
                 Access::Editable
             } else {
                 Access::AddOnly
             };
-            if let Some(addr) = http {
-                let stop = interrupted();
-                let listener = tokio::net::TcpListener::bind(addr).await?;
-                // Stdout is free in this mode. A caller that asked for port 0
-                // learns the port from this line.
-                println!("listening on http://{}", listener.local_addr()?);
-                mcp::serve_http(peer.clone(), access, listener, allow_host, stop).await?;
-            } else {
-                mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
-            }
-            self::net(server.shutdown().await)?;
-            store.save(peer.graph())?;
+            mcp_node(
+                &store,
+                allowed(allow, allow_any),
+                access,
+                http,
+                allow_host,
+                net,
+            )
+            .await?;
         }
         Command::Sync {
             peer: id,
             addr,
             net,
-        } => {
-            let peer = Peer::new(
-                store.load()?,
-                Allowed::Only(HashSet::from([id])),
-                store.key()?.public().to_string(),
-            );
-            let endpoint = net.endpoint(&store).await?;
-            let mut target = EndpointAddr::new(id);
-            if let Some(addr) = addr {
-                target = target.with_ip_addr(addr);
-            }
-            peer.connect(&endpoint, target, Some(Duration::from_secs(2)))
-                .await?;
-            let graph = peer.graph();
-            peer.tidy()?;
-            store.save(graph)?;
-            endpoint.close().await;
-            println!("synced");
-        }
+        } => sync(&store, id, addr, net).await?,
     }
+    Ok(())
+}
+
+/// Whether a command that changes the graph or its files does so, or only
+/// says what it would do.
+#[derive(Debug, PartialEq)]
+enum Mode {
+    Preview,
+    Apply,
+}
+
+impl Mode {
+    /// The mode a `--dry-run` flag asks for.
+    fn of(dry_run: bool) -> Self {
+        if dry_run { Self::Preview } else { Self::Apply }
+    }
+}
+
+/// Imports a directory of Markdown, and its files if it has any.
+async fn import(store: &Store, dir: &Path) -> anyhow::Result<()> {
+    let graph = store.load()?;
+    if graph.version() == quiddity_core::Version::default() {
+        // Edits made before joining rest on nothing a compacted
+        // device could apply.
+        anyhow::bail!("this is a blank replica: sync it before importing into it");
+    }
+    let imported = import_dir(&graph, dir)?;
+    merge_duplicates(&graph, &Index::build(&graph)?)?;
+    store.save(&graph)?;
+    println!("imported {} entities", imported.len());
+    if dir.join("assets").is_dir() {
+        let blobs = Blobs::open(store.dir()).await?;
+        let files = blobs.import_assets(dir).await?;
+        blobs.shutdown().await?;
+        print!("imported {} files", files.stored);
+        if files.skipped > 0 {
+            print!(", left {} that are not named for their hash", files.skipped);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+/// Renames the entities whose names are percent-encoded.
+fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
+    let graph = store.load()?;
+    if graph.version() == quiddity_core::Version::default() {
+        anyhow::bail!("this is a blank replica: sync it before renaming in it");
+    }
+    let done = decode_page_names(&graph, mode == Mode::Preview)?;
+    for (was, now) in &done.renamed {
+        println!("{was} -> {now}");
+    }
+    for (was, now) in &done.clashing {
+        println!("left {was}: {now} is another entity's name");
+    }
+    for (name, parent) in &done.reparented {
+        println!("{name}: parent is {parent}");
+    }
+    if mode == Mode::Apply {
+        store.save(&graph)?;
+    }
+    let verb = if mode == Mode::Preview {
+        "would rename"
+    } else {
+        "renamed"
+    };
+    println!("{verb} {} entities", done.renamed.len());
+    Ok(())
+}
+
+/// Writes the graph, and its files if it has any, to a directory.
+async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
+    let graph = store.load()?;
+    let existed = dir.exists();
+    // `export_dir` takes out its own failures, and leaves alone a
+    // directory it refused. Past it, `dir` held nothing before, so
+    // a failure to add the files takes out the entities as well: an
+    // export without its files would pass for a whole one.
+    let written = export_dir(&graph, dir)?;
+    let files = match export_files(store, &graph, dir).await {
+        Ok(files) => files,
+        Err(e) => {
+            discard_export(dir, existed);
+            return Err(e);
+        }
+    };
+    println!("exported {written} entities");
+    if let Some(files) = files {
+        print!("exported {} files", files.written);
+        if files.missing > 0 {
+            print!(", {} not on this device yet", files.missing);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+/// Writes the name of every entity, one a line, to a file.
+async fn names(store: &Store, file: &Path) -> anyhow::Result<()> {
+    let names = quiddity_core::page_names(&store.load()?)?;
+    // Control characters are not allowed in a name, newlines included.
+    tokio::fs::write(
+        file,
+        names
+            .iter()
+            .flat_map(|n| [n.as_str(), "\n"])
+            .collect::<String>(),
+    )
+    .await?;
+    println!("wrote {} names to {}", names.len(), file.display());
+    Ok(())
+}
+
+/// Deletes the files no entity refers to, once they are old enough.
+async fn collect_files(store: &Store, mode: Mode, grace_days: u32) -> anyhow::Result<()> {
+    let graph = store.load()?;
+    if graph.version() == quiddity_core::Version::default() {
+        anyhow::bail!("this is a blank replica: sync it before collecting its files");
+    }
+    let grace = jiff::SignedDuration::from_hours(24 * i64::from(grace_days));
+    let me = store.key()?.public().to_string();
+    let found = gc::collect(
+        store.dir(),
+        &graph,
+        &me,
+        jiff::Timestamp::now(),
+        grace,
+        mode == Mode::Preview,
+    )
+    .await?;
+    // This device has now seen what it judged, which other devices
+    // wait for before they delete.
+    if mode == Mode::Apply {
+        store.save(&graph)?;
+    }
+    println!("{} files in use", found.in_use);
+    println!("{} unreferenced, not yet due", found.waiting);
+    let verb = if mode == Mode::Preview {
+        "would delete"
+    } else {
+        "deleted"
+    };
+    println!("{verb} {} files", found.removed.len());
+    Ok(())
+}
+
+/// Prints the graph's identity, making one if it has none.
+fn identify(store: &Store) -> anyhow::Result<()> {
+    let graph = store.load()?;
+    let id = if let Some(id) = graph.graph_id() {
+        id
+    } else {
+        let id = graph.assign_graph_id()?;
+        store.save(&graph)?;
+        id
+    };
+    println!("{id}");
+    Ok(())
+}
+
+/// Lists the devices that have joined the graph, the most recently seen first.
+fn devices(store: &Store) -> anyhow::Result<()> {
+    let me = store.key()?.public().to_string();
+    let mut devices = store.load()?.devices();
+    devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
+    for device in devices {
+        let this = if device.id == me {
+            " (this device)"
+        } else {
+            ""
+        };
+        println!("{} {}{this}", device.id, device.seen);
+    }
+    Ok(())
+}
+
+/// Serves the graph until asked to stop.
+async fn serve(
+    store: &Store,
+    allowed: Allowed,
+    export: Option<PathBuf>,
+    debug_http: Option<SocketAddr>,
+    net: Net,
+) -> anyhow::Result<()> {
+    let me = store.key()?.public().to_string();
+    let others = store.load()?.devices().iter().any(|d| d.id != me);
+    if matches!(&allowed, Allowed::Only(only) if only.is_empty()) && !others {
+        anyhow::bail!("no device is allowed to connect: use `allow`, or --allow or --allow-any");
+    }
+    let (peer, blobs) = open_node(store, allowed).await?;
+    let stop = Stop::listen()?;
+    let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
+    let endpoint = server.endpoint();
+    match net.local {
+        Some(_) => println!(
+            "serving {} at {}",
+            endpoint.id(),
+            endpoint.bound_sockets()[0]
+        ),
+        None => println!("serving {}", endpoint.id()),
+    }
+    quiddity_node::save_on_change(peer.clone(), store.clone());
+    let debug = match debug_http {
+        Some(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            println!("debug http at {}", listener.local_addr()?);
+            Some(debug_http::spawn(listener, peer.clone(), me))
+        }
+        None => None,
+    };
+    stop.wait(&peer, &blobs, export.as_deref()).await?;
+    if let Some(debug) = debug {
+        debug.abort();
+    }
+    self::net(server.shutdown().await)?;
+    store.save(peer.graph())?;
+    Ok(())
+}
+
+/// Serves the graph to an assistant over MCP, as well as to other devices.
+async fn mcp_node(
+    store: &Store,
+    allowed: Allowed,
+    access: Access,
+    http: Option<SocketAddr>,
+    allow_host: Vec<String>,
+    net: Net,
+) -> anyhow::Result<()> {
+    // Unlike `serve`, a node with nobody to talk to is still of use
+    // to the assistant, so no device being allowed is not an error.
+    // The peer holds the blob store, and serves it.
+    let (peer, _) = open_node(store, allowed).await?;
+    let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
+    info!(id = %server.endpoint().id(), "serving");
+    quiddity_node::save_on_change(peer.clone(), store.clone());
+    if let Some(addr) = http {
+        let stop = interrupted();
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+        // Stdout is free in this mode. A caller that asked for port 0
+        // learns the port from this line.
+        println!("listening on http://{}", listener.local_addr()?);
+        mcp::serve_http(peer.clone(), access, listener, allow_host, stop).await?;
+    } else {
+        mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
+    }
+    self::net(server.shutdown().await)?;
+    store.save(peer.graph())?;
+    Ok(())
+}
+
+/// Syncs once with another device, then stops.
+async fn sync(
+    store: &Store,
+    id: EndpointId,
+    addr: Option<SocketAddr>,
+    net: Net,
+) -> anyhow::Result<()> {
+    let peer = Peer::new(
+        store.load()?,
+        Allowed::Only(HashSet::from([id])),
+        store.key()?.public().to_string(),
+    );
+    let endpoint = net.endpoint(store).await?;
+    let mut target = EndpointAddr::new(id);
+    if let Some(addr) = addr {
+        target = target.with_ip_addr(addr);
+    }
+    peer.connect(&endpoint, target, Some(Duration::from_secs(2)))
+        .await?;
+    let graph = peer.graph();
+    peer.tidy()?;
+    store.save(graph)?;
+    endpoint.close().await;
+    println!("synced");
     Ok(())
 }
 
