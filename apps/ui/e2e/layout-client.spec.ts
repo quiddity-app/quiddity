@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { DEFAULT_FORCES } from '../lib/graph-forces';
 import { startLayout } from '../lib/layout-client';
 
 import type { Frame, Problem } from '../lib/layout';
@@ -91,6 +92,31 @@ test('a worker error that arrives after the layout was closed starts nothing', a
     expect(layout.where()).toBe('worker');
     expect(told()).toBe(0);
     await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(frames).toEqual([]);
+  });
+});
+
+test('weights changed after a cold problem still move the page when the worker fails', async () => {
+  await failing(async (layout, frames) => {
+    layout.send({ kind: 'set', generation: 1, problem: cold(), heat: 'cold' });
+    layout.send({
+      kind: 'tune',
+      forces: { ...DEFAULT_FORCES, repulsion: 120 },
+    });
+    FailingWorker.last?.onerror?.({});
+    await expect.poll(() => frames.length).toBeGreaterThan(1);
+  });
+});
+
+test('weights given before a cold problem leave the page still when the worker fails', async () => {
+  await failing(async (layout, frames) => {
+    layout.send({
+      kind: 'tune',
+      forces: { ...DEFAULT_FORCES, repulsion: 120 },
+    });
+    layout.send({ kind: 'set', generation: 1, problem: cold(), heat: 'cold' });
+    FailingWorker.last?.onerror?.({});
+    await new Promise((resolve) => setTimeout(resolve, 80));
     expect(frames).toEqual([]);
   });
 });

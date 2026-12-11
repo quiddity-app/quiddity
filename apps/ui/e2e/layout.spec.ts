@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { DEFAULT_FORCES, type Forces } from '../lib/graph-forces';
 import { Layout, type Frame, type Problem } from '../lib/layout';
 
 // No page needed: this is the layout on its own, in Node, where d3's timer
@@ -164,4 +165,37 @@ test('a command naming something that is not an entity changes nothing', () => {
   // `bodies['__proto__']` is `Array.prototype`, and a grab sets `fx` on it.
   expect(([] as unknown as { fx?: number }).fx).toBeUndefined();
   expect(layout.size).toBe(3);
+});
+
+/** How far apart the ends of a chain end up under `tune`, which is given
+ * before the layout starts, and again once it has settled. */
+const spread = async (tune: Partial<Forces>): Promise<number> => {
+  let positions: Float64Array = new Float64Array();
+  let settled = 0;
+  let finish: () => void = () => {};
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+    if (frame.state === 'done') {
+      settled += 1;
+      finish();
+    }
+  });
+  const done = () =>
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  const first = done();
+  layout.set(1, chain(8), 'hot');
+  await first;
+  const second = done();
+  layout.tune({ ...DEFAULT_FORCES, ...tune });
+  await second;
+  expect(settled).toBe(2);
+  return distance(positions, 0, 7);
+};
+
+test('tuned weights set a settled layout moving again, and change where it settles', async () => {
+  const normal = await spread({});
+  const pushed = await spread({ repulsion: 200, linkStrength: 0.2 });
+  expect(pushed).toBeGreaterThan(normal * 1.2);
 });

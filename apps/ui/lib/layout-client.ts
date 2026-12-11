@@ -22,6 +22,11 @@ export function startLayout(
   onFallBack: () => void = () => {},
 ): LayoutHandle {
   let last: Command | undefined;
+  // The weights it was last told, which a layout that starts late must have.
+  let tuned: Command | undefined;
+  // Whether it was told after the problem it is laying out, which the page
+  // must then move afresh: a cold problem would otherwise leave it still.
+  let retuned = false;
   // A drag in progress, which a layout that starts late must be told of: its
   // `stir` and `grab` went to a worker that is gone.
   let stirred = false;
@@ -39,8 +44,14 @@ export function startLayout(
     worker?.terminate();
     worker = undefined;
     inline = new Layout(onFrame);
+    if (tuned) {
+      inline.run(tuned);
+    }
     if (last) {
       inline.run(last);
+      if (retuned && tuned) {
+        inline.run(tuned);
+      }
     }
     if (stirred) {
       inline.run({ kind: 'stir' });
@@ -73,9 +84,15 @@ export function startLayout(
       switch (command.kind) {
         case 'set': {
           last = command;
+          retuned = false;
           // Its indices are for the problem before, so the page asks again if
           // a drag goes on.
           grabbed = undefined;
+          break;
+        }
+        case 'tune': {
+          tuned = command;
+          retuned = last !== undefined;
           break;
         }
         case 'stir': {
