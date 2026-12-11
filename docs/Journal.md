@@ -24,5 +24,6 @@ alias:: journals
 	- A property whose `##value-type` is `date` shows each day it holds as a link to that day's journal, if there is one: `born:: 2026-10-20` goes to the page for the 20th. A day with no journal stays plain text, since nothing makes one until it is wanted. [[Built-in properties]]
 	- The other way round, a link to a journal is that journal's day, so `born:: [[2026-10-20]]` is a date and isn't flagged as a mismatch. A link to anything else still is.
 	- Such a value is a link in the graph too, so the journal shows among a property's weak edges. [[Graph view]]
+	- The page with the property is a backlink on that day's journal when the journal exists, however the date is written, with or without brackets. A `datetime` counts on the day it is written with, whatever its offset. [[Links]]
 - This documentation has journals too: [[Journal entries]].
 - A day or an anniversary is on that day's journal every year. [[Recurring days]]

@@ -325,7 +325,7 @@ impl Index {
             .iter()
             .flat_map(|&(block, entity)| {
                 index
-                    .annual_journals(entity)
+                    .dated_journals(entity)
                     .into_iter()
                     .map(move |journal| (block, journal))
             })
@@ -360,30 +360,40 @@ impl Index {
         index
     }
 
-    /// The journals of the days an entity's `day` and `anniversary`
-    /// properties fall on, in every year there is a journal for. Such a value
-    /// has no year to link to, so it is a backlink from each of them.
-    fn annual_journals(&self, entity: BlockId) -> Vec<BlockId> {
+    /// The journals an entity's date-valued properties lead to. A `date` or
+    /// `datetime` is on its own day's journal, as if it were written as a link
+    /// to it. A `day` or `anniversary` has no year, or marks every year, so it
+    /// is a backlink from each year's journal there is.
+    fn dated_journals(&self, entity: BlockId) -> Vec<BlockId> {
         let Some(info) = self.entities.get(&entity) else {
             return Vec::new();
         };
         let mut days = BTreeSet::new();
+        let mut dates = BTreeSet::new();
         for property in &info.properties {
             let Some(value) = &property.value else {
                 continue;
             };
             let value_type = self.schema(&property.key).value_type;
-            if matches!(value_type, ValueType::Day | ValueType::Anniversary) {
-                collect_days(&self.read_days(value), value_type, &mut days);
+            match value_type {
+                ValueType::Day | ValueType::Anniversary => {
+                    collect_days(&self.read_days(value), value_type, &mut days);
+                }
+                ValueType::Date | ValueType::DateTime => {
+                    collect_dates(&self.read_days(value), value_type, &mut dates);
+                }
+                _ => {}
             }
         }
-        if days.is_empty() {
+        if days.is_empty() && dates.is_empty() {
             return Vec::new();
         }
         self.by_identity
             .iter()
             .filter_map(|(identity, ids)| match identity {
-                Identity::Journal(date) => days.iter().any(|d| d.falls_on(*date)).then_some(ids[0]),
+                Identity::Journal(date) => (dates.contains(date)
+                    || days.iter().any(|d| d.falls_on(*date)))
+                .then_some(ids[0]),
             })
             .collect()
     }
@@ -853,6 +863,28 @@ fn collect_days(value: &Value, value_type: ValueType, days: &mut BTreeSet<Day>) 
             ValueType::Day => text.parse().ok(),
             _ => text.trim().parse().ok().map(Day::of),
         }),
+        _ => {}
+    }
+}
+
+/// The dates a `date` or `datetime` value gives. A `datetime` is on the day it
+/// is written with, whatever its offset.
+fn collect_dates(value: &Value, value_type: ValueType, dates: &mut BTreeSet<Date>) {
+    match value {
+        Value::List(items) => items
+            .iter()
+            .for_each(|v| collect_dates(v, value_type, dates)),
+        Value::Text(text) => {
+            let text = text.trim();
+            dates.extend(match value_type {
+                ValueType::DateTime => text
+                    .parse::<jiff::Timestamp>()
+                    .ok()
+                    .and_then(|_| text.split(['T', 't', ' ']).next())
+                    .and_then(|day| day.parse::<Date>().ok()),
+                _ => text.parse::<Date>().ok(),
+            });
+        }
         _ => {}
     }
 }
