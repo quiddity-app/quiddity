@@ -218,57 +218,12 @@ impl Index {
     /// Builds the index from blocks read by [`Graph::scan`], or kept from an
     /// earlier one, so that a caller that already holds the text doesn't ask
     /// Loro for it again.
+    #[must_use]
     pub fn from_scan(blocks: &[Scanned]) -> Self {
         let mut index = Self::default();
-        let mut root = None;
-        for (at, block) in blocks.iter().enumerate() {
-            let entity = *root.get_or_insert(block.id);
-            index.position.insert(block.id, at);
-            if block.parent.is_none() {
-                root = Some(block.id);
-                let entity = block.id;
-                // The properties block is the first child, if it is one.
-                let found = blocks
-                    .get(at + 1)
-                    .filter(|next| next.parent == Some(entity))
-                    .filter(|next| parse_properties_block(&next.text).is_some())
-                    .map(|next| read_block(&next.text, true));
-                let ((properties, meta), stray) = found.map_or_else(
-                    || ((Vec::new(), Vec::new()), Vec::new()),
-                    |read| ((read.block.properties, read.block.meta), read.stray),
-                );
-                let info = EntityInfo {
-                    id: entity,
-                    name: block.text.lines().next().unwrap_or("").trim().to_owned(),
-                    properties,
-                    meta,
-                    stray,
-                };
-                if let Some(identity) = info.identity() {
-                    index.by_identity.entry(identity).or_default().push(entity);
-                }
-                index.entities.insert(entity, info);
-                index.root_of.insert(entity, entity);
-            } else {
-                index.root_of.insert(block.id, entity);
-            }
-        }
-        for group in index.by_identity.values_mut() {
-            group.sort();
-            for &dup in &group[1..] {
-                index.canonical.insert(dup, group[0]);
-            }
-        }
-        for info in index.entities.values() {
-            if index.canonical.contains_key(&info.id) {
-                continue;
-            }
-            let names = std::iter::once(normalise_name(&info.name))
-                .chain(info.aliases().into_iter().map(canonical_value));
-            for name in names.filter(|n| !n.is_empty()) {
-                index.by_name.entry(name).or_default().insert(info.id);
-            }
-        }
+        index.read_entities(blocks);
+        index.merge_duplicates();
+        index.index_names();
 
         index.read_undefined_keys(blocks);
         // Before the links are read: which bare text is a link depends on
@@ -330,34 +285,101 @@ impl Index {
                     .map(move |journal| (block, journal))
             })
             .collect();
+        index.add_backlinks(references, annual);
+        index
+    }
+
+    /// Reads each root block as an entity, and notes which entity every
+    /// block belongs to.
+    fn read_entities(&mut self, blocks: &[Scanned]) {
+        let mut root = None;
+        for (at, block) in blocks.iter().enumerate() {
+            let entity = *root.get_or_insert(block.id);
+            self.position.insert(block.id, at);
+            if block.parent.is_none() {
+                root = Some(block.id);
+                let entity = block.id;
+                // The properties block is the first child, if it is one.
+                let found = blocks
+                    .get(at + 1)
+                    .filter(|next| next.parent == Some(entity))
+                    .filter(|next| parse_properties_block(&next.text).is_some())
+                    .map(|next| read_block(&next.text, true));
+                let ((properties, meta), stray) = found.map_or_else(
+                    || ((Vec::new(), Vec::new()), Vec::new()),
+                    |read| ((read.block.properties, read.block.meta), read.stray),
+                );
+                let info = EntityInfo {
+                    id: entity,
+                    name: block.text.lines().next().unwrap_or("").trim().to_owned(),
+                    properties,
+                    meta,
+                    stray,
+                };
+                if let Some(identity) = info.identity() {
+                    self.by_identity.entry(identity).or_default().push(entity);
+                }
+                self.entities.insert(entity, info);
+                self.root_of.insert(entity, entity);
+            } else {
+                self.root_of.insert(block.id, entity);
+            }
+        }
+    }
+
+    /// Points each duplicate of an identity at the lowest block id with it.
+    fn merge_duplicates(&mut self) {
+        for group in self.by_identity.values_mut() {
+            group.sort();
+            for &dup in &group[1..] {
+                self.canonical.insert(dup, group[0]);
+            }
+        }
+    }
+
+    /// Looks each canonical entity up by its name and its aliases.
+    fn index_names(&mut self) {
+        for info in self.entities.values() {
+            if self.canonical.contains_key(&info.id) {
+                continue;
+            }
+            let names = std::iter::once(normalise_name(&info.name))
+                .chain(info.aliases().into_iter().map(canonical_value));
+            for name in names.filter(|n| !n.is_empty()) {
+                self.by_name.entry(name).or_default().insert(info.id);
+            }
+        }
+    }
+
+    /// Records each link as a backlink and a mention of what it points at,
+    /// then adds the journals of annual days.
+    fn add_backlinks(&mut self, references: Vec<(BlockId, Link)>, annual: Vec<(BlockId, BlockId)>) {
         let references_for_mentions = references.clone();
         for (source, link) in references {
-            let Some((targets, ambiguous)) = index.targets(&link) else {
+            let Some((targets, ambiguous)) = self.targets(&link) else {
                 continue;
             };
             for target in targets {
-                index
-                    .backlinks
+                self.backlinks
                     .entry(target)
                     .or_default()
                     .push(Backlink { source, ambiguous });
             }
         }
         for &(source, ref link) in &references_for_mentions {
-            index.add_mention(source, link, None);
+            self.add_mention(source, link, None);
         }
         // Each list stays in document order, with these where they belong.
         for (source, journal) in annual {
-            let links = index.backlinks.entry(journal).or_default();
+            let links = self.backlinks.entry(journal).or_default();
             if !links.iter().any(|b| b.source == source) {
                 links.push(Backlink {
                     source,
                     ambiguous: false,
                 });
             }
-            links.sort_by_key(|b| index.position[&b.source]);
+            links.sort_by_key(|b| self.position[&b.source]);
         }
-        index
     }
 
     /// The journals of the days an entity's `day` and `anniversary`
