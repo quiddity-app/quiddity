@@ -5,6 +5,7 @@ import {
   StateField,
   type EditorState,
   type Extension,
+  type Transaction,
 } from '@codemirror/state';
 import {
   EditorView,
@@ -314,6 +315,174 @@ const ask = StateEffect.define();
 /** What the search for `typed` found. */
 const found = StateEffect.define<{ typed: string; hits: Entry[] }>();
 
+/** What the caret is in, if it is anywhere that has a list. */
+type TargetAt = (state: EditorState, pos: number) => Target | null;
+
+/** What the search and the highlight say about the list that was open. */
+function withEffects(before: Open | null, tr: Transaction): Open | null {
+  let open = before;
+  for (const e of tr.effects) {
+    if (e.is(found) && open?.typed === e.value.typed) {
+      const first = open.target.mode === 'highlight' && e.value.hits.length > 0;
+      open = {
+        ...open,
+        hits: e.value.hits,
+        fresh: true,
+        selected: first ? 0 : open.selected,
+      };
+    } else if (e.is(highlight) && open) {
+      open = { ...open, selected: e.value };
+    }
+  }
+  return open;
+}
+
+/** The list after our own replacement of the link's text: the same list, with
+ * its target moved to where the text now is. */
+function previewed(open: Open | null, tr: Transaction): Open | null {
+  const picked = tr.effects.find((e) => e.is(choose));
+  return (
+    open && {
+      ...open,
+      target: {
+        ...open.target,
+        from: tr.changes.mapPos(open.target.from, -1),
+        to: tr.changes.mapPos(open.target.to, 1),
+      },
+      selected: picked?.value ?? null,
+    }
+  );
+}
+
+/** The list after Ctrl-Space: one for the target, with nothing typed needed. */
+function asked(
+  open: Open | null,
+  tr: Transaction,
+  targetAt: TargetAt,
+): Open | null {
+  const target = targetAt(tr.state, tr.state.selection.main.head);
+  // A link being previewed already has the entry in its text: what was
+  // typed is what Escape puts back, not what is written now.
+  if (
+    target &&
+    open?.target.mode === 'preview' &&
+    sameTarget(open.target, target)
+  ) {
+    return { ...open, target, asked: true };
+  }
+  return (
+    target && {
+      target,
+      typed: tr.state.doc.sliceString(target.from, target.nameEnd),
+      restore: tr.state.doc.sliceString(target.from, target.to),
+      hits: [],
+      fresh: false,
+      selected: null,
+      asked: true,
+    }
+  );
+}
+
+/** The list after the caret or selection moved with no change to the text. */
+function moved(
+  open: Open | null,
+  tr: Transaction,
+  targetAt: TargetAt,
+): Open | null {
+  if (!tr.selection || !open) {
+    return open;
+  }
+  const target = targetAt(tr.state, tr.state.selection.main.head);
+  // Moving the caret about within a link is staying in it; anywhere
+  // else the list was for the text that was left.
+  if (
+    !target ||
+    open.target.mode === 'highlight' ||
+    !sameTarget(open.target, target)
+  ) {
+    return null;
+  }
+  return { ...open, target };
+}
+
+/** Whether the change reached the target, brackets included. */
+function touches(tr: Transaction, target: Target): boolean {
+  let touched = false;
+  tr.changes.iterChangedRanges((_a, _b, from, to) => {
+    if (from <= target.to + 2 && to >= target.from - 2) {
+      touched = true;
+    }
+  });
+  return touched;
+}
+
+/** The list after text changed somewhere other than where it was typed in: it
+ * stays for what it was made from, and goes if that has changed. */
+function untouched(open: Open | null, tr: Transaction, target: Target) {
+  // The list is for what it was made from: not for another key, and
+  // where entries are only marked, not for text that has since changed.
+  if (
+    open?.target.scope !== target.scope ||
+    (target.mode === 'highlight' &&
+      tr.state.doc.sliceString(target.from, target.nameEnd) !== open.typed)
+  ) {
+    return null;
+  }
+  return { ...open, target };
+}
+
+/** The list after text was typed in the target. */
+function typedIn(open: Open | null, tr: Transaction, target: Target) {
+  const typed = tr.state.doc.sliceString(target.from, target.nameEnd);
+  const nothing = typed.trim() === '' && target.needsText;
+  return {
+    target,
+    typed,
+    restore: tr.state.doc.sliceString(target.from, target.to),
+    // The last answer stays up until the search for this one has run, if it
+    // was of the same sort of thing.
+    hits: nothing || open?.target.scope !== target.scope ? [] : open.hits,
+    fresh: nothing,
+    selected: null,
+    asked: false,
+  };
+}
+
+/** The list a transaction leaves: what was open, or what the caret is now in. */
+function nextOpen(
+  before: Open | null,
+  tr: Transaction,
+  targetAt: TargetAt,
+): Open | null {
+  // An action replaced the text, so a list for what it was is moot.
+  if (tr.effects.some((e) => e.is(dismiss)) || tr.annotation(fromAction)) {
+    return null;
+  }
+  const open = withEffects(before, tr);
+  if (tr.annotation(previewing)) {
+    return previewed(open, tr);
+  }
+  if (tr.effects.some((e) => e.is(ask))) {
+    return asked(open, tr, targetAt);
+  }
+  if (!tr.docChanged) {
+    return moved(open, tr, targetAt);
+  }
+  const target = targetAt(tr.state, tr.state.selection.main.head);
+  if (!target) {
+    return null;
+  }
+  // Typed in the item, or the link is new: the brackets are part of what
+  // changed. Changes from elsewhere don't open a list.
+  if (tr.annotation(fromGraph) || !touches(tr, target)) {
+    return untouched(open, tr, target);
+  }
+  if (tr.state.selection.main.head > target.nameEnd) {
+    return null;
+  }
+  return typedIn(open, tr, target);
+}
+
 export interface Completion {
   /** Pages whose titles match, best first. */
   search(query: string, limit: number): TitleHit[];
@@ -380,130 +549,7 @@ export function completion(options: Completion): Extension {
 
   const field = StateField.define<Open | null>({
     create: () => null,
-    update(before, tr) {
-      // An action replaced the text, so a list for what it was is moot.
-      if (tr.effects.some((e) => e.is(dismiss)) || tr.annotation(fromAction)) {
-        return null;
-      }
-      // What a search found, if it was for what is typed still.
-      let open = before;
-      for (const e of tr.effects) {
-        if (e.is(found) && open?.typed === e.value.typed) {
-          const first =
-            open.target.mode === 'highlight' && e.value.hits.length > 0;
-          open = {
-            ...open,
-            hits: e.value.hits,
-            fresh: true,
-            selected: first ? 0 : open.selected,
-          };
-        } else if (e.is(highlight) && open) {
-          open = { ...open, selected: e.value };
-        }
-      }
-      const head = tr.state.selection.main.head;
-
-      if (tr.annotation(previewing)) {
-        const picked = tr.effects.find((e) => e.is(choose));
-        return (
-          open && {
-            ...open,
-            target: {
-              ...open.target,
-              from: tr.changes.mapPos(open.target.from, -1),
-              to: tr.changes.mapPos(open.target.to, 1),
-            },
-            selected: picked?.value ?? null,
-          }
-        );
-      }
-
-      if (tr.effects.some((e) => e.is(ask))) {
-        const target = targetAt(tr.state, head);
-        // A link being previewed already has the entry in its text: what was
-        // typed is what Escape puts back, not what is written now.
-        if (
-          target &&
-          open?.target.mode === 'preview' &&
-          sameTarget(open.target, target)
-        ) {
-          return { ...open, target, asked: true };
-        }
-        return (
-          target && {
-            target,
-            typed: tr.state.doc.sliceString(target.from, target.nameEnd),
-            restore: tr.state.doc.sliceString(target.from, target.to),
-            hits: [],
-            fresh: false,
-            selected: null,
-            asked: true,
-          }
-        );
-      }
-
-      if (!tr.docChanged) {
-        if (!tr.selection || !open) {
-          return open;
-        }
-        // Moving the caret about within a link is staying in it; anywhere
-        // else the list was for the text that was left.
-        const target = targetAt(tr.state, head);
-        if (
-          !target ||
-          open.target.mode === 'highlight' ||
-          !sameTarget(open.target, target)
-        ) {
-          return null;
-        }
-        return { ...open, target };
-      }
-
-      const target = targetAt(tr.state, head);
-      if (!target) {
-        return null;
-      }
-      // Typed in the item, or the link is new: the brackets are part of what
-      // changed. Changes from elsewhere don't open a list.
-      let touched = false;
-      if (!tr.annotation(fromGraph)) {
-        tr.changes.iterChangedRanges((_a, _b, from, to) => {
-          if (from <= target.to + 2 && to >= target.from - 2) {
-            touched = true;
-          }
-        });
-      }
-      if (!touched) {
-        // The list is for what it was made from: not for another key, and
-        // where entries are only marked, not for text that has since changed.
-        if (
-          open?.target.scope !== target.scope ||
-          (target.mode === 'highlight' &&
-            tr.state.doc.sliceString(target.from, target.nameEnd) !==
-              open.typed)
-        ) {
-          return null;
-        }
-        return { ...open, target };
-      }
-      if (head > target.nameEnd) {
-        return null;
-      }
-
-      const typed = tr.state.doc.sliceString(target.from, target.nameEnd);
-      const nothing = typed.trim() === '' && target.needsText;
-      return {
-        target,
-        typed,
-        restore: tr.state.doc.sliceString(target.from, target.to),
-        // The last answer stays up until the search for this one has run, if it
-        // was of the same sort of thing.
-        hits: nothing || open?.target.scope !== target.scope ? [] : open.hits,
-        fresh: nothing,
-        selected: null,
-        asked: false,
-      };
-    },
+    update: (before, tr) => nextOpen(before, tr, targetAt),
     provide: (f) => showTooltip.from(f, (open) => tooltip(open)),
   });
 
