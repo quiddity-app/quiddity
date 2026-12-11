@@ -95,7 +95,7 @@ impl View {
     /// follows `key::` is completed with pages and not with earlier values: a
     /// value such as a spouse is rarely given twice.
     pub fn property_takes_refs(&self, key: &str) -> Result<bool> {
-        Ok(self.index()?.schema(key).value_type == ValueType::Ref)
+        Ok(self.index()?.schema(key).has(ValueType::Ref))
     }
 
     /// The values already given to the property `key`, to offer for what has

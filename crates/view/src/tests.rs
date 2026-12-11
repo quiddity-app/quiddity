@@ -4711,6 +4711,42 @@ mod dates {
         }
     }
 
+    /// Each item of a union is shown as the member that reads it: `died` is
+    /// a boolean, a day or an anniversary, or a name.
+    #[test]
+    fn a_union_shows_each_item_as_its_own_member() {
+        let v = view_with(|g| {
+            let died = g.create_entity("died", &[]).unwrap();
+            note(g, died, "##value-type(boolean | day | anniversary | ref)");
+            quiddity_core::create_journal(g, "2026-03-01".parse().unwrap()).unwrap();
+            g.create_entity("Iona", &[]).unwrap();
+            let page = g.create_entity("Page", &[]).unwrap();
+            note(g, page, "died:: yes, Mar 1, 2026-03-01, Iona");
+        });
+        let page = v.entity(&id_of(&v, "Page")).unwrap();
+        let Some(PropertyValue::List { items }) = &page.blocks[0].properties[0].value else {
+            panic!("a list");
+        };
+        assert_eq!(
+            items,
+            &[
+                PropertyValue::Text { text: "yes".into() },
+                PropertyValue::Text {
+                    text: "1st March".into()
+                },
+                PropertyValue::Link {
+                    key: "2026-03-01".into(),
+                    name: "2026-03-01".into()
+                },
+                PropertyValue::Link {
+                    key: "Iona".into(),
+                    name: "Iona".into()
+                },
+            ]
+        );
+        assert!(page.blocks[0].properties[0].flags.is_empty());
+    }
+
     #[test]
     fn the_journal_is_connected_to_the_property() {
         let (v, _) = born("2026-10-20");

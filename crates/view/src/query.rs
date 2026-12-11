@@ -7,8 +7,7 @@ use jiff::civil::Date;
 use quiddity_core::schema::{Typed, ValueType, coerce};
 use quiddity_core::syntax::{
     Link, MetaProperty, Property as Prop, PropertyStyle, Value, format_link, format_value,
-    is_properties_block, normalise_name, parse_block, parse_properties_block, ref_items,
-    text_with_links,
+    is_properties_block, normalise_name, parse_block, parse_properties_block, text_with_links,
 };
 use quiddity_core::{BlockId, Day, Home, Identity, Index, Resolution, Version, ensure_journal};
 use serde::Serialize;
@@ -228,118 +227,84 @@ fn day_journal(index: &Index, value: &Value) -> Option<(String, BlockId)> {
     Some((day.to_string(), index.journal(day)?))
 }
 
-/// The scalar values of a date property, a list's items one by one.
-fn day_items(value: &Value) -> Vec<&Value> {
-    match value {
-        Value::List(items) => items.iter().flat_map(day_items).collect(),
-        v => vec![v],
-    }
-}
-
 /// Records where the names written without brackets in a reference property's
 /// value go, and the journals that the days in a date property's value go to,
-/// as [`typed_property_value`] shows them as links.
+/// as [`typed_property_value`] shows them as links. Each item of a union is
+/// read as the first member that reads it.
 pub(crate) fn add_ref_links(
     index: &Index,
     key: &str,
     value: &Value,
     links: &mut BTreeMap<String, ResolvedLink>,
 ) {
-    let value_type = index.schema(key).value_type;
-    if matches!(value_type, ValueType::Date | ValueType::Anniversary) {
-        for (day, journal) in day_items(value)
-            .into_iter()
-            .filter_map(|v| day_journal(index, v))
-        {
-            // A link written in the block, if there is one, is as good.
-            links.entry(day.clone()).or_insert(ResolvedLink {
-                name: day,
-                qualifiers: String::new(),
-                target: LinkTarget::Entity {
-                    id: index.canonical(journal).to_string(),
-                },
-            });
-        }
-    }
-    if value_type != ValueType::Ref {
-        return;
-    }
-    // A link written in brackets is one of its block's links already.
-    for item in ref_items(value) {
-        if let Value::Text(name) = item {
-            let link = Link {
-                name,
-                qualifiers: Vec::new(),
-            };
-            add_link(index, &link, links);
-        }
-    }
-}
-
-/// A property's value as `key`'s schema reads it: a reference property's
-/// items are links whether or not they were written in brackets, and any other
-/// text shows the links written in it.
-pub(crate) fn typed_property_value(index: &Index, key: &str, value: &Value) -> PropertyValue {
-    if index.schema(key).value_type == ValueType::Ref {
-        let mut items: Vec<PropertyValue> = ref_items(value)
-            .into_iter()
-            .map(|v| match v {
-                Value::Text(name) => {
+    let schema = index.schema(key);
+    for item in schema.items(value) {
+        match schema.member(&item) {
+            Some(ValueType::Date | ValueType::Anniversary) => {
+                if let Some((day, journal)) = day_journal(index, &item) {
+                    // A link written in the block, if there is one, is as good.
+                    links.entry(day.clone()).or_insert(ResolvedLink {
+                        name: day,
+                        qualifiers: String::new(),
+                        target: LinkTarget::Entity {
+                            id: index.canonical(journal).to_string(),
+                        },
+                    });
+                }
+            }
+            // A link written in brackets is one of its block's links already.
+            Some(ValueType::Ref) => {
+                if let Value::Text(name) = item {
                     let link = Link {
                         name,
                         qualifiers: Vec::new(),
                     };
-                    PropertyValue::Link {
-                        key: link_key(&link),
-                        name: link.name,
-                    }
+                    add_link(index, &link, links);
                 }
-                v => property_value(&v),
-            })
-            .collect();
-        return match value {
-            Value::List(_) => PropertyValue::List { items },
-            _ if items.len() == 1 => items.remove(0),
-            _ => PropertyValue::List { items },
-        };
+            }
+            _ => {}
+        }
     }
-    if matches!(
-        index.schema(key).value_type,
-        ValueType::Date | ValueType::Anniversary
-    ) {
-        let item = |v: &Value| match day_journal(index, v) {
+}
+
+/// A property's value as `key`'s schema reads it: a reference's items are
+/// links whether or not they were written in brackets, a date is a link to
+/// its journal, a day is shown in its canonical form, and any other text
+/// shows the links written in it. In a union each item is read as the first
+/// member that reads it.
+pub(crate) fn typed_property_value(index: &Index, key: &str, value: &Value) -> PropertyValue {
+    let schema = index.schema(key);
+    let item = |v: Value| match (schema.member(&v), v) {
+        (Some(ValueType::Ref), Value::Text(name)) => {
+            let link = Link {
+                name,
+                qualifiers: Vec::new(),
+            };
+            PropertyValue::Link {
+                key: link_key(&link),
+                name: link.name,
+            }
+        }
+        (Some(ValueType::Date | ValueType::Anniversary), v) => match day_journal(index, &v) {
             Some((day, _)) => PropertyValue::Link {
                 key: day.clone(),
                 name: day,
             },
-            None => property_value(v),
-        };
-        return match value {
-            Value::List(items) => PropertyValue::List {
-                items: items.iter().map(item).collect(),
-            },
-            v => item(v),
-        };
-    }
-    if index.schema(key).value_type == ValueType::Day {
+            None => property_value(&v),
+        },
         // Shown in its canonical form, whichever way it was written.
-        let item = |v: &Value| match v {
-            Value::Text(text) => text.parse::<Day>().map_or_else(
-                |_| property_value(v),
-                |day| PropertyValue::Text {
-                    text: day.to_string(),
-                },
-            ),
-            v => property_value(v),
-        };
-        return match value {
-            Value::List(items) => PropertyValue::List {
-                items: items.iter().map(item).collect(),
-            },
-            v => item(v),
-        };
+        (Some(ValueType::Day), Value::Text(text)) => PropertyValue::Text {
+            text: text.parse::<Day>().map_or(text, |day| day.to_string()),
+        },
+        (_, v) => property_value(&v),
+    };
+    let mut items: Vec<PropertyValue> = schema.items(value).into_iter().map(item).collect();
+    match value {
+        Value::List(_) => PropertyValue::List { items },
+        _ if items.len() == 1 => items.remove(0),
+        // Names split out of one piece of text.
+        _ => PropertyValue::List { items },
     }
-    property_value(value)
 }
 
 pub(crate) fn property_value(value: &Value) -> PropertyValue {
@@ -502,48 +467,28 @@ pub struct Use {
 }
 
 /// The links a property's value makes: those written in brackets, and for a
-/// reference property the names written without, and for a date property the
-/// journal of each day, as [`typed_property_value`] reads them.
+/// reference the names written without, and for a date the journal of its
+/// day, as [`typed_property_value`] reads them. Each item of a union is read
+/// as the first member that reads it.
 fn value_links(index: &Index, key: &str, value: &Value) -> Vec<Link> {
-    if matches!(
-        index.schema(key).value_type,
-        ValueType::Date | ValueType::Anniversary
-    ) {
-        let mut links: Vec<Link> = links_of(value).into_iter().cloned().collect();
-        links.extend(
-            day_items(value)
-                .into_iter()
-                .filter_map(|v| day_journal(index, v))
+    let schema = index.schema(key);
+    schema
+        .items(value)
+        .into_iter()
+        .filter_map(|item| match (schema.member(&item), item) {
+            (_, Value::Link(link)) => Some(link),
+            (Some(ValueType::Ref), Value::Text(name)) => Some(Link {
+                name,
+                qualifiers: Vec::new(),
+            }),
+            (Some(ValueType::Date | ValueType::Anniversary), item) => day_journal(index, &item)
                 .map(|(day, _)| Link {
                     name: day,
                     qualifiers: Vec::new(),
                 }),
-        );
-        return links;
-    }
-    if index.schema(key).value_type != ValueType::Ref {
-        return links_of(value).into_iter().cloned().collect();
-    }
-    ref_items(value)
-        .into_iter()
-        .filter_map(|item| match item {
-            Value::Link(link) => Some(link),
-            Value::Text(name) => Some(Link {
-                name,
-                qualifiers: Vec::new(),
-            }),
             _ => None,
         })
         .collect()
-}
-
-/// The links in a property's value, which may be a list of them.
-fn links_of(value: &Value) -> Vec<&Link> {
-    match value {
-        Value::Link(link) => vec![link],
-        Value::List(items) => items.iter().flat_map(links_of).collect(),
-        Value::Text(_) | Value::BlockRef(_) => Vec::new(),
-    }
 }
 
 impl View {

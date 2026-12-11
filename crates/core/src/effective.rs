@@ -54,19 +54,24 @@ impl Index {
         };
         for p in &info.properties {
             let key = normalise_name(&p.key);
-            let reference = self.schema(&key).value_type == ValueType::Ref;
+            let schema = self.schema(&key);
             let items = own.entry(key).or_default();
             let values: Vec<Option<Value>> = match &p.value {
                 None => vec![None],
                 // A reference property's text is a list of names, written
                 // with or without brackets.
-                Some(v) if reference => ref_items(v).into_iter().map(Some).collect(),
+                Some(v) if schema.has(ValueType::Ref) => {
+                    ref_items(v).into_iter().map(Some).collect()
+                }
                 Some(Value::List(list)) => list.iter().cloned().map(Some).collect(),
                 Some(v) => vec![Some(v.clone())],
             };
             for value in values {
+                // In a union, only an item that reads as a `ref` is a name.
                 items.push(Item {
-                    target: value.as_ref().and_then(|v| self.target(v, reference)),
+                    target: value
+                        .as_ref()
+                        .and_then(|v| self.target(v, schema.member(v) == Some(ValueType::Ref))),
                     value,
                     from: None,
                 });
