@@ -59,4 +59,5 @@ export class ScrollMemory {
 }
 
 // `path` never contains a newline, so the pair can't be confused with another.
-const key = (place: Place) => `${place.path}\n${place.main ?? ''}`;
+const key = (place: Place) =>
+  `${place.path}\n${place.main ?? ''}\n${place.link ?? ''}`;

@@ -76,7 +76,7 @@ if (typeof document !== 'undefined') {
  * undone, and aren't remembered.
  */
 export function ScrollRestore() {
-  const { path, main } = useView();
+  const { path, main, link } = useView();
 
   // `/` only redirects to home, and shows no page of its own to remember.
   const home = path === '/' && !main;
@@ -85,7 +85,7 @@ export function ScrollRestore() {
     if (!pane || home) {
       return;
     }
-    const target = memory.arrive({ path, main });
+    const target = memory.arrive({ path, main, link });
     const apply = () => {
       pane.scrollTop = target;
     };
@@ -118,7 +118,7 @@ export function ScrollRestore() {
       }
     }
     return stop;
-  }, [path, main, home]);
+  }, [path, main, link, home]);
 
   return null;
 }

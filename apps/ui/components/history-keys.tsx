@@ -6,6 +6,9 @@ import { useRouter } from 'next/navigation';
 
 import { useView } from './use-view';
 
+import type { Graph } from '@/lib/graph';
+
+import { useGraph } from '@/lib/use-graph';
 import { PlaceHistory, placeOpened, type Place } from '@/lib/history';
 
 /**
@@ -36,21 +39,34 @@ if (opened) {
   history.observe(opened);
 }
 
+function exists(graph: Graph, { main }: Place): boolean {
+  if (!main) {
+    return true;
+  }
+  try {
+    graph.entity(main);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function HistoryKeys() {
   const router = useRouter();
+  const graph = useGraph();
   const view = useView();
   const latest = useRef(view);
   latest.current = view;
 
   // Whatever the main pane shows is recorded, however it got there: a link,
   // search, or the browser's own back button. `/` only redirects to home.
-  const { path, main } = view;
+  const { path, main, link } = view;
   useEffect(() => {
     if (path === '/' && !main) {
       return;
     }
-    history.observe({ path, main });
-  }, [path, main]);
+    history.observe({ path, main, link });
+  }, [path, main, link]);
 
   useEffect(() => {
     const go = (place: Place | undefined) => {
@@ -73,10 +89,12 @@ export function HistoryKeys() {
       }
       e.preventDefault();
       e.stopPropagation();
-      go(back ? history.back() : history.forward());
+      // An entity that has been deleted since is skipped, not shown as an error.
+      const usable = (place: Place) => exists(graph, place);
+      go(back ? history.back(usable) : history.forward(usable));
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [router]);
+  }, [router, graph]);
   return null;
 }

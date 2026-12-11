@@ -80,3 +80,37 @@ test('the pane showing the address it opened at is not a second visit', () => {
   history.observe({ path: '/all/', main: null });
   expect(history.back()).toBeUndefined();
 });
+
+test('every page of the app is a place, not only the sidebar ones', () => {
+  for (const path of [
+    '/settings/',
+    '/virtual-entities/',
+    '/devices/',
+    '/stats/',
+    '/sync/',
+    '/check/',
+    '/about/',
+  ]) {
+    expect(placeAt(path, '')).toEqual({ path, main: null });
+  }
+});
+
+test('a disambiguation page is a place for its link, and not for another', () => {
+  const one = placeAt('/disambiguate/', '?link=Mercury')!;
+  expect(one).toEqual({ path: '/disambiguate/', main: null, link: 'Mercury' });
+  const history = new PlaceHistory();
+  history.observe(one);
+  history.observe(placeAt('/disambiguate/', '?link=Venus')!);
+  expect(history.back()).toEqual(one);
+});
+
+test('places that are not usable are stepped over in both directions', () => {
+  const history = visited('a', 'b', 'c', 'd');
+  const usable = (p: Place) => p.main !== 'b' && p.main !== 'c';
+  expect(history.back(usable)).toEqual(at('a'));
+  expect(history.back(usable)).toBeUndefined();
+  expect(history.forward(usable)).toEqual(at('d'));
+  expect(history.forward(usable)).toBeUndefined();
+  // Nothing usable behind leaves it where it was.
+  expect(history.back()).toEqual(at('c'));
+});

@@ -5,7 +5,10 @@ import { parseView, type View } from './nav';
  * panel is deliberately not part of it, so opening, closing and reordering
  * secondaries is never a step in the history.
  */
-export type Place = Pick<View, 'path' | 'main'>;
+export interface Place extends Pick<View, 'path' | 'main'> {
+  /** On `/disambiguate/`, the link being disambiguated: without it the page can't be shown again. */
+  link?: string | null;
+}
 
 /**
  * The place an address is, as far as can be told without the graph, or
@@ -18,8 +21,11 @@ export function placeAt(pathname: string, search: string): Place | undefined {
   if (pathname.startsWith('/page/')) {
     return undefined;
   }
-  const { path, main } = parseView(pathname, new URLSearchParams(search));
-  return path === '/' && !main ? undefined : { path, main };
+  const { path, main, link } = parseView(pathname, new URLSearchParams(search));
+  if (path === '/' && !main) {
+    return undefined;
+  }
+  return link ? { path, main, link } : { path, main };
 }
 
 /**
@@ -41,7 +47,12 @@ export function placeOpened(): Place | undefined {
 }
 
 export const samePlace = (a: Place, b: Place) =>
-  a.path === b.path && a.main === b.main;
+  a.path === b.path &&
+  a.main === b.main &&
+  (a.link ?? null) === (b.link ?? null);
+
+/** Whether a place can be shown again: an entity that has been deleted can't. */
+export type Usable = (place: Place) => boolean;
 
 /**
  * The main pane's own back/forward history. The browser's would also replay
@@ -88,16 +99,28 @@ export class PlaceHistory {
     this.visit(place);
   }
 
-  /** Steps back and returns where to, or `undefined` at the start. */
-  back(): Place | undefined {
-    return this.at > 0 ? this.step(this.at - 1) : undefined;
+  /**
+   * Steps back and returns where to, or `undefined` at the start. Places that
+   * aren't `usable` are stepped over, and stay in the history in case they
+   * come back (an undo of a deletion).
+   */
+  back(usable: Usable = () => true): Place | undefined {
+    for (let to = this.at - 1; to >= 0; to--) {
+      if (usable(this.places[to]!)) {
+        return this.step(to);
+      }
+    }
+    return undefined;
   }
 
-  /** Steps forward and returns where to, or `undefined` at the end. */
-  forward(): Place | undefined {
-    return this.at < this.places.length - 1
-      ? this.step(this.at + 1)
-      : undefined;
+  /** Steps forward as `back` steps back, or returns `undefined` at the end. */
+  forward(usable: Usable = () => true): Place | undefined {
+    for (let to = this.at + 1; to < this.places.length; to++) {
+      if (usable(this.places[to]!)) {
+        return this.step(to);
+      }
+    }
+    return undefined;
   }
 
   private step(to: number): Place {
