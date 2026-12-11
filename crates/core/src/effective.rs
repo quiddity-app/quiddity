@@ -99,12 +99,26 @@ impl Index {
         let ids: Vec<BlockId> = self.entities().map(|e| e.id).collect();
         let mut effective: HashMap<BlockId, Effective> =
             ids.iter().map(|&id| (id, self.own_items(id))).collect();
+        self.derive_effective(&mut effective);
+        let inverse = self.inverse_references(&effective);
+        let through = self.through_references(&effective, &ids);
+        self.through = through;
+        self.effective = effective;
+        self.inverse = inverse
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect();
+    }
+
+    /// Adds to each entity's own values what it gets from the entities it
+    /// refers to, until a round adds nothing.
+    fn derive_effective(&self, effective: &mut HashMap<BlockId, Effective>) {
         let own_keys: HashMap<BlockId, BTreeSet<String>> = effective
             .iter()
             .map(|(&id, eff)| (id, eff.keys().cloned().collect()))
             .collect();
         let mut seen: HashMap<(BlockId, String), HashSet<Identity>> = HashMap::new();
-        for (&id, eff) in &effective {
+        for (&id, eff) in &*effective {
             for (key, items) in eff {
                 seen.insert(
                     (id, key.clone()),
@@ -120,7 +134,7 @@ impl Index {
         // earlier round. So a chain costs what it holds, not what it holds
         // for each link of it.
         let mut referrers: HashMap<BlockId, BTreeSet<(BlockId, String)>> = HashMap::new();
-        for (&id, eff) in &effective {
+        for (&id, eff) in &*effective {
             for (key, items) in eff {
                 for t in items.iter().filter_map(|i| i.target) {
                     referrers.entry(t).or_default().insert((id, key.clone()));
@@ -129,96 +143,8 @@ impl Index {
         }
         let mut delta: HashMap<BlockId, Effective> = effective.clone();
         while !delta.is_empty() {
-            // What to derive from: a value to follow and the entity it goes
-            // to, and whether that value is itself new. In the order of the
-            // entity, then the property, then what it goes to.
-            let mut follows: BTreeMap<(BlockId, String, BlockId), bool> = BTreeMap::new();
-            for (&id, eff) in &delta {
-                for (key, items) in eff {
-                    for t in items.iter().filter_map(|i| i.target) {
-                        follows.insert((id, key.clone(), t), true);
-                    }
-                }
-                for (row, key) in referrers.get(&id).into_iter().flatten() {
-                    follows.entry((*row, key.clone(), id)).or_insert(false);
-                }
-            }
-            let mut additions: Vec<(BlockId, String, Item)> = Vec::new();
-            for ((id, key, t), new_link) in follows {
-                let schema = self.schema(&key);
-                let key = &key;
-                let Some(full) = effective.get(&t) else {
-                    continue;
-                };
-                // A value newly followed brings all of what is there; one
-                // followed before brings what is new there.
-                let theirs = if new_link {
-                    full
-                } else if let Some(new) = delta.get(&t) {
-                    new
-                } else {
-                    continue;
-                };
-                if schema.transitive {
-                    for item in theirs.get(key).into_iter().flatten() {
-                        additions.push((
-                            id,
-                            key.clone(),
-                            Item {
-                                from: item.from.or(Some(t)),
-                                ..item.clone()
-                            },
-                        ));
-                    }
-                }
-                if let Some(through) = &schema.through {
-                    for item in theirs.get(&normalise_name(through)).into_iter().flatten() {
-                        additions.push((
-                            id,
-                            key.clone(),
-                            Item {
-                                from: item.from.or(Some(t)),
-                                ..item.clone()
-                            },
-                        ));
-                    }
-                }
-                if schema.inherits {
-                    for (k, their_items) in theirs {
-                        if k == key
-                            || NOT_INHERITED.contains(&k.as_str())
-                            || own_keys[&id].contains(k)
-                        {
-                            continue;
-                        }
-                        for item in their_items {
-                            additions.push((
-                                id,
-                                k.clone(),
-                                Item {
-                                    from: item.from.or(Some(t)),
-                                    ..item.clone()
-                                },
-                            ));
-                        }
-                    }
-                }
-                if schema.symmetric && new_link {
-                    let name = self.entity(id).map(|e| e.name.clone()).unwrap_or_default();
-                    additions.push((
-                        t,
-                        key.clone(),
-                        Item {
-                            value: Some(Value::Link(Link {
-                                name,
-                                qualifiers: Vec::new(),
-                            })),
-                            target: Some(id),
-                            from: Some(id),
-                        },
-                    ));
-                }
-            }
+            let follows = follows_of(&delta, &referrers);
+            let additions = self.additions(&follows, effective, &delta, &own_keys);
             delta.clear();
             for (id, key, item) in additions {
                 let new = seen
@@ -244,11 +170,81 @@ impl Index {
                 }
             }
         }
+    }
 
-        // The other way round: for each inverse label, who refers to whom,
-        // and whether directly by any of the properties with that label.
+    /// What one round derives: for each value to follow, the transitive,
+    /// `##through`, inherited and symmetric values it brings.
+    fn additions(
+        &self,
+        follows: &BTreeMap<(BlockId, String, BlockId), bool>,
+        effective: &HashMap<BlockId, Effective>,
+        delta: &HashMap<BlockId, Effective>,
+        own_keys: &HashMap<BlockId, BTreeSet<String>>,
+    ) -> Vec<(BlockId, String, Item)> {
+        let mut additions: Vec<(BlockId, String, Item)> = Vec::new();
+        for ((id, key, t), &new_link) in follows {
+            let (id, t) = (*id, *t);
+            let schema = self.schema(key);
+            let Some(full) = effective.get(&t) else {
+                continue;
+            };
+            // A value newly followed brings all of what is there; one
+            // followed before brings what is new there.
+            let theirs = if new_link {
+                full
+            } else if let Some(new) = delta.get(&t) {
+                new
+            } else {
+                continue;
+            };
+            let brought = |from: &String| {
+                theirs
+                    .get(from)
+                    .into_iter()
+                    .flatten()
+                    .map(|item| (id, key.clone(), inherited(item, t)))
+            };
+            if schema.transitive {
+                additions.extend(brought(key));
+            }
+            if let Some(through) = &schema.through {
+                additions.extend(brought(&normalise_name(through)));
+            }
+            if schema.inherits {
+                additions.extend(inheriting(id, t, key, theirs, &own_keys[&id]));
+            }
+            if schema.symmetric && new_link {
+                additions.push(self.symmetric(id, t, key));
+            }
+        }
+        additions
+    }
+
+    /// The other side of a symmetric relation: `to` refers back to `id`.
+    fn symmetric(&self, id: BlockId, to: BlockId, key: &str) -> (BlockId, String, Item) {
+        let name = self.entity(id).map(|e| e.name.clone()).unwrap_or_default();
+        (
+            to,
+            key.to_owned(),
+            Item {
+                value: Some(Value::Link(Link {
+                    name,
+                    qualifiers: Vec::new(),
+                })),
+                target: Some(id),
+                from: Some(id),
+            },
+        )
+    }
+
+    /// The other way round: for each inverse label, who refers to whom, and
+    /// whether directly by any of the properties with that label.
+    fn inverse_references(
+        &self,
+        effective: &HashMap<BlockId, Effective>,
+    ) -> HashMap<(String, BlockId), BTreeMap<BlockId, bool>> {
         let mut inverse: HashMap<(String, BlockId), BTreeMap<BlockId, bool>> = HashMap::new();
-        for (&id, eff) in &effective {
+        for (&id, eff) in effective {
             for (key, items) in eff {
                 let Some(label) = self.schema(key).inverse.as_deref().map(normalise_name) else {
                     continue;
@@ -264,15 +260,22 @@ impl Index {
                 }
             }
         }
+        inverse
+    }
 
-        // What a `##through` property's values are written as the values of:
-        // the subclasses of a class, for a page to nest under it.
+    /// What a `##through` property's values are written as the values of:
+    /// the subclasses of a class, for a page to nest under it.
+    fn through_references(
+        &self,
+        effective: &HashMap<BlockId, Effective>,
+        ids: &[BlockId],
+    ) -> HashMap<(String, BlockId), Vec<BlockId>> {
         let mut through: HashMap<(String, BlockId), Vec<BlockId>> = HashMap::new();
         for (key, schema) in &self.schemas {
             let Some(via) = schema.through.as_deref().map(normalise_name) else {
                 continue;
             };
-            for &id in &ids {
+            for &id in ids {
                 let written = effective[&id].get(&via).into_iter().flatten();
                 for t in written
                     .filter(|i| i.from.is_none())
@@ -290,12 +293,7 @@ impl Index {
         for list in through.values_mut() {
             list.sort();
         }
-        self.through = through;
-        self.effective = effective;
-        self.inverse = inverse
-            .into_iter()
-            .map(|(k, v)| (k, v.into_iter().collect()))
-            .collect();
+        through
     }
 
     /// The values of `key` an entity effectively has: its own, those a
@@ -402,6 +400,59 @@ impl Index {
             .iter()
             .filter_map(|(key, s)| Some((normalise_name(s.inverse.as_deref()?), key.clone())))
             .collect()
+    }
+}
+
+/// A value to follow, and the entity it goes to, for each row (an entity's
+/// property) that has a new value to follow or follows something with one:
+/// whether the value is itself new. In the order of the entity, then the
+/// property, then what it goes to.
+fn follows_of(
+    delta: &HashMap<BlockId, Effective>,
+    referrers: &HashMap<BlockId, BTreeSet<(BlockId, String)>>,
+) -> BTreeMap<(BlockId, String, BlockId), bool> {
+    let mut follows = BTreeMap::new();
+    for (&id, eff) in delta {
+        for (key, items) in eff {
+            for t in items.iter().filter_map(|i| i.target) {
+                follows.insert((id, key.clone(), t), true);
+            }
+        }
+        for (row, key) in referrers.get(&id).into_iter().flatten() {
+            follows.entry((*row, key.clone(), id)).or_insert(false);
+        }
+    }
+    follows
+}
+
+/// What `id` inherits from what `via` has, other than the property it
+/// follows `via` by, what is never inherited, and what it has of its own.
+fn inheriting(
+    id: BlockId,
+    via: BlockId,
+    followed_by: &str,
+    theirs: &Effective,
+    own_keys: &BTreeSet<String>,
+) -> Vec<(BlockId, String, Item)> {
+    theirs
+        .iter()
+        .filter(|(k, _)| {
+            *k != followed_by && !NOT_INHERITED.contains(&k.as_str()) && !own_keys.contains(*k)
+        })
+        .flat_map(|(k, items)| {
+            items
+                .iter()
+                .map(move |item| (id, k.clone(), inherited(item, via)))
+        })
+        .collect()
+}
+
+/// An item as the entity that follows `via` has it: from `via`, unless it
+/// already says where it came from.
+fn inherited(item: &Item, via: BlockId) -> Item {
+    Item {
+        from: item.from.or(Some(via)),
+        ..item.clone()
     }
 }
 
