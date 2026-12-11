@@ -590,3 +590,86 @@ fn mcp_offers_editing_only_with_editable() {
     drop(editable.stdin.take());
     editable.process.wait().unwrap();
 }
+
+/// One HTTP/1.1 POST of `body` to `addr`, with `host` as its `Host`: the
+/// status line and everything after it.
+fn post(addr: &str, host: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    write!(
+        stream,
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply
+}
+
+/// `--http` serves MCP on a socket and keeps standard output for the one line
+/// that says where, answers a client, refuses a `Host` it wasn't told of, and
+/// stops cleanly on a signal.
+#[cfg(unix)]
+#[test]
+fn mcp_serves_http_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graph = tmp.path().join("g");
+    run(node(&graph).arg("init"));
+    let mut process = node(&graph)
+        .args(["mcp", "--local", "127.0.0.1:0", "--http", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(process.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let addr = line
+        .trim()
+        .strip_prefix("listening on http://")
+        .unwrap_or_else(|| panic!("unexpected first line {line:?}"))
+        .to_owned();
+
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    })
+    .to_string();
+    let reply = post(&addr, &addr, &initialize);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    assert!(reply.contains("\"name\":\"quiddity\""), "{reply}");
+    let rebound = post(&addr, "evil.example", &initialize);
+    assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
+
+    let pid = process.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(process.wait().unwrap().success());
+}
+
+/// `--allow-host` means nothing without `--http`.
+#[test]
+fn mcp_allow_host_needs_http() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graph = tmp.path().join("g");
+    let output = node(&graph)
+        .args(["mcp", "--allow-host", "example.com"])
+        .output()
+        .unwrap();
+    // Clap's usage error, not the missing graph this one would also fail on.
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--http"), "{stderr}");
+}
