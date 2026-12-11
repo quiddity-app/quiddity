@@ -737,6 +737,13 @@ jobs:
         # Sonar blames new code by history, so it needs all of it.
         fetch-depth: 0
         persist-credentials: false
+    # The newest release tag the commit has, so SonarCloud's "previous version"
+    # is the last release: a regression over the codebase shows against it.
+    # `--abbrev=0`, because a name with a commit count and hash would be a new
+    # version on every analysis. The checkout has every tag (`fetch-depth: 0`).
+    # `unstable` is the release feed's moving tag, not a release.
+    - id: version
+      run: echo "tag=$(git describe --tags --abbrev=0 --exclude=unstable)" >> "$GITHUB_OUTPUT"
     # Each report in a directory of its own, whatever the file is called.
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
@@ -773,6 +780,7 @@ jobs:
         # at the same place on every runner.
         args: |
           -Dsonar.rust.lcov.reportPaths=${{ github.workspace }}/rust-coverage/lcov.info,${{ github.workspace }}/app-coverage/lcov.info
+          -Dsonar.projectVersion=${{ steps.version.outputs.tag }}
           -Dsonar.testExecutionReportPaths=${{ github.workspace }}/ui-test-results/sonar-tests.xml
           -Dsonar.coverage.jacoco.xmlReportPaths=${{ github.workspace }}/kotlin-coverage/report.xml,${{ github.workspace }}/kotlin-coverage-connectivity/report.xml
 
