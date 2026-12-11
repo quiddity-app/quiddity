@@ -12,8 +12,14 @@
 //! blocks, and rename and delete pages: for an agent that keeps its memory here.
 
 use std::collections::{BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::fmt::Write as _;
+use std::sync::Arc;
+use std::time::Duration;
 
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
@@ -22,9 +28,13 @@ use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::transport::stdio_pipes;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use tracing::debug;
+use tokio::net::TcpListener;
+use tokio::task::JoinSet;
+use tracing::{debug, warn};
 
 use crate::Peer;
 
@@ -656,3 +666,73 @@ pub async fn serve_stdio(
     }
     Ok(())
 }
+
+/// Serves MCP over streamable HTTP on `listener`, at any path, until `stop`
+/// finishes.
+///
+/// There is no authentication: whoever can reach the port can do what the
+/// tools allow, so bind it to loopback or put something in front of it.
+/// Requests are refused unless their `Host` is loopback or one of
+/// `allowed_hosts`, which stops a web page from reaching a local server by
+/// rebinding its DNS name.
+pub async fn serve_http(
+    peer: Peer,
+    access: Access,
+    listener: TcpListener,
+    allowed_hosts: Vec<String>,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
+    let mut config = StreamableHttpServerConfig::default();
+    config.allowed_hosts.extend(allowed_hosts);
+    let token = config.cancellation_token.clone();
+    let service = StreamableHttpService::new(
+        move || Ok(Mcp::new(peer.clone(), access)),
+        Arc::new(LocalSessionManager::default()),
+        config,
+    );
+    tokio::pin!(stop);
+    let mut connections = JoinSet::new();
+    loop {
+        let stream = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(e) => {
+                    // Running out of file descriptors, say: not the end of the server.
+                    warn!("accepting a connection failed: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            },
+            () = &mut stop => break,
+        };
+        let service = service.clone();
+        // Finished connections are collected as we go, so the set stays small.
+        while connections.try_join_next().is_some() {}
+        connections.spawn(async move {
+            let handler = service_fn(move |request: hyper::Request<_>| {
+                let service = service.clone();
+                async move { Ok::<_, Infallible>(service.handle(request).await) }
+            });
+            let connection = http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
+            if let Err(e) = connection.await {
+                debug!("an MCP connection ended badly: {e}");
+            }
+        });
+    }
+    debug!("stopping the MCP server");
+    token.cancel();
+    // A tool call that began before the stop may still be changing the graph,
+    // and the caller saves as soon as this returns, as it does after stdio.
+    // A connection that won't end must not hold the node up for ever.
+    let drained = tokio::time::timeout(SHUTDOWN_GRACE, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await;
+    if drained.is_err() {
+        warn!("some MCP connections were still open when the node stopped");
+    }
+    Ok(())
+}
+
+/// How long a stopping HTTP server waits for its connections to finish.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);

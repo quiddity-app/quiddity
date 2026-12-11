@@ -123,6 +123,9 @@ enum Command {
     /// assistant that can read the graph and add to it. Standard output is
     /// the protocol and nothing else, so what `serve` prints is logged
     /// instead (see `-v`). Ends when the client closes its end.
+    ///
+    /// With `--http ADDR` it serves streamable HTTP on `ADDR` instead, and
+    /// ends on Ctrl-C or SIGTERM.
     Mcp {
         /// A device allowed to connect. Repeat for more.
         #[arg(long)]
@@ -135,6 +138,15 @@ enum Command {
         /// default it can only add, since a mistake syncs to every device.
         #[arg(long)]
         editable: bool,
+        /// Serve MCP over streamable HTTP on this address rather than over
+        /// standard input and output. There is no authentication: use a
+        /// loopback address (`127.0.0.1:8080`) or put a proxy in front.
+        #[arg(long, value_name = "ADDR")]
+        http: Option<SocketAddr>,
+        /// A `Host` (a name, or `name:port`) an HTTP request may use besides
+        /// loopback, for when a proxy or another machine reaches the server.
+        #[arg(long, value_name = "HOST", requires = "http")]
+        allow_host: Vec<String>,
         #[command(flatten)]
         net: Net,
     },
@@ -395,20 +407,25 @@ async fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blo
 
 /// Finishes when the process is asked to stop: Ctrl-C, or on unix a client
 /// that ends it with SIGTERM.
-async fn interrupted() {
+///
+/// The handlers are installed when this is called, not when the future is
+/// first polled, so a caller can call it before saying it is ready: a signal
+/// sent as soon as that is read is then caught rather than fatal.
+fn interrupted() -> impl Future<Output = ()> {
     #[cfg(unix)]
-    {
-        let Ok(mut term) = signal(SignalKind::terminate()) else {
-            return std::future::pending().await;
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
+    let signals = signal(SignalKind::terminate())
+        .and_then(|term| Ok((term, signal(SignalKind::interrupt())?)))
+        .ok();
+    async move {
+        #[cfg(unix)]
+        if let Some((mut term, mut int)) = signals {
+            tokio::select! {
+                _ = int.recv() => {}
+                _ = term.recv() => {}
+            }
+            return;
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
+        tokio::signal::ctrl_c().await.ok();
     }
 }
 
@@ -611,6 +628,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             allow,
             allow_any,
             editable,
+            http,
+            allow_host,
             net,
         } => {
             // Unlike `serve`, a node with nobody to talk to is still of use
@@ -625,7 +644,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             } else {
                 Access::AddOnly
             };
-            mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
+            if let Some(addr) = http {
+                let stop = interrupted();
+                let listener = tokio::net::TcpListener::bind(addr).await?;
+                // Stdout is free in this mode. A caller that asked for port 0
+                // learns the port from this line.
+                println!("listening on http://{}", listener.local_addr()?);
+                mcp::serve_http(peer.clone(), access, listener, allow_host, stop).await?;
+            } else {
+                mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
+            }
             self::net(server.shutdown().await)?;
             store.save(peer.graph())?;
         }

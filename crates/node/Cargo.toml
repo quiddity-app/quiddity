@@ -22,8 +22,11 @@ jiff.workspace = true
 quiddity-core.workspace = true
 quiddity-identity.workspace = true
 quiddity-sync = { path = "../sync" }
-# MCP over stdio. No default features: they bring chrono, which nothing here uses.
-rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io"] }
+# MCP over stdio, and over streamable HTTP. No default features: they bring chrono, which nothing here uses.
+rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
+# Hosts the streamable HTTP service: rmcp provides a tower service, not a server.
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 serde.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
