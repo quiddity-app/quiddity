@@ -116,3 +116,86 @@ test("in an editor the keys stay with the editor and don't leave the page", asyn
   await expect(page).toHaveURL(/\/journals\/$/);
   await expect(editor).toBeFocused();
 });
+
+test('every page is a step: Settings, then Virtual entities, then an entity, and back through them', async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  await page.locator('main article > ul').getByText('Local-first').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' and [[Fresh]]');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  await page
+    .locator('main')
+    .getByRole('link', { name: 'Virtual entities', exact: true })
+    .click();
+  await expect(heading(page, 'Virtual entities')).toBeVisible();
+  await page.locator('main a[href*="/entity/"]').first().click();
+  await expect(page).toHaveURL(/\/entity\//);
+
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heading(page, 'Virtual entities')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heading(page, 'Settings')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heading(page, 'Quiddity')).toBeVisible();
+});
+
+test('back skips an entity that has since been deleted', async ({ page }) => {
+  await openEntity(page, 'Quiddity');
+  await page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'Loro' })
+    .first()
+    .click();
+  await expect(heading(page, 'Loro')).toBeVisible();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete Entity' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await expect(heading(page, 'Loro')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Journals' }).click();
+  await expect(page).toHaveURL(/\/journals\/$/);
+
+  // Loro has gone, so Back passes over it to where the person was before.
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heading(page, 'Quiddity')).toBeVisible();
+  await expect(page.getByText(/couldn.t load|not found/i)).toHaveCount(0);
+});
+
+test('back to a disambiguation page shows the same page again', async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  await page.locator('main article > ul').getByText('Local-first').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(
+    ' [[Mercury #type(planet)]] [[Mercury #type(metal)]] [[Mercury]]',
+  );
+  await page.keyboard.press('Escape');
+  await page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'Mercury' })
+    .last()
+    .click();
+  await expect(page.getByRole('heading', { name: /Which/ })).toContainText(
+    'Mercury',
+  );
+  await page
+    .locator('[data-candidate]')
+    .filter({ hasText: 'metal' })
+    .getByRole('link', { name: 'Mercury' })
+    .click();
+  await expect(heading(page, 'Mercury')).toBeVisible();
+
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page.getByRole('heading', { name: /Which/ })).toContainText(
+    'Mercury',
+  );
+  await expect(page.locator('[data-candidate]')).toHaveCount(2);
+});

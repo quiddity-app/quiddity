@@ -11,7 +11,7 @@ import type { EntityId } from './model';
  * the side pane's entities named in repeated `open` parameters.
  */
 export interface View {
-  /** The page shown when there is no `main` entity: `/journals/`, `/all/` or `/graph/`, or `/` for home. */
+  /** The page shown when there is no `main` entity: an app page such as `/journals/` or `/settings/`, or `/` for home. */
   path: string;
   main: EntityId | null;
   open: EntityId[];
@@ -40,6 +40,17 @@ function decode(segment: string): string {
   }
 }
 
+/**
+ * Every page of the app that isn't an entity's: the entrypoints, About and
+ * Disambiguation. Each is a place the main pane can be, so each is a step in
+ * its history.
+ */
+const pages = () => [
+  ...entrypoints.map((e) => e.href as string),
+  ABOUT_PATH,
+  '/disambiguate/',
+];
+
 export function parseView(
   pathname: string,
   params: URLSearchParams,
@@ -62,10 +73,7 @@ export function parseView(
 
     .filter(Boolean)
     .map((value) => (names ? (names.id(value) ?? value) : value));
-  const path =
-    ['/journals/', '/all/', '/graph/', '/disambiguate/'].find((p) =>
-      pathname.startsWith(p.slice(0, -1)),
-    ) ?? '/';
+  const path = pages().find((p) => pathname.startsWith(p.slice(0, -1))) ?? '/';
   const link = path === '/disambiguate/' ? params.get('link') : null;
   return {
     path,
