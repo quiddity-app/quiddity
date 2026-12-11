@@ -1,6 +1,7 @@
 import init, { Replica, mergeVersions } from './wasm/quiddity_wasm';
 import { debounce } from './debounce';
 import { Handed } from './share';
+import { trackBoot } from './boot-progress';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 
@@ -775,11 +776,17 @@ export function bootGraph(): Promise<Graph> {
   booted ??= (async () => {
     // Only making the replica needs the WASM, so it compiles while the
     // backend is chosen and the snapshot is on its way.
-    const loading = chooseBackend().then(async (chosen) => ({
-      backend: chosen,
-      snapshot: await chosen.load(),
-    }));
-    const [, { backend, snapshot }] = await Promise.all([wasmReady(), loading]);
+    const loading = trackBoot(
+      'Reading the graph',
+      chooseBackend().then(async (chosen) => ({
+        backend: chosen,
+        snapshot: await chosen.load(),
+      })),
+    );
+    const [, { backend, snapshot }] = await Promise.all([
+      trackBoot('Loading the engine', wasmReady()),
+      loading,
+    ]);
     const graph = new Graph(new Replica(snapshot), backend);
     // Before today's page is made, so nothing that arrives is missed.
     backend

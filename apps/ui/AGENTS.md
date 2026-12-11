@@ -39,6 +39,7 @@ the current entity in the middle, open secondaries on the right.
   the person did has been drawn and drops for what they do next. The sidebar
   and the references use it. `useRead` is for what must be right in the render
   that follows an edit (the page itself).
+- **Starting says what it is waiting for, and what failed.** `bootGraph` reports its two waits (the WASM engine, the snapshot from the shell) to `lib/boot-progress.ts`, which lives outside React so it outlives the tree failing. `StartupStatus` (in the root layout) names them after 1.5 seconds, and shows the failure with a reload button. `app/error.tsx` and `app/global-error.tsx` replace Next's default "This page couldn't load", which hid the reason. The page caches a failed start, so trying again reloads. Not covered by a page test yet: it needs a backend that stalls or fails.
 - **A push the shell doesn't answer in 15 seconds is taken as failed and retried** (`withTimeout`, `lib/timeout.ts`, in `Graph.flush`). Pushes are chained, so one that never returned (a webview the OS froze mid-call) would hold up every later edit for good while the cloud stayed green. Pushing again is safe: the shell imports what it has already. Not covered by a page test, since it would take the 15 seconds; `e2e/timeout.spec.ts` tests the timeout alone.
 - **Backends** (`backend-tauri.ts`, `backend-memory.ts`) are chosen at runtime.
   A backend may `subscribe` to what other devices change: the shell sends it
