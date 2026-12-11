@@ -1,6 +1,7 @@
 - How devices exchange a [[Graph]]'s changes, peer to peer. It is built in [[quiddity-sync]], which knows nothing of the network, and [[quiddity-node]], which runs it over [[iroh]].
 - Transport
 	- Each device is an iroh endpoint, identified by its endpoint ID, an Ed25519 public key. `quiddity-node id` prints it.
+	- Devices find each other by ID through n0's address lookup servers, and by [[iroh-mdns-address-lookup]] on the local network, so two devices on one wifi connect with no relay or internet. `--local` and `QUIDDITY_LOCAL` turn both off. On Android the app holds a multicast lock while its endpoint is listening, or the wifi chip would drop the packets ([[Background]]).
 	- Connections are authenticated QUIC. They use hole punching where they can and fall back to a relay. Quiddity could run its own relays.
 	- The protocol is `quiddity/sync/3`, by ALPN, and a change to the hello's encoding is a new name, so that a device on the old protocol is refused at connecting and not misread: [[Loro]] versions and updates, with [[Presence]] on the same stream.
 	- Which devices may connect is the [[Device list]].

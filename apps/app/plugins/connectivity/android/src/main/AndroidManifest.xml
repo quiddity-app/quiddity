@@ -3,4 +3,8 @@
     <!-- To be told when the default network changes. A normal permission: it is
         granted on installing, and asks nothing of the user. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- To take the multicast lock that lets mDNS packets through while the
+        screen is off or the chip is saving power. Also normal: granted on
+        installing. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 </manifest>

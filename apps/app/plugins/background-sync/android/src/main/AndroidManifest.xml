@@ -8,6 +8,10 @@
         service runs, and ends, without it being granted. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- For the multicast lock a run holds, so that mDNS gets through. Normal:
+        granted on installing. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
     <application>
         <service
             android:name=".SyncHoldService"

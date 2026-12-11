@@ -1,5 +1,7 @@
 package uk.co.aylett.quiddity.sync
 
+import android.content.Context
+import android.content.ContextWrapper
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 
@@ -8,6 +10,7 @@ class FakeBackend(
     var outcome: Int = Outcome.SETTLED,
     var isOutstanding: () -> Boolean = { false },
     var failure: Throwable? = null,
+    var during: () -> Unit = {},
 ) : SyncBackend {
     data class Call(val dataDir: String, val identifier: String, val timeoutSecs: Int, val blobs: Boolean)
 
@@ -15,6 +18,7 @@ class FakeBackend(
 
     override fun syncOnce(dataDir: String, identifier: String, timeoutSecs: Int, blobs: Boolean): Int {
         failure?.let { throw it }
+        during()
         calls += Call(dataDir, identifier, timeoutSecs, blobs)
         return outcome
     }
@@ -42,5 +46,24 @@ fun waitUntil(what: String, condition: () -> Boolean) {
     while (!condition()) {
         if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what")
         Thread.sleep(20)
+    }
+}
+
+/**
+ * A context whose wifi service is missing ([Wifi.Missing]) or refuses a lock
+ * ([Wifi.Refuses]), as a phone without wifi or one that has taken the
+ * permission away would be.
+ */
+class WifiTroubleContext(base: Context, private val trouble: Wifi) : ContextWrapper(base) {
+    enum class Wifi { Missing, Refuses }
+
+    override fun getApplicationContext(): Context = this
+
+    override fun getSystemService(name: String): Any? {
+        if (name != Context.WIFI_SERVICE) return super.getSystemService(name)
+        return when (trouble) {
+            Wifi.Missing -> null
+            Wifi.Refuses -> throw SecurityException("no multicast for you")
+        }
     }
 }
