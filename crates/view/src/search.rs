@@ -175,51 +175,96 @@ fn word_starts(chars: &[char]) -> Vec<bool> {
 pub fn fuzzy_match(query: &str, name: &str) -> Option<Match> {
     let query = query_chars(query);
     let (chars, spans) = compose(name);
-    let starts = word_starts(&chars);
-    let mut units = Vec::with_capacity(chars.len());
-    let mut folded = Vec::new();
-    for (src, &c) in chars.iter().enumerate() {
-        folded.clear();
-        push_folded(c, &mut folded);
-        units.extend(folded.iter().enumerate().map(|(k, &folded)| Unit {
-            folded,
-            src,
-            first: k == 0,
-        }));
-    }
-    let (m, n) = (query.len(), units.len());
+    let name = Name::new(chars);
+    let (m, n) = (query.len(), name.units.len());
     if m == 0 || m > n {
         return None;
     }
 
-    let fits = |i: usize, j: usize| {
-        let (q, u) = (&query[i], &units[j]);
+    let (best, from) = align(&query, &name);
+    let (end, score) = best_end(&best[m - 1])?;
+
+    let mut at = vec![0; m];
+    at[m - 1] = end;
+    for i in (1..m).rev() {
+        at[i - 1] = from[i][at[i]];
+    }
+    Some(Match {
+        // Shorter names beat longer ones that match the same way.
+        score: score.saturating_sub(i32::try_from(name.chars.len()).unwrap_or(i32::MAX)),
+        ranges: utf16_runs(
+            &at.iter()
+                .map(|&u| spans[name.units[u].src])
+                .collect::<Vec<_>>(),
+        ),
+    })
+}
+
+/// A name prepared for matching: its characters, where its words start, and
+/// the units it folds to.
+struct Name {
+    chars: Vec<char>,
+    starts: Vec<bool>,
+    units: Vec<Unit>,
+}
+
+impl Name {
+    fn new(chars: Vec<char>) -> Self {
+        let starts = word_starts(&chars);
+        let mut units = Vec::with_capacity(chars.len());
+        let mut folded = Vec::new();
+        for (src, &c) in chars.iter().enumerate() {
+            folded.clear();
+            push_folded(c, &mut folded);
+            units.extend(folded.iter().enumerate().map(|(k, &folded)| Unit {
+                folded,
+                src,
+                first: k == 0,
+            }));
+        }
+        Self {
+            chars,
+            starts,
+            units,
+        }
+    }
+
+    /// Whether the query's `i`th character may be matched at the `j`th unit.
+    fn fits(&self, query: &[QueryChar], i: usize, j: usize) -> bool {
+        let (q, u) = (&query[i], &self.units[j]);
         q.folded == u.folded
             && (!q.word_start
                 || (u.first
-                    && (starts[u.src] || (q.typed.is_uppercase() && chars[u.src] == q.typed))))
-    };
-    let here = |i: usize, j: usize| {
-        let u = &units[j];
+                    && (self.starts[u.src]
+                        || (q.typed.is_uppercase() && self.chars[u.src] == q.typed))))
+    }
+
+    /// What matching the query's `i`th character at the `j`th unit scores on
+    /// its own.
+    fn here(&self, query: &[QueryChar], i: usize, j: usize) -> i32 {
+        let u = &self.units[j];
         MATCH
-            + if u.first && starts[u.src] {
+            + if u.first && self.starts[u.src] {
                 WORD_START
             } else {
                 0
             }
-            + if u.first && chars[u.src] == query[i].typed {
+            + if u.first && self.chars[u.src] == query[i].typed {
                 SAME_CASE
             } else {
                 0
             }
-    };
+    }
+}
 
-    // best[i][j]: the best score with query[i] matched at chars[j]; from[i][j]
-    // is where query[i - 1] was in that alignment.
+/// `best[i][j]`: the best score with `query[i]` matched at unit `j`;
+/// `from[i][j]` is where `query[i - 1]` was in that alignment.
+fn align(query: &[QueryChar], name: &Name) -> (Vec<Vec<Option<i32>>>, Vec<Vec<usize>>) {
+    let (m, n) = (query.len(), name.units.len());
     let mut best = vec![vec![None::<i32>; n]; m];
     let mut from = vec![vec![0usize; n]; m];
-    for j in (0..n).filter(|&j| fits(0, j)) {
-        best[0][j] = Some(here(0, j) + if j == 0 { PREFIX } else { 0 });
+    for j in (0..n).filter(|&j| name.fits(query, 0, j)) {
+        best[0][j] = Some(name.here(query, 0, j) + if j == 0 { PREFIX } else { 0 });
     }
     for i in 1..m {
         // The best earlier match that leaves a gap before j, as j advances.
@@ -229,7 +274,7 @@ pub fn fuzzy_match(query: &str, name: &str) -> Option<Match> {
                 let earlier = best[i - 1][j - 2].map(|s| (s, j - 2));
                 gapped = gapped.into_iter().chain(earlier).max_by_key(|&(s, _)| s);
             }
-            if !fits(i, j) {
+            if !name.fits(query, i, j) {
                 continue;
             }
             let adjacent = best[i - 1][j - 1].map(|s| (s + ADJACENT, j - 1));
@@ -241,31 +286,23 @@ pub fn fuzzy_match(query: &str, name: &str) -> Option<Match> {
             else {
                 continue;
             };
-            best[i][j] = Some(score + here(i, j));
+            best[i][j] = Some(score + name.here(query, i, j));
             from[i][j] = k;
         }
     }
+    (best, from)
+}
 
-    // The earliest of the equally good ends, so the answer doesn't depend on
-    // iteration order.
-    let (end, score) = (0..n).filter_map(|j| best[m - 1][j].map(|s| (j, s))).fold(
-        None,
-        |top: Option<(usize, i32)>, (j, s)| match top {
+/// The earliest of the equally good ends, so the answer doesn't depend on
+/// iteration order.
+fn best_end(last: &[Option<i32>]) -> Option<(usize, i32)> {
+    last.iter()
+        .enumerate()
+        .filter_map(|(j, s)| s.map(|s| (j, s)))
+        .fold(None, |top: Option<(usize, i32)>, (j, s)| match top {
             Some((_, t)) if t >= s => top,
             _ => Some((j, s)),
-        },
-    )?;
-
-    let mut at = vec![0; m];
-    at[m - 1] = end;
-    for i in (1..m).rev() {
-        at[i - 1] = from[i][at[i]];
-    }
-    Some(Match {
-        // Shorter names beat longer ones that match the same way.
-        score: score.saturating_sub(i32::try_from(chars.len()).unwrap_or(i32::MAX)),
-        ranges: utf16_runs(&at.iter().map(|&u| spans[units[u].src]).collect::<Vec<_>>()),
-    })
+        })
 }
 
 /// The spans of the matched characters, in order, as runs: spans that touch
