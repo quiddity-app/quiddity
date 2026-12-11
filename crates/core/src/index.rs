@@ -396,15 +396,19 @@ impl Index {
             let Some(value) = &property.value else {
                 continue;
             };
-            let value_type = self.schema(&property.key).value_type;
-            match value_type {
-                ValueType::Day | ValueType::Anniversary => {
-                    collect_days(&self.read_days(value), value_type, &mut days);
+            // Each item is of the first type in a union that reads it.
+            let schema = self.schema(&property.key);
+            for item in schema.items(value) {
+                let item = self.read_days(&item);
+                match schema.member(&item) {
+                    Some(t @ (ValueType::Day | ValueType::Anniversary)) => {
+                        collect_days(&item, t, &mut days);
+                    }
+                    Some(t @ (ValueType::Date | ValueType::DateTime)) => {
+                        collect_dates(&item, t, &mut dates);
+                    }
+                    _ => {}
                 }
-                ValueType::Date | ValueType::DateTime => {
-                    collect_dates(&self.read_days(value), value_type, &mut dates);
-                }
-                _ => {}
             }
         }
         if days.is_empty() && dates.is_empty() {
@@ -432,11 +436,10 @@ impl Index {
             let Some(value) = &property.value else {
                 continue;
             };
-            if self.schema(&property.key).value_type != ValueType::Ref {
-                continue;
-            }
-            for item in ref_items(value) {
-                if let Value::Text(name) = item
+            let schema = self.schema(&property.key);
+            for item in schema.items(value) {
+                if schema.member(&item) == Some(ValueType::Ref)
+                    && let Value::Text(name) = item
                     && !name.trim().is_empty()
                 {
                     links.push(Link {
@@ -876,38 +879,30 @@ impl Index {
     }
 }
 
-/// The days a `day` or `anniversary` property's value gives, ignoring what
-/// can't be read, which is flagged elsewhere.
-fn collect_days(value: &Value, value_type: ValueType, days: &mut BTreeSet<Day>) {
-    match value {
-        Value::List(items) => items.iter().for_each(|v| collect_days(v, value_type, days)),
-        Value::Text(text) => days.extend(match value_type {
+/// The day a `day` or `anniversary` item gives, ignoring what can't be read,
+/// which is flagged elsewhere.
+fn collect_days(item: &Value, value_type: ValueType, days: &mut BTreeSet<Day>) {
+    if let Value::Text(text) = item {
+        days.extend(match value_type {
             ValueType::Day => text.parse().ok(),
             _ => text.trim().parse().ok().map(Day::of),
-        }),
-        _ => {}
+        });
     }
 }
 
-/// The dates a `date` or `datetime` value gives. A `datetime` is on the day it
+/// The date a `date` or `datetime` item gives. A `datetime` is on the day it
 /// is written with, whatever its offset.
-fn collect_dates(value: &Value, value_type: ValueType, dates: &mut BTreeSet<Date>) {
-    match value {
-        Value::List(items) => items
-            .iter()
-            .for_each(|v| collect_dates(v, value_type, dates)),
-        Value::Text(text) => {
-            let text = text.trim();
-            dates.extend(match value_type {
-                ValueType::DateTime => text
-                    .parse::<jiff::Timestamp>()
-                    .ok()
-                    .and_then(|_| text.split(['T', 't', ' ']).next())
-                    .and_then(|day| day.parse::<Date>().ok()),
-                _ => text.parse::<Date>().ok(),
-            });
-        }
-        _ => {}
+fn collect_dates(item: &Value, value_type: ValueType, dates: &mut BTreeSet<Date>) {
+    if let Value::Text(text) = item {
+        let text = text.trim();
+        dates.extend(match value_type {
+            ValueType::DateTime => text
+                .parse::<jiff::Timestamp>()
+                .ok()
+                .and_then(|_| text.split(['T', 't', ' ']).next())
+                .and_then(|day| day.parse::<Date>().ok()),
+            _ => text.parse::<Date>().ok(),
+        });
     }
 }
 

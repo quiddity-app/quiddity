@@ -20,7 +20,7 @@ alias:: [Meta-properties, meta-property, ## properties]
 - The meta-properties
 	- | Written | Says |
 	  |---|---|
-	  | `##value-type(date)` | how values are read: `text`, `number`, `boolean`, `date`, `datetime`, `day`, `anniversary` or `ref` |
+	  | `##value-type(date)` | how values are read: `text`, `number`, `boolean`, `date`, `datetime`, `day`, `anniversary` or `ref`, or a union of them: see [[Properties]] |
 	  | `##values(query)` | which entities a value may refer to |
 	  | `##applies-to(query)` | which entities may have the property |
 	  | `##cardinality(0..1)` | how many values an entity may have |
@@ -65,7 +65,7 @@ alias:: [Meta-properties, meta-property, ## properties]
 	- Linked references split in two: the entities with a day, latest first, each with its day beside its name, and then those without, by name. The day is also what a [[Journal]] is sorted by there, so the two are sorted together. Inverse lists are not yet split this way. [[Links]]
 - Flags
 	- Like the rest of a schema, meta-properties never reject anything: the text is what it is, and what doesn't fit is flagged where it is written. A flagged line is ringed, and says why when hovered over. A flag with no line to go on, such as a property the entity should have and doesn't, is listed under the entity's title.
-	- A value that isn't of the `##value-type`.
+	- A value that isn't of the `##value-type`, or of none of its types if it is a union.
 	- A reference whose target doesn't match `##values`. A link to nowhere is not flagged: it has no target to judge.
 	- An entity that has a property but doesn't match its `##applies-to`. Only the properties it writes itself are checked.
 	- More values than `##cardinality` allows, or fewer. Fewer includes none at all, where `##applies-to` says the entity should have the property: with `##applies-to(#type(person))` and `##cardinality(1)`, a person without one is flagged.

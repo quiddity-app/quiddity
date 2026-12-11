@@ -32,6 +32,64 @@ pub enum ValueType {
     Ref,
 }
 
+/// What a property's values may be: one value type, or a union of several,
+/// tried in order. A value is the first member it reads as, so
+/// `boolean | day | anniversary` takes `yes`, `1st March` and `1984-03-01`
+/// each as the member that reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueTypes {
+    first: ValueType,
+    rest: Vec<ValueType>,
+}
+
+impl ValueTypes {
+    /// Just `value_type`.
+    #[must_use]
+    pub const fn one(value_type: ValueType) -> Self {
+        Self {
+            first: value_type,
+            rest: Vec::new(),
+        }
+    }
+
+    /// The members, in the order they are tried.
+    pub fn iter(&self) -> impl Iterator<Item = ValueType> + '_ {
+        std::iter::once(self.first).chain(self.rest.iter().copied())
+    }
+
+    #[must_use]
+    pub fn contains(&self, value_type: ValueType) -> bool {
+        self.iter().any(|t| t == value_type)
+    }
+
+    /// Reads `day | anniversary`: names from [`VALUE_TYPES`] between bars.
+    /// A name repeated is kept once, where it first appears.
+    fn parse(s: &str) -> Option<Self> {
+        let mut types: Vec<ValueType> = Vec::new();
+        for name in s.split('|') {
+            let t = lookup(&normalise_name(name), VALUE_TYPES)?;
+            if !types.contains(&t) {
+                types.push(t);
+            }
+        }
+        let rest = types.split_off(1);
+        Some(Self {
+            first: types[0],
+            rest,
+        })
+    }
+}
+
+impl fmt::Display for ValueTypes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<_> = self
+            .iter()
+            .map(|t| format!("{t:?}").to_lowercase())
+            .collect();
+        write!(f, "{}", names.join(" | "))
+    }
+}
+
 /// How many values an entity may have of a property, counting each item of
 /// a list and each instance: UML's multiplicity, `0..1` or `1..*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +145,7 @@ impl fmt::Display for Cardinality {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertySchema {
-    pub value_type: ValueType,
+    pub value_types: ValueTypes,
     /// `##values`: which entities a reference may refer to.
     pub values: Option<Query>,
     /// `##applies-to`: which entities may have the property.
@@ -126,7 +184,7 @@ impl PropertySchema {
     #[must_use]
     pub const fn of(value_type: ValueType, cardinality: Cardinality) -> Self {
         Self {
-            value_type,
+            value_types: ValueTypes::one(value_type),
             values: None,
             applies_to: None,
             cardinality,
@@ -136,6 +194,35 @@ impl PropertySchema {
             symmetric: false,
             through: None,
             date_for: None,
+        }
+    }
+
+    /// Whether `value_type` is one of the types a value may be.
+    #[must_use]
+    pub fn has(&self, value_type: ValueType) -> bool {
+        self.value_types.contains(value_type)
+    }
+
+    /// The type a single value reads as: the first member that reads it.
+    /// `None` if none does, which is a mismatch.
+    #[must_use]
+    pub fn member(&self, item: &Value) -> Option<ValueType> {
+        self.value_types
+            .iter()
+            .find(|&t| coerce_scalar(item, t).is_ok())
+    }
+
+    /// A value's items, each of which has a type of its own: a list's
+    /// elements, and for a property that may be a `ref`, the names its text
+    /// is split into.
+    #[must_use]
+    pub fn items(&self, value: &Value) -> Vec<Value> {
+        if self.has(ValueType::Ref) {
+            return ref_items(value);
+        }
+        match value {
+            Value::List(items) => items.iter().flat_map(|v| self.items(v)).collect(),
+            v => vec![v.clone()],
         }
     }
 
@@ -178,14 +265,14 @@ impl PropertySchema {
                     None
                 }
                 (_, None) => Some("needs a parameter".to_owned()),
-                (Meta::ValueType, Some(p)) => match lookup(&normalise_name(p), VALUE_TYPES) {
+                (Meta::ValueType, Some(p)) => match ValueTypes::parse(p) {
                     Some(t) => {
-                        self.value_type = t;
+                        self.value_types = t;
                         typed = true;
                         None
                     }
                     None => Some(
-                        "expected text, number, boolean, date, datetime, day, anniversary or ref"
+                        "expected text, number, boolean, date, datetime, day, anniversary or ref, alone or as a union such as `day | anniversary`"
                             .to_owned(),
                     ),
                 },
@@ -230,9 +317,9 @@ impl PropertySchema {
             || self.through.is_some();
         if !typed {
             if relates {
-                self.value_type = ValueType::Ref;
+                self.value_types = ValueTypes::one(ValueType::Ref);
             } else if self.date_for.is_some() {
-                self.value_type = ValueType::Date;
+                self.value_types = ValueTypes::one(ValueType::Date);
             }
         }
         (self, flags)
@@ -320,35 +407,45 @@ pub struct Mismatch {
 }
 
 /// Reads a value according to a schema. A list is always allowed, and is
-/// read item by item.
+/// read item by item, each as the first member of a union that reads it.
 pub fn coerce(value: &Value, schema: &PropertySchema) -> Result<Typed, Mismatch> {
-    if schema.value_type == ValueType::Ref {
-        return coerce_refs(value);
+    let types = &schema.value_types;
+    if types.contains(ValueType::Ref) {
+        return coerce_refs(value, types);
     }
     match value {
         Value::List(items) => items
             .iter()
-            .map(|v| coerce_scalar(v, schema.value_type))
+            .map(|v| coerce_item(v, types))
             .collect::<Result<_, _>>()
             .map(Typed::List),
-        _ => coerce_scalar(value, schema.value_type),
+        _ => coerce_item(value, types),
     }
 }
 
-/// Reads a reference property's value by its items, so that bare text and
-/// links read alike (`a, b` is `[[a]], [[b]]`), and one item is no list.
-fn coerce_refs(value: &Value) -> Result<Typed, Mismatch> {
+/// Reads one item as the first of `types` that reads it.
+fn coerce_item(value: &Value, types: &ValueTypes) -> Result<Typed, Mismatch> {
+    types
+        .iter()
+        .find_map(|t| coerce_scalar(value, t).ok())
+        .ok_or_else(|| mismatch(&types.to_string(), value))
+}
+
+/// Reads the value of a property that may be a reference by its items, so
+/// that bare text and links read alike (`a, b` is `[[a]], [[b]]`), and one
+/// item is no list.
+fn coerce_refs(value: &Value, types: &ValueTypes) -> Result<Typed, Mismatch> {
     let mut items = ref_items(value);
     let typed = items
         .iter()
-        .map(|v| coerce_scalar(v, ValueType::Ref))
+        .map(|v| coerce_item(v, types))
         .collect::<Result<Vec<_>, _>>()?;
     match (value, typed.len()) {
         (Value::List(_), _) | (_, 2..) => Ok(Typed::List(typed)),
         (_, 1) => Ok(typed.into_iter().next().expect("one item")),
         // Nothing but commas and space.
         _ => Err(mismatch(
-            "ref",
+            &types.to_string(),
             &items.pop().unwrap_or_else(|| value.clone()),
         )),
     }
@@ -383,7 +480,7 @@ fn coerce_scalar(value: &Value, value_type: ValueType) -> Result<Typed, Mismatch
         })),
         _ => None,
     };
-    parsed.ok_or_else(|| mismatch(&format!("{value_type:?}").to_lowercase(), value))
+    parsed.ok_or_else(|| mismatch(&ValueTypes::one(value_type).to_string(), value))
 }
 
 fn mismatch(expected: &str, found: &Value) -> Mismatch {
@@ -414,8 +511,8 @@ mod tests {
         );
         assert_eq!(flags, []);
         assert_eq!(
-            schema.value_type,
-            ValueType::Number,
+            schema.value_types,
+            ValueTypes::one(ValueType::Number),
             "an explicit type wins"
         );
         assert_eq!(schema.applies_to, parse_query("#type(film)").ok());
@@ -426,9 +523,17 @@ mod tests {
         let (schema, flags) = read("##date-for(#class(Sermon))");
         assert_eq!(flags, []);
         assert_eq!(schema.date_for, parse_query("#class(Sermon)").ok());
-        assert_eq!(schema.value_type, ValueType::Date, "a date is implied");
+        assert_eq!(
+            schema.value_types,
+            ValueTypes::one(ValueType::Date),
+            "a date is implied"
+        );
         let (schema, _) = read("##date-for(x)\n##value-type(datetime)");
-        assert_eq!(schema.value_type, ValueType::DateTime, "unless it says");
+        assert_eq!(
+            schema.value_types,
+            ValueTypes::one(ValueType::DateTime),
+            "unless it says"
+        );
 
         let (schema, flags) = read("##through(parent)");
         assert_eq!(flags, []);
@@ -455,13 +560,56 @@ mod tests {
             "##symmetric",
             "##through(x)",
         ] {
-            assert_eq!(read(meta).0.value_type, ValueType::Ref, "{meta}");
+            assert_eq!(
+                read(meta).0.value_types,
+                ValueTypes::one(ValueType::Ref),
+                "{meta}"
+            );
             let typed = format!("{meta}\n##value-type(text)");
-            assert_eq!(read(&typed).0.value_type, ValueType::Text, "{typed}");
+            assert_eq!(
+                read(&typed).0.value_types,
+                ValueTypes::one(ValueType::Text),
+                "{typed}"
+            );
         }
         for meta in ["##applies-to(x)", "##cardinality(1)", "##nonsense"] {
-            assert_eq!(read(meta).0.value_type, ValueType::Text, "{meta}");
+            assert_eq!(
+                read(meta).0.value_types,
+                ValueTypes::one(ValueType::Text),
+                "{meta}"
+            );
         }
+    }
+
+    #[test]
+    fn a_union_is_tried_in_order() {
+        let (schema, flags) = read("##value-type(boolean | Day | anniversary | day)");
+        assert_eq!(flags, []);
+        assert_eq!(
+            schema.value_types.to_string(),
+            "boolean | day | anniversary",
+            "a repeat is kept once"
+        );
+        let member = |s: &str| schema.member(&t(s));
+        assert_eq!(member("yes"), Some(ValueType::Boolean));
+        assert_eq!(member("1st March"), Some(ValueType::Day));
+        assert_eq!(member("1984-03-01"), Some(ValueType::Anniversary));
+        assert_eq!(member("soon"), None);
+        assert_eq!(
+            coerce(&Value::List(vec![t("no"), t("1st March")]), &schema),
+            Ok(Typed::List(vec![
+                Typed::Boolean(false),
+                Typed::Day("1st March".parse().unwrap())
+            ]))
+        );
+        assert_eq!(
+            coerce(&t("soon"), &schema).unwrap_err().expected,
+            "boolean | day | anniversary"
+        );
+
+        // The first member that reads a value wins, even if a later one would.
+        let (schema, _) = read("##value-type(text | day)");
+        assert_eq!(schema.member(&t("1st March")), Some(ValueType::Text));
     }
 
     #[test]

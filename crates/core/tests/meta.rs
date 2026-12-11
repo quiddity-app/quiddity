@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::schema::{Cardinality, ValueType};
+use quiddity_core::schema::{Cardinality, ValueType, ValueTypes};
 use quiddity_core::syntax::{Query, Value, normalise_name, parse_query};
 use quiddity_core::{BlockId, Flag, Graph, Index, Result};
 
@@ -317,8 +317,8 @@ fn transitive_types() -> Result<()> {
     let index = Index::build(&graph)?;
     assert_eq!(found(&index, "#type(plant)"), ["Oak", "tree"]);
     assert_eq!(
-        index.schema("type").value_type,
-        ValueType::Ref,
+        index.schema("type").value_types,
+        ValueTypes::one(ValueType::Ref),
         "the built-in type is still a reference"
     );
     Ok(())
@@ -670,10 +670,13 @@ fn builtins_can_be_overridden() -> Result<()> {
     let index = Index::build(&graph)?;
     let title = index.schema("Title");
     assert_eq!(
-        (title.value_type, title.cardinality),
-        (ValueType::Number, Cardinality::ANY)
+        (title.value_types.clone(), title.cardinality),
+        (ValueTypes::one(ValueType::Number), Cardinality::ANY)
     );
-    assert_eq!(index.schema("favourite").value_type, ValueType::Boolean);
+    assert_eq!(
+        index.schema("favourite").value_types,
+        ValueTypes::one(ValueType::Boolean)
+    );
     Ok(())
 }
 
@@ -699,8 +702,8 @@ fn tag_lines_are_flagged_only_when_they_have_no_value() -> Result<()> {
     assert_eq!(index.flags(bare), [missing.clone(), missing]);
     assert_eq!(index.flags(property), [], "not an unknown meta-property");
     assert_eq!(
-        index.schema("rating").value_type,
-        ValueType::Number,
+        index.schema("rating").value_types,
+        ValueTypes::one(ValueType::Number),
         "the rest of its schema is read"
     );
     Ok(())
@@ -748,7 +751,10 @@ fn journal_lines_are_flagged_when_they_are_not_a_day() -> Result<()> {
         [bad("must be a day written like 2026-10-25")],
         "flagged for its date, not as an unknown meta-property"
     );
-    assert_eq!(index.schema("rating").value_type, ValueType::Number);
+    assert_eq!(
+        index.schema("rating").value_types,
+        ValueTypes::one(ValueType::Number)
+    );
     Ok(())
 }
 
@@ -762,10 +768,13 @@ fn an_entity_named_for_a_property_defines_it_by_name_alone() -> Result<()> {
     assert_eq!(index.property_entity("rating"), Some(rating));
     assert_eq!(index.property_entity(" RATING "), Some(rating));
     assert!(index.defines_property(rating));
-    assert_eq!(index.schema("rating").value_type, ValueType::Number);
     assert_eq!(
-        index.schema("Rating").value_type,
-        ValueType::Number,
+        index.schema("rating").value_types,
+        ValueTypes::one(ValueType::Number)
+    );
+    assert_eq!(
+        index.schema("Rating").value_types,
+        ValueTypes::one(ValueType::Number),
         "by key, however written"
     );
     assert!(index.flags(rating).is_empty());
@@ -783,7 +792,10 @@ fn a_name_two_entities_share_defines_nothing() -> Result<()> {
     assert_eq!(index.property_entity("twin"), None);
     assert!(!index.defines_property(first));
     assert_eq!(index.flags(first), [Flag::MetaOutsideProperty]);
-    assert_ne!(index.schema("twin").value_type, ValueType::Number);
+    assert_ne!(
+        index.schema("twin").value_types,
+        ValueTypes::one(ValueType::Number)
+    );
     Ok(())
 }
 
@@ -980,5 +992,132 @@ fn a_date_is_a_backlink_on_its_own_day_only() -> Result<()> {
         "the day as written"
     );
     assert_eq!(on("2027-10-25"), ["Later"], "not every year");
+    Ok(())
+}
+
+/// Each item of a union is read as the first member that reads it, so that
+/// a date-like member keeps the backlinks it has on its own, and a flag says
+/// every member it could have been.
+#[test]
+fn a_union_reads_each_item_as_the_first_member_that_fits() -> Result<()> {
+    let graph = Graph::new();
+    entity(
+        &graph,
+        "died",
+        "type:: property\n##value-type(boolean | day | anniversary | date)",
+    )?;
+    for day in ["2025-03-01", "2026-03-01", "2026-03-02", "1984-03-01"] {
+        quiddity_core::create_journal(&graph, day.parse().unwrap())?;
+    }
+    entity(&graph, "Alive", "died:: no")?;
+    entity(&graph, "Annual", "died:: 1st March")?;
+    entity(&graph, "Born", "died:: [yes, 1984-03-01]")?;
+    entity(&graph, "Linked", "died:: [[2026-03-02]]")?;
+    entity(&graph, "Unsure", "died:: soon")?;
+    let index = Index::build(&graph)?;
+    let on = |day| linked_from(&index, day);
+    assert_eq!(on("2025-03-01"), ["Annual", "Born"]);
+    assert_eq!(on("2026-03-01"), ["Annual", "Born"]);
+    assert_eq!(
+        on("2026-03-02"),
+        ["Linked"],
+        "a link to a journal is a date"
+    );
+    assert_eq!(
+        on("1984-03-01"),
+        ["Annual", "Born"],
+        "a full date is an anniversary here, as it comes before `date`"
+    );
+
+    let flags = |name| index.flags(index.named(name)[0]);
+    for fine in ["Alive", "Annual", "Born", "Linked"] {
+        assert_eq!(flags(fine), [], "{fine}");
+    }
+    let unsure = flags("Unsure");
+    let [Flag::Mismatch { mismatch, .. }] = unsure.as_slice() else {
+        panic!("one mismatch");
+    };
+    assert_eq!(mismatch.expected, "boolean | day | anniversary | date");
+    Ok(())
+}
+
+/// A union with `ref` reads the names in its text, and only an item that
+/// isn't a member before it is one.
+#[test]
+fn a_union_with_ref_links_only_the_names() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "died", "type:: property\n##value-type(day | ref)")?;
+    let place = entity(&graph, "Iona", "")?;
+    let who = entity(&graph, "Columba", "died:: 9th June, Iona")?;
+    let index = Index::build(&graph)?;
+    assert_eq!(index.flags(who), []);
+    let from: Vec<_> = index
+        .backlinks(place)
+        .iter()
+        .map(|b| index.entity_of(b.source).unwrap())
+        .collect();
+    assert_eq!(from, [who]);
+    assert!(index.mention("9th June").is_empty(), "a day is not a name");
+    assert_eq!(targets(&index, who, "died"), BTreeSet::from([place]));
+    Ok(())
+}
+
+#[test]
+fn a_union_with_an_unknown_member_is_flagged() -> Result<()> {
+    let graph = Graph::new();
+    entity(
+        &graph,
+        "died",
+        "type:: property\n##value-type(day | colour)",
+    )?;
+    let index = Index::build(&graph)?;
+    assert!(matches!(
+        index.flags(index.named("died")[0]).as_slice(),
+        [Flag::BadMeta { .. }]
+    ));
+    assert_eq!(index.schema("died").value_types.to_string(), "text");
+    Ok(())
+}
+
+/// A link to a journal is read as that day whichever way the list is
+/// written, so `anniversary | ref` makes the same backlinks for both.
+#[test]
+fn a_union_reads_a_linked_journal_whether_or_not_it_is_in_a_list() -> Result<()> {
+    let graph = Graph::new();
+    entity(
+        &graph,
+        "died",
+        "type:: property\n##value-type(anniversary | ref)",
+    )?;
+    for day in ["1984-03-01", "2026-03-01"] {
+        quiddity_core::create_journal(&graph, day.parse().unwrap())?;
+    }
+    entity(&graph, "Bare", "died:: [[1984-03-01]], Iona")?;
+    entity(&graph, "Listed", "died:: [ [[1984-03-01]], Iona ]")?;
+    let index = Index::build(&graph)?;
+    assert_eq!(linked_from(&index, "2026-03-01"), ["Bare", "Listed"]);
+    Ok(())
+}
+
+/// A link to a journal is a day for a `date` and for an `anniversary`, each
+/// alone, but not for a property that is neither.
+#[test]
+fn a_link_to_a_journal_is_a_date_or_an_anniversary_and_nothing_else() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "opened", "type:: property\n##value-type(date)")?;
+    entity(&graph, "born", "type:: property\n##value-type(anniversary)")?;
+    entity(&graph, "noted", "type:: property\n##value-type(number)")?;
+    quiddity_core::create_journal(&graph, "2026-10-25".parse().unwrap())?;
+    entity(&graph, "Dated", "opened:: [[2026-10-25]]")?;
+    entity(&graph, "Annual", "born:: [[2026-10-25]]")?;
+    entity(&graph, "Counted", "noted:: [[2026-10-25]]")?;
+    let index = Index::build(&graph)?;
+    let flags = |name| index.flags(index.named(name)[0]);
+    assert_eq!(flags("Dated"), []);
+    assert_eq!(flags("Annual"), []);
+    assert!(matches!(
+        flags("Counted").as_slice(),
+        [Flag::Mismatch { .. }]
+    ));
     Ok(())
 }
