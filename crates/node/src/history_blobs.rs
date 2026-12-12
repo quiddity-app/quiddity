@@ -12,7 +12,7 @@
 //! tidies history, since rebuilding a commit's state costs about a second on
 //! a graph of tens of thousands of blocks and its manifest lists every entity.
 
-use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph};
+use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph, Scanned};
 
 use crate::blobs::{BlobError, Blobs, Hash};
 
@@ -55,6 +55,17 @@ impl Blobs {
             });
         }
         Ok(entities)
+    }
+
+    /// The blocks of the content with this digest, as a scan of the graph
+    /// that made it read them: the base for [`Graph::rebase`], which needs no
+    /// op log, only what a device that wrote the commit's content left here.
+    pub async fn read_base(&self, digest: Digest) -> Result<Vec<Scanned>, BlobError> {
+        let mut base = Vec::new();
+        for entity in self.read_content(digest).await? {
+            base.extend(Chunk::scan(entity.blocks)?);
+        }
+        Ok(base)
     }
 }
 
