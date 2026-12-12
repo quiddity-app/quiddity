@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "uk.co.aylett.quiddity.sync"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24
@@ -80,7 +80,7 @@ configurations.configureEach {
 apply(from = "../../robolectric.gradle.kts")
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.9.0")
+    implementation("androidx.core:core-ktx:1.19.1")
     // The type of the activity Tauri hands a plugin's lifecycle callbacks. Its
     // own module keeps it to itself, so it is declared here for what we override.
     implementation("androidx.appcompat:appcompat:1.6.0")
