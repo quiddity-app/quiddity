@@ -1261,18 +1261,76 @@ export function draw(
   };
 }
 
-const OPTIONS: [keyof GraphShow, string][] = [
-  ['propertyLinks', 'Property links'],
-  ['journals', 'Journal pages'],
-  ['emptyLeaves', 'Empty leaf pages'],
-  ['orphans', 'Orphan pages'],
+const OPTIONS: [keyof GraphShow, string, string][] = [
+  [
+    'propertyLinks',
+    'Property links',
+    'Draws the faint lines a property makes. A book with author:: [[Jane]] is joined to the `author` property, and so is Jane. Off, only links written in the text are drawn.',
+  ],
+  [
+    'journals',
+    'Journal pages',
+    'Shows the daily journal pages and their links. Off, they are left out, and so are pages only a journal links to, unless Orphan pages is ticked.',
+  ],
+  [
+    'emptyLeaves',
+    'Empty leaf pages',
+    'Shows pages that have nothing written on them and are linked from just one place, usually a link made to a page nobody has written yet. Off, they are left out.',
+  ],
+  [
+    'orphans',
+    'Orphan pages',
+    'Shows pages with no links in or out, once the other choices have hidden what they hide. Off, they are left out.',
+  ],
 ];
+
+/** The circled "i" beside an option, which opens a note on what it controls.
+ * Pressing it again or Escape closes the note and keeps focus on the button. */
+function Info({
+  label,
+  open,
+  controls,
+  toggle,
+}: {
+  label: string;
+  open: boolean;
+  controls: string;
+  toggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-controls={open ? controls : undefined}
+      aria-label={`About ${label}`}
+      aria-expanded={open}
+      onClick={toggle}
+      className="grid size-5 shrink-0 place-items-center rounded-full border border-control text-xs italic leading-none hover:bg-surface coarse:size-11"
+    >
+      i
+    </button>
+  );
+}
+
+/** What an option's note says, beside its row. */
+function Note({ id, children }: { id: string; children: string }) {
+  return (
+    <p
+      id={id}
+      role="note"
+      className="max-w-72 rounded border border-border bg-surface p-2 text-xs text-ink-muted"
+    >
+      {children}
+    </p>
+  );
+}
 
 function Canvas() {
   const all = useRead((g) => g.connections());
   const [show, setShow] = useState<GraphShow>(HIDE_ALL);
   const [panel, setPanel] = useState(false);
   const [forces, setForces] = useState<Forces>(loadForces);
+  // The option whose note is open; one at a time keeps the panel short.
+  const [info, setInfo] = useState<string | null>(null);
   const panelId = useId();
   const data = useMemo(() => filterConnections(all, show), [all, show]);
   const view = useView();
@@ -1349,38 +1407,70 @@ function Canvas() {
           role="group"
           aria-label="Graph options"
           hidden={!panel}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && info !== null) {
+              e.stopPropagation();
+              setInfo(null);
+              e.currentTarget
+                .querySelector<HTMLElement>('button[aria-expanded="true"]')
+                ?.focus();
+            }
+          }}
           className="flex flex-col gap-1 rounded border border-border bg-surface/90 p-2 text-sm shadow-overlay"
         >
-          {OPTIONS.map(([key, label]) => (
-            <label key={key} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={show[key]}
-                onChange={(e) => {
-                  setShow({ ...show, [key]: e.target.checked });
-                }}
-              />
-              {label}
-            </label>
+          {OPTIONS.map(([key, label, help]) => (
+            <div key={key} className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <label className="flex flex-1 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={show[key]}
+                    onChange={(e) => {
+                      setShow({ ...show, [key]: e.target.checked });
+                    }}
+                  />
+                  {label}
+                </label>
+                <Info
+                  label={label}
+                  open={info === key}
+                  controls={`${panelId}-${key}`}
+                  toggle={() => {
+                    setInfo(info === key ? null : key);
+                  }}
+                />
+              </div>
+              {info === key && <Note id={`${panelId}-${key}`}>{help}</Note>}
+            </div>
           ))}
-          {FORCE_CONTROLS.map(({ key, label, min, max, step }) => (
-            <label
-              key={key}
-              className="flex items-center justify-between gap-2"
-            >
-              {label}
-              <input
-                type="range"
-                className="coarse:min-h-11"
-                min={min}
-                max={max}
-                step={step}
-                value={forces[key]}
-                onChange={(e) => {
-                  setForces({ ...forces, [key]: e.target.valueAsNumber });
-                }}
-              />
-            </label>
+          {FORCE_CONTROLS.map(({ key, label, min, max, step, help }) => (
+            <div key={key} className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <label className="flex flex-1 items-center justify-between gap-2">
+                  {label}
+                  <input
+                    type="range"
+                    className="coarse:min-h-11"
+                    min={min}
+                    max={max}
+                    step={step}
+                    value={forces[key]}
+                    onChange={(e) => {
+                      setForces({ ...forces, [key]: e.target.valueAsNumber });
+                    }}
+                  />
+                </label>
+                <Info
+                  label={label}
+                  open={info === key}
+                  controls={`${panelId}-${key}`}
+                  toggle={() => {
+                    setInfo(info === key ? null : key);
+                  }}
+                />
+              </div>
+              {info === key && <Note id={`${panelId}-${key}`}>{help}</Note>}
+            </div>
           ))}
           <Button
             compact

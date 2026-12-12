@@ -12,6 +12,7 @@
 	- Journal pages are the nodes `View::connections()` says are `journal`, and their links go with them.
 	- An empty leaf is a page with no content and exactly one link, which comes in from another page. No content means no words outside its title and its properties block, which is what `View::connections()` says is `empty`; a name nobody has made is empty. **A leaf is judged after journals and property links are hidden**, once: hiding one can leave the page that linked to it an orphan, but leaves aren't looked for again.
 	- An orphan is a page with no links in or out, **judged after journals and property links are hidden**. So hiding journals also hides the pages only they link to, and with property links off a page that only has a property is an orphan and goes too.
+	- **Each entry has a circled "i"** that opens a note saying what it controls: what a checkbox shows or leaves out, and for each slider what it does to the layout and what raising or lowering it looks like. One note is open at a time. The button says it is expanded, so a screen reader hears that, and pressing it again or Escape closes the note and leaves focus on the button. The slider notes are `help` in `FORCE_CONTROLS` (`lib/graph-forces.ts`), beside the weights they describe.
 	- Hidden entities lose their remembered position when the layout is next saved, and are placed afresh when shown. [[Properties]]
 - The drawing is d3 on a canvas, with React owning only the elements.
 	- `d3-force` lays it out, `d3-zoom` pans and zooms and `d3-drag` moves nodes. d3 owns what is drawn.
