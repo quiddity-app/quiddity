@@ -45,3 +45,9 @@ test('every default is within its slider', () => {
     expect(DEFAULT_FORCES[key]).toBeLessThanOrEqual(max);
   }
 });
+
+test('every slider says what it does', () => {
+  for (const { help } of FORCE_CONTROLS) {
+    expect(help.length).toBeGreaterThan(40);
+  }
+});

@@ -687,6 +687,32 @@ test('the options panel starts closed, with property links, journal pages, empty
   await expect(node(page, 'Quiddity')).toBeAttached();
 });
 
+test('each option has a note behind a circled i, which Escape closes', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openGraph(page);
+  await showOptions(page);
+  const i = options(page).getByRole('button', { name: 'About Node repulsion' });
+  await expect(i).toHaveAttribute('aria-expanded', 'false');
+  await i.click();
+  await expect(i).toHaveAttribute('aria-expanded', 'true');
+  await expect(options(page).getByRole('note')).toContainText(
+    'pushes every other away',
+  );
+  // One at a time.
+  await options(page)
+    .getByRole('button', { name: 'About Orphan pages' })
+    .click();
+  await expect(options(page).getByRole('note')).toHaveCount(1);
+  await expect(options(page).getByRole('note')).toContainText('no links');
+  await page.keyboard.press('Escape');
+  await expect(options(page).getByRole('note')).toHaveCount(0);
+  await expect(
+    options(page).getByRole('button', { name: 'About Orphan pages' }),
+  ).toBeFocused();
+});
+
 test('each option brings back what it names, and only that', async ({
   page,
 }) => {

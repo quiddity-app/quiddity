@@ -36,27 +36,59 @@ export interface ForceControl {
   min: number;
   max: number;
   step: number;
+  /** What it does to the layout, and what moving it looks like. */
+  help: string;
 }
 
 export const FORCE_CONTROLS: readonly ForceControl[] = [
-  { key: 'linkStrength', label: 'Link strength', min: 0, max: 3, step: 0.05 },
+  {
+    key: 'linkStrength',
+    label: 'Link strength',
+    min: 0,
+    max: 3,
+    step: 0.05,
+    help: 'How hard each link pulls the two entities it joins towards the length below. Raise it and linked entities snap together into tight clumps; lower it and links go slack, the graph sprawls and repulsion wins. At 0 links pull nothing, so repulsion, the pull to the middle and node spacing shape it.',
+  },
   {
     key: 'linkDegreeScaling',
     label: 'Link slack between hubs',
     min: 0,
     max: 2,
     step: 0.05,
+    help: "A link between two well-linked entities is made weaker, so hubs don't drag each other into a knot. This is how much weaker. At 0 every link pulls alike whatever its ends' links (a property link still pulls less than a written one), so hubs bunch up; at 1 (the usual) a link's pull is divided by the fewer links its two ends have; higher still lets hubs drift far apart and leaves their neighbours dangling loosely.",
   },
-  { key: 'linkDistance', label: 'Link length', min: 10, max: 200, step: 5 },
-  { key: 'repulsion', label: 'Node repulsion', min: 0, max: 200, step: 5 },
+  {
+    key: 'linkDistance',
+    label: 'Link length',
+    min: 10,
+    max: 200,
+    step: 5,
+    help: 'The length a link would like to be, before the other forces have their say. Raise it and the whole graph spreads out, with longer lines; lower it and everything draws in. It matters most when links are strong.',
+  },
+  {
+    key: 'repulsion',
+    label: 'Node repulsion',
+    min: 0,
+    max: 200,
+    step: 5,
+    help: "How hard every node pushes every other away, linked or not. Raise it and clusters spread out and separate; lower it and the graph packs together, and at 0 nothing pushes nodes apart except the room each keeps for itself (node spacing). It doesn't depend on a node's size.",
+  },
   {
     key: 'centring',
     label: 'Pull to the middle',
     min: 0,
     max: 0.2,
     step: 0.005,
+    help: 'How hard everything is pulled towards the middle. Raise it and the graph draws into a compact blob, and loose entities and separate groups crowd in around the main one; lower it and they drift outwards, so unconnected pieces can end up far apart.',
   },
-  { key: 'spacing', label: 'Node spacing', min: 1, max: 3, step: 0.05 },
+  {
+    key: 'spacing',
+    label: 'Node spacing',
+    min: 1,
+    max: 3,
+    step: 0.05,
+    help: "How much room a node keeps to itself, as a multiple of its own size, so that nodes don't overlap. Raise it and big nodes keep their distance; at 1 they just touch. It only matters where nodes are crowded.",
+  },
 ];
 
 const KEY = 'quiddity.graph-forces';
