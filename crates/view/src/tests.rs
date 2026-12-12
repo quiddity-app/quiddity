@@ -317,6 +317,19 @@ mod queries {
     }
 
     #[test]
+    fn undated_references_are_in_natural_order() {
+        let v = view_with(|g| {
+            g.create_entity("Target", &[]).unwrap();
+            for title in ["Page 10", "Page 2", "صفحة ١٢", "صفحة ٩"] {
+                let page = g.create_entity(title, &[]).unwrap();
+                note(g, page, "[[Target]]");
+            }
+        });
+        let refs = v.references(&id_of(&v, "Target")).unwrap();
+        assert_eq!(titles(&refs), ["Page 2", "Page 10", "صفحة ٩", "صفحة ١٢"]);
+    }
+
+    #[test]
     fn references_list_journals_first_and_newest_first() {
         let v = view_with(|g| {
             let index = Index::build(g).unwrap();
@@ -334,6 +347,49 @@ mod queries {
             titles(&refs),
             ["2026-10-25", "2026-10-24", "2026-10-23", "Zed"]
         );
+    }
+
+    #[test]
+    fn entities_are_listed_in_natural_order_whatever_the_script() {
+        let v = view_with(|g| {
+            for title in [
+                "1 Corinthians 11",
+                "1 Corinthians 9",
+                "سورة ١٢",
+                "سورة ٩",
+                "第１２章",
+                "第９章",
+                "Глава 10",
+                "Глава 2",
+                "banana",
+                "Apple",
+            ] {
+                g.create_entity(title, &[]).unwrap();
+            }
+        });
+        let listed: Vec<String> = v.entities().unwrap().into_iter().map(|e| e.title).collect();
+        assert_eq!(
+            listed,
+            [
+                "1 Corinthians 9",
+                "1 Corinthians 11",
+                "Apple",
+                "banana",
+                "Глава 2",
+                "Глава 10",
+                "سورة ٩",
+                "سورة ١٢",
+                "第９章",
+                "第１２章",
+            ]
+        );
+        let summaries: Vec<String> = v
+            .summaries()
+            .unwrap()
+            .into_iter()
+            .map(|s| s.title)
+            .collect();
+        assert_eq!(summaries, listed, "every list follows the same order");
     }
 
     #[test]

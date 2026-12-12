@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use quiddity_core::syntax::normalise_name;
+use quiddity_core::syntax::{natural_key, normalise_name};
 use quiddity_core::{BlockId, Identity, Index, Scanned};
 use serde::Serialize;
 
@@ -181,7 +181,7 @@ impl View {
         stats.sort_by_cached_key(|s| {
             (
                 std::cmp::Reverse(s.links),
-                s.title.to_lowercase(),
+                natural_key(&s.title),
                 s.id.clone(),
             )
         });

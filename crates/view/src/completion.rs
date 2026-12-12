@@ -5,11 +5,10 @@
 //! habits are what get completed. They are read from the index, which is
 //! the same on every device.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use quiddity_core::schema::ValueType;
-use quiddity_core::syntax::{PropertyStyle, format_value, normalise_name};
+use quiddity_core::syntax::{PropertyStyle, format_value, natural_cmp, normalise_name};
 use serde::Serialize;
 
 use crate::search::fuzzy_match;
@@ -85,7 +84,7 @@ impl View {
         hits.sort_by(|(a, x), (b, y)| {
             b.cmp(a)
                 .then(y.uses.cmp(&x.uses))
-                .then_with(|| normalise_name(&x.key).cmp(&normalise_name(&y.key)))
+                .then_with(|| natural_cmp(&x.key, &y.key))
         });
         hits.truncate(limit);
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
@@ -135,7 +134,11 @@ impl View {
             .into_iter()
             .map(|(value, uses)| ValueHit { value, uses })
             .collect();
-        hits.sort_by_key(|h| (Reverse(h.uses), h.value.to_lowercase()));
+        hits.sort_by(|a, b| {
+            b.uses
+                .cmp(&a.uses)
+                .then_with(|| natural_cmp(&a.value, &b.value))
+        });
         hits.truncate(limit);
         Ok(hits)
     }

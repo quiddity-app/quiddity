@@ -23,6 +23,7 @@ favourite:: true
 	- [[Identity]]: device keys, graph IDs and node IDs, built in part. [[Copied graphs]]: noticing that a graph was copied.
 	- [[App sync]]: how the desktop app joins in.
 	- [[Presence]]: who is here, and which blocks they have open.
+	- [[Natural order]]: one comparison for every list of titles, in Rust and the UI.
 	- [[MCP server]]: the node's tools for an AI assistant, over standard input and output.
 	- [[Sync status]]: how a device stands with the others, as the app's cloud shows it.
 	- [[Background sync]]: syncing while the app isn't open, on Android.

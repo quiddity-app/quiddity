@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 caseless.workspace = true
+icu_collator.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]

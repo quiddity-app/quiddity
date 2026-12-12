@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use quiddity_core::syntax::{
-    Link, PropertyStyle, format_property_line, normalise_name, parse_properties_block,
+    Link, PropertyStyle, format_property_line, natural_cmp, normalise_name, parse_properties_block,
     parse_property_line,
 };
 use quiddity_core::{Resolution, canonical_value};
@@ -230,7 +230,7 @@ impl View {
         hits.sort_by(|(a, x), (b, y)| {
             b.cmp(a)
                 .then(y.uses.cmp(&x.uses))
-                .then_with(|| normalise_name(&x.key).cmp(&normalise_name(&y.key)))
+                .then_with(|| natural_cmp(&x.key, &y.key))
         });
         hits.truncate(limit);
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())

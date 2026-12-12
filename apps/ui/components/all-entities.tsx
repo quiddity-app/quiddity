@@ -46,15 +46,22 @@ function When({ seconds }: Readonly<{ seconds: number | null }>) {
   return <time dateTime={date.toISOString()}>{when.format(date)}</time>;
 }
 
-const collator = new Intl.Collator(undefined, {
-  sensitivity: 'base',
-  numeric: true,
-});
+// For the tags, which the core doesn't order: the reader's locale, with
+// numbers compared by value. Titles don't use it, since `Intl.Collator` can't
+// be asked for the root locale (`und` falls back to the reader's own).
+const collator = new Intl.Collator(undefined, { numeric: true });
 
-function compare(column: Column, a: Summary, b: Summary): number {
+function compare(
+  column: Column,
+  a: Summary,
+  b: Summary,
+  position: ReadonlyMap<string, number>,
+): number {
   switch (column) {
     case 'title': {
-      return collator.compare(a.title, b.title);
+      // The core lists entities in natural order, and that order is the
+      // title order, so a title sort is the order the rows arrived in.
+      return (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0);
     }
     case 'tags': {
       return collator.compare(a.tags.join(' '), b.tags.join(' '));
@@ -95,6 +102,10 @@ function List({
     column: 'title',
     descending: false,
   });
+  const position = useMemo(
+    () => new Map(everything.map((r, i) => [r.id, i])),
+    [everything],
+  );
   const sorted = useMemo(
     () =>
       rows.toSorted((a, b) => {
@@ -103,10 +114,10 @@ function List({
         if (gap !== 0) {
           return gap;
         }
-        const order = compare(sort.column, a, b);
+        const order = compare(sort.column, a, b, position);
         return sort.descending ? -order : order;
       }),
-    [rows, sort],
+    [rows, sort, position],
   );
   const graph = useGraph();
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());

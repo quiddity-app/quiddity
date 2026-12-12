@@ -12,7 +12,7 @@
 - Sorting
 	- Click a column heading to sort by it, and click it again to reverse. The heading says which way with an arrow, and `aria-sort`.
 	- It starts by title. Rows arrive in that order and the sort is stable, so ties keep it.
-	- Titles are compared ignoring case and accents, and numbers by value, so `Note 2` comes before `Note 10`. Tags are compared as the text shown.
+	- Titles are in [[Natural order]], so `Note 2` comes before `Note 10`: sorting by title keeps the order the core lists them in, or reverses it. Tags are compared as the text shown, numbers by value, in the reader's language.
 - Selecting and deleting
 	- Each row has a checkbox, and the one in the header selects every row, or clears them.
 	- Deleting asks first, in the page. It does not use `window.confirm`, which the desktop app's webview can't be relied on to show. Changing the selection withdraws the question, so what you confirm is what you were asked about.
