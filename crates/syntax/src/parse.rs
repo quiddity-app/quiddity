@@ -321,10 +321,15 @@ fn split_property_line(line: &str) -> Option<(String, Option<&str>)> {
         let mut sc = Scanner::new(trimmed);
         let key = parse_key(&mut sc)?;
         // The key ends at the first `]]`, but a link's qualifier can hold one
-        // in its value. A line that begins with a link reaching past it is
-        // that link, not a key: `[[a#b("x ]]:: y")]]`.
+        // in a quoted value. A line that begins with a link reaching past the
+        // key, with the key's `]]` inside such a quote, is that link, not a
+        // key: `[[a#b("x ]]:: y")]]`. An unquoted `]]` ends the key, since
+        // the formatter quotes one in a qualifier, and a key like `a#b(c`
+        // would otherwise have no way to be written before a value that
+        // closes the parenthesis: `[[a#b(c]]:: )]]`.
         let mut link = Scanner::new(trimmed);
-        if parse_link(&mut link).is_some() && link.pos != sc.pos {
+        link.watch = sc.pos;
+        if parse_link(&mut link).is_some() && link.pos != sc.pos && link.watched_in_quote {
             return None;
         }
         (key, sc.rest().strip_prefix("::")?)
@@ -585,9 +590,11 @@ pub(crate) fn parse_key(sc: &mut Scanner<'_>) -> Option<String> {
 /// scanner hasn't moved); the inner `None` means `()`.
 fn parse_paren_value(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Option<Value>> {
     let start = sc.pos;
+    let watched_in_quote = sc.watched_in_quote;
     let result = parse_paren_value_inner(sc, refs);
     if result.is_none() {
         sc.pos = start;
+        sc.watched_in_quote = watched_in_quote;
     }
     result
 }
@@ -631,7 +638,10 @@ fn parse_list(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Option<Value>> {
 fn parse_scalar(sc: &mut Scanner<'_>, terms: &[char], refs: &mut Refs) -> Option<Option<Value>> {
     sc.skip_ws();
     if sc.peek() == Some('"') {
-        return parse_quoted(sc).map(|s| Some(Value::Text(s)));
+        let start = sc.pos;
+        let quoted = parse_quoted(sc)?;
+        sc.watched_in_quote |= (start..sc.pos).contains(&sc.watch);
+        return Some(Some(Value::Text(quoted)));
     }
     let start = sc.pos;
     let mut text = String::new();
@@ -811,10 +821,12 @@ fn parse_block_ref(sc: &mut Scanner<'_>) -> Option<String> {
 /// first `]]` is taken as the name.
 pub(crate) fn parse_link(sc: &mut Scanner<'_>) -> Option<Link> {
     let start = sc.pos;
+    let watched_in_quote = sc.watched_in_quote;
     if let Some(link) = parse_structured_link(sc) {
         return Some(link);
     }
     sc.pos = start;
+    sc.watched_in_quote = watched_in_quote;
     let inner = sc.rest().strip_prefix("[[")?;
     let end = inner.find("]]")?;
     let name = inner[..end].trim();
@@ -862,11 +874,22 @@ fn parse_structured_link(sc: &mut Scanner<'_>) -> Option<Link> {
 pub(crate) struct Scanner<'a> {
     pub(crate) src: &'a str,
     pub(crate) pos: usize,
+    /// A byte to watch: the one after a bracketed key's `]]`, which a quoted
+    /// value holds only if it holds the `]]` too, since a quote starts at a
+    /// `"` and that byte is a `:`. `usize::MAX` watches nothing.
+    watch: usize,
+    /// Whether a quoted value read so far holds the watched byte.
+    watched_in_quote: bool,
 }
 
 impl<'a> Scanner<'a> {
     pub(crate) fn new(src: &'a str) -> Self {
-        Self { src, pos: 0 }
+        Self {
+            src,
+            pos: 0,
+            watch: usize::MAX,
+            watched_in_quote: false,
+        }
     }
 
     pub(crate) fn rest(&self) -> &'a str {
@@ -955,16 +978,12 @@ mod tests {
     /// target found it by formatting a link and reading it back.
     #[test]
     fn a_link_with_a_separator_in_a_qualifier_is_not_a_bracketed_key() {
-        for line in [
-            r#"[[Book#author("a ]]:: [[Jane]]")]]"#,
-            "[[Book#author(a ]]:: [[Jane]])]]",
-        ] {
-            assert_eq!(parse_property_line(line), None, "{line}");
-            let block = parse_block(line);
-            assert!(block.properties.is_empty(), "{line}");
-            assert_eq!(block.links.len(), 1, "{line}");
-            assert_eq!(block.links[0].name, "Book", "{line}");
-        }
+        let line = r#"[[Book#author("a ]]:: [[Jane]]")]]"#;
+        assert_eq!(parse_property_line(line), None, "{line}");
+        let block = parse_block(line);
+        assert!(block.properties.is_empty(), "{line}");
+        assert_eq!(block.links.len(), 1, "{line}");
+        assert_eq!(block.links[0].name, "Book", "{line}");
         // As the fuzzer had it: a link read out of text, written and read again.
         let read = parse_block("See [[b#a(x ]]:: [[c]])]]");
         let [link] = read.links.as_slice() else {
@@ -974,6 +993,27 @@ mod tests {
             parse_block(&crate::format::format_link(link)).links,
             std::slice::from_ref(link)
         );
+    }
+
+    /// An unquoted `]]` ends a bracketed key even where a link could read on
+    /// past it, so a key like `a#b(c` can be written before any value. The
+    /// `block` fuzz target found `[[b#a/(x]]:: )]]` read as a link.
+    #[test]
+    fn an_unquoted_separator_ends_a_bracketed_key_before_a_closing_parenthesis() {
+        for (line, key, value) in [
+            ("[[b#a(x]]:: )]]", "b#a(x", ")]]"),
+            (
+                "[[Book#author(a ]]:: [[Jane]])]]",
+                "Book#author(a",
+                "[[Jane]])]]",
+            ),
+        ] {
+            assert_eq!(
+                parse_property_line(line),
+                Some((key.to_owned(), Some(text(value)))),
+                "{line}"
+            );
+        }
     }
 
     #[test]

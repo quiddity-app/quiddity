@@ -140,13 +140,16 @@ fn format_in(value: &Value, ctx: Context) -> String {
 ///
 /// Inside `(…)` or `[…]`, an unquoted `[[` or `((` could pair up with a
 /// `]]` or `))` beyond the value, so text containing them is always quoted
-/// there: whether it reads back can't be judged from the value alone.
+/// there: whether it reads back can't be judged from the value alone. So is
+/// text containing `]]`, which a line starting `[[key(` would otherwise read
+/// as the end of its bracketed key.
 fn format_text(s: &str, ctx: Context) -> String {
     let nested = !matches!(ctx, Context::Line);
+    let pairs_up = nested && ["[[", "((", "]]"].iter().any(|pair| s.contains(pair));
     let as_is = !s.is_empty()
         && s.trim() == s
         && !s.contains(['\n', '\r'])
-        && !(nested && (s.contains("[[") || s.contains("((")))
+        && !pairs_up
         && reparse(s, ctx).is_some_and(|v| v == Value::Text(s.to_owned()));
     if as_is {
         return s.to_owned();
@@ -235,6 +238,11 @@ mod tests {
             "note:: a, b"
         );
         assert_eq!(format_qualifier("note", Some(&text("a, b"))), "#note(a, b)");
+        assert_eq!(
+            format_qualifier("note", Some(&text("x]]::"))),
+            "#note(\"x]]::\")",
+            "a `]]` in a qualifier would end a bracketed key before it"
+        );
         assert_eq!(
             format_qualifier("tags", Some(&Value::List(vec![text("a, b"), text("c")]))),
             "#tags([\"a, b\", c])"
