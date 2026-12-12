@@ -116,3 +116,63 @@ test("a journal's date is its name: it is a heading, not a field", async ({
   await expect(page.locator('main article h1')).toBeVisible();
   await expect(title(page).getByRole('button')).toHaveCount(0);
 });
+
+test('renaming to a name that is an alias keeps it, and adds no name twice', async ({
+  page,
+}) => {
+  await openEntity(page, 'Loro');
+  await rename(page, 'Loro CRDT');
+  await rename(page, 'Loro');
+  await rename(page, 'Loro CRDT');
+  // Loro and Loro CRDT were each added once, when they stopped being the name.
+  await expect(
+    page.locator('main article [data-properties-block]').getByText('alias::'),
+  ).toHaveCount(2);
+});
+
+test('Alt-Enter on the title offers to rename to an alias', async ({
+  page,
+}) => {
+  await openEntity(page, 'Loro');
+  await rename(page, 'Loro CRDT');
+  await title(page).getByRole('button').focus();
+  await page.keyboard.press('Alt+Enter');
+  const menu = page.getByRole('menu', { name: 'Rename' });
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Rename…',
+    'Rename to Loro',
+  ]);
+  await menu.getByRole('menuitem', { name: 'Rename to Loro' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Loro', level: 1 }),
+  ).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await expect(
+    page.locator('main article > ul [data-block-text]').first(),
+  ).toContainText('alias:: Loro CRDT');
+});
+
+test('Alt-Enter on an alias line offers to rename to it', async ({ page }) => {
+  await openEntity(page, 'Loro');
+  await rename(page, 'Loro CRDT');
+  await page
+    .locator('main article > ul [data-block-text]')
+    .first()
+    .getByText('alias:: Loro')
+    .click();
+  await page.keyboard.press('Alt+Enter');
+  // Alongside the properties the block probably lacks, which come after it.
+  const item = page
+    .getByRole('menu', { name: 'Actions' })
+    .getByRole('menuitem')
+    .filter({ hasText: 'Rename to' });
+  await expect(item).toHaveCount(1);
+  await expect(item).toContainText('Rename to Loro');
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('heading', { name: 'Loro', level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.locator('main article [data-properties-block]'),
+  ).toContainText('alias:: Loro CRDT');
+});

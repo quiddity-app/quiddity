@@ -368,6 +368,19 @@ impl Replica {
         js(&self.view.link_choices(key)?)
     }
 
+    /// The aliases on the `alias::` line at a UTF-16 offset in a properties
+    /// block, which renaming its entity could take as the title.
+    #[wasm_bindgen(js_name = aliasChoices)]
+    pub fn alias_choices(&self, block: &str, pos: usize) -> Result<JsValue, JsError> {
+        js(&self.view.alias_choices(block, pos)?)
+    }
+
+    /// The names an entity answers to besides its title.
+    #[wasm_bindgen(js_name = aliasNames)]
+    pub fn alias_names(&self, entity: &str) -> Result<JsValue, JsError> {
+        js(&self.view.alias_names(entity)?)
+    }
+
     /// The property keys a properties block probably lacks, likeliest first.
     #[wasm_bindgen(js_name = suggestProperties)]
     pub fn suggest_properties(&self, block: &str, limit: usize) -> Result<JsValue, JsError> {
