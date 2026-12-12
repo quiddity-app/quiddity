@@ -417,3 +417,69 @@ fn a_key_with_a_line_break_is_not_offered() {
     });
     assert_eq!(keys(&v, "Me"), ["fine"]);
 }
+
+#[test]
+fn a_caret_on_an_alias_line_offers_its_aliases_but_not_the_title() {
+    let v = view_with(|g| {
+        g.create_entity(
+            "Jane",
+            &[
+                ("alias", aliased(&["Janey", "jane", "J  Doe"])),
+                ("born", text("é1970")),
+            ],
+        )
+        .unwrap();
+    });
+    let block = properties_block(&v, "Jane");
+    let chosen = v.alias_choices(&block, 3).unwrap();
+    assert_eq!(chosen.names, ["Janey", "J Doe"]);
+    let jane = v
+        .entities()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.title == "Jane");
+    assert_eq!(chosen.entity, jane.unwrap().id);
+    // The end of the line counts; the next line, which is no alias, doesn't.
+    let end = v.block_text(&block).unwrap().find('\n').unwrap();
+    assert_eq!(v.alias_choices(&block, end).unwrap().names.len(), 2);
+    assert_eq!(
+        v.alias_choices(&block, end + 3).unwrap(),
+        AliasChoices::default()
+    );
+    assert_eq!(
+        v.alias_names(&chosen.entity).unwrap(),
+        ["Janey", "J Doe"],
+        "all of them, for the title"
+    );
+}
+
+#[test]
+fn block_references_and_journals_offer_no_rename() {
+    let v = view_with(|g| {
+        g.create_entity(
+            "Alpha",
+            &[(
+                "alias",
+                Some(Value::List(vec![
+                    Value::BlockRef("abc".into()),
+                    Value::Text("Beta".into()),
+                ])),
+            )],
+        )
+        .unwrap();
+        let day = g.create_entity("2026-12-12", &[]).unwrap();
+        let src = g.create_entity("Source", &[]).unwrap();
+        g.create_block(Some(src), None, "see [[Unwritten]]")
+            .unwrap();
+        g.create_block(Some(day), None, "##journal(2026-12-12)\nalias:: Holiday")
+            .unwrap();
+    });
+    let block = properties_block(&v, "Alpha");
+    let names = v.alias_choices(&block, 3).unwrap().names;
+    assert_eq!(names, ["Beta"], "not ((abc)), which a swap can't replace");
+    let day = properties_block(&v, "2026-12-12");
+    let at = v.block_text(&day).unwrap().find("alias::").unwrap() + 3;
+    assert_eq!(v.alias_choices(&day, at).unwrap(), AliasChoices::default());
+    // An unwritten page, as a link to nowhere leads to, has none.
+    assert!(v.alias_names("~Unwritten").unwrap().is_empty());
+}

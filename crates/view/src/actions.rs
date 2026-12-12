@@ -40,6 +40,17 @@ pub struct LinkChoice {
     pub properties: Vec<HitProperty>,
 }
 
+/// The names an entity could take from the `alias` line a caret is on.
+#[derive(Debug, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasChoices {
+    /// The entity the properties block belongs to; empty if the caret is on no
+    /// alias line.
+    pub entity: String,
+    /// The aliases on that line that are not the entity's title, as names.
+    pub names: Vec<String>,
+}
+
 /// A property key a properties block might want.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +140,91 @@ impl View {
             }
         }
         Ok(out)
+    }
+
+    /// The aliases on the `alias::` line at `pos` (a UTF-16 offset into the
+    /// text of properties block `block`), which renaming the entity could
+    /// take as its title. None where the caret is on no such line.
+    pub fn alias_choices(&self, block: &str, pos: usize) -> Result<AliasChoices> {
+        let block = self.block_id(block)?;
+        let index = self.index()?;
+        let (Some(owner), true) = (index.entity_of(block), index.is_properties_block(block)) else {
+            return Ok(AliasChoices::default());
+        };
+        // A journal or property entity is identified by its date or name.
+        if index.entity(owner).is_none_or(|e| e.identity().is_some()) {
+            return Ok(AliasChoices::default());
+        }
+        let text = self.graph.text(block)?;
+        let Some(parsed) = parse_properties_block(&text) else {
+            return Ok(AliasChoices::default());
+        };
+        let utf16 = |byte: usize| text[..byte].encode_utf16().count();
+        let on_line = parsed.block.properties.iter().find(|p| {
+            p.style == PropertyStyle::Line
+                && normalise_name(&p.key) == "alias"
+                && (utf16(p.span.start)..=utf16(p.span.end)).contains(&pos)
+        });
+        let Some(value) = on_line.and_then(|p| p.value.as_ref()) else {
+            return Ok(AliasChoices::default());
+        };
+        let title = index
+            .entity(owner)
+            .map(|e| normalise_name(&e.name))
+            .unwrap_or_default();
+        let items = match value {
+            quiddity_core::syntax::Value::List(items) => items.iter().collect(),
+            single => vec![single],
+        };
+        let mut seen = vec![title];
+        let mut names = Vec::new();
+        for name in items.into_iter().filter(|v| names_an_entity(v)).map(plain) {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let key = normalise_name(&name);
+            if !key.is_empty() && !seen.contains(&key) {
+                seen.push(key);
+                names.push(name);
+            }
+        }
+        Ok(AliasChoices {
+            entity: index.canonical(owner).to_string(),
+            names,
+        })
+    }
+
+    /// The names an entity answers to besides its title, one each, in the
+    /// order they are written.
+    pub fn alias_names(&self, entity: &str) -> Result<Vec<String>> {
+        // A page nobody has written yet has no aliases; one that has since
+        // been written does. Neither makes anything.
+        let entity = match self.named(entity)? {
+            Some(crate::virtual_entity::Named::Virtual(_)) => return Ok(Vec::new()),
+            Some(crate::virtual_entity::Named::Real(real)) => real,
+            None => self.entity_id(entity)?,
+        };
+        let index = self.index()?;
+        let Some(info) = index.entity(entity) else {
+            return Ok(Vec::new());
+        };
+        let mut seen = vec![normalise_name(&info.name)];
+        if info.identity().is_some() {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for name in info
+            .aliases()
+            .into_iter()
+            .filter(|v| names_an_entity(v))
+            .map(plain)
+        {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let key = normalise_name(&name);
+            if !key.is_empty() && !seen.contains(&key) {
+                seen.push(key);
+                names.push(name);
+            }
+        }
+        Ok(names)
     }
 
     /// The property keys the properties block `block` probably lacks, most
@@ -235,6 +331,12 @@ impl View {
         hits.truncate(limit);
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
+}
+
+/// Whether an alias is a name the entity could take: a block reference
+/// isn't a name.
+fn names_an_entity(value: &quiddity_core::syntax::Value) -> bool {
+    !matches!(value, quiddity_core::syntax::Value::BlockRef(_))
 }
 
 /// Whether a property line added at the end of `text`, as the editor adds

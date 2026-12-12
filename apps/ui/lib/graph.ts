@@ -7,6 +7,7 @@ import { wasmReady } from './wasm-ready';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
 import type {
+  AliasChoices,
   BlockHit,
   Check,
   Connections,
@@ -278,6 +279,14 @@ export class Graph {
   /** The keys the properties block `block` probably lacks, likeliest first. */
   suggestProperties = (block: string, limit: number) =>
     this.replica.suggestProperties(block, limit) as KeySuggestion[];
+
+  /** The aliases on the `alias::` line at `pos` of the properties block
+   * `block`. Not cached: asked for when the actions menu opens. */
+  aliasChoices = (block: string, pos: number) =>
+    this.replica.aliasChoices(block, pos) as AliasChoices;
+
+  /** The names an entity answers to besides its title. Not cached. */
+  aliasNames = (entity: string) => this.replica.aliasNames(entity) as string[];
 
   searchTitles = (query: string, limit: number) =>
     this.replica.searchTitles(query, limit) as TitleHit[];

@@ -512,6 +512,8 @@ never writes the `##blob` line: Rust does.
   property actions (`lib/property-actions.ts`) ask `graph.suggestProperties`
   for the block's id when the menu opens, and only where `isProperties` says
   the editor is the properties block.
+  The alias actions (`lib/alias-actions.ts`) ask `graph.aliasChoices` for the
+  `alias::` line at the caret and rename the entity to one; the title's own Alt-Enter menu (`EditableTitle`) uses `graph.aliasNames`.
   **Enter in a properties block adds a line** (the outliner's Enter would split
   the block), except on an empty last line, which is removed as the body's
   first block is made after it.

@@ -347,6 +347,15 @@ export interface LinkChoice {
   properties: { key: string; value: string | null }[];
 }
 
+/** The aliases on the `alias::` line a caret is on. */
+export interface AliasChoices {
+  /** The entity whose properties block it is; empty if the caret is on no
+   * alias line. */
+  entity: string;
+  /** The aliases that aren't the entity's title. */
+  names: string[];
+}
+
 /** A property key a properties block probably lacks. */
 export interface KeySuggestion {
   key: string;
