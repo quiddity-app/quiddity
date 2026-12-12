@@ -98,6 +98,11 @@ proptest! {
             .map(|b| (b.id, b.parent, b.text))
             .collect();
         prop_assert_eq!(got, expected);
+        // Coming back again finds what was made, and changes nothing.
+        let version = theirs.version();
+        let again = theirs.rebase(&base, &now).unwrap();
+        prop_assert_eq!(again.renamed, done.renamed.clone());
+        prop_assert_eq!(theirs.version(), version);
         prop_assert_eq!(done.renamed.len(), now.iter().filter(|b| !base.iter().any(|o| o.id == b.id)).count());
     }
 }
@@ -250,4 +255,50 @@ fn a_block_whose_predecessor_has_gone_goes_at_its_old_index_among_what_is_left()
     theirs.delete_block(second).unwrap();
     let done = theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
     assert_eq!(theirs.children(page), [first, done.renamed[&third]]);
+}
+
+#[test]
+fn a_second_device_that_was_away_with_the_first_finds_what_it_made() {
+    let (ours, theirs, [_, _, other]) = three_blocks();
+    let base = ours.scan().unwrap();
+    let made = ours.create_block(Some(other), None, "new").unwrap();
+    let now = ours.scan().unwrap();
+    // Two devices that held `now` come back one after the other, the second
+    // having heard of the first's rebase.
+    let first = theirs.rebase(&base, &now).unwrap();
+    let blocks = theirs.blocks().len();
+    let second = theirs.rebase(&base, &now).unwrap();
+    assert_eq!(theirs.blocks().len(), blocks, "nothing was made twice");
+    assert_eq!(second.renamed[&made], first.renamed[&made]);
+    assert_eq!(theirs.rewrite_of(made), Some(first.renamed[&made]));
+}
+
+#[test]
+fn a_second_device_that_typed_more_into_what_the_first_made_keeps_it() {
+    let (ours, theirs, [_, _, other]) = three_blocks();
+    let base = ours.scan().unwrap();
+    let made = ours.create_block(Some(other), None, "new").unwrap();
+    let first = theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
+    // The second device held the same block, and went on typing into it.
+    ours.set_text(made, "new, and more").unwrap();
+    let blocks = theirs.blocks().len();
+    let second = theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
+    let new = first.renamed[&made];
+    assert_eq!(second.renamed[&made], new);
+    assert_eq!(theirs.blocks().len(), blocks);
+    assert_eq!(theirs.text(new).unwrap(), "new, and more");
+}
+
+#[test]
+fn a_rewrite_whose_block_has_gone_is_made_again() {
+    let (ours, theirs, [_, _, other]) = three_blocks();
+    let base = ours.scan().unwrap();
+    let made = ours.create_block(Some(other), None, "new").unwrap();
+    let now = ours.scan().unwrap();
+    let first = theirs.rebase(&base, &now).unwrap();
+    theirs.delete_block(first.renamed[&made]).unwrap();
+    let second = theirs.rebase(&base, &now).unwrap();
+    assert!(theirs.contains(second.renamed[&made]));
+    assert_ne!(second.renamed[&made], first.renamed[&made]);
+    assert_eq!(theirs.rewrite_of(made), Some(second.renamed[&made]));
 }
