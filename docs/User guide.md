@@ -28,6 +28,7 @@ favourite:: true
 	- [[Settings page]]: the More menu's way to settings (the release channel), devices, updates, stats, debugging and the about page.
 	- [[About page]]: what Quiddity is built from, and each part's licence.
 	- [[All entities]]: every entity as a table, to sort and tidy.
+	- [[Natural order]]: how titles are sorted, so that `Note 9` comes before `Note 10`, in any script.
 	- [[Graph view]]: every entity and the links between them, drawn.
 	- [[Page graph]]: the part of the graph around the page you are on, in the right pane.
 	- [[Stats and debug]]: how big the graph is, which names are linked to that nobody has made and how often, and a check that nothing has gone wrong. If two devices won't sync, its [[Network log]] says why. A second device should join the first's graph: [[First run]].

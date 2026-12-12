@@ -7,7 +7,8 @@ use jiff::civil::Date;
 use quiddity_core::schema::{Typed, ValueType, coerce};
 use quiddity_core::syntax::{
     Link, MetaProperty, Property as Prop, PropertyStyle, Value, format_link, format_value,
-    is_properties_block, normalise_name, parse_block, parse_properties_block, text_with_links,
+    is_properties_block, natural_key, normalise_name, parse_block, parse_properties_block,
+    text_with_links,
 };
 use quiddity_core::{BlockId, Day, Home, Identity, Index, Resolution, Version, ensure_journal};
 use serde::Serialize;
@@ -526,8 +527,10 @@ impl View {
             id: v.id,
             title: v.title,
         }));
-        refs.sort_by_cached_key(|e| (e.title.to_lowercase(), e.id.clone()));
-        Ok(refs)
+        Ok(self
+            .title_keys
+            .borrow_mut()
+            .sort(refs, |e| &e.title, |e| &e.id))
     }
 
     /// Every entity with what is needed to choose between them, in the order
@@ -667,8 +670,10 @@ impl View {
                 journal: false,
             })
         }));
-        summaries.sort_by_cached_key(|s| (s.title.to_lowercase(), s.id.clone()));
-        Ok(summaries)
+        Ok(self
+            .title_keys
+            .borrow_mut()
+            .sort(summaries, |s| &s.title, |s| &s.id))
     }
 
     /// Every entity, and the links between them, those to a name nobody has
@@ -785,7 +790,7 @@ impl View {
                 values,
             });
         }
-        uses.sort_by_cached_key(|u| (u.entity.title.to_lowercase(), u.entity.id.clone()));
+        uses.sort_by_cached_key(|u| (natural_key(&u.entity.title), u.entity.id.clone()));
         Ok(uses)
     }
 
@@ -895,7 +900,7 @@ impl View {
                 favourites.push(self.entity_ref(entity.id)?);
             }
         }
-        favourites.sort_by_cached_key(|e| (e.title.to_lowercase(), e.id.clone()));
+        favourites.sort_by_cached_key(|e| (natural_key(&e.title), e.id.clone()));
         Ok(favourites)
     }
 
@@ -1295,7 +1300,7 @@ impl View {
             (
                 date.is_none(),
                 std::cmp::Reverse(*date),
-                g.source.title.to_lowercase(),
+                natural_key(&g.source.title),
                 g.source.id.clone(),
             )
         });

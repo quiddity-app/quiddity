@@ -23,7 +23,7 @@ use hyper_util::rt::TokioIo;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
-use quiddity_core::syntax::{fold, normalise_name, parse_query};
+use quiddity_core::syntax::{fold, natural_cmp, parse_query};
 use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -89,7 +89,9 @@ struct QueryArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct ListArgs {
-    /// How many pages to skip, in alphabetical order (default 0).
+    /// How many pages to skip, in natural order by name (default 0). The order
+    /// changed from plain alphabetical in an upgrade, so start again from 0
+    /// rather than resuming a listing begun on an older server.
     offset: Option<usize>,
     /// The most pages to return (default 20, at most 200).
     limit: Option<usize>,
@@ -397,16 +399,13 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List the pages, alphabetically by name, a page of them at a time.",
+        description = "List the pages, in natural order by name (so 9 comes before 10), a page of them at a time.",
         annotations(read_only_hint = true)
     )]
     fn list_pages(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, Failure> {
         let (_, index) = self.read()?;
-        let mut all: Vec<_> = index
-            .entities()
-            .map(|e| (normalise_name(&e.name), e.id))
-            .collect();
-        all.sort();
+        let mut all: Vec<_> = index.entities().map(|e| (e.name.clone(), e.id)).collect();
+        all.sort_by(|(a, x), (b, y)| natural_cmp(a, b).then_with(|| x.cmp(y)));
         let shown: Vec<_> = all
             .iter()
             .skip(args.offset.unwrap_or(0))

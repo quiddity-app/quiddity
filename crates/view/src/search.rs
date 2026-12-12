@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use quiddity_core::syntax::{
-    Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, nfc, normalise_name,
+    Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, natural_key, nfc,
+    normalise_name,
 };
 use quiddity_core::{BlockId, Index};
 use serde::Serialize;
@@ -495,7 +496,7 @@ impl View {
             hits.retain(|(_, _, m, _)| m.score >= cutoff);
         }
         hits.sort_by_cached_key(|(e, _, m, alias)| {
-            let name = alias.as_ref().unwrap_or(&e.title).to_lowercase();
+            let name = natural_key(alias.as_ref().unwrap_or(&e.title));
             (Reverse(m.score), name, e.id.clone())
         });
         hits.truncate(limit);

@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use quiddity_core::syntax::natural_cmp;
 use serde::Serialize;
 
 use crate::session::Error;
@@ -90,10 +91,13 @@ impl Library {
             .filter(|name| valid(name).is_ok() && self.dir(name).is_dir());
         let name = match chosen {
             Some(name) => name,
+            // The first by plain alphabetical order, as it always was, rather
+            // than the picker's natural order, so an upgrade doesn't open
+            // (and sync) a different graph.
             None => self
                 .names()?
                 .into_iter()
-                .next()
+                .min_by_key(|name| (name.to_lowercase(), name.clone()))
                 .unwrap_or_else(|| DEFAULT.to_owned()),
         };
         Ok(self.dir(&name))
@@ -110,7 +114,7 @@ impl Library {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e.into()),
         };
-        names.sort_by_key(|name| name.to_lowercase());
+        names.sort_by(|a, b| natural_cmp(a, b).then_with(|| a.cmp(b)));
         Ok(names)
     }
 

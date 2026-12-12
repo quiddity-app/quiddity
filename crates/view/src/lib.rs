@@ -15,6 +15,7 @@ mod meta;
 mod query;
 mod search;
 mod stats;
+mod title_order;
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -73,6 +74,8 @@ pub struct View {
     typing: Cell<bool>,
     activity: RefCell<Activity>,
     facts: RefCell<Facts>,
+    /// What sorting titles remembers between calls.
+    title_keys: RefCell<title_order::TitleKeys>,
 }
 
 /// How much of the expensive work a view has done, for finding out whether an
@@ -177,6 +180,7 @@ impl View {
             typing: Cell::new(false),
             activity: RefCell::default(),
             facts: RefCell::default(),
+            title_keys: RefCell::default(),
         };
         // Built now, not on first use, so that a graph that can't be read is
         // refused here.
