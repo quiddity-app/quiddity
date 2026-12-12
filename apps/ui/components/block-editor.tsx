@@ -19,6 +19,7 @@ import { actionsMenu } from '@/lib/actions';
 import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
 import { completion } from '@/lib/completion';
+import { aliasActions } from '@/lib/alias-actions';
 import { linkActions } from '@/lib/link-actions';
 import { propertyActions } from '@/lib/property-actions';
 import { moveKeyName } from '@/lib/move-keys';
@@ -306,6 +307,13 @@ export function BlockEditor({
           Prec.highest(
             actionsMenu([
               linkActions({ choices: (key) => graph.linkChoices(key) }),
+              aliasActions({
+                active: () => isProperties.current,
+                choices: (pos) => graph.aliasChoices(id, pos),
+                rename: (entity, name) => {
+                  graph.renameEntity(entity, name);
+                },
+              }),
               propertyActions({
                 active: () => isProperties.current,
                 suggest: (limit) => graph.suggestProperties(id, limit),
