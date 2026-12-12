@@ -114,11 +114,14 @@ holds its own replica and answers its own queries (see `apps/ui` and
   that extends one. Robolectric supports up to JDK 21, which is why the job
   isn't on the release's. The tests' coverage is what SonarCloud has for the
   Kotlin (`createDebugUnitTestCoverageReport`, read by the `sonarcloud` job).
-  **The plugin's dependencies are locked** (`android/gradle.lockfile`) and CI
-  checks it is current: after changing a dependency, refresh it with
-  `./gradlew :tauri-plugin-background-sync:dependencies :tauri-plugin-connectivity:dependencies --write-locks` from
-  `src-tauri/gen/android` (each plugin has its own). Don't add `failOnNonReproducibleResolution()`: Gradle
-  refuses it beside locking.
+  **The plugin's dependencies are not locked**: there is no `gradle.lockfile`,
+  as Renovate doesn't keep one current. Each plugin's `build.gradle.kts` makes a
+  resolution that couldn't be repeated fail the build
+  (`failOnNonReproducibleResolution()`), and a version conflict too on the
+  configurations that only declare or only publish (`failOnVersionConflict()`).
+  The classpaths keep highest-wins: AGP, Kotlin and the test libraries disagree
+  about too many transitive versions to pin by hand.
+  Sonar's rule that asks for locking is switched off.
   **Robolectric's `android-all` jars are fetched by Gradle, not by Robolectric**
   (`plugins/robolectric.gradle.kts`, applied by both plugins), because its own
   downloader is rate-limited by Maven Central and isn't cached. Add the SDK to
@@ -139,7 +142,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   `kotlinc` and JUnit); `NetworkWatcher` only turns the system's callbacks into
   its plain values, and a test calls the callback by hand. The same rules as the
   other plugin apply: the Kotlin never calls `Native` except through
-  `Connectivity.backend`, and the plugin's dependencies are locked (below).
+  `Connectivity.backend`, and the plugin's dependencies are not locked (above).
   **The multicast lock follows the endpoint**: `start_network` calls
   `multicast::up` and `down` when an endpoint comes up and goes, counting them (two
   can overlap while a graph is switched, and the lock goes with the last), which on Android calls

@@ -507,17 +507,6 @@ jobs:
         export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
         pnpm tauri android build --debug --apk --target aarch64 --ci \
           --config '{"build":{"beforeBuildCommand":null}}'
-    # The plugins' dependency versions are locked (`gradle.lockfile`), so that
-    # the build doesn't move under us. Writing the locks and finding a
-    # difference means a file is stale: refresh it as the plugin's
-    # build.gradle.kts says. The diff is the new file, to commit.
-    - name: Check the plugins' Gradle locks are current
-      working-directory: apps/app/src-tauri/gen/android
-      run: |
-        ./gradlew :tauri-plugin-background-sync:dependencies :tauri-plugin-connectivity:dependencies --write-locks > /dev/null
-        cd "$GITHUB_WORKSPACE"
-        git add --intent-to-add apps/app/plugins/background-sync/android/gradle.lockfile apps/app/plugins/connectivity/android/gradle.lockfile
-        git diff --exit-code -- apps/app/plugins/background-sync/android/gradle.lockfile apps/app/plugins/connectivity/android/gradle.lockfile
     # The Kotlin plugins' tests, on Robolectric, in the generated project that
     # includes them. The coverage reports are what SonarCloud reads
     # (`sonarcloud`), since it can't measure Kotlin any other way.

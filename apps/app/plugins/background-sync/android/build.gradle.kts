@@ -57,19 +57,13 @@ kotlin {
     }
 }
 
-// The versions this resolves must not move under a build: `gradle.lockfile`
-// holds the ones that were, and a difference fails it. After changing a
-// dependency, or when the Tauri CLI moves the generated project's plugins on,
-// refresh it from `src-tauri/gen/android` with
-//
-//     ./gradlew :tauri-plugin-background-sync:dependencies --write-locks
-//
-// CI checks that it is current. The generated project is built by the Tauri
-// CLI and isn't ours, so only this module's configurations are locked.
-dependencyLocking {
-    lockAllConfigurations()
-}
-
+// The versions this resolves must not move under a build, and a resolution
+// that can't be repeated fails it. There is no lock file: Renovate doesn't
+// keep one current, and the generated project around this module isn't ours to
+// lock. A conflict fails on the configurations that only declare or only
+// publish what the module needs; the ones that resolve a classpath keep Gradle's
+// highest-wins, as AGP, Kotlin and the test libraries disagree about a good many
+// transitive versions that aren't ours to settle.
 configurations.configureEach {
     resolutionStrategy {
         if (isCanBeConsumed && !isCanBeResolved && !isCanBeDeclared) {
@@ -78,9 +72,7 @@ configurations.configureEach {
         if (!isCanBeConsumed && !isCanBeResolved && isCanBeDeclared) {
             failOnVersionConflict()
         }
-        // Not `failOnNonReproducibleResolution()`, which Gradle refuses to
-        // combine with locking ("you must choose between the two modes"): the
-        // lock is what keeps resolution reproducible here.
+        failOnNonReproducibleResolution()
     }
 }
 
