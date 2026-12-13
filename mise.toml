@@ -21,7 +21,7 @@ cargo-binstall = "1.30.0"
 # be the version of the `gungraun` crate that crates/bench uses.
 "cargo:gungraun-runner" = "0.20.1"
 jactionlint = { version = "v2.7.1", lazy = true }
-shellcheck = { version = "0.11.0", lazy = true }
+shellcheck = { version = "0.12.0", lazy = true }
 
 # `mise run <task>`; `mise tasks` lists them. `mise trust` once in a fresh
 # checkout, so that mise will read this file.
