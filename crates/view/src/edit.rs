@@ -303,7 +303,9 @@ impl View {
     /// Splitting at the very start of a block with text moves nothing: the
     /// new block is an empty one *before* it, so the block keeps its text,
     /// children and place, rather than all of it becoming a child or sibling
-    /// of an empty block.
+    /// of an empty block. The exception is an entity's properties block, which
+    /// must stay first or the entity stops being what its properties say it
+    /// is: there the empty block goes after it.
     pub fn split(&self, id: &str, at: usize) -> Result<String> {
         self.structural();
         let block = self.block_id(id)?;
@@ -319,7 +321,10 @@ impl View {
             if at == 0 && !text.is_empty() {
                 let siblings = self.graph.children(parent);
                 let here = siblings.iter().position(|&s| s == block).unwrap_or(0);
-                return self.graph.create_block(Some(parent), Some(here), "");
+                let after = usize::from(self.is_properties_block_of_entity(block));
+                return self
+                    .graph
+                    .create_block(Some(parent), Some(here + after), "");
             }
             self.graph.splice_text(block, at, tail_len, "")?;
             if self.graph.children(block).is_empty() {
@@ -566,7 +571,8 @@ impl View {
 
     /// Moves a block one place up (-1) or down (1) among its siblings, and
     /// past the first or last of them into the next parent. False if it
-    /// is at the very top or bottom of its entity.
+    /// is at the very top or bottom of its entity, or if the move would
+    /// displace the entity's properties block from the top.
     pub fn move_sibling(&self, id: &str, delta: isize) -> Result<bool> {
         self.structural();
         let block = self.block_id(id)?;
@@ -586,13 +592,32 @@ impl View {
     pub fn move_blocks(&self, ids: &[String], delta: isize) -> Result<bool> {
         self.structural();
         let mut tops = self.top_blocks(ids)?;
+        let held: BTreeSet<_> = tops.iter().copied().collect();
+        // A run holding the properties block stays put whole, as a run at the
+        // top does, rather than the rest of it moving past the pinned block.
+        // Other runs chosen with it move as they would alone.
+        let pinned: Vec<_> = tops
+            .iter()
+            .copied()
+            .filter(|&b| self.is_properties_block_of_entity(b))
+            .collect();
+        for pinned in pinned {
+            let parent = self.graph.parent(pinned);
+            let siblings = parent.map(|p| self.graph.children(p)).unwrap_or_default();
+            // The properties block is first, so its run is the leading chosen
+            // siblings.
+            let run: BTreeSet<_> = siblings
+                .into_iter()
+                .take_while(|s| held.contains(s))
+                .collect();
+            tops.retain(|b| !run.contains(b));
+        }
         // The leading blocks go first, so that each finds out whether the one
         // it would swap with is chosen and stuck, and so that a run leaving
         // its parent arrives in the order it had.
         if delta.is_positive() {
             tops.reverse();
         }
-        let held: BTreeSet<_> = tops.iter().copied().collect();
         let moved = tops.into_iter().try_fold(false, |any, block| {
             Ok(self.move_one(block, delta, &held)? | any)
         });
@@ -615,11 +640,27 @@ impl View {
         else {
             return self.move_out(block, parent, delta, held);
         };
-        if held.contains(&siblings[to]) {
+        // The properties block stays first: it neither moves nor is passed.
+        if held.contains(&siblings[to])
+            || self.is_properties_block_of_entity(block)
+            || self.is_properties_block_of_entity(siblings[to])
+        {
             return Ok(false);
         }
         let moved = self.graph.move_block(block, Some(parent), Some(to));
         moved.map(|()| true).map_err(Error::from)
+    }
+
+    /// Whether `block` is its entity's properties block: the entity's first
+    /// child, when that reads as one.
+    fn is_properties_block_of_entity(&self, block: BlockId) -> bool {
+        self.graph.parent(block).is_some_and(|parent| {
+            self.graph
+                .properties_block(self.graph.entity_of(parent))
+                .ok()
+                .flatten()
+                == Some(block)
+        })
     }
 
     /// Moves the first or last child of `parent` (the direction `delta` says)
@@ -637,6 +678,11 @@ impl View {
         let Some(grandparent) = self.graph.parent(parent) else {
             return Ok(false);
         };
+        // Going up out of the properties block would put the block above it.
+        // Indenting under it is allowed, but not leaving that way.
+        if self.is_properties_block_of_entity(parent) && delta.is_negative() {
+            return Ok(false);
+        }
         let uncles = self.graph.children(grandparent);
         let at = uncles.iter().position(|&u| u == parent).unwrap_or(0);
         let properties = self

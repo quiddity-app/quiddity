@@ -990,6 +990,49 @@ mod blocks_together {
     }
 
     #[test]
+    fn enter_at_the_start_of_the_properties_block_leaves_it_first() {
+        let (v, page, ids) = undoable(&["alias:: Janey", "B"]);
+        let created = v.split(&ids[0], 0).unwrap();
+        assert_eq!(shape(&v, &page), ["0:alias:: Janey", "0:", "0:B"]);
+        assert_ne!(created, ids[0]);
+        assert_eq!(
+            v.graph().children(v.block_id(&page).unwrap())[1].to_string(),
+            created
+        );
+    }
+
+    #[test]
+    fn nothing_moves_above_or_displaces_the_properties_block() {
+        let (v, page, ids) = undoable(&["type:: thing", "B"]);
+        assert!(!v.move_sibling(&ids[1], -1).unwrap());
+        assert!(!v.move_sibling(&ids[0], 1).unwrap());
+        assert!(!v.move_blocks(&[ids[1].clone()], -1).unwrap());
+        assert_eq!(shape(&v, &page), ["0:type:: thing", "0:B"]);
+    }
+
+    #[test]
+    fn a_block_indented_under_the_properties_block_cant_leave_above_it() {
+        let (v, page, ids) = undoable(&["type:: thing", "B"]);
+        assert!(v.indent(&ids[1]).unwrap());
+        assert!(!v.move_sibling(&ids[1], -1).unwrap());
+        assert_eq!(shape(&v, &page), ["0:type:: thing", "1:B"]);
+    }
+
+    #[test]
+    fn a_run_holding_the_properties_block_stays_whole() {
+        let (v, page, ids) = undoable(&["type:: thing", "B", "C"]);
+        assert!(!v.move_blocks(&[ids[0].clone(), ids[1].clone()], 1).unwrap());
+        assert_eq!(shape(&v, &page), ["0:type:: thing", "0:B", "0:C"]);
+    }
+
+    #[test]
+    fn a_separate_run_moves_though_another_holds_the_properties_block() {
+        let (v, page, ids) = undoable(&["type:: thing", "B", "C", "D"]);
+        assert!(v.move_blocks(&[ids[0].clone(), ids[2].clone()], 1).unwrap());
+        assert_eq!(shape(&v, &page), ["0:type:: thing", "0:B", "0:D", "0:C"]);
+    }
+
+    #[test]
     fn a_run_leaves_its_parent_whole_and_in_order() {
         let (v, page, ids) = undoable(&["A", "B"]);
         let (_, b) = two_parents(&v, &ids, &["a1"], &["b1", "b2", "b3"]);
