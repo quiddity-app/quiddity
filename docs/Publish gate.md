@@ -9,7 +9,7 @@
 	- The page is hidden, as a phone's screen going off hides it: the UI says no block is open, which is a move away from every block. The 2 s timer lives in the connection tasks and stops with the app when the OS suspends it, so without this a held edit waits for the next time the app runs and connects. It is open again when the page is shown.
 	- `Peer::end_edit` is called, or anything else calls `Peer::changed`, which sends everything.
 	- Another device opens the block.
-- The history is untouched. Loro keeps every op however often it is published, so time travel is unaffected: only when peers hear about an edit changes.
+- The history is untouched. Publishing adds nothing to it and drops nothing from it: only when peers hear about an edit changes. What a device keeps of it is [[Compaction]]'s business, and a device on its own keeps none beyond what it has stored, so once a save has folded the log into a snapshot, what survives a restart is the state, not the ops that made it.
 - Things worth knowing
 	- A device's op log is linear, so a publish sends everything up to that point, not only the watched block. The gate asks whether any block with a held edit is watched.
 	- A new connection's hello still sends everything, held edits included, so a device that joins is never behind.
