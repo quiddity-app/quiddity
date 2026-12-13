@@ -66,11 +66,18 @@ test('linked references are grouped by entity, newest journals first', async ({
 }) => {
   await openEntity(page, 'Quiddity');
   const refs = page.getByRole('region', { name: 'Linked references' });
-  const titles = await refs
-    .getByRole('heading', { level: 3 })
-    .allTextContents();
-  expect(titles.length).toBeGreaterThan(1);
-  expect(titles).toEqual([...titles].sort().reverse());
+  const headings = refs.getByRole('heading', { level: 3 });
+  expect(await headings.count()).toBeGreaterThan(1);
+  // A journal is titled with its day, written once and in the chosen format.
+  const days = await headings
+    .locator('time')
+    .evaluateAll((times) => times.map((t) => t.getAttribute('datetime')));
+  expect(days.length).toBeGreaterThan(0);
+  expect(days).toEqual([...days].sort().reverse());
+  const text = await headings.allTextContents();
+  for (const day of days) {
+    expect(text.filter((t) => t.includes(day ?? ''))).toEqual([]);
+  }
 });
 
 test("unlinked references load on request and show mentions that aren't links", async ({

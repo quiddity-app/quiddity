@@ -9,16 +9,18 @@ import { ErrorLine, Page, pageTitle, sectionTitle } from './ui';
 
 import type { EntityRef } from '@/lib/model';
 
+import { useDisplayTitle } from '@/lib/day-format';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 const PAGE = 5;
 
 function Day({ day }: Readonly<{ day: EntityRef }>) {
+  const title = useDisplayTitle(day.title);
   return (
     <section className="py-4">
       <h2 className={sectionTitle}>
         <EntityLink id={day.id} className="hover:underline">
-          {day.title}
+          {title}
         </EntityLink>
       </h2>
       {/* Each day loads on its own, so one slow or broken page holds up

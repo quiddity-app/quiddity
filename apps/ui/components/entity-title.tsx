@@ -6,6 +6,7 @@ import { useMenu } from './use-menu';
 
 import type { EntityId } from '@/lib/model';
 
+import { useDisplayTitle } from '@/lib/day-format';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 const itemClass =
@@ -24,6 +25,7 @@ const itemClass =
 export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
   const graph = useGraph();
   const { title, renamable } = useRead((g) => g.entity(id));
+  const shown = useDisplayTitle(title);
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const [aliases, setAliases] = useState<string[] | null>(null);
@@ -48,7 +50,13 @@ export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
     }
   }, [editing]);
   if (!renamable) {
-    return <>{title}</>;
+    // A day drawn in a format still says which day it is, for what reads the
+    // page without running it: the published site's check among them.
+    return shown === title ? (
+      <>{title}</>
+    ) : (
+      <time dateTime={title}>{shown}</time>
+    );
   }
 
   const finish = (keep: boolean) => {

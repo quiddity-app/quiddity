@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 
+import { DayFormat } from './day-format';
 import { Button, linkClass, Page, pageTitle, sectionTitle } from './ui';
 import { UpdateChannel } from './update-channel';
 
@@ -51,6 +52,7 @@ export function Settings() {
     <Page width="text">
       <h1 className={pageTitle}>Settings</h1>
       <UpdateChannel />
+      <DayFormat />
       {sections.map(({ id, title, pages }) => (
         <section key={id} aria-labelledby={id} className="mb-8">
           <h2 id={id} className={sectionTitle}>

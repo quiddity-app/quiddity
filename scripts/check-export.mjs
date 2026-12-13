@@ -45,7 +45,12 @@ export function checkExport(out, names) {
     const heading = /<main[^>]*>[\s\S]*?<h1[^>]*>([\s\S]*?)<\/h1>/.exec(html);
     // The shell has a skeleton where the heading goes, so a heading that says
     // the name is the page itself.
-    if (!heading || text(heading[1]) !== name) {
+    // A journal's heading is its day in a format, in a <time> that has the
+    // day the page is named for. React writes the attribute as `dateTime`, and
+    // HTML doesn't mind which case it is.
+    const says = (h) =>
+      text(h) === name || h.toLowerCase().includes(`<time datetime="${name.toLowerCase()}">`);
+    if (!heading || !says(heading[1])) {
       problems.push(`${name}: the page's own heading is not in its HTML`);
     }
     const title = /<title>([\s\S]*?)<\/title>/.exec(html);
