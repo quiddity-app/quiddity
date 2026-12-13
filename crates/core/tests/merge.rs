@@ -58,7 +58,7 @@ proptest! {
                 Step::Merge(r) => {
                     let graph = &replicas[r];
                     let before = common::layout(graph);
-                    let moved = merge_duplicates(graph, &Index::build(graph).unwrap()).unwrap();
+                    let moved = merge_duplicates(graph, &Index::build(graph).unwrap(), &[]).unwrap();
                     // The node relies on this to know whether to tell peers.
                     prop_assert_eq!(moved > 0, common::layout(graph) != before);
                 }
@@ -85,7 +85,7 @@ proptest! {
             sync_all(&replicas).unwrap();
             let mut moved = 0;
             for graph in &replicas {
-                moved += merge_duplicates(graph, &Index::build(graph).unwrap()).unwrap();
+                moved += merge_duplicates(graph, &Index::build(graph).unwrap(), &[]).unwrap();
             }
             if moved == 0 {
                 break;
@@ -121,4 +121,332 @@ proptest! {
         let files = std::fs::read_dir(dir.path().join("out/journals")).unwrap().count();
         prop_assert_eq!(files, written.iter().filter(|w| !w.is_empty()).count());
     }
+}
+
+/// Lines a device might add to a journal's properties block: properties, a
+/// tag, and `##` lines (including ones that disagree).
+const LINES: [&str; 5] = [
+    "weather:: rain",
+    "weather:: sun",
+    "#holiday",
+    "##tag(trip)",
+    "mood:: calm",
+];
+
+fn journal_with(graph: &Graph, lines: &[&str]) -> quiddity_core::BlockId {
+    let journal = quiddity_core::create_journal(graph, "2026-11-12".parse().unwrap()).unwrap();
+    let props = graph.properties_block(journal).unwrap().unwrap();
+    let mut text = graph.text(props).unwrap();
+    for line in lines {
+        text.push('\n');
+        text.push_str(line);
+    }
+    graph.set_text(props, &text).unwrap();
+    graph.commit();
+    journal
+}
+
+fn exported(graph: &Graph) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    export_dir(graph, dir.path()).unwrap();
+    let mut out = String::new();
+    for file in std::fs::read_dir(dir.path().join("journals")).unwrap() {
+        out += &std::fs::read_to_string(file.unwrap().path()).unwrap();
+    }
+    out
+}
+
+#[test]
+fn a_duplicates_properties_survive_the_merge() {
+    let (a, b) = (Graph::blank(), Graph::blank());
+    journal_with(&a, &["mood:: calm"]);
+    journal_with(&b, &["weather:: rain", "#holiday"]);
+    sync(&a, &b).unwrap();
+    // Whichever made the kept journal moves the lines.
+    for graph in [&a, &b] {
+        merge_duplicates(graph, &Index::build(graph).unwrap(), &[]).unwrap();
+    }
+    sync(&a, &b).unwrap();
+
+    let index = Index::build(&a).unwrap();
+    let journal = index.journal("2026-11-12".parse().unwrap()).unwrap();
+    let props: Vec<_> = a
+        .entity_properties(journal)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.key)
+        .collect();
+    assert!(props.iter().any(|k| k == "mood"), "{props:?}");
+    assert!(props.iter().any(|k| k == "weather"), "{props:?}");
+    assert!(props.iter().any(|k| k == "holiday"), "{props:?}");
+    // One file, with everything in it.
+    let files = exported(&a);
+    assert_eq!(files.matches("##journal").count(), 1, "{files}");
+    assert!(
+        files.contains("weather:: rain") && files.contains("#holiday"),
+        "{files}"
+    );
+}
+
+#[test]
+fn a_duplicate_differing_only_in_a_meta_line_is_not_spent() {
+    let (a, b) = (Graph::blank(), Graph::blank());
+    journal_with(&a, &["##tag(one)"]);
+    journal_with(&b, &["##tag(two)"]);
+    sync(&a, &b).unwrap();
+    // Before merging, the export still holds both lines, whichever is kept.
+    let files = exported(&a);
+    assert!(
+        files.contains("##tag(one)") && files.contains("##tag(two)"),
+        "{files}"
+    );
+}
+
+proptest! {
+    #![proptest_config(common::config(64))]
+
+    #[test]
+    fn journal_lines_are_kept_once_and_converge(
+        written in vec(proptest::collection::btree_set(0..LINES.len(), 0..4), 2..=REPLICAS),
+        merges in vec(0..REPLICAS, 0..4),
+    ) {
+        let replicas: Vec<Graph> = written.iter().map(|_| Graph::blank()).collect();
+        for (graph, picks) in replicas.iter().zip(&written) {
+            let lines: Vec<&str> = picks.iter().map(|&i| LINES[i]).collect();
+            journal_with(graph, &lines);
+        }
+        sync_all(&replicas).unwrap();
+        // Some replicas merge on their own before the rest see it.
+        for &r in merges.iter().filter(|&&r| r < replicas.len()) {
+            merge_duplicates(&replicas[r], &Index::build(&replicas[r]).unwrap(), &[]).unwrap();
+            sync_all(&replicas).unwrap();
+        }
+        for _ in 0..4 {
+            let mut moved = 0;
+            for graph in &replicas {
+                moved += merge_duplicates(graph, &Index::build(graph).unwrap(), &[]).unwrap();
+            }
+            sync_all(&replicas).unwrap();
+            if moved == 0 {
+                break;
+            }
+        }
+
+        let expected = common::layout(&replicas[0]);
+        for graph in &replicas {
+            prop_assert_eq!(&common::layout(graph), &expected);
+        }
+        let graph = &replicas[0];
+        let index = Index::build(graph).unwrap();
+        let journal = index.journal("2026-11-12".parse().unwrap()).unwrap();
+        let props = graph.properties_block(journal).unwrap().unwrap();
+        let text = graph.text(props).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        for &pick in written.iter().flatten() {
+            prop_assert_eq!(
+                lines.iter().filter(|&&l| l == LINES[pick]).count(),
+                1,
+                "{} in\n{}",
+                LINES[pick],
+                text
+            );
+        }
+        prop_assert_eq!(lines.iter().filter(|l| l.starts_with("##journal")).count(), 1);
+        prop_assert_eq!(exported(graph).matches("##journal").count(), 1);
+    }
+}
+
+/// Two journals, the second with `lines` appended to its properties block as
+/// written, and the first holding `kept`; synced to both.
+fn pair(kept: &str, dup: &str) -> (Graph, Graph) {
+    // The lowest block ID is kept, and IDs go by node first.
+    let (mut a, mut b) = (Graph::blank(), Graph::blank());
+    if a.node_id() > b.node_id() {
+        std::mem::swap(&mut a, &mut b);
+    }
+    for (graph, text) in [(&a, kept), (&b, dup)] {
+        let journal = quiddity_core::create_journal(graph, "2026-11-12".parse().unwrap()).unwrap();
+        let props = graph.properties_block(journal).unwrap().unwrap();
+        graph
+            .set_text(props, &format!("##journal(2026-11-12)\n{text}"))
+            .unwrap();
+        graph.commit();
+    }
+    sync(&a, &b).unwrap();
+    (a, b)
+}
+
+fn merge_all(a: &Graph, b: &Graph) {
+    // `a` made the kept copy (see `pair`), so only it moves lines.
+    for graph in [a, b] {
+        merge_duplicates(graph, &Index::build(graph).unwrap(), &[]).unwrap();
+    }
+    sync(a, b).unwrap();
+}
+
+/// Texts of every properties block, for the journal's copies.
+fn blocks(graph: &Graph) -> Vec<String> {
+    let index = Index::build(graph).unwrap();
+    graph
+        .roots()
+        .into_iter()
+        .filter(|&r| index.entity(r).is_some())
+        .filter_map(|r| graph.properties_block(r).unwrap())
+        .map(|b| graph.text(b).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_fenced_line_is_not_the_property_an_unfenced_one_is() {
+    // The kept copy only shows `weather:: rain` as an example in a fence.
+    for kept_is_a in [true, false] {
+        let fenced = "```\nweather:: rain\n```";
+        let (a, b) = if kept_is_a {
+            pair(fenced, "weather:: rain")
+        } else {
+            pair("weather:: rain", fenced)
+        };
+        merge_all(&a, &b);
+        // The one real `weather` property is still read from some copy.
+        let live = a
+            .roots()
+            .into_iter()
+            .map(|r| a.entity_properties(r).unwrap().len())
+            .sum::<usize>();
+        assert_eq!(live, 1, "{:?}", blocks(&a));
+    }
+}
+
+#[test]
+fn nothing_is_added_inside_an_open_fence() {
+    for _ in 0..2 {
+        let (a, b) = pair("```", "weather:: rain");
+        merge_all(&a, &b);
+        // The line is still active somewhere, and still exported.
+        assert!(
+            blocks(&a)
+                .iter()
+                .any(|t| t.contains("weather:: rain") && !t.contains("```")),
+            "{:?}",
+            blocks(&a)
+        );
+        assert!(exported(&a).contains("weather:: rain"));
+    }
+}
+
+#[test]
+fn a_fenced_journal_marker_stays_inert() {
+    let (a, b) = pair(
+        "mood:: calm",
+        "```\n##journal(2030-01-01)\n```\nweather:: rain",
+    );
+    merge_all(&a, &b);
+    let index = Index::build(&a).unwrap();
+    assert!(index.journal("2030-01-01".parse().unwrap()).is_none());
+    assert!(index.journal("2026-11-12".parse().unwrap()).is_some());
+}
+
+#[test]
+fn a_node_the_device_claimed_may_move_the_lines() {
+    let (a, b) = pair("mood:: calm", "weather:: rain");
+    // The lowest block ID is kept, and IDs go by node first.
+    let maker = a.node_id().min(b.node_id());
+    // A replica that isn't the maker, but speaks for it.
+    let other = if a.node_id() == maker { &b } else { &a };
+    merge_duplicates(other, &Index::build(other).unwrap(), &[]).unwrap();
+    let before = exported(other);
+    assert!(before.matches("##journal").count() == 2, "{before}");
+    merge_duplicates(other, &Index::build(other).unwrap(), &[maker]).unwrap();
+    assert_eq!(exported(other).matches("##journal").count(), 1);
+}
+
+#[test]
+fn a_move_that_would_unread_the_duplicates_block_is_deferred() {
+    // Without its leading property, the prose would come first and the block
+    // would stop being one, taking the journal marker with it.
+    let (a, b) = pair(
+        "mood:: calm",
+        "weather:: rain\nnotes\n##journal(2026-11-12)",
+    );
+    // `pair` writes the marker first; rewrite the copy's block as above.
+    for graph in [&a, &b] {
+        for root in graph.roots() {
+            if let Some(props) = graph.properties_block(root).unwrap()
+                && graph.text(props).unwrap().contains("weather")
+            {
+                graph
+                    .set_text(props, "weather:: rain\nnotes\n##journal(2026-11-12)")
+                    .unwrap();
+            }
+        }
+        graph.commit();
+    }
+    sync(&a, &b).unwrap();
+    merge_all(&a, &b);
+    merge_all(&a, &b);
+    for graph in [&a, &b] {
+        let index = Index::build(graph).unwrap();
+        assert_eq!(index.duplicates().count(), 1);
+        assert!(exported(graph).contains("weather:: rain"));
+    }
+}
+
+#[test]
+fn a_duplicate_with_an_id_the_kept_copy_lacks_is_not_spent() {
+    let (a, b) = pair("mood:: calm", "##id(0192f0aa-0000-7000-8000-000000000000)");
+    let files = exported(&a);
+    assert!(files.contains("##id(0192f0aa"), "{files}");
+    merge_all(&a, &b);
+    assert!(exported(&a).contains("##id(0192f0aa"));
+}
+
+#[test]
+fn lines_that_differ_by_more_than_spaces_are_both_kept() {
+    // A no-break space is part of a value, not spacing.
+    let (a, b) = pair("mood:: a b", "mood:: a\u{a0}b");
+    merge_all(&a, &b);
+    let index = Index::build(&a).unwrap();
+    let journal = index.journal("2026-11-12".parse().unwrap()).unwrap();
+    let props = a
+        .text(a.properties_block(journal).unwrap().unwrap())
+        .unwrap();
+    assert!(
+        props.contains("a\u{a0}b") && props.contains("a b"),
+        "{props:?}"
+    );
+}
+
+#[test]
+fn what_stays_in_the_copy_is_left_and_what_moves_is_cut_out() {
+    let (a, b) = pair("mood:: calm", "weather:: rain\n#holiday\nmood:: calm");
+    merge_all(&a, &b);
+    let mut texts = blocks(&a);
+    texts.sort();
+    assert_eq!(
+        texts,
+        [
+            "##journal(2026-11-12)\nmood:: calm",
+            "##journal(2026-11-12)\nmood:: calm\nweather:: rain\n#holiday"
+        ]
+    );
+}
+
+#[test]
+fn a_duplicate_with_blocks_under_its_properties_is_not_spent() {
+    let (a, b) = pair("mood:: calm", "weather:: rain");
+    for graph in [&a, &b] {
+        for root in graph.roots() {
+            if let Some(props) = graph.properties_block(root).unwrap()
+                && graph.text(props).unwrap().contains("weather")
+            {
+                graph
+                    .create_block(Some(props), None, "nested note")
+                    .unwrap();
+            }
+        }
+        graph.commit();
+    }
+    sync(&a, &b).unwrap();
+    merge_all(&a, &b);
+    assert!(exported(&a).contains("nested note"), "{}", exported(&a));
 }

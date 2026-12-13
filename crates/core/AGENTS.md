@@ -232,6 +232,18 @@ checks it. A property entity may be: the alias keeps its key.
   would be lost. `merge_duplicates` runs after every sync and reports
   whether it moved anything. Spent duplicates are hidden and left out of
   exports.
+- **A duplicate's properties lines are moved by one replica only.** The block
+  stays (its `##journal` line makes the duplicate), and its other lines are
+  appended to the kept entity's block. That is a text edit, so replicas doing
+  it at once would each add the line and Loro would keep both (or interleave
+  them): only a replica that speaks for the node that made the kept entity
+  does it, which is its own node or one in `writes_as` (the node passes the
+  device's claimed nodes, since the UI's replica is a new node each launch).
+  Only lines the parser reads (`active`) move, so a fenced `##journal` can't
+  become real; a transfer that would land in an open fence, or whose removal would change what the duplicate's block is the journal of, is deferred. Lines are added with a splice at the end and taken out by range from the text as it is, never by `set_text` of a whole text read earlier, which would undo an import that landed in between; `Peer::tidy` also holds a lock so two merges don't interleave. Don't
+  dedupe afterwards by `set_text`, whose diff picks different characters on
+  different replicas. `is_spent_duplicate` compares every line, `##` and stray
+  ones included, apart from `##journal`; `##id` stays put but a copy with one the kept copy lacks isn't spent.
 
 ## Schemas and effective properties
 
