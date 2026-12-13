@@ -533,7 +533,10 @@ async fn import(store: &Store, dir: &Path) -> anyhow::Result<()> {
     merge_duplicates(&graph, &Index::build(&graph)?)?;
     store.save(&graph)?;
     println!("imported {} entities", imported.len());
-    if dir.join("assets").is_dir() {
+    if tokio::fs::symlink_metadata(dir.join("assets"))
+        .await
+        .is_ok_and(|m| m.is_dir())
+    {
         let blobs = Blobs::open(store.dir()).await?;
         let files = blobs.import_assets(dir).await?;
         blobs.shutdown().await?;
