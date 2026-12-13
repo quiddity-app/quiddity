@@ -86,6 +86,9 @@ export interface Block {
   /** Whether this is its entity's properties block, drawn and edited
    * differently from the blocks around it. */
   propertiesBlock: boolean;
+  /** Whether `children` leaves some of the block's children out, because it
+   * is shown only as the way to a reference. */
+  partial: boolean;
   children: Block[];
 }
 
@@ -306,7 +309,8 @@ export interface Reference {
    * a `##date-for` property gives it. Those with one come first, latest
    * first. */
   date: string | null;
-  /** Each with its children, for context. */
+  /** Each with its children, for context, under the ancestors that lead to
+   * it (but not their other children). */
   blocks: Block[];
   links: Record<string, ResolvedLink>;
 }

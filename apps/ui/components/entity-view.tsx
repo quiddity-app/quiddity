@@ -96,6 +96,8 @@ function BlockRow({
       // dot sits at a fixed place instead. The properties block has no track:
       // it is a tinted panel of its own, not a bullet in the outline.
       className={`relative flex items-baseline gap-2 after:absolute after:w-px after:bg-track after:content-[''] after:top-[calc(var(--bullet-top)+10px)] not-last:after:-bottom-(--bullet-top) last:after:bottom-(--foot) [--descent:0.385em] ${
+        block.partial ? 'after:hidden' : ''
+      } ${
         block.blob
           ? '[--bullet-top:13px]'
           : '[--bullet-top:calc(0.867em-1.5px)]'
