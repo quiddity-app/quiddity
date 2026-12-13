@@ -1,3 +1,5 @@
+import type { SlackEnd } from './graph-style';
+
 /**
  * The weights the graph view's force layout runs on, which the options panel
  * lets a person adjust. The defaults are what the layout was built with: the
@@ -7,9 +9,12 @@ export interface Forces {
   /** How hard every link pulls, as a multiple of its natural strength. */
   linkStrength: number;
   /** How far a link's pull falls with the links its ends have: the strength
-   * is divided by the fewer of the two ends' links raised to this. 0 pulls
+   * is divided by the links of the end `slackEnd` picks, raised to this. 0 pulls
    * every link alike, 1 is d3's default, and more lets hubs go further. */
   linkDegreeScaling: number;
+  /** Which end of a link its slack follows: the one with fewer links or the
+   * one with more. */
+  slackEnd: SlackEnd;
   /** How long a link would like to be, in graph space. */
   linkDistance: number;
   /** How hard nodes push each other apart. */
@@ -23,15 +28,19 @@ export interface Forces {
 export const DEFAULT_FORCES: Forces = {
   linkStrength: 1,
   linkDegreeScaling: 1,
+  slackEnd: 'fewer',
   linkDistance: 60,
   repulsion: 40,
   centring: 0.02,
   spacing: 1.25,
 };
 
+/** The weights a slider sets, which is all of them but `slackEnd`. */
+type Weight = Exclude<keyof Forces, 'slackEnd'>;
+
 /** One slider in the options panel. */
 export interface ForceControl {
-  key: keyof Forces;
+  key: Weight;
   label: string;
   min: number;
   max: number;
@@ -91,6 +100,10 @@ export const FORCE_CONTROLS: readonly ForceControl[] = [
   },
 ];
 
+/** What the "slack follows the busier end" box says about itself. */
+export const SLACK_END_HELP =
+  "Which end of a link sets how slack it is. Unticked, the end with fewer links does, so a hub's link to a leaf stays firm and leaves cluster tightly round it. Ticked, the end with more links does, so each of a hub's links is slack in proportion to its size: leaves hang in a loose halo, and repulsion has more say. You may want Link strength higher to compensate.";
+
 const KEY = 'quiddity.graph-forces';
 
 /** The weights this device last used, with the default for any it has none
@@ -105,6 +118,10 @@ export function loadForces(): Forces {
         if (typeof value === 'number' && value >= min && value <= max) {
           forces[key] = value;
         }
+      }
+      const end = (stored as Record<string, unknown>).slackEnd;
+      if (end === 'fewer' || end === 'greater') {
+        forces.slackEnd = end;
       }
     }
     return forces;

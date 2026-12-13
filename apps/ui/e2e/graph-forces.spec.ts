@@ -51,3 +51,10 @@ test('every slider says what it does', () => {
     expect(help.length).toBeGreaterThan(40);
   }
 });
+
+test('the end that sets the slack is remembered, and a stranger is ignored', () => {
+  saveForces({ ...DEFAULT_FORCES, slackEnd: 'greater' });
+  expect(loadForces().slackEnd).toBe('greater');
+  store.set('quiddity.graph-forces', JSON.stringify({ slackEnd: 'both' }));
+  expect(loadForces()).toEqual(DEFAULT_FORCES);
+});
