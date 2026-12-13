@@ -200,6 +200,19 @@ test('tuned weights set a settled layout moving again, and change where it settl
   expect(pushed).toBeGreaterThan(normal * 1.2);
 });
 
+/** How far the direction from entity 2 to entity 5 in `p` has turned from the
+ * one in `from`, as the sine of the angle: the line may slide sideways, but
+ * must not rotate. */
+const unturned = (p: Float64Array, from: Float64Array) => {
+  const ax = (p[10] ?? 0) - (p[4] ?? 0);
+  const ay = (p[11] ?? 0) - (p[5] ?? 0);
+  const bx = (from[10] ?? 0) - (from[4] ?? 0);
+  const by = (from[11] ?? 0) - (from[5] ?? 0);
+  return (
+    Math.abs(ax * by - ay * bx) / (Math.hypot(ax, ay) * Math.hypot(bx, by))
+  );
+};
+
 /** The weights with the two busiest entities held to a line. */
 const pinned = { ...DEFAULT_FORCES, hubPin: 'pinned' } as const;
 
@@ -245,8 +258,7 @@ test('the two busiest entities, already placed, are held to the line they are on
   layout.stop();
   expect(frames.length).toBeGreaterThan(3);
   for (const f of frames) {
-    expect(offLine(f.position, start, 2, 5, 2)).toBeLessThan(1e-6);
-    expect(offLine(f.position, start, 2, 5, 5)).toBeLessThan(1e-6);
+    expect(unturned(f.position, start)).toBeLessThan(1e-6);
   }
   const first = frames[0]?.position ?? new Float64Array();
   const last = frames.at(-1)?.position ?? new Float64Array();
@@ -270,8 +282,7 @@ test('ticking it later takes the line the two are on then, and a weight change k
   layout.tune({ ...DEFAULT_FORCES, hubPin: 'pinned', repulsion: 80 });
   await new Promise((resolve) => setTimeout(resolve, 100));
   layout.stop();
-  expect(offLine(positions, at, 2, 5, 2)).toBeLessThan(1e-3);
-  expect(offLine(positions, at, 2, 5, 5)).toBeLessThan(1e-3);
+  expect(unturned(positions, at)).toBeLessThan(1e-3);
 });
 
 test('with the pin off, the busiest entities leave their starting line', async () => {
@@ -314,8 +325,7 @@ test('a layout that is still finding its shape is pinned to the line it settles 
   layout.stop();
   const later = frames.at(-1)?.position ?? new Float64Array();
   expect(later).not.toEqual(settled);
-  expect(offLine(later, settled, 2, 5, 2)).toBeLessThan(1e-3);
-  expect(offLine(later, settled, 2, 5, 5)).toBeLessThan(1e-3);
+  expect(unturned(later, settled)).toBeLessThan(1e-3);
 });
 
 test('a new problem keeps the line the two were held to, even if one is off it', async () => {
@@ -337,7 +347,7 @@ test('a new problem keeps the line the two were held to, even if one is off it',
   layout.tune(pinned);
   await new Promise((resolve) => setTimeout(resolve, 100));
   layout.stop();
-  expect(offLine(positions, start, 2, 5, 5)).toBeLessThan(1e-3);
+  expect(unturned(positions, start)).toBeLessThan(1e-3);
 });
 
 test('a pinned entity that is dragged is not pulled back, and the two are held to a new line once the layout settles', async () => {
@@ -371,8 +381,7 @@ test('a pinned entity that is dragged is not pulled back, and the two are held t
   layout.stop();
   const later = frames.at(-1)?.position ?? new Float64Array();
   expect(later).not.toEqual(settled);
-  expect(offLine(later, settled, 2, 5, 2)).toBeLessThan(1e-3);
-  expect(offLine(later, settled, 2, 5, 5)).toBeLessThan(1e-3);
+  expect(unturned(later, settled)).toBeLessThan(1e-3);
 });
 
 test('a layout with fewer than two entities left holds none to the old line', async () => {
@@ -424,6 +433,33 @@ test('a cold problem after a drag has been released still gets its line', async 
   layout.tune({ ...pinned, repulsion: 80 });
   await new Promise((resolve) => setTimeout(resolve, 100));
   layout.stop();
-  expect(offLine(positions, later.position, 2, 5, 2)).toBeLessThan(1e-3);
-  expect(offLine(positions, later.position, 2, 5, 5)).toBeLessThan(1e-3);
+  expect(unturned(positions, later.position)).toBeLessThan(1e-3);
+});
+
+test('the line the two are held to keeps its direction but drifts towards the origin', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  let positions: Float64Array = new Float64Array();
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'cold');
+  layout.tune({ ...pinned, centring: 0.2 });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  layout.stop();
+  // Moved sideways: neither is on the line it started on...
+  expect(offLine(positions, start, 2, 5, 2)).toBeGreaterThan(10);
+  expect(offLine(positions, start, 2, 5, 5)).toBeGreaterThan(10);
+  // ...but the pair's own direction is what it was.
+  const direction = (p: Float64Array) =>
+    Math.atan2((p[11] ?? 0) - (p[5] ?? 0), (p[10] ?? 0) - (p[4] ?? 0));
+  expect(direction(positions)).toBeCloseTo(direction(start), 6);
+  // And the line is nearer the origin than it was.
+  const distance = (p: Float64Array) => {
+    const dx = (p[10] ?? 0) - (p[4] ?? 0);
+    const dy = (p[11] ?? 0) - (p[5] ?? 0);
+    return Math.abs((p[4] ?? 0) * dy - (p[5] ?? 0) * dx) / Math.hypot(dx, dy);
+  };
+  expect(distance(positions)).toBeLessThan(distance(start) / 2);
 });

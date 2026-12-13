@@ -114,7 +114,7 @@ export const SLACK_END_HELP =
 
 /** What the "keep the two busiest on a line" box says about itself. */
 export const HUB_PIN_HELP =
-  "Holds the two entities with the most links on the straight line through where they are when you tick this (or, if it was already ticked when the graph opened, where they were left, once the layout has settled), free to slide along it relative to each other. A force layout has nothing to fix its orientation, so it tends to turn in place whenever the options change; with these two held on a line it can't turn. Unticked, nothing is held. Drag one of them and the line is dropped; once the layout has settled again, the two are held to the new line through where they ended up. Untick and tick to pick a new line at any time.";
+  "Holds the two entities with the most links on the straight line through where they are when you tick this (or, if it was already ticked when the graph opened, where they were left, once the layout has settled), free to slide along it relative to each other. A force layout has nothing to fix its orientation, so it tends to turn in place whenever the options change; with these two held on a line it can't turn. The line keeps its direction but isn't nailed down: the layout's forces, the pull to the middle above all, can carry it sideways, so it drifts towards passing through the middle. Unticked, nothing is held. Drag one of them and the line is dropped; once the layout has settled again, the two are held to the new line through where they ended up. Untick and tick to pick a new line at any time.";
 
 const KEY = 'quiddity.graph-forces';
 
