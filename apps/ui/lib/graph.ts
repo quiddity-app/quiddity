@@ -138,6 +138,8 @@ export class Graph {
   private revision = 0;
   private readonly listeners = new Set<() => void>();
   private cache = new Map<string, unknown>();
+  /** `propertyTakesRefs`, until the next `notify`. */
+  private readonly takesRefs = new Map<string, boolean>();
   /** What was last handed out for each read, however long ago, for the next
    * to share with. */
   private readonly handed = new Handed();
@@ -186,6 +188,7 @@ export class Graph {
 
   private notify() {
     this.typingNotice.cancel();
+    this.takesRefs.clear();
     this.revision++;
     for (const l of this.listeners) {
       l();
@@ -267,7 +270,20 @@ export class Graph {
   propertyKeys = (query: string, limit: number) =>
     this.replica.propertyKeys(query, limit) as KeyHit[];
 
-  propertyTakesRefs = (key: string) => this.replica.propertyTakesRefs(key);
+  /** Kept until views are next told of a change, not until the next edit:
+   * asked for on every keystroke after `key::`, and answering it reads the
+   * index, which typing in a properties block makes stale and so builds again
+   * each time. What decides it is a schema, which a keystroke in a value
+   * can't change, though a line of `##` can: typing in a block that has (or
+   * had) one forgets it. */
+  propertyTakesRefs = (key: string) => {
+    let takes = this.takesRefs.get(key);
+    if (takes === undefined) {
+      takes = this.replica.propertyTakesRefs(key);
+      this.takesRefs.set(key, takes);
+    }
+    return takes;
+  };
 
   propertyValues = (key: string, query: string, limit: number) =>
     this.replica.propertyValues(key, query, limit) as ValueHit[];
@@ -465,11 +481,22 @@ export class Graph {
   }
 
   spliceText(id: string, pos: number, len: number, insert: string) {
+    const defined = this.hasSchemaLine(id);
     const entitiesKept = this.replica.spliceText(id, pos, len, insert);
     this.typed.add(id);
+    if (defined || this.hasSchemaLine(id)) {
+      this.takesRefs.clear();
+    }
     clearTimeout(this.typingTimer);
     this.typingTimer = setTimeout(() => this.replica.endTyping(), TYPING_MS);
     this.edited(undefined, true, entitiesKept);
+  }
+
+  /** Whether the block has a `##` line, which can define a property. Typing
+   * in a block that has one, or that is given one, can change what
+   * `propertyTakesRefs` says, so it can't wait for the next notification. */
+  private hasSchemaLine(id: string) {
+    return this.replica.blockText(id).includes('##');
   }
 
   /** Undoes the latest step of the user's own edits. False if there is none. */
