@@ -190,6 +190,10 @@ struct Inner {
     recorder: Recorder,
     /// Folds this device's old commits away: see [`Peer::tidy`].
     tidier: Tidier,
+    /// Held while duplicates are merged: moving their lines reads text and
+    /// writes it back, so two merges at once could write back what the other
+    /// had just moved. See [`Peer::tidy`].
+    merging: Mutex<()>,
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
@@ -346,6 +350,7 @@ impl Peer {
                 graph,
                 recorder: Recorder::new(),
                 tidier: Tidier::new(),
+                merging: Mutex::new(()),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 trust_changes: watch::Sender::new(0),
@@ -1397,7 +1402,14 @@ impl Peer {
     /// sent with whatever is published next, like the commits).
     pub fn tidy(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
-        let moved = merge_duplicates(graph, &Index::build(graph)?)? > 0;
+        let moved = {
+            let _merging = self
+                .inner
+                .merging
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            merge_duplicates(graph, &Index::build(graph)?, &graph.nodes_of(self.device()))? > 0
+        };
         if moved {
             debug!("merged duplicates");
             self.changed();

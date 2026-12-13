@@ -530,7 +530,7 @@ async fn import(store: &Store, dir: &Path) -> anyhow::Result<()> {
         anyhow::bail!("this is a blank replica: sync it before importing into it");
     }
     let imported = import_dir(&graph, dir)?;
-    merge_duplicates(&graph, &Index::build(&graph)?)?;
+    merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
     store.save(&graph)?;
     println!("imported {} entities", imported.len());
     if dir.join("assets").is_dir() {
