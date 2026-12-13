@@ -163,6 +163,17 @@ test.describe('without room in the margin', () => {
     ).toBeVisible();
   });
 
+  test('the pop-out stays inside a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 700 });
+    await page.goto('/journals/');
+    await page.getByRole('button', { name: 'Choose a day' }).click();
+    const box = await page
+      .getByRole('dialog', { name: 'Journal calendar' })
+      .boundingBox();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
+  });
+
   test('there is no calendar on a page that is no journal', async ({
     page,
   }) => {

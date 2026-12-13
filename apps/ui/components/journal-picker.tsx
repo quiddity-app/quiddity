@@ -438,6 +438,33 @@ function Toggle() {
     };
   }, [open]);
 
+  // The panel hangs from the button's right edge, which on a narrow screen is
+  // not the screen's: nudge it back inside the viewport, measured rather than
+  // assumed since the button's place depends on what else the strip holds.
+  // The panel is gone while the margin has the calendar and back when it
+  // doesn't, with `open` unchanged, so what shows it is a dependency too.
+  const shown = open && place !== null && !roomy;
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!shown || !el) {
+      return;
+    }
+    const keep = () => {
+      el.style.translate = '';
+      const { left, right } = el.getBoundingClientRect();
+      const edge = Number.parseFloat(getComputedStyle(el).fontSize) / 2;
+      const width = document.documentElement.clientWidth;
+      const over = Math.max(0, edge - left);
+      const under = Math.max(0, right - (width - edge));
+      el.style.translate = `${over - (over > 0 ? 0 : under)}px`;
+    };
+    keep();
+    window.addEventListener('resize', keep);
+    return () => {
+      window.removeEventListener('resize', keep);
+    };
+  }, [shown]);
+
   // Where the margin has the calendar, the button has nothing to add.
   if (!place || roomy) {
     return null;
