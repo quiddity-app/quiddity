@@ -1422,7 +1422,7 @@ function Canvas() {
           {OPTIONS.map(([key, label, help]) => (
             <div key={key} className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
-                <label className="flex flex-1 items-center gap-2">
+                <label className="flex flex-1 items-center gap-2 coarse:min-h-11">
                   <input
                     type="checkbox"
                     checked={show[key]}
@@ -1475,7 +1475,7 @@ function Canvas() {
           ))}
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
-              <label className="flex flex-1 items-center gap-2">
+              <label className="flex flex-1 items-center gap-2 coarse:min-h-11">
                 <input
                   type="checkbox"
                   checked={forces.slackEnd === 'greater'}
@@ -1486,7 +1486,7 @@ function Canvas() {
                     });
                   }}
                 />
-                Slack follows the busier end
+                <span>Slack follows the busier end</span>
               </label>
               <Info
                 label="Slack follows the busier end"
