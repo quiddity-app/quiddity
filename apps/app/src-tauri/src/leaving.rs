@@ -1,0 +1,248 @@
+//! Saving what was typed before the app goes away.
+//!
+//! The UI sends edits to the shell a moment after they are made, and the shell
+//! saves them a moment after that (`quiddity_node::save_on_change`), so closing
+//! the window can land in either gap. When the window or the app is asked to
+//! close, the shell holds it, asks the page to push what it has (the `flush`
+//! event), waits for the page's answer (the `flushed` command) for a short
+//! while, saves, and only then lets go.
+//!
+//! This holds the handshake and knows nothing about Tauri, so it is tested on
+//! its own; `lib.rs` wires it to the window's events.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tracing::warn;
+
+/// How long to wait for the page before leaving without it: a page that has
+/// hung must not make the app impossible to close.
+pub const GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, PartialEq)]
+enum Stage {
+    Open,
+    Asked,
+    Done,
+}
+
+/// What a request to leave should do.
+#[derive(Debug, PartialEq)]
+enum Begin {
+    /// Hold it, and ask the page to flush: this is the first request.
+    Ask,
+    /// Hold it: the page has been asked, and will be let go when it answers.
+    Wait,
+    /// Let it through: everything has been saved.
+    Go,
+}
+
+/// What the shell does to leave, so that the order it does it in can be tested
+/// without a window.
+pub trait Departure {
+    /// Why the page couldn't be asked.
+    type Error: std::fmt::Display;
+
+    /// Asks the page to push what it has and answer (`Leaving::answered`).
+    fn ask(&self) -> Result<(), Self::Error>;
+    /// Writes the graph out.
+    fn save(&self);
+    /// Ends the process. It is asked to leave again, and `begin` lets it through.
+    fn exit(&self);
+}
+
+/// Where the shell is in leaving.
+pub struct Leaving {
+    stage: Mutex<Stage>,
+    answered: Notify,
+}
+
+impl Default for Leaving {
+    fn default() -> Self {
+        Self {
+            stage: Mutex::new(Stage::Open),
+            answered: Notify::new(),
+        }
+    }
+}
+
+impl Leaving {
+    /// Called for each request to close or exit: `prevent` holds it, and
+    /// `start` begins leaving, which is only the first request's to do. A
+    /// request that comes once everything is saved is let through.
+    pub fn request(&self, prevent: impl FnOnce(), start: impl FnOnce()) {
+        match self.begin() {
+            Begin::Go => {}
+            Begin::Wait => prevent(),
+            Begin::Ask => {
+                prevent();
+                start();
+            }
+        }
+    }
+
+    fn begin(&self) -> Begin {
+        let mut stage = self.stage.lock().expect("leaving lock poisoned");
+        match *stage {
+            Stage::Open => {
+                *stage = Stage::Asked;
+                Begin::Ask
+            }
+            Stage::Asked => Begin::Wait,
+            Stage::Done => Begin::Go,
+        }
+    }
+
+    /// The page has pushed everything it had. An answer nobody asked for is
+    /// ignored, so that it can't cut a later wait short.
+    pub fn answered(&self) {
+        if *self.stage.lock().expect("leaving lock poisoned") == Stage::Asked {
+            self.answered.notify_one();
+        }
+    }
+
+    /// Waits for the page's answer, or `grace`, whichever is first.
+    pub async fn wait(&self, grace: Duration) {
+        // A timeout is the page not answering, which is what `grace` is for.
+        drop(tokio::time::timeout(grace, self.answered.notified()).await);
+    }
+
+    /// Asks the page to flush, waits for it (unless it couldn't be asked), saves,
+    /// and exits. The save comes after the wait, so it holds what the page sent.
+    pub async fn leave<D: Departure>(&self, grace: Duration, to: &D) {
+        match to.ask() {
+            Ok(()) => self.wait(grace).await,
+            Err(e) => warn!(error = %e, "couldn't ask the page to save before leaving"),
+        }
+        to.save();
+        self.finish();
+        to.exit();
+    }
+
+    /// Everything is saved: further requests go through.
+    fn finish(&self) {
+        *self.stage.lock().expect("leaving lock poisoned") = Stage::Done;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_is_held_and_only_the_first_starts_leaving() {
+        let leaving = Leaving::default();
+        let (mut held, mut started) = (0, 0);
+        for _ in 0..3 {
+            leaving.request(|| held += 1, || started += 1);
+        }
+        assert_eq!((held, started), (3, 1));
+        leaving.finish();
+        leaving.request(|| held += 1, || started += 1);
+        assert_eq!((held, started), (3, 1));
+    }
+
+    #[test]
+    fn only_the_first_request_asks_and_a_finished_one_goes() {
+        let leaving = Leaving::default();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        assert_eq!(leaving.begin(), Begin::Wait);
+        leaving.finish();
+        assert_eq!(leaving.begin(), Begin::Go);
+    }
+
+    /// Records what it was told to do, and answers the page's question as told.
+    struct Recorder<'a> {
+        leaving: &'a Leaving,
+        steps: Mutex<Vec<&'static str>>,
+        answers: bool,
+        asks: bool,
+    }
+
+    impl Departure for Recorder<'_> {
+        type Error = &'static str;
+
+        fn ask(&self) -> Result<(), Self::Error> {
+            self.steps.lock().unwrap().push("ask");
+            if self.answers {
+                self.leaving.answered();
+            }
+            if self.asks { Ok(()) } else { Err("no window") }
+        }
+
+        fn save(&self) {
+            self.steps.lock().unwrap().push("save");
+        }
+
+        fn exit(&self) {
+            self.steps.lock().unwrap().push("exit");
+            // What the real exit does: ask again, and be let through.
+            assert_eq!(self.leaving.begin(), Begin::Go);
+        }
+    }
+
+    async fn left(answers: bool, asks: bool) -> (Vec<&'static str>, Duration) {
+        let leaving = Leaving::default();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        let to = Recorder {
+            leaving: &leaving,
+            steps: Mutex::new(vec![]),
+            answers,
+            asks,
+        };
+        let start = tokio::time::Instant::now();
+        leaving.leave(GRACE, &to).await;
+        (to.steps.into_inner().unwrap(), start.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leaving_asks_then_saves_then_exits() {
+        let (steps, took) = left(true, true).await;
+        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert!(took < GRACE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leaving_saves_and_exits_after_the_grace_if_the_page_is_silent() {
+        let (steps, took) = left(false, true).await;
+        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert_eq!(took, GRACE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn leaving_does_not_wait_for_a_page_it_could_not_ask() {
+        let (steps, took) = left(false, false).await;
+        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert_eq!(took, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_ends_at_the_answer_even_if_it_came_first() {
+        let leaving = Leaving::default();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        leaving.answered();
+        let start = tokio::time::Instant::now();
+        leaving.wait(GRACE).await;
+        assert!(start.elapsed() < GRACE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_ends_at_the_grace_without_an_answer() {
+        let leaving = Leaving::default();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        let start = tokio::time::Instant::now();
+        leaving.wait(GRACE).await;
+        assert_eq!(start.elapsed(), GRACE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_nobody_asked_for_does_not_shorten_a_later_wait() {
+        let leaving = Leaving::default();
+        leaving.answered();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        let start = tokio::time::Instant::now();
+        leaving.wait(GRACE).await;
+        assert_eq!(start.elapsed(), GRACE);
+    }
+}

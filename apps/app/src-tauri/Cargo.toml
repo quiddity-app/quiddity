@@ -25,7 +25,7 @@ serde_json = "1"
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-opener = "2"
 thiserror = "2"
-tokio = { version = "=1.54.2", features = ["sync"] }
+tokio = { version = "=1.54.2", features = ["sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
@@ -47,7 +47,7 @@ tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 # For `src/android.rs`, which the tests compile on any platform.
 jni = "=0.21.1"
 tempfile = "=3.27.0"
-tokio = { version = "=1.54.2", features = ["macros", "rt", "time"] }
+tokio = { version = "=1.54.2", features = ["macros", "rt", "time", "test-util"] }
 
 # A copy of `[workspace.lints]` in the root `Cargo.toml`, which a crate can't
 # inherit and change one of. **Keep them in step.**
