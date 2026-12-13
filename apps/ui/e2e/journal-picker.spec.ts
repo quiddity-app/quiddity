@@ -1,4 +1,10 @@
+import { DEFAULT_DAY_FORMAT, formatDay } from '../lib/day-format';
+
 import { expect, test } from './fixtures';
+
+/** What a journal's heading says for `day`: the day, in the default format. */
+const titled = (day: string): string =>
+  formatDay(day, DEFAULT_DAY_FORMAT) ?? day;
 
 /** `YYYY-MM-DD` for the `day`th of the month `back` months before this one. */
 function monthsAgo(back: number, day: number): string {
@@ -61,7 +67,7 @@ test.describe('with room in the margin', () => {
     await calendar.locator(`[data-day="${day}"]`).click();
     await expect(page).toHaveURL(/\/entity\//);
     await expect(
-      page.getByRole('heading', { level: 1, name: day }),
+      page.getByRole('heading', { level: 1, name: titled(day) }),
     ).toBeVisible();
     // It is still beside the page, now at that day, and the day is marked.
     await expect(calendar.locator(`[data-day="${day}"]`)).toHaveAttribute(
@@ -85,7 +91,7 @@ test.describe('with room in the margin', () => {
     await expect(calendar.locator('[data-day]')).toHaveCount(31);
     await calendar.locator('[data-day="1972-03-14"]').click();
     await expect(
-      page.getByRole('heading', { level: 1, name: '1972-03-14' }),
+      page.getByRole('heading', { level: 1, name: titled('1972-03-14') }),
     ).toBeVisible();
     await calendar.getByRole('button', { name: 'Next year' }).click();
     await expect(calendar.getByRole('textbox', { name: 'Year' })).toHaveValue(
@@ -118,7 +124,7 @@ test.describe('with room in the margin', () => {
     expect(date).toBeTruthy();
     await day.click();
     await expect(
-      page.getByRole('heading', { level: 1, name: date ?? '' }),
+      page.getByRole('heading', { level: 1, name: titled(date ?? '') }),
     ).toBeVisible();
   });
 
@@ -159,7 +165,7 @@ test.describe('without room in the margin', () => {
     await dialog.locator(`[data-day="${day}"]`).click();
     await expect(dialog).toBeHidden();
     await expect(
-      page.getByRole('heading', { level: 1, name: day }),
+      page.getByRole('heading', { level: 1, name: titled(day) }),
     ).toBeVisible();
   });
 

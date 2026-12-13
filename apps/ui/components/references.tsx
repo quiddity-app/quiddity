@@ -9,16 +9,22 @@ import { ErrorLine, linkClass, sectionHeading, subsectionTitle } from './ui';
 
 import type { Block, EntityId, Reference } from '@/lib/model';
 
+import { useDayFormat, formatDay } from '@/lib/day-format';
 import { useDeferredRead } from '@/lib/use-graph';
 
 function Group({ source, date, blocks, links }: Readonly<Reference>) {
+  const format = useDayFormat();
+  // A journal is titled with its day, so writing the day beside it says it
+  // twice: its title, in the chosen format, is the day.
+  const written = date !== null && source.title === date;
+  const title = (written ? formatDay(date, format) : null) ?? source.title;
   return (
     <li>
       <h3 className={subsectionTitle}>
         <EntityLink id={source.id} className={linkClass}>
-          {source.title}
+          {written ? <time dateTime={date}>{title}</time> : title}
         </EntityLink>
-        {date !== null && (
+        {date !== null && !written && (
           <time dateTime={date} className="ml-2 font-normal text-ink-muted">
             {date}
           </time>

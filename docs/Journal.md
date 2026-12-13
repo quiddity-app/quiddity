@@ -8,6 +8,9 @@ alias:: journals
 	- The app opens on today's journal, with earlier days below it as you scroll, unless the graph's `home` setting names somewhere else. It is the first entrypoint on the left. [[The UI]] [[Graph settings]]
 	- Today's journal is made when the app starts, and again when the journals are opened, if there isn't one: an app left open overnight gets the new day's page the first time you look. That isn't an edit of yours, so it isn't on the undo stack, and making one forgets what could be undone before it. [[Undo]]
 	- Only days worth reading are listed. Days to come aren't, however much is written in them, and nor is an earlier day with nothing written in it (a properties block alone doesn't count). Today's always is, so there is somewhere to write.
+- A journal's title is drawn as a formatted day, such as "Sunday, 13th December 2026", and is still the day `2026-12-13` underneath.
+	- It is the heading of the page, the heading of each day in the journals feed, and the name of a journal in another page's linked references, which no longer repeat the day beside it. Only the drawing changes: the name stored, links, search and the window title still use `2026-12-13`, so `[[2026-12-13]]` works as before.
+	- The format is this device's own, set under Journal titles in the [[Settings page]]. `dddd`/`ddd` is the weekday, `Do`/`DD`/`D` the day, `MMMM`/`MMM`/`MM`/`M` the month and `YYYY` the year; `[text]` is kept as written. The default is `dddd, Do MMMM YYYY`, and an empty format goes back to it. Names are in English.
 - A journal is identified by its date.
 	- It can't be renamed, since that would make it a different day. [[Renaming]]
 	- If two devices each make the same day's journal before they sync, the two are merged into one. [[Duplicates]]

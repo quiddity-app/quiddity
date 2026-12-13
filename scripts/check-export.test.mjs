@@ -28,6 +28,14 @@ test("a heading is compared as text, so its markup and escapes don't matter", ()
   assert.deepEqual(checkExport(site({ "Q & A": html }), ["Q & A"]), []);
 });
 
+test("a journal's heading may be its day in words, if it says which day", () => {
+  const day = (heading) => checkExport(site({ "2026-12-13": drawn("2026-12-13", heading) }), ["2026-12-13"]);
+  assert.deepEqual(day('<time datetime="2026-12-13">Sunday, 13th December 2026</time>'), []);
+  assert.deepEqual(day('<time dateTime="2026-12-13">Sunday, 13th December 2026</time>'), []);
+  assert.equal(day('<time datetime="2026-12-14">Monday, 14th December 2026</time>').length, 1);
+  assert.equal(day("Sunday, 13th December 2026").length, 1);
+});
+
 test("a shell with no heading fails: that is the page before this check", () => {
   const problems = checkExport(site({ Loro: shell("Loro") }), ["Loro"]);
   assert.equal(problems.length, 1);
