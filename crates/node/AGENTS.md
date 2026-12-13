@@ -426,7 +426,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   second a commit at 38,000 blocks, on that task, so it never holds up saving.
   Settling takes time, not a change, so the writer also wakes when the next
   commit is due to (`Tidier::settles_in`, via `Peer::settles_in`) and writes it
-  then, tidying first so it doesn't rebuild a commit that is about to fold. The tidier's ages are on tokio's clock so that a test can stop it and
+  then. It tidies before each batch, after its minute's delay too, so it doesn't rebuild a commit that is about to fold. The tidier's ages are on tokio's clock so that a test can stop it and
   wait a day (`start_paused`). A peer given a blob store after `save_on_change` is
   called saves as one without.
 
@@ -457,12 +457,12 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   with the graph's `evict_beyond` budget) has stored a version that includes it. With no device listed
   nothing is folded.
 - **It runs when the graph changes**, from `save_on_change` and the command line,
-  and when the writer's timer goes off (the writer tidies before it chooses what
-  to write): an old commit is folded at the next of those after it is old
+  and when the writer wakes (it tidies before it chooses what to write): an old commit is folded at the next of those after it is old
   enough. The folds are sent with whatever is published next, like commits.
-- **Tidying comes before the writer, but doesn't guarantee what it sees.** A
-  session can reach a day old during the writer's minute's delay, after the
-  save's tidy ran, so the writer can rebuild commits the next tidy would fold.
+- **Tidying comes before the writer.** The writer tidies at the start of each
+  pass, after its minute's delay, so it doesn't rebuild commits the next tidy
+  would fold. A session that reaches a day old during a batch can still be
+  rebuilt once.
   Rebuilding a commit's state costs about
   a second at 38,000 blocks, so writing every commit cut would be far too much;
   the commits tidy leaves are the ones to write.

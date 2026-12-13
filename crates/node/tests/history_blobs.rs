@@ -255,6 +255,22 @@ async fn recovery_follows_a_synced_manifest() {
     assert!(peer.missing_blobs(&store).await.is_empty());
 }
 
+/// A manifest that can't be read leaves its chunks unknown, so it counts as
+/// missing: otherwise the fetcher would see nothing wanted and stop retrying.
+#[tokio::test]
+async fn a_manifest_that_cannot_be_read_stays_wanted() {
+    let (_dir, store) = blobs().await;
+    let (peer, states) = recorded(1);
+    let commit = peer.graph().commits().remove(0);
+    let state = &states[0];
+    peer.graph()
+        .record_content(commit.key, state.hash())
+        .unwrap();
+    store.put(state.manifest()).await.unwrap();
+    store.shutdown().await.unwrap();
+    assert_eq!(peer.missing_blobs(&store).await, [hash(state.hash())]);
+}
+
 /// What `write_contents` says it did, for each way a commit can stand.
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {

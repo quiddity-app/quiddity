@@ -1015,6 +1015,7 @@ impl Peer {
     /// The hashes the graph names as binaries that `blobs` doesn't have.
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
         let mut wanted = BTreeSet::new();
+        let mut unreadable = Vec::new();
         if let Ok(index) = Index::build(self.graph()) {
             wanted.extend(
                 index
@@ -1026,19 +1027,27 @@ impl Peer {
         for digest in self.graph().commits().into_iter().filter_map(|c| c.content) {
             let manifest = history_blobs::hash_of(digest);
             wanted.insert(manifest);
-            if let Ok(bytes) = blobs.get(manifest).await
-                && let Ok(entries) = quiddity_core::Content::read_manifest(&bytes)
-            {
-                wanted.extend(
-                    entries
-                        .into_iter()
-                        .map(|(_, chunk)| history_blobs::hash_of(chunk)),
-                );
+            match blobs.get(manifest).await {
+                Ok(bytes) => {
+                    if let Ok(entries) = quiddity_core::Content::read_manifest(&bytes) {
+                        wanted.extend(
+                            entries
+                                .into_iter()
+                                .map(|(_, chunk)| history_blobs::hash_of(chunk)),
+                        );
+                    }
+                }
+                // Absent is reported below. A read that failed for another
+                // reason leaves the chunks unknown, which is not the same as
+                // none being missing, so it counts as missing and the retry
+                // stays on.
+                Err(blobs::BlobError::Missing(_)) => {}
+                Err(_) => unreadable.push(manifest),
             }
         }
         let mut missing = Vec::new();
         for hash in wanted {
-            if !blobs.has(hash).await.unwrap_or(true) {
+            if unreadable.contains(&hash) || !blobs.has(hash).await.unwrap_or(true) {
                 missing.push(hash);
             }
         }
@@ -2159,14 +2168,16 @@ async fn write_on_change(peer: Peer) {
         match woken {
             Some(Err(_)) => break,
             Some(Ok(())) => tokio::time::sleep(WRITE_AFTER).await,
-            // Nothing has been saved since the commits last aged, so fold what
-            // the rules now allow first: a commit about to be folded is not
-            // worth the second it takes to rebuild.
-            None => {
-                if let Err(e) = peer.tidy() {
-                    warn!(error = %e, "tidying before writing failed");
-                }
-            }
+            None => {}
+        }
+        // Fold what the rules now allow before choosing what to write: a
+        // commit about to be folded is not worth the second it takes to
+        // rebuild, and a session can have reached a day old since the save's
+        // tidy ran. Any folds are announced on the peer's own channel, which
+        // the saving task also watches, so marking this receiver unchanged
+        // below doesn't lose them.
+        if let Err(e) = peer.tidy() {
+            warn!(error = %e, "tidying before writing failed");
         }
         changes.mark_unchanged();
         // A batch takes a while, and a commit can settle during it. Its timer
