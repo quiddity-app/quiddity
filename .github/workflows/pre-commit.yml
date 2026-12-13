@@ -26,7 +26,7 @@ jobs:
     - uses: $/.github/actions/setup
       with:
         mbx: "false"
-    - uses: andrewaylett/pre-commit-action@ff68e241ac52fd9040e75e9de487e10946e2b2c6 # v4.7.0-19
+    - uses: andrewaylett/pre-commit-action@7d02329f0e7d91e93066951742cbbf0cb6e77f01 # v4.7.0-22
       env:
         # The UI's lint needs pnpm, the dependencies and the generated WASM
         # types, which this job doesn't set up. The `typecheck` job in ci.yml
