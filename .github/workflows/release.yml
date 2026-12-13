@@ -237,7 +237,7 @@ jobs:
       run: |
         bin=target/$TARGET/release/quiddity-node
         # A dynamic executable names an interpreter (the loader); a static one doesn't.
-        if readelf -lW "$bin" | grep -q INTERP; then
+        if readelf -lW "$bin" | grep INTERP >/dev/null; then
           echo "::error::The musl node is dynamically linked"
           exit 1
         fi
