@@ -100,23 +100,7 @@ export class Layout {
       .force('x', forceX<Body>())
       .force('y', forceY<Body>())
       .force('pin', () => {
-        // Moving each along the line and no other way: its position is
-        // projected onto the line, and so is its velocity, or what pushes it
-        // off would carry it away between ticks. A drag's `fx`/`fy` are applied
-        // after the forces, so a drag wins and the force pulls it back after.
-        const line = this.line;
-        if (line) {
-          for (const body of this.pinned) {
-            const x = (body.x ?? 0) - line.x;
-            const y = (body.y ?? 0) - line.y;
-            const along = x * line.dx + y * line.dy;
-            body.x = line.x + along * line.dx;
-            body.y = line.y + along * line.dy;
-            const speed = (body.vx ?? 0) * line.dx + (body.vy ?? 0) * line.dy;
-            body.vx = speed * line.dx;
-            body.vy = speed * line.dy;
-          }
-        }
+        this.hold();
       })
       .stop();
     this.weigh(DEFAULT_FORCES);
@@ -183,6 +167,44 @@ export class Layout {
       this.simulation.alpha(1).restart();
     } else {
       this.simulation.alpha(0).stop();
+    }
+  }
+
+  /** Holds the two pinned entities to their line. The line's direction is
+   * fixed, which is what stops the layout turning, but it is free to slide
+   * sideways: it follows the pair's average sideways movement, so the
+   * layout's other forces (the pull to the middle most of all) carry it
+   * towards the origin. Each entity is then put on the shifted line, and made
+   * to move along it. A drag's `fx`/`fy` are applied after the forces, so a
+   * drag wins and the force pulls the entity back after. */
+  private hold() {
+    const line = this.line;
+    if (!line || this.pinned.length === 0) {
+      return;
+    }
+    // The normal points to the left of the direction.
+    const nx = -line.dy;
+    const ny = line.dx;
+    let across = 0;
+    let drift = 0;
+    for (const body of this.pinned) {
+      across += ((body.x ?? 0) - line.x) * nx + ((body.y ?? 0) - line.y) * ny;
+      drift += (body.vx ?? 0) * nx + (body.vy ?? 0) * ny;
+    }
+    across /= this.pinned.length;
+    drift /= this.pinned.length;
+    line.x += across * nx;
+    line.y += across * ny;
+    for (const body of this.pinned) {
+      const x = (body.x ?? 0) - line.x;
+      const y = (body.y ?? 0) - line.y;
+      const along = x * line.dx + y * line.dy;
+      body.x = line.x + along * line.dx;
+      body.y = line.y + along * line.dy;
+      const speed = (body.vx ?? 0) * line.dx + (body.vy ?? 0) * line.dy;
+      // Both share the sideways drift, so that they keep moving together.
+      body.vx = speed * line.dx + drift * nx;
+      body.vy = speed * line.dy + drift * ny;
     }
   }
 
