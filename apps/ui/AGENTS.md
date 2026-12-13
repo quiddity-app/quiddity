@@ -378,7 +378,14 @@ never writes the `##blob` line: Rust does.
 
 - **`EditableOutline` provides an `Editing` context** (which block is being
   edited, where the caret goes, the entity's blocks in reading order); an
-  `Outline` outside one, such as in references, is read-only.
+  `Outline` outside one, such as in a hover card, is read-only. **References are
+  editable, but only their text**: each source's excerpt is an `EditableOutline`
+  with `extent="excerpt"`. Part of the structure around its blocks isn't shown,
+  so Enter ends the edit instead of splitting, Tab, Backspace at the start and
+  the move keys do nothing, there is no block selection (so no delete, cut or
+  indent of blocks), and the toolbar's structure buttons and the add rows are left out. An edit
+  that takes a block out of the references (removing its link) makes it leave
+  the list.
 - **`BlockEditor` is a CodeMirror editor bound to one block.** What is typed
   goes in as the splice that was typed, last change first so offsets stay
   valid; changes from the graph come back as the smallest edit, marked

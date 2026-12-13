@@ -8,9 +8,16 @@ import type { EntityId } from '@/lib/model';
 /** Where to put the caret when a block starts being edited. */
 export type Caret = number | 'start' | 'end';
 
+/** Whether an outline shows all of an entity's blocks or only some. */
+export type Extent = 'whole' | 'excerpt';
+
 /** The state of editing one entity's outline. Absent in read-only outlines. */
 export interface Editing {
   graph: Graph;
+  /** Whether the blocks are all of the entity's, or an excerpt (a page's
+   * references) in which only text is edited: the structure around the
+   * blocks is partly hidden, so it isn't changed from here. */
+  extent: Extent;
   entityId: EntityId;
   /** The block being edited, if any. */
   current: { id: string; caret: Caret } | null;

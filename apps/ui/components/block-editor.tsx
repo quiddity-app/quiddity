@@ -142,10 +142,17 @@ function outlinerKeys(
     return true;
   };
   const commands = blockCommands(id, () => latest.current);
+  // In an excerpt only the text changes: the blocks around this one aren't all
+  // shown, so a key that would change the structure does nothing there.
+  const fixed = () => latest.current.extent === 'excerpt';
   return [
     {
       key: 'Enter',
       run: (view) => {
+        if (fixed()) {
+          latest.current.stop(id);
+          return true;
+        }
         if (!collapsed(view)) {
           return false;
         }
@@ -184,13 +191,16 @@ function outlinerKeys(
       },
     },
     { key: 'Shift-Enter', run: insertNewline },
-    { key: 'Tab', run: commands.indent },
-    { key: 'Shift-Tab', run: commands.outdent },
+    { key: 'Tab', run: (view) => !fixed() && commands.indent(view) },
+    { key: 'Shift-Tab', run: (view) => !fixed() && commands.outdent(view) },
     {
       key: 'Backspace',
       run: (view) => {
         if (!collapsed(view) || head(view) !== 0) {
           return false;
+        }
+        if (fixed()) {
+          return true;
         }
         const { graph, edit } = latest.current;
         const merged = graph.mergeIntoPrevious(id);
@@ -227,8 +237,14 @@ function outlinerKeys(
           ? go(neighbour(1), 'start')
           : false,
     },
-    { key: moveKeyName('ArrowUp'), run: commands.moveUp },
-    { key: moveKeyName('ArrowDown'), run: commands.moveDown },
+    {
+      key: moveKeyName('ArrowUp'),
+      run: (view) => fixed() || commands.moveUp(view),
+    },
+    {
+      key: moveKeyName('ArrowDown'),
+      run: (view) => fixed() || commands.moveDown(view),
+    },
     {
       key: 'Escape',
       run: () => {
@@ -420,7 +436,12 @@ export function BlockEditor({
                 return false;
               }
               const pasted = graph.classifyPaste(text);
-              if (pasted.kind === 'plain') {
+              // An excerpt changes no structure, so an outline goes in as the
+              // text it is.
+              if (
+                pasted.kind === 'plain' ||
+                (pasted.kind !== 'block' && latest.current.extent === 'excerpt')
+              ) {
                 return false;
               }
               event.preventDefault();

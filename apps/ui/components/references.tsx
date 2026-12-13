@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { Region, Skeleton } from './boundary';
 import { EntityLink } from './entity-link';
-import { Outline } from './entity-view';
+import { EditableOutline } from './editing';
 import { ErrorLine, linkClass, sectionHeading, subsectionTitle } from './ui';
 
 import type { Block, EntityId, Reference } from '@/lib/model';
@@ -30,7 +30,12 @@ function Group({ source, date, blocks, links }: Readonly<Reference>) {
           </time>
         )}
       </h3>
-      <Outline blocks={blocks} links={links} />
+      <EditableOutline
+        entityId={source.id}
+        blocks={blocks}
+        links={links}
+        extent="excerpt"
+      />
     </li>
   );
 }

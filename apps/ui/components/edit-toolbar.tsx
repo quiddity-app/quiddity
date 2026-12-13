@@ -64,11 +64,15 @@ export function EditToolbar() {
       run(v);
     }
   };
-  const items: [label: string, glyph: string, run: () => void][] = [
+  const structure: [label: string, glyph: string, run: () => void][] = [
     ['Outdent', '⇤', act(commands.outdent)],
     ['Indent', '⇥', act(commands.indent)],
     ['Move up', '↑', act(commands.moveUp)],
     ['Move down', '↓', act(commands.moveDown)],
+  ];
+  const items: [label: string, glyph: string, run: () => void][] = [
+    // An excerpt's structure isn't all shown, so it isn't changed from there.
+    ...(editing.extent === 'whole' ? structure : []),
     ['Insert link', '[[ ]]', act(insertLink)],
     ['Undo', '↶', () => editing.graph.undo()],
     ['Redo', '↷', () => editing.graph.redo()],

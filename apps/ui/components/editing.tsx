@@ -12,7 +12,12 @@ import {
 import { EditorView } from '@codemirror/view';
 
 import { EditToolbar } from './edit-toolbar';
-import { EditingContext, useEditing, type Editing } from './editing-context';
+import {
+  EditingContext,
+  useEditing,
+  type Editing,
+  type Extent,
+} from './editing-context';
 import { Outline } from './entity-view';
 import { AddRow } from './ui';
 
@@ -73,10 +78,12 @@ export function EditableOutline({
   entityId,
   blocks,
   links,
+  extent = 'whole',
 }: Readonly<{
   entityId: EntityId;
   blocks: Block[];
   links: Record<string, ResolvedLink>;
+  extent?: Extent;
 }>) {
   const graph = useGraph();
   const [current, setCurrent] = useState<Editing['current']>(null);
@@ -180,6 +187,7 @@ export function EditableOutline({
   const editing = useMemo<Editing>(
     () => ({
       graph,
+      extent,
       entityId,
       current,
       order,
@@ -217,7 +225,7 @@ export function EditableOutline({
         setCurrent({ id, caret: 'start' });
       },
     }),
-    [graph, entityId, current, order, selected, scope, announce, save],
+    [graph, extent, entityId, current, order, selected, scope, announce, save],
   );
   // The handlers outlive a render, so they read the latest state from here.
   const live = useRef({
@@ -232,14 +240,26 @@ export function EditableOutline({
     editing,
     selection: selected.size > 0 ? selection : null,
   };
-  useEffect(() => selectionHandlers(scope, live, setSelection), [scope]);
+  // An excerpt has no block selection: deleting, moving or indenting a block
+  // there would act on structure that isn't all shown.
+  useEffect(
+    () =>
+      extent === 'whole'
+        ? selectionHandlers(scope, live, setSelection)
+        : undefined,
+    [scope, extent],
+  );
   return (
     <EditingContext.Provider value={editing}>
       <Outline blocks={blocks} links={links} />
       <EditToolbar />
-      <AddBlock empty={blocks.length === 0} />
-      {!blocks.some((b) => b.propertiesBlock) && blocks[0]?.text !== '' && (
-        <AddProperties />
+      {extent === 'whole' && (
+        <>
+          <AddBlock empty={blocks.length === 0} />
+          {!blocks.some((b) => b.propertiesBlock) && blocks[0]?.text !== '' && (
+            <AddProperties />
+          )}
+        </>
       )}
       <div
         role="status"
