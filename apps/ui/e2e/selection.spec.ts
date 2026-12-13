@@ -243,10 +243,11 @@ test('the move keys move the focused block, though nothing is selected', async (
   expect(await selected(page)).toEqual([]);
   // It keeps the focus, so it can go on.
   await expect(questions).toBeFocused();
+  // The first block is the properties block, which stays first.
   await page.keyboard.press('Alt+Shift+ArrowUp');
   await expect
     .poll(() => topTexts(page))
-    .toEqual([QUESTIONS, before[0], PARENT]);
+    .toEqual([before[0], QUESTIONS, PARENT]);
 });
 
 test("a selection that includes the first block can't move up", async ({

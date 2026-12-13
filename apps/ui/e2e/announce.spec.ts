@@ -69,7 +69,8 @@ test("the first of a run of siblings can't be indented, and it says so", async (
 });
 
 test('the same thing said twice is said twice', async ({ page }) => {
-  await select(page, QUESTIONS, 1);
+  // The leaf swaps above its sibling, then leaves its parent, going up twice.
+  await select(page, LEAF);
   await hears(page, 'Alt+Shift+ArrowUp', 'Moved up');
   const first = await said(page).evaluate((el) => el.textContent);
   await page.keyboard.press('Alt+Shift+ArrowUp');
