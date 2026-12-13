@@ -84,7 +84,7 @@ dependencies {
     // The type of the activity Tauri hands a plugin's lifecycle callbacks. Its
     // own module keeps it to itself, so it is declared here for what we override.
     implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("androidx.work:work-runtime:2.9.1")
+    implementation("androidx.work:work-runtime:2.12.0")
     implementation(project(":tauri-android"))
 
     testImplementation("junit:junit:4.13.2")
