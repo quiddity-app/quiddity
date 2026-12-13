@@ -58,3 +58,11 @@ test('the end that sets the slack is remembered, and a stranger is ignored', () 
   store.set('quiddity.graph-forces', JSON.stringify({ slackEnd: 'both' }));
   expect(loadForces()).toEqual(DEFAULT_FORCES);
 });
+
+test('the pin on the busiest entities is remembered, and a stranger is ignored', () => {
+  expect(DEFAULT_FORCES.hubPin).toBe('free');
+  saveForces({ ...DEFAULT_FORCES, hubPin: 'pinned' });
+  expect(loadForces().hubPin).toBe('pinned');
+  store.set('quiddity.graph-forces', JSON.stringify({ hubPin: 'yes' }));
+  expect(loadForces()).toEqual(DEFAULT_FORCES);
+});

@@ -1,5 +1,8 @@
 import type { SlackEnd } from './graph-style';
 
+/** Whether the two busiest entities are held to a line. */
+export type HubPin = 'free' | 'pinned';
+
 /**
  * The weights the graph view's force layout runs on, which the options panel
  * lets a person adjust. The defaults are what the layout was built with: the
@@ -23,6 +26,10 @@ export interface Forces {
   centring: number;
   /** How much room a node keeps, as a multiple of its own radius. */
   spacing: number;
+  /** Whether the two entities with the most links are held to the line
+   * through where they were when this was chosen, free to move along it, so
+   * that the layout can't turn about the middle. */
+  hubPin: HubPin;
 }
 
 export const DEFAULT_FORCES: Forces = {
@@ -33,10 +40,11 @@ export const DEFAULT_FORCES: Forces = {
   repulsion: 40,
   centring: 0.02,
   spacing: 1.25,
+  hubPin: 'free',
 };
 
-/** The weights a slider sets, which is all of them but `slackEnd`. */
-type Weight = Exclude<keyof Forces, 'slackEnd'>;
+/** The weights a slider sets, which is all of them but the two choices. */
+type Weight = Exclude<keyof Forces, 'slackEnd' | 'hubPin'>;
 
 /** One slider in the options panel. */
 export interface ForceControl {
@@ -104,6 +112,10 @@ export const FORCE_CONTROLS: readonly ForceControl[] = [
 export const SLACK_END_HELP =
   "Which end of a link sets how slack it is. Unticked, the end with fewer links does, so a hub's link to a leaf stays firm and leaves cluster tightly round it. Ticked, the end with more links does, so each of a hub's links is slack in proportion to its size: leaves hang in a loose halo, and repulsion has more say. You may want Link strength higher to compensate.";
 
+/** What the "keep the two busiest on a line" box says about itself. */
+export const HUB_PIN_HELP =
+  "Holds the two entities with the most links on the straight line through where they are when you tick this (or, if it was already ticked when the graph opened, where they were left, once the layout has settled), free to slide along it relative to each other. A force layout has nothing to fix its orientation, so it tends to turn in place whenever the options change; with these two held on a line it can't turn. Unticked, nothing is held. Drag one of them and the line is dropped; once the layout has settled again, the two are held to the new line through where they ended up. Untick and tick to pick a new line at any time.";
+
 const KEY = 'quiddity.graph-forces';
 
 /** The weights this device last used, with the default for any it has none
@@ -122,6 +134,10 @@ export function loadForces(): Forces {
       const end = (stored as Record<string, unknown>).slackEnd;
       if (end === 'fewer' || end === 'greater') {
         forces.slackEnd = end;
+      }
+      const pin = (stored as Record<string, unknown>).hubPin;
+      if (pin === 'free' || pin === 'pinned') {
+        forces.hubPin = pin;
       }
     }
     return forces;

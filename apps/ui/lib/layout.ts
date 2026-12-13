@@ -10,7 +10,7 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 
-import { DEFAULT_FORCES, type Forces } from './graph-forces';
+import { DEFAULT_FORCES, type Forces, type HubPin } from './graph-forces';
 import { linkStrength, linkWeight, radius } from './graph-style';
 
 /**
@@ -62,6 +62,17 @@ interface Body extends SimulationNodeDatum {
   degree: number;
 }
 
+/** The line two entities are held to: a point on it, and a unit direction. */
+interface Line {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+/** Whether a line already held stays as it is. */
+type LineKept = 'kept' | 'fresh';
+
 type Spring = SimulationLinkDatum<Body> & { weak: boolean };
 
 /** How hot a drag keeps the layout, so the rest untangles around the node. */
@@ -71,6 +82,13 @@ export class Layout {
   private readonly simulation: Simulation<Body, Spring>;
   private bodies: Body[] = [];
   private generation = 0;
+  private pinned: Body[] = [];
+  private line: Line | undefined;
+  /** Set while a layout that is finding its shape is to be pinned once it has. */
+  private waiting = false;
+  /** Whether one of the two is being dragged, and so is not to be pinned yet. */
+  private dragging = false;
+  private pinning: HubPin = DEFAULT_FORCES.hubPin;
 
   constructor(private readonly report: (frame: Frame) => void) {
     this.simulation = forceSimulation<Body>()
@@ -81,6 +99,25 @@ export class Layout {
       // Loose islands drift towards the middle rather than away for good.
       .force('x', forceX<Body>())
       .force('y', forceY<Body>())
+      .force('pin', () => {
+        // Moving each along the line and no other way: its position is
+        // projected onto the line, and so is its velocity, or what pushes it
+        // off would carry it away between ticks. A drag's `fx`/`fy` are applied
+        // after the forces, so a drag wins and the force pulls it back after.
+        const line = this.line;
+        if (line) {
+          for (const body of this.pinned) {
+            const x = (body.x ?? 0) - line.x;
+            const y = (body.y ?? 0) - line.y;
+            const along = x * line.dx + y * line.dy;
+            body.x = line.x + along * line.dx;
+            body.y = line.y + along * line.dy;
+            const speed = (body.vx ?? 0) * line.dx + (body.vy ?? 0) * line.dy;
+            body.vx = speed * line.dx;
+            body.vy = speed * line.dy;
+          }
+        }
+      })
       .stop();
     this.weigh(DEFAULT_FORCES);
     this.simulation.on('tick', () => {
@@ -88,6 +125,10 @@ export class Layout {
     });
     this.simulation.on('end', () => {
       this.simulation.stop();
+      if (this.waiting) {
+        this.waiting = false;
+        this.pin('fresh');
+      }
       this.release();
       this.send('done');
     });
@@ -118,6 +159,22 @@ export class Layout {
         weak: problem.weak[j] === 1,
       });
     }
+    // Entities already placed are where they belong, so the line can be taken
+    // from them now. Ones that are still finding their places aren't: wait
+    // for the layout to settle.
+    // A cold problem stops the simulation, which never says it has ended, so
+    // what was waiting for that is done now unless a drag is still going.
+    this.waiting =
+      this.pinning === 'pinned' &&
+      (heat === 'hot' || (this.waiting && this.dragging));
+    if (this.waiting) {
+      this.pinned = [];
+      this.line = undefined;
+    } else {
+      // The same line if there was one, bound to the new bodies, so that a
+      // change elsewhere doesn't pick another.
+      this.pin('kept');
+    }
     this.simulation.nodes(this.bodies);
     this.simulation
       .force<ReturnType<typeof forceLink<Body, Spring>>>('link')
@@ -127,6 +184,42 @@ export class Layout {
     } else {
       this.simulation.alpha(0).stop();
     }
+  }
+
+  /** Picks the two entities with the most links (the earlier of two equally
+   * busy ones, so the choice is stable) and, if pinning is wanted, holds them
+   * to the line through where they are now. A line already held is kept when
+   * `keep` says so, so that changing a weight or a fresh problem doesn't move it. */
+  private pin(keep: LineKept) {
+    if (this.pinning === 'free') {
+      this.waiting = false;
+      this.pinned = [];
+      this.line = undefined;
+      return;
+    }
+    this.pinned = [...this.bodies.entries()]
+      .sort(([i, a], [j, b]) => b.degree - a.degree || i - j)
+      .slice(0, 2)
+      .map(([, body]) => body);
+    const [a, b] = this.pinned;
+    if (!a || !b) {
+      // One entity, or none, has no line of its own to be held to.
+      this.line = undefined;
+      return;
+    }
+    if (keep === 'kept' && this.line) {
+      return;
+    }
+    const dx = (b.x ?? 0) - (a.x ?? 0);
+    const dy = (b.y ?? 0) - (a.y ?? 0);
+    const length = Math.hypot(dx, dy);
+    // Two on top of each other have no line between them: use the x axis.
+    this.line = {
+      x: a.x ?? 0,
+      y: a.y ?? 0,
+      dx: length > 0 ? dx / length : 1,
+      dy: length > 0 ? dy / length : 0,
+    };
   }
 
   /** Gives each force its weight. A link's strength is d3's default, 1 over
@@ -167,6 +260,11 @@ export class Layout {
   /** Runs on new weights, and sets what is laid out moving again, so the
    * change can be seen; a layout with nothing to move is left still. */
   tune(forces: Forces) {
+    const was = this.pinning;
+    this.pinning = forces.hubPin;
+    if (!(this.waiting && forces.hubPin === 'pinned')) {
+      this.pin(was === 'pinned' ? 'kept' : 'fresh');
+    }
     this.weigh(forces);
     if (this.bodies.length > 0) {
       this.release();
@@ -180,6 +278,13 @@ export class Layout {
     if (body) {
       body.fx = x;
       body.fy = y;
+      // Dragging one of the two takes it off its line for good: the line is
+      // taken again, from where they end up, once the layout has settled.
+      if (this.pinned.includes(body)) {
+        this.waiting = true;
+        this.dragging = true;
+        this.line = undefined;
+      }
     }
   }
 
@@ -187,6 +292,7 @@ export class Layout {
   drop(index: number) {
     const body = this.body(index);
     if (body) {
+      this.dragging = false;
       body.fx = null;
       body.fy = null;
     }
@@ -202,6 +308,10 @@ export class Layout {
   /** Lets what `stir` set moving settle. */
   cool() {
     this.simulation.alphaTarget(0);
+    // A layout stopped under the drag still has a line to take once it ends.
+    if (this.waiting) {
+      this.simulation.restart();
+    }
   }
 
   stop() {
