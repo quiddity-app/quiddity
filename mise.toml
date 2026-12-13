@@ -20,7 +20,7 @@ cargo-binstall = "1.30.0"
 # What the Gungraun benchmarks run under (docs/Benchmarks.md). The runner must
 # be the version of the `gungraun` crate that crates/bench uses.
 "cargo:gungraun-runner" = "0.20.1"
-jactionlint = { version = "v2.7.1", lazy = true }
+jactionlint = { version = "v2.7.2", lazy = true }
 shellcheck = { version = "0.12.0", lazy = true }
 
 # `mise run <task>`; `mise tasks` lists them. `mise trust` once in a fresh
