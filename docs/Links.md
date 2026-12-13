@@ -16,6 +16,7 @@ alias:: [link, qualifier, backlinks, references]
 	- A renamed entity keeps its old name as an [[alias]], so links to the old name still resolve. [[Renaming]]
 - References
 	- The foot of every page lists the blocks that link to it, grouped by the entity they are in. Each is shown with its children and under the blocks it is nested in, but not their other children: those have no side bar beside them, since it would say the children shown are all there are. Entities with a day, a journal or one a `##date-for` gives a day to, come first and newest first, with their day beside them, then the rest by name. [[Built-in properties]]
+	- The text of the blocks shown is edited in place, as on their own page. Their structure isn't: Enter ends the edit rather than splitting the block, and indenting, moving, deleting and selecting blocks are left to the page they are in, since what is shown is only part of it. A block that stops linking here (its link removed) leaves the list.
 	- Unlinked references, found on request, are mentions of the entity's name or an alias as a whole word in prose: not inside a link, not in a properties block, and not in a journal's own date. Finding them means reading every block.
 - A link with words of its own is Markdown, `[text](destination)`, and the destination says where it goes. [[Rendering]]
 	- `[the library]([[Loro]])` is a link to an entity, with the same name matching and qualifiers as `[[Loro]]`. It counts as a link to that entity, so backlinks and the graph see it, and it shows "the library".

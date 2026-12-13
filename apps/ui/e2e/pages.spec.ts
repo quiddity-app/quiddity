@@ -353,3 +353,60 @@ test('a property key nobody has made an entity for opens an empty page that list
       .getByRole('link', { name: 'merges', exact: true }),
   ).toBeVisible();
 });
+
+test('a block in the linked references is edited in place', async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  const refs = page.getByRole('region', { name: 'Linked references' });
+  const block = refs.locator('li li').first();
+  const before = (await block.textContent()) ?? '';
+  await block.getByText('Worked on', { exact: false }).click();
+  await expect(refs.locator('.cm-content')).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' (edited)');
+  await page.keyboard.press('Escape');
+  await expect(refs.locator('.cm-content')).toHaveCount(0);
+  await expect(
+    refs.getByText(`${before.trim()} (edited)`, { exact: false }),
+  ).toBeVisible();
+  // References offer no way to add a block: they aren't the whole page.
+  await expect(refs.getByText('+ Add a block')).toHaveCount(0);
+});
+
+test("structure isn't changed from the linked references", async ({ page }) => {
+  await openEntity(page, 'Quiddity');
+  const refs = page.getByRole('region', { name: 'Linked references' });
+  const blocks = refs.locator('li li');
+  const count = await blocks.count();
+  await blocks.first().getByText('Worked on', { exact: false }).click();
+  await expect(refs.locator('.cm-content')).toBeFocused();
+  // Tab, Backspace at the start and Alt-Shift-Down leave the blocks as they
+  // were, and Enter ends the edit rather than splitting the block.
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  await expect(refs.locator('.cm-content')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(refs.locator('.cm-content')).toHaveCount(0);
+  await expect(blocks).toHaveCount(count);
+});
+
+test('an outline pasted into a linked reference goes in as text', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openEntity(page, 'Quiddity');
+  const refs = page.getByRole('region', { name: 'Linked references' });
+  const blocks = refs.locator('[data-block-id]');
+  const count = await blocks.count();
+  await blocks.first().getByText('Worked on', { exact: false }).click();
+  await expect(refs.locator('.cm-content')).toBeFocused();
+  await page.evaluate(() => navigator.clipboard.writeText('- first\n- second'));
+  await page.keyboard.press('End');
+  await page.keyboard.press('Control+v');
+  await expect(refs.locator('.cm-content')).toContainText('second');
+  await page.keyboard.press('Escape');
+  await expect(blocks).toHaveCount(count);
+});
