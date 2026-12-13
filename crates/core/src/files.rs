@@ -226,12 +226,23 @@ pub fn import_dir(graph: &Graph, dir: &Path) -> Result<Vec<BlockId>> {
                 let mut lines = vec![format_meta_line(crate::journal::KEY, Some(&date))];
                 lines.extend(outline.properties.take());
                 outline.properties = Some(lines.join("\n"));
-                outline.title.get_or_insert(date);
             }
-            if linked.contains(&date) {
-                append_property(&mut outline, &alias_line(date));
+            // A journal is named for its day, in the form a journal has here,
+            // whatever the file was called. An explicit title still wins.
+            outline.title.get_or_insert_with(|| date.to_string());
+            // A file with another title is an ordinary page, not the day's
+            // journal, so it gets neither the day's alias nor its place.
+            if outline
+                .title
+                .as_deref()
+                // The index names an entity by its title's first line.
+                .is_some_and(|t| crate::journal::is_named_for(t.lines().next().unwrap_or(""), date))
+            {
+                if linked.contains(&date) {
+                    append_property(&mut outline, &alias_line(date));
+                }
+                journalled.insert(date);
             }
-            journalled.insert(date);
         } else if logseq {
             let name = (outline.title.clone())
                 .unwrap_or_else(|| percent_decode(&stem.replace("___", "/")));

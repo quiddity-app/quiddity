@@ -1,6 +1,6 @@
 alias:: merging
 
-- A [[Journal]] is identified by its date alone. When two devices make the same one at once, the graph holds two, and they are merged.
+- A [[Journal]] is identified by its date, and is named for it: a page with another name is never merged into the day. When two devices make the same one at once, the graph holds two, and they are merged.
 - The copy with the lowest ID is kept, and the content of the others moves into it. Every device makes the same moves, so merges made on several devices at once agree.
 - The others are not deleted. A device that hasn't synced yet may still be adding to its copy, and anything added under a deleted block would be lost. Instead the index hides them, and the merge runs after every sync, moving across anything new.
 - A copy's properties block stays where it is, because its `##journal` line is what makes it a copy. Every other line in it, whether a property, a tag or a `##` line, is moved into the kept copy's properties block, so nothing a device wrote there is lost or hidden.

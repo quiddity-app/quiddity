@@ -714,12 +714,12 @@ fn tag_lines_are_flagged_only_when_they_have_no_value() -> Result<()> {
 #[test]
 fn journal_lines_are_flagged_when_they_are_not_a_day() -> Result<()> {
     let graph = Graph::new();
-    let day = entity(&graph, "A day", "##journal(2026-10-25)")?;
+    let day = entity(&graph, "2026-10-25", "##journal(2026-10-25)")?;
     let bare = entity(&graph, "Bare", "##journal")?;
     let soon = entity(&graph, "Soon", "##journal(soon)")?;
     let twice = entity(
         &graph,
-        "Twice",
+        "2026-10-27",
         "##journal(2026-10-27)\n##journal(2026-10-28)",
     )?;
     let property = entity(
@@ -754,6 +754,29 @@ fn journal_lines_are_flagged_when_they_are_not_a_day() -> Result<()> {
     assert_eq!(
         index.schema("rating").value_types,
         ValueTypes::one(ValueType::Number)
+    );
+    Ok(())
+}
+
+/// A page that isn't named for its day is not that day's journal, so it is
+/// not folded into it: neither title is lost, and the page says why.
+#[test]
+fn a_page_not_named_for_its_day_is_not_merged_into_the_journal() -> Result<()> {
+    let graph = Graph::new();
+    let day = entity(&graph, "2026-10-25", "##journal(2026-10-25)")?;
+    let diary = entity(&graph, "Trip to Skye diary", "##journal(2026-10-25)")?;
+    graph.commit();
+    let index = Index::build(&graph)?;
+    assert_eq!(index.journal("2026-10-25".parse().unwrap()), Some(day));
+    assert_eq!(index.canonical(diary), diary);
+    assert_eq!(index.named("Trip to Skye diary"), [diary]);
+    assert_eq!(quiddity_core::merge_duplicates(&graph, &index, &[])?, 0);
+    assert_eq!(
+        index.flags(diary),
+        [Flag::BadMeta {
+            key: "journal".into(),
+            message: "a journal is named for its day, so this page isn't merged into it".into(),
+        }]
     );
     Ok(())
 }

@@ -11,7 +11,8 @@ alias:: journals
 - A journal's title is drawn as a formatted day, such as "Sunday, 13th December 2026", and is still the day `2026-12-13` underneath.
 	- It is the heading of the page, the heading of each day in the journals feed, and the name of a journal in another page's linked references, which no longer repeat the day beside it. Only the drawing changes: the name stored, links, search and the window title still use `2026-12-13`, so `[[2026-12-13]]` works as before.
 	- The format is this device's own, set under Journal titles in the [[Settings page]]. `dddd`/`ddd` is the weekday, `Do`/`DD`/`D` the day, `MMMM`/`MMM`/`MM`/`M` the month and `YYYY` the year; `[text]` is kept as written. The default is `dddd, Do MMMM YYYY`, and an empty format goes back to it. Names are in English.
-- A journal is identified by its date.
+- A journal is identified by its date, but only if it is named for it.
+	- A page with a `##journal(2026-10-25)` line and any other name, such as a diary called `Trip to Skye diary`, is not that day's journal. It keeps its name, is never merged into the day, and is flagged, since the line does nothing for it.
 	- It can't be renamed, since that would make it a different day. [[Renaming]]
 	- If two devices each make the same day's journal before they sync, the two are merged into one. [[Duplicates]]
 - A calendar picks a day.

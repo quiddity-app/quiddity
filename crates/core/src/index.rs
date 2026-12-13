@@ -183,8 +183,15 @@ impl EntityInfo {
     }
 
     /// For entities fully identified by their properties, that identity.
+    ///
+    /// A journal is identified by its day only if it is also named for it.
+    /// Any other page with a `##journal` line (a diary, say) keeps its own
+    /// name, rather than being folded into the day's journal and losing it.
+    /// The index's flags say so.
     pub fn identity(&self) -> Option<Identity> {
-        crate::journal::date(&self.meta).map(Identity::Journal)
+        crate::journal::date(&self.meta)
+            .filter(|day| crate::journal::is_named_for(&self.name, *day))
+            .map(Identity::Journal)
     }
 
     /// Whether one of the entity's properties satisfies the qualifier.

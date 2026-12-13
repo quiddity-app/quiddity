@@ -94,6 +94,13 @@ impl Index {
                 }),
         );
 
+        flags.extend(
+            crate::journal::problems_named(&info.name, &info.meta).map(|message| Flag::BadMeta {
+                key: crate::journal::KEY.to_owned(),
+                message: message.to_owned(),
+            }),
+        );
+
         self.definition_flags(id, info, &mut flags);
         flags
     }
