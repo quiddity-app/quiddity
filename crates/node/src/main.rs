@@ -450,7 +450,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::DecodeNames { dry_run } => decode_names(&store, Mode::of(dry_run))?,
         Command::Export { dir } => export(&store, &dir).await?,
         Command::Snapshot { file } => {
-            tokio::fs::write(&file, store.load()?.publishable_snapshot()?).await?;
+            tokio::fs::write(&file, store.load_to_read()?.publishable_snapshot()?).await?;
             println!("wrote {}", file.display());
         }
         Command::Names { file } => names(&store, &file).await?,
@@ -576,7 +576,7 @@ fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
 
 /// Writes the graph, and its files if it has any, to a directory.
 async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
-    let graph = store.load()?;
+    let graph = store.load_to_read()?;
     let existed = dir.exists();
     // `export_dir` takes out its own failures, and leaves alone a
     // directory it refused. Past it, `dir` held nothing before, so
@@ -603,7 +603,7 @@ async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
 
 /// Writes the name of every entity, one a line, to a file.
 async fn names(store: &Store, file: &Path) -> anyhow::Result<()> {
-    let names = quiddity_core::page_names(&store.load()?)?;
+    let names = quiddity_core::page_names(&store.load_to_read()?)?;
     // Control characters are not allowed in a name, newlines included.
     tokio::fs::write(
         file,
@@ -667,7 +667,7 @@ fn identify(store: &Store) -> anyhow::Result<()> {
 /// Lists the devices that have joined the graph, the most recently seen first.
 fn devices(store: &Store) -> anyhow::Result<()> {
     let me = store.key()?.public().to_string();
-    let mut devices = store.load()?.devices();
+    let mut devices = store.load_to_read()?.devices();
     devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
     for device in devices {
         let this = if device.id == me {
@@ -689,7 +689,7 @@ async fn serve(
     net: Net,
 ) -> anyhow::Result<()> {
     let me = store.key()?.public().to_string();
-    let others = store.load()?.devices().iter().any(|d| d.id != me);
+    let others = store.load_to_read()?.devices().iter().any(|d| d.id != me);
     if matches!(&allowed, Allowed::Only(only) if only.is_empty()) && !others {
         anyhow::bail!("no device is allowed to connect: use `allow`, or --allow or --allow-any");
     }

@@ -12,7 +12,7 @@
     - Yellow: connected but out of date, so either this device is catching up or what you have just typed has not gone yet. Green: connected and up to date.
     - Blue: connected and up to date, and another device has a block open. Pressing it opens the Devices page.
 - Adding a node instead
-	- On the node, run `quiddity-node allow <the app's ID>`, and keep `quiddity-node serve` running.
+	- On the node, run `quiddity-node allow <the app's ID>`, then start `quiddity-node serve`. `allow` refuses a graph that `serve` has open (only one process edits a graph at a time), so stop `serve` first if it is running. [[Storage]]
 	- In the app, add the node's ID, which `quiddity-node id` prints.
 - Things to know
 	- Only a device whose ID you have added can connect. An ID reveals nothing else about the device.
