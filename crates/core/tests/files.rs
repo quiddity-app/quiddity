@@ -306,8 +306,6 @@ fn encoded_names_can_be_decoded_after_the_fact() -> Result<()> {
         &Index::build(&graph)?,
         "2026-10-25".parse().unwrap(),
     )?;
-    // A journal is its day, whatever its first line says.
-    graph.set_text(day, "2026-10-25%3F")?;
 
     let before = names(&graph)?;
     let dry = decode_page_names(&graph, true)?;
@@ -319,7 +317,7 @@ fn encoded_names_can_be_decoded_after_the_fact() -> Result<()> {
     let done = decode_page_names(&graph, false)?;
     assert_eq!(done, dry);
     assert_eq!(graph.entity_name(what)?, "What?");
-    assert_eq!(graph.entity_name(day)?, "2026-10-25%3F");
+    assert_eq!(graph.entity_name(day)?, "2026-10-25");
     // The old name is gone, and nothing was added to say it was there.
     assert!(graph.entity_properties(what)?.is_empty());
     let index = Index::build(&graph)?;
@@ -445,6 +443,16 @@ fn journals_are_marked_with_a_journal_line_once() -> Result<()> {
         dir.join("journals/2026-10-27.md"),
         "title:: 2026-10-27\ntype:: journal\ndate:: 2026-10-27\n\n- An old export\n",
     )?;
+    // A diary that happens to be filed under a day is not that day's journal.
+    fs::write(
+        dir.join("journals/2026-10-29.md"),
+        "title:: Trip diary\n\n- Walked\n",
+    )?;
+    // Logseq's file name, with the marker already there but no title.
+    fs::write(
+        dir.join("journals/2026_10_28.md"),
+        "##journal(2026-10-28)\n\n- Marked\n",
+    )?;
     let graph = Graph::new();
     import_dir(&graph, dir)?;
     let index = Index::build(&graph)?;
@@ -454,6 +462,13 @@ fn journals_are_marked_with_a_journal_line_once() -> Result<()> {
     };
     assert_eq!(first_block("2026-10-25")?, "##journal(2026-10-25)");
     assert_eq!(first_block("2026-10-26")?, "##journal(2026-10-26)");
+    assert_eq!(first_block("2026-10-28")?, "##journal(2026-10-28)");
+    assert_eq!(
+        index.named("Trip diary").len(),
+        1,
+        "the diary keeps its name"
+    );
+    assert_eq!(index.journal("2026-10-29".parse().unwrap()), None);
     assert_eq!(
         first_block("2026-10-27")?,
         "##journal(2026-10-27)\ntype:: journal\ndate:: 2026-10-27"
@@ -476,6 +491,22 @@ fn logseq_journals_answer_to_the_name_logseq_gives_them() -> Result<()> {
         "alias:: Tuesday\n\n- A day\n",
     )?;
     fs::write(dir.join("journals/2026_11_11.md"), "- Nothing links here\n")?;
+    // The index reads a journal's name trimmed, so the import must too.
+    fs::write(
+        dir.join("journals/2026_11_13.md"),
+        "title:: \" 2026-11-13 \"\n\n- Padded\n",
+    )?;
+    // And only a title's first line is its name.
+    fs::write(
+        dir.join("journals/2026_11_14.md"),
+        "title:: \"2026-11-14\\nTrip notes\"\n\n- Two lines\n",
+    )?;
+    // A diary filed under a linked day is not that day's journal, so the day
+    // still gets one of its own.
+    fs::write(
+        dir.join("journals/2026_11_12.md"),
+        "title:: Trip diary\n\n- Walked\n",
+    )?;
     fs::write(
         dir.join("pages/Plan.md"),
         "- Due [[10th November 2026]]\n\t- and again #[[3rd December 2026]]\n",
@@ -483,6 +514,10 @@ fn logseq_journals_answer_to_the_name_logseq_gives_them() -> Result<()> {
     fs::write(
         dir.join("pages/Review.md"),
         "due:: [[10th november 2026]]\n\n- Soon\n",
+    )?;
+    fs::write(
+        dir.join("pages/Later.md"),
+        "- See [[12th November 2026]] and [[13th November 2026]] and [[14th November 2026]]\n",
     )?;
 
     let graph = Graph::new();
@@ -500,6 +535,18 @@ fn logseq_journals_answer_to_the_name_logseq_gives_them() -> Result<()> {
     assert_eq!(find("10th november 2026"), Some(tenth));
     assert_eq!(find("Tuesday"), Some(tenth), "its own alias is kept");
     assert_eq!(index.backlinks(tenth).len(), 2);
+    let twelfth = index.journal("2026-11-12".parse().unwrap()).unwrap();
+    assert_eq!(find("12th November 2026"), Some(twelfth));
+    assert_ne!(find("Trip diary"), Some(twelfth));
+    let thirteenth = index.journal("2026-11-13".parse().unwrap()).unwrap();
+    assert_eq!(find("13th November 2026"), Some(thirteenth));
+    assert_eq!(
+        graph.children(thirteenth).len(),
+        2,
+        "no second journal made"
+    );
+    let fourteenth = index.journal("2026-11-14".parse().unwrap()).unwrap();
+    assert_eq!(find("14th November 2026"), Some(fourteenth));
     // Nothing links to the 11th by date, so it is left as it was.
     let eleventh = index.journal("2026-11-11".parse().unwrap()).unwrap();
     assert_eq!(find("11th November 2026"), None);

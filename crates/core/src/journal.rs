@@ -22,6 +22,20 @@ pub fn date(meta: &[MetaProperty]) -> Option<Date> {
     first.parameter.as_deref()?.parse().ok()
 }
 
+/// Whether `name` is the name a journal for `day` has.
+pub(crate) fn is_named_for(name: &str, day: Date) -> bool {
+    name.trim() == day.to_string()
+}
+
+/// What is wrong with a `##journal` line that reads as a day on an entity
+/// that isn't named for it. Such an entity isn't that day's journal, so it
+/// is never merged into it.
+pub(crate) fn problems_named(name: &str, meta: &[MetaProperty]) -> Option<&'static str> {
+    date(meta)
+        .filter(|day| !is_named_for(name, *day))
+        .map(|_| "a journal is named for its day, so this page isn't merged into it")
+}
+
 /// What is wrong with an entity's `##journal` lines, in words.
 pub(crate) fn problems(meta: &[MetaProperty]) -> Vec<&'static str> {
     let mut lines = meta.iter().filter(|m| is_journal(m));
