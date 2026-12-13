@@ -39,6 +39,17 @@ fn is_invisible(c: char) -> bool {
 /// `Straße` matches `STRASSE`), and without invisible characters.
 #[must_use]
 pub fn fold(word: &str) -> String {
+    // ASCII has no invisible characters, NFKC leaves it alone and its case
+    // folding is lowercasing, so most names skip the Unicode tables. (The
+    // index folds every name and key each time it is built.)
+    if word.is_ascii() {
+        return word.to_ascii_lowercase();
+    }
+    fold_unicode(word)
+}
+
+/// [`fold`] for any text: what the fast path for ASCII must agree with.
+fn fold_unicode(word: &str) -> String {
     let plain: String = word.chars().filter(|&c| !is_invisible(c)).nfkc().collect();
     // Folding can denormalise, so compose again.
     caseless::default_case_fold_str(&plain).nfkc().collect()
@@ -128,6 +139,15 @@ mod tests {
         fn normalising_a_name_is_idempotent(s in text()) {
             let once = normalise_name(&s);
             prop_assert_eq!(normalise_name(&once), once);
+        }
+
+        /// The ASCII fast path of `fold` is the full folding, only quicker.
+        #[test]
+        fn folding_ascii_takes_the_same_path_as_unicode(
+            s in proptest::collection::vec(0u8..128, 0..16)
+        ) {
+            let s: String = s.into_iter().map(char::from).collect();
+            prop_assert_eq!(fold(&s), fold_unicode(&s));
         }
 
         #[test]
