@@ -176,12 +176,17 @@ pub fn import_dir(graph: &Graph, dir: &Path) -> Result<Vec<BlockId>> {
     }
     // Read first, so that a mistake in it stops the import before anything
     // has been added.
-    let settings = match fs::read_to_string(dir.join(SETTINGS)) {
+    let settings_path = dir.join(SETTINGS);
+    if fs::symlink_metadata(&settings_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        warn!(path = %settings_path.display(), "skipping a symbolic link");
+    }
+    let settings = match read_unless_link(&settings_path) {
         Ok(text) => Some(Settings::from_toml(&text)?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    let logseq = !dir.join(MANIFEST).is_file();
+    // A linked manifest is not one: its target shouldn't pick how pages are read.
+    let logseq = !fs::symlink_metadata(dir.join(MANIFEST)).is_ok_and(|m| m.is_file());
     let indent = if logseq { Indent::Auto } else { Indent::Tabs };
     let mut files = Vec::new();
     collect_markdown(dir, &mut files)?;
@@ -618,6 +623,19 @@ fn import_namespaces(graph: &Graph, mut pending: Vec<String>) -> Result<Vec<Bloc
     Ok(ids)
 }
 
+/// Reads a file, but a symbolic link is as good as missing: what it points at
+/// may be outside the directory being imported, and a graph that came from
+/// someone else mustn't be able to pull other files in.
+fn read_unless_link(path: &Path) -> io::Result<String> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    fs::read_to_string(path)
+}
+
+/// Collects the Markdown files under `dir`. Symbolic links, to files or to
+/// directories, are not followed (and are named in a warning), so an import
+/// reads only what is inside the directory it was given.
 fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -629,7 +647,10 @@ fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
             trace!(path = %path.display(), "skipping");
             continue;
         }
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            warn!(path = %path.display(), "skipping a symbolic link");
+        } else if kind.is_dir() {
             collect_markdown(&path, out)?;
         } else if path
             .extension()
@@ -883,6 +904,35 @@ mod tests {
     }
 
     /// Importing from somewhere that isn't there says where.
+    #[cfg(unix)]
+    #[test]
+    fn symbolic_links_are_not_imported() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, outside) = (tmp.path().join("in"), tmp.path().join("out"));
+        fs::create_dir_all(dir.join("entities")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.md"), "- secret\n").unwrap();
+        fs::write(outside.join("quiddity.toml"), "not [valid toml").unwrap();
+        fs::write(dir.join("entities/real.md"), "- real\n").unwrap();
+        // Read as a Logseq name only if the linked manifest is ignored.
+        fs::write(dir.join("entities/What%3F.md"), "- name\n").unwrap();
+        symlink(outside.join("secret.md"), dir.join("entities/leak.md")).unwrap();
+        symlink(&outside, dir.join("linked")).unwrap();
+        symlink(outside.join("missing.md"), dir.join("entities/dangling.md")).unwrap();
+        symlink(outside.join("quiddity.toml"), dir.join("quiddity.toml")).unwrap();
+        fs::write(outside.join("quiddity.json"), "{}").unwrap();
+        symlink(outside.join("quiddity.json"), dir.join("quiddity.json")).unwrap();
+        let graph = Graph::new();
+        let ids = import_dir(&graph, &dir).unwrap();
+        assert_eq!(ids.len(), 2);
+        let names: Vec<_> = ids
+            .iter()
+            .map(|id| graph.entity_name(*id).unwrap())
+            .collect();
+        assert!(names.contains(&"What?".to_owned()), "{names:?}");
+    }
+
     #[test]
     fn importing_a_missing_directory_names_it() {
         let tmp = tempfile::tempdir().unwrap();

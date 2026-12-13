@@ -191,7 +191,13 @@ impl Blobs {
     /// not ours. There being no `assets/` is not an error.
     pub async fn import_assets(&self, dir: &Path) -> Result<Imported, BlobError> {
         let mut done = Imported::default();
-        let entries = match tokio::fs::read_dir(dir.join("assets")).await {
+        let assets = dir.join("assets");
+        // A link to a directory isn't followed: it may lead outside `dir`.
+        match tokio::fs::symlink_metadata(&assets).await {
+            Ok(meta) if meta.is_symlink() => return Ok(done),
+            _ => {}
+        }
+        let entries = match tokio::fs::read_dir(&assets).await {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(done),
             Err(e) => return Err(e.into()),
@@ -269,6 +275,26 @@ mod tests {
         let again = Blobs::open(tmp.path()).await.unwrap();
         assert!(again.has(hash).await.unwrap());
         assert_eq!(&again.get(hash).await.unwrap()[..], b"hello");
+    }
+
+    /// An `assets` that is a link to a directory isn't read: it may lead
+    /// outside the directory being imported.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_assets_directory_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, outside) = (tmp.path().join("from"), tmp.path().join("outside"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let hash = Hash::new(b"hello");
+        std::fs::write(outside.join(hash.to_string()), b"hello").unwrap();
+        symlink(&outside, from.join("assets")).unwrap();
+        let blobs = Blobs::open(&tmp.path().join("store")).await.unwrap();
+        let done = blobs.import_assets(&from).await.unwrap();
+        assert_eq!((done.stored, done.skipped), (0, 0));
+        assert!(!blobs.has(hash).await.unwrap());
+        blobs.shutdown().await.unwrap();
     }
 
     /// Empty files and large ones, which iroh-blobs keeps differently
