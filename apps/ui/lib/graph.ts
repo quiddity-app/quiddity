@@ -681,7 +681,8 @@ export class Graph {
           PUSH_TIMEOUT_MS,
           'the shell',
         );
-        this.pushed = version;
+        // `receive` may have moved `pushed` on while this was awaited.
+        this.pushed = mergeVersions(this.pushed, version);
         this.setPushProblem(null);
       } catch (error) {
         console.error("Couldn't save to the shell; will retry", error);

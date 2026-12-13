@@ -145,6 +145,8 @@ let started: Uint8Array | undefined;
  * shell's updates do. */
 interface Remote {
   createEntity(name: string): void;
+  /** Another device deletes the block with this text from a page. */
+  deleteBlock(page: string, text: string): void;
   /** A file another device has added to a page, whose bytes this one doesn't have. */
   createBlob(
     page: string,
@@ -404,6 +406,16 @@ export const memoryBackend: Backend = {
         onUpdates(before ? other.exportUpdates(before) : other.snapshot());
         before = other.version();
       },
+      deleteBlock(page: string, text: string) {
+        const before = other.version();
+        const entities = other.entities() as { id: string; title: string }[];
+        const id = entities.find((e) => e.title === page)?.id;
+        const { blocks } = other.entity(id!) as {
+          blocks: { id: string; text: string }[];
+        };
+        other.deleteBlocks([blocks.find((b) => b.text === text)!.id]);
+        onUpdates(other.exportUpdates(before));
+      },
       createBlob(
         page: string,
         name: string,
@@ -432,6 +444,7 @@ function remote(): Remote {
   const w = window as unknown as { __quiddityRemote?: Remote };
   w.__quiddityRemote ??= {
     createEntity() {},
+    deleteBlock() {},
     createBlob() {},
     listDevice() {},
     kept: [],
