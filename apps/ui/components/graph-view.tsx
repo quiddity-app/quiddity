@@ -25,6 +25,7 @@ import {
   DEFAULT_FORCES,
   FORCE_CONTROLS,
   loadForces,
+  HUB_PIN_HELP,
   SLACK_END_HELP,
   saveForces,
   type Forces,
@@ -1325,6 +1326,45 @@ function Note({ id, children }: { id: string; children: string }) {
   );
 }
 
+/** A tick box among the force options, with its circled "i" and the note that
+ * opens beside it. */
+function ForceToggle({
+  label,
+  help,
+  id,
+  checked,
+  open,
+  toggleInfo,
+  change,
+}: {
+  label: string;
+  help: string;
+  id: string;
+  checked: boolean;
+  open: boolean;
+  toggleInfo: () => void;
+  change: (on: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <label className="flex flex-1 items-center gap-2 coarse:min-h-11">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(e) => {
+              change(e.target.checked);
+            }}
+          />
+          <span>{label}</span>
+        </label>
+        <Info label={label} open={open} controls={id} toggle={toggleInfo} />
+      </div>
+      {open && <Note id={id}>{help}</Note>}
+    </div>
+  );
+}
+
 function Canvas() {
   const all = useRead((g) => g.connections());
   const [show, setShow] = useState<GraphShow>(HIDE_ALL);
@@ -1473,39 +1513,38 @@ function Canvas() {
               {info === key && <Note id={`${panelId}-${key}`}>{help}</Note>}
             </div>
           ))}
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <label className="flex flex-1 items-center gap-2 coarse:min-h-11">
-                <input
-                  type="checkbox"
-                  checked={forces.slackEnd === 'greater'}
-                  onChange={(e) => {
-                    setForces({
-                      ...forces,
-                      slackEnd: e.target.checked ? 'greater' : 'fewer',
-                    });
-                  }}
-                />
-                <span>Slack follows the busier end</span>
-              </label>
-              <Info
-                label="Slack follows the busier end"
-                open={info === 'slackEnd'}
-                controls={`${panelId}-slackEnd`}
-                toggle={() => {
-                  setInfo(info === 'slackEnd' ? null : 'slackEnd');
-                }}
-              />
-            </div>
-            {info === 'slackEnd' && (
-              <Note id={`${panelId}-slackEnd`}>{SLACK_END_HELP}</Note>
-            )}
-          </div>
+          <ForceToggle
+            label="Slack follows the busier end"
+            help={SLACK_END_HELP}
+            id={`${panelId}-slackEnd`}
+            checked={forces.slackEnd === 'greater'}
+            open={info === 'slackEnd'}
+            toggleInfo={() => {
+              setInfo(info === 'slackEnd' ? null : 'slackEnd');
+            }}
+            change={(on) => {
+              setForces({ ...forces, slackEnd: on ? 'greater' : 'fewer' });
+            }}
+          />
+          <ForceToggle
+            label="Keep the two busiest on a line"
+            help={HUB_PIN_HELP}
+            id={`${panelId}-hubPin`}
+            checked={forces.hubPin === 'pinned'}
+            open={info === 'hubPin'}
+            toggleInfo={() => {
+              setInfo(info === 'hubPin' ? null : 'hubPin');
+            }}
+            change={(on) => {
+              setForces({ ...forces, hubPin: on ? 'pinned' : 'free' });
+            }}
+          />
           <Button
             compact
             variant="overlay"
             disabled={
               forces.slackEnd === DEFAULT_FORCES.slackEnd &&
+              forces.hubPin === DEFAULT_FORCES.hubPin &&
               FORCE_CONTROLS.every(
                 ({ key }) => forces[key] === DEFAULT_FORCES[key],
               )

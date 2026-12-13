@@ -199,3 +199,231 @@ test('tuned weights set a settled layout moving again, and change where it settl
   const pushed = await spread({ repulsion: 200, linkStrength: 0.2 });
   expect(pushed).toBeGreaterThan(normal * 1.2);
 });
+
+/** The weights with the two busiest entities held to a line. */
+const pinned = { ...DEFAULT_FORCES, hubPin: 'pinned' } as const;
+
+/** A chain in which entities 2 and 5 are the busiest, and, if `placed`, start
+ * a long way apart on a sloping line. */
+const pairProblem = ({ placed = true } = {}): Problem => {
+  const problem = chain(8);
+  problem.degree[2] = 5;
+  problem.degree[5] = 4;
+  if (placed) {
+    problem.position.set([800, 100], 4);
+    problem.position.set([2000, 400], 10);
+  }
+  return problem;
+};
+
+/** How far entity `i` is from the line through entities `a` and `b` as they
+ * are in `from`. */
+const offLine = (
+  p: Float64Array,
+  from: Float64Array,
+  a: number,
+  b: number,
+  i: number,
+) => {
+  const dx = (from[2 * b] ?? 0) - (from[2 * a] ?? 0);
+  const dy = (from[2 * b + 1] ?? 0) - (from[2 * a + 1] ?? 0);
+  const x = (p[2 * i] ?? 0) - (from[2 * a] ?? 0);
+  const y = (p[2 * i + 1] ?? 0) - (from[2 * a + 1] ?? 0);
+  return Math.abs(x * dy - y * dx) / Math.hypot(dx, dy);
+};
+
+test('the two busiest entities, already placed, are held to the line they are on, and free along it', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  const frames: Frame[] = [];
+  const layout = new Layout((frame) => frames.push(frame));
+  layout.tune(pinned);
+  // Already placed, so the line is taken from where they are.
+  layout.set(1, problem, 'cold');
+  layout.tune(pinned);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  layout.stop();
+  expect(frames.length).toBeGreaterThan(3);
+  for (const f of frames) {
+    expect(offLine(f.position, start, 2, 5, 2)).toBeLessThan(1e-6);
+    expect(offLine(f.position, start, 2, 5, 5)).toBeLessThan(1e-6);
+  }
+  const first = frames[0]?.position ?? new Float64Array();
+  const last = frames.at(-1)?.position ?? new Float64Array();
+  expect(distance(last, 2, 5)).not.toBeCloseTo(distance(first, 2, 5), 0);
+  // Something not pinned leaves the line.
+  expect(offLine(last, start, 2, 5, 0)).toBeGreaterThan(1);
+});
+
+test('ticking it later takes the line the two are on then, and a weight change keeps it', async () => {
+  const problem = pairProblem({ placed: false });
+  let positions: Float64Array = new Float64Array();
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+  });
+  layout.set(1, problem, 'hot');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  layout.tune({ ...DEFAULT_FORCES });
+  const at = new Float64Array(positions);
+  layout.tune({ ...DEFAULT_FORCES, hubPin: 'pinned' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  layout.tune({ ...DEFAULT_FORCES, hubPin: 'pinned', repulsion: 80 });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  layout.stop();
+  expect(offLine(positions, at, 2, 5, 2)).toBeLessThan(1e-3);
+  expect(offLine(positions, at, 2, 5, 5)).toBeLessThan(1e-3);
+});
+
+test('with the pin off, the busiest entities leave their starting line', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  const frames: Frame[] = [];
+  const layout = new Layout((frame) => frames.push(frame));
+  layout.set(1, problem, 'hot');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  layout.stop();
+  const last = frames.at(-1)?.position ?? new Float64Array();
+  expect(
+    offLine(last, start, 2, 5, 2) + offLine(last, start, 2, 5, 5),
+  ).toBeGreaterThan(1);
+});
+
+test('a layout that is still finding its shape is pinned to the line it settles on', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  const frames: Frame[] = [];
+  let finish: () => void = () => {};
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const layout = new Layout((frame) => {
+    frames.push(frame);
+    if (frame.state === 'done') {
+      finish();
+    }
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'hot');
+  await done;
+  const settled = frames.at(-1)?.position ?? new Float64Array();
+  // Not held to where they started, which they were not placed.
+  expect(offLine(settled, start, 2, 5, 2)).toBeGreaterThan(1);
+  // But held to where they ended up.
+  layout.tune({ ...pinned, repulsion: 80 });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  layout.stop();
+  const later = frames.at(-1)?.position ?? new Float64Array();
+  expect(later).not.toEqual(settled);
+  expect(offLine(later, settled, 2, 5, 2)).toBeLessThan(1e-3);
+  expect(offLine(later, settled, 2, 5, 5)).toBeLessThan(1e-3);
+});
+
+test('a new problem keeps the line the two were held to, even if one is off it', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  let positions: Float64Array = new Float64Array();
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'cold');
+  // What the page sends while an entity is being dragged off the line.
+  const dragged: Problem = {
+    ...problem,
+    position: new Float64Array(problem.position),
+  };
+  dragged.position.set([2000, 900], 10);
+  layout.set(2, dragged, 'cold');
+  layout.tune(pinned);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  layout.stop();
+  expect(offLine(positions, start, 2, 5, 5)).toBeLessThan(1e-3);
+});
+
+test('a pinned entity that is dragged is not pulled back, and the two are held to a new line once the layout settles', async () => {
+  const problem = pairProblem();
+  const start = new Float64Array(problem.position);
+  const frames: Frame[] = [];
+  let finish: () => void = () => {};
+  const layout = new Layout((frame) => {
+    frames.push(frame);
+    if (frame.state === 'done') {
+      finish();
+    }
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'cold');
+  layout.stir();
+  layout.grab(2, 800, 1500);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  layout.drop(2);
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  layout.cool();
+  await done;
+  const settled = frames.at(-1)?.position ?? new Float64Array();
+  // Not snapped back to where the line was.
+  expect(offLine(settled, start, 2, 5, 2)).toBeGreaterThan(100);
+  // But held to the line it settled on.
+  layout.tune({ ...pinned, repulsion: 80 });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  layout.stop();
+  const later = frames.at(-1)?.position ?? new Float64Array();
+  expect(later).not.toEqual(settled);
+  expect(offLine(later, settled, 2, 5, 2)).toBeLessThan(1e-3);
+  expect(offLine(later, settled, 2, 5, 5)).toBeLessThan(1e-3);
+});
+
+test('a layout with fewer than two entities left holds none to the old line', async () => {
+  const still = { ...pinned, centring: 0 };
+  const problem = pairProblem({ placed: false });
+  let positions: Float64Array = new Float64Array();
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'cold');
+  // Filtering leaves one entity, off the line the pair were on.
+  layout.set(
+    2,
+    {
+      degree: [3],
+      position: Float64Array.of(50, 300),
+      held: new Uint8Array(1),
+      ends: new Uint32Array(0),
+      weak: new Uint8Array(0),
+    },
+    'cold',
+  );
+  layout.tune(still);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  layout.stop();
+  expect([...positions]).toEqual([50, 300]);
+});
+
+test('a cold problem after a drag has been released still gets its line', async () => {
+  const problem = pairProblem();
+  let positions: Float64Array = new Float64Array();
+  const layout = new Layout((frame) => {
+    positions = frame.position;
+  });
+  layout.tune(pinned);
+  layout.set(1, problem, 'cold');
+  layout.stir();
+  layout.grab(2, 800, 1500);
+  layout.drop(2);
+  layout.cool();
+  // A change to what is shown arrives before the layout has settled.
+  const later: Problem = {
+    ...problem,
+    position: new Float64Array(problem.position),
+  };
+  later.position.set([800, 700], 4);
+  layout.set(2, later, 'cold');
+  layout.tune({ ...pinned, repulsion: 80 });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  layout.stop();
+  expect(offLine(positions, later.position, 2, 5, 2)).toBeLessThan(1e-3);
+  expect(offLine(positions, later.position, 2, 5, 5)).toBeLessThan(1e-3);
+});
