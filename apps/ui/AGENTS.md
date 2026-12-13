@@ -213,6 +213,9 @@ by `e2e/calendar-model.spec.ts`) for the journals page and a journal, shown by
 - It sits in `ClientOnly` and a `Region` that draws nothing if it fails: it is in
   the layout, so a page that has just gone must not take the app with it.
   `journal_day` answers null for an ID it doesn't know for that reason.
+- **The button's pop-out is kept inside the viewport by measuring** (a layout
+  effect in `Toggle` nudges it with `translate`): it hangs from the button's right
+  edge, and the button isn't at the screen's edge on a phone.
 - Class names are found by Tailwind only where they are spelled out: don't build
   one from a constant.
 
