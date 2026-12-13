@@ -15,6 +15,8 @@ import { useRouter } from 'next/navigation';
 import { useEditing, type Caret, type Editing } from './editing-context';
 import { useView } from './use-view';
 
+import type { Graph } from '@/lib/graph';
+
 import { actionsMenu } from '@/lib/actions';
 import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
@@ -28,6 +30,24 @@ const isHighSurrogate = (s: string, i: number) => {
   const c = s.charCodeAt(i);
   return c >= 0xd8_00 && c <= 0xdb_ff;
 };
+
+/** Makes the editor show what the graph has for the block. */
+function resync(editor: EditorView, graph: Graph, id: string) {
+  let text: string;
+  try {
+    text = graph.blockText(id);
+  } catch {
+    return; // Deleted; this editor is about to go.
+  }
+  const now = editor.state.doc.toString();
+  if (text === now) {
+    return;
+  }
+  editor.dispatch({
+    changes: diff(now, text),
+    annotations: fromGraph.of(true),
+  });
+}
 
 /** The smallest edit that turns `from` into `to`. */
 function diff(from: string, to: string) {
@@ -371,8 +391,18 @@ export function BlockEditor({
             );
             // Each change is in terms of the document before them all, so
             // from the end backwards they stay valid.
-            for (const [from, to, insert] of changes.reverse()) {
-              graph.spliceText(id, from, to - from, insert);
+            try {
+              for (const [from, to, insert] of changes.reverse()) {
+                graph.spliceText(id, from, to - from, insert);
+              }
+            } catch (error) {
+              // The block is gone or moved on under us (another device), so
+              // the editor is ahead of the replica: show what the replica has
+              // rather than let later offsets drift.
+              console.warn("Couldn't apply typing to the graph", error);
+              // CodeMirror won't take a dispatch while it is still updating.
+              queueMicrotask(() => resync(update.view, graph, id));
+              latest.current.announce('That block changed elsewhere');
             }
           }),
           EditorView.domEventHandlers({
@@ -461,20 +491,7 @@ export function BlockEditor({
     if (!editor) {
       return;
     }
-    let text: string;
-    try {
-      text = graph.blockText(id);
-    } catch {
-      return; // Deleted; this editor is about to go.
-    }
-    const now = editor.state.doc.toString();
-    if (text === now) {
-      return;
-    }
-    editor.dispatch({
-      changes: diff(now, text),
-      annotations: fromGraph.of(true),
-    });
+    resync(editor, graph, id);
   }, [graph, id, revision]);
 
   return <div ref={host} className="whitespace-pre-wrap break-words" />;
