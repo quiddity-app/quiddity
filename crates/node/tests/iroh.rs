@@ -194,6 +194,14 @@ async fn a_device_behind_its_peer_is_told_so() {
         matches!(result, Err(quiddity_node::Error::Behind)),
         "{result:?}"
     );
+    // The person is told why, not left with "offline": the refusal is kept
+    // until that device connects.
+    let details = device.sync_details();
+    assert_eq!(details.state, SyncState::Refused);
+    assert_eq!(
+        details.refused.iter().map(|r| r.reason).collect::<Vec<_>>(),
+        [quiddity_node::Refusal::Behind]
+    );
 
     node_router.shutdown().await.unwrap();
     device_router.shutdown().await.unwrap();

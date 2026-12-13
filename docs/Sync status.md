@@ -1,9 +1,13 @@
-- How a device stands with the others, in six words: alone, connecting, offline, behind, synced and present. The app shows it as a cloud with a coloured dot, which opens the details when pressed. [[App sync]]
+- How a device stands with the others, in seven words: alone, connecting, offline, refused, behind, synced and present. The app shows it as a cloud with a coloured dot, which opens the details when pressed. [[App sync]]
 - **Sync is assumed to work.** Not being connected yet is not a problem, so it is yellow, and only an attempt that has failed turns it red.
 - The states, in the order they are decided.
 	- **Alone**: no other device is listed in the graph, and none is connected. There is nobody to sync with. (grey)
 	- **Connecting**: others are listed, none is connected, and no attempt to connect has failed. The first dial is under way or about to be. (yellow, as behind: both mean "not there yet", and the label says which)
 	- **Offline**: others are listed, none is connected, and an attempt to connect has failed: unreachable, timed out or refused. (red)
+	- **Refused**: none is connected, and a device has told this one, or been told, that it won't sync, in a way waiting won't mend. It comes before alone, connecting and offline, because "offline" would send the person to wait. (red, a darker red than offline)
+		- Why, per device, in `SyncDetails::refused`, and shown in the pop-up with what to do: **behind** (this device is behind the history the others have kept: it was away while they compacted, or was restored from an older copy, so it has to start again from a snapshot, saving what it wants to keep first), **peer-behind** (the other device is the stranded one), **other-graph** (a different graph, which isn't merged) and **twin** (a copy that kept this device's ID and has gone on). [[Compaction]] [[Copied graphs]]
+		- It is set when a connection ends in one of those refusals, whoever dialled, logged at `warn!`, and cleared when that device connects.
+		- Not built: a way to rejoin from a snapshot that keeps this device's edits (planned for 0.2.0, see [[Compaction]]), and the dialler still redials a refused device, at its longest wait, rather than stopping.
 	- **Behind**: connected, but this device is missing something a peer is known to have, or has typing held back that its peers do not have yet. (yellow)
 	- **Present**: connected and nothing outstanding, and another device has a block open. (blue)
 	- **Synced**: connected and nothing outstanding. (green)

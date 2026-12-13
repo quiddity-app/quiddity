@@ -21,7 +21,9 @@ use tracing::error;
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
 /// other device), `connecting` (others, none connected, and no attempt to connect
-/// has failed), `offline` (as `connecting`, after one has), `behind` (connected, and
+/// has failed), `offline` (as `connecting`, after one has), `refused` (as
+/// those, but a device refused to sync, and waiting won't mend it: `refused`
+/// says who and why), `behind` (connected, and
 /// either side is missing something), `synced`, or `present` (synced, and
 /// another device has a block open); the rest is what it was worked out from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -38,6 +40,9 @@ pub struct SyncDetails {
     /// can be green while nothing is being kept.
     #[serde(rename = "saveProblem")]
     pub save_problem: Option<String>,
+    /// Devices that refused to sync, or were refused, since they last
+    /// connected: see `Refusal` in `quiddity_node`.
+    pub refused: Vec<Refused>,
     /// This device's own ID, which the others must list.
     pub device: String,
     /// What the network has lately done, oldest first: for working out why
@@ -54,6 +59,14 @@ pub struct Event {
     pub level: &'static str,
     pub device: Option<String>,
     pub message: String,
+}
+
+/// A device that refused to sync with this one, or that this one refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Refused {
+    pub device: String,
+    /// `behind`, `peer-behind`, `other-graph` or `twin`.
+    pub reason: &'static str,
 }
 
 /// A device this one is connected to.
@@ -353,6 +366,7 @@ impl Session {
                 SyncState::Alone => "alone",
                 SyncState::Connecting => "connecting",
                 SyncState::Offline => "offline",
+                SyncState::Refused => "refused",
                 SyncState::Behind => "behind",
                 SyncState::Synced => "synced",
                 SyncState::Present => "present",
@@ -369,6 +383,14 @@ impl Session {
             held: details.held,
             watching: details.watching,
             save_problem: details.save_problem,
+            refused: details
+                .refused
+                .into_iter()
+                .map(|r| Refused {
+                    device: r.device,
+                    reason: r.reason.as_str(),
+                })
+                .collect(),
             device: self.peer.device().to_owned(),
             log: self
                 .peer

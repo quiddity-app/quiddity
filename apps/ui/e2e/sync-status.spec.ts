@@ -4,6 +4,7 @@ const states = [
   ['alone', 'No other devices to sync with'],
   ['connecting', 'Connecting to other devices'],
   ['offline', 'Not connected to any other device'],
+  ['refused', "Can't sync with another device"],
   ['behind', 'Connected, but out of date'],
   ['synced', 'Connected and up to date'],
   ['present', 'Another device is here'],
@@ -62,6 +63,23 @@ test('each state has a colour of its own, except that connecting is as behind', 
   expect(colours.get('connecting')).toBe(colours.get('behind'));
   colours.delete('connecting');
   expect(new Set(colours.values()).size).toBe(colours.size);
+});
+
+test('a refusal says which device and what to do about it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const indicator = page.getByRole('button', { name: /^Sync:/ });
+  await expect(indicator).toBeVisible();
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('refused', {
+      refused: [{ device: 'a-stranded-device-id', reason: 'behind' }],
+    });
+  });
+  await indicator.click();
+  const details = page.getByRole('dialog', { name: 'Sync details' });
+  await expect(details).toContainText('a-strand…');
+  await expect(details).toContainText('start again from another device');
 });
 
 test('pressing it shows the details, and a way to the Devices page', async ({
