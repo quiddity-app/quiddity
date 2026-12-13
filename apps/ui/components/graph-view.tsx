@@ -25,6 +25,7 @@ import {
   DEFAULT_FORCES,
   FORCE_CONTROLS,
   loadForces,
+  SLACK_END_HELP,
   saveForces,
   type Forces,
 } from '@/lib/graph-forces';
@@ -1472,12 +1473,43 @@ function Canvas() {
               {info === key && <Note id={`${panelId}-${key}`}>{help}</Note>}
             </div>
           ))}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <label className="flex flex-1 items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={forces.slackEnd === 'greater'}
+                  onChange={(e) => {
+                    setForces({
+                      ...forces,
+                      slackEnd: e.target.checked ? 'greater' : 'fewer',
+                    });
+                  }}
+                />
+                Slack follows the busier end
+              </label>
+              <Info
+                label="Slack follows the busier end"
+                open={info === 'slackEnd'}
+                controls={`${panelId}-slackEnd`}
+                toggle={() => {
+                  setInfo(info === 'slackEnd' ? null : 'slackEnd');
+                }}
+              />
+            </div>
+            {info === 'slackEnd' && (
+              <Note id={`${panelId}-slackEnd`}>{SLACK_END_HELP}</Note>
+            )}
+          </div>
           <Button
             compact
             variant="overlay"
-            disabled={FORCE_CONTROLS.every(
-              ({ key }) => forces[key] === DEFAULT_FORCES[key],
-            )}
+            disabled={
+              forces.slackEnd === DEFAULT_FORCES.slackEnd &&
+              FORCE_CONTROLS.every(
+                ({ key }) => forces[key] === DEFAULT_FORCES[key],
+              )
+            }
             onClick={() => {
               setForces(DEFAULT_FORCES);
             }}

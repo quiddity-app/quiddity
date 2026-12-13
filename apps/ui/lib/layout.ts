@@ -130,8 +130,9 @@ export class Layout {
   }
 
   /** Gives each force its weight. A link's strength is d3's default, 1 over
-   * the fewer links of the two ends, scaled by the link's weight: a spring
-   * between two hubs is slack, so hubs don't drag each other into a knot. */
+   * the fewer links of the two ends (or the greater, if tuned so), scaled by
+   * the link's weight: a spring between two hubs is slack, so hubs don't drag
+   * each other into a knot. */
   private weigh(forces: Forces) {
     this.simulation
       .force<ReturnType<typeof forceLink<Body, Spring>>>('link')
@@ -145,6 +146,7 @@ export class Layout {
             a.degree,
             b.degree,
             forces.linkDegreeScaling,
+            forces.slackEnd,
           )
         );
       });

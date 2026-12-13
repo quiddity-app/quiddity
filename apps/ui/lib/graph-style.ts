@@ -38,13 +38,22 @@ export const LINK_DEVICE_PX = 0.98;
  * one a person wrote. */
 export const linkWeight = (weak: boolean): number => (weak ? 0.7 : 1);
 
-/** A spring's strength: d3's default, 1 over the fewer links of its two
- * ends (to the power `scaling`, 1 unless it is being tuned), scaled by the
- * link's weight, so a link between two hubs is slack. The floor of 1 stops an
- * unlinked end from making it infinite. */
+/** Which of a link's two ends sets how slack it is: the one with fewer links
+ * (d3's default, so a hub's link to a leaf stays firm) or the one with more
+ * (so a hub's links all go slack, however small the entity on the far end). */
+export type SlackEnd = 'fewer' | 'greater';
+
+/** A spring's strength: d3's default, 1 over the links of one of its two ends
+ * (the fewer, unless `end` says otherwise, and to the power `scaling`, 1
+ * unless it is being tuned), scaled by the link's weight, so a link between
+ * two hubs is slack. The floor of 1 stops an unlinked end from making it
+ * infinite. */
 export const linkStrength = (
   weight: number,
   a: number,
   b: number,
   scaling = 1,
-): number => weight / Math.max(Math.min(a, b), 1) ** scaling;
+  end: SlackEnd = 'fewer',
+): number =>
+  weight /
+  Math.max(end === 'fewer' ? Math.min(a, b) : Math.max(a, b), 1) ** scaling;

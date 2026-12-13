@@ -713,6 +713,26 @@ test('each option has a note behind a circled i, which Escape closes', async ({
   ).toBeFocused();
 });
 
+test('the slack box tells layout which end sets the slack, and Reset forces unticks it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openGraph(page);
+  await showOptions(page);
+  const box = option(page, 'Slack follows the busier end');
+  const reset = options(page).getByRole('button', { name: 'Reset forces' });
+  await expect(box).not.toBeChecked();
+  await expect(reset).toBeDisabled();
+  await box.check();
+  await expect(reset).toBeEnabled();
+  await options(page)
+    .getByRole('button', { name: 'About Slack follows the busier end' })
+    .click();
+  await expect(options(page).getByRole('note')).toContainText('more links');
+  await reset.click();
+  await expect(box).not.toBeChecked();
+});
+
 test('each option brings back what it names, and only that', async ({
   page,
 }) => {
