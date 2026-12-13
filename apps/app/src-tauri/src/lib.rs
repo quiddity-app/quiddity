@@ -10,6 +10,15 @@
 mod android;
 mod appearance;
 pub mod background;
+// The handshake is only begun on desktop, where a window can be closed.
+#[cfg_attr(
+    not(desktop),
+    allow(
+        dead_code,
+        reason = "only the desktop holds a close; `flushed` is harmless elsewhere"
+    )
+)]
+mod leaving;
 mod library;
 mod menu;
 mod multicast;
@@ -28,9 +37,12 @@ use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use serde::Serialize;
 
+use leaving::Leaving;
 use library::{Graphs, Library};
 use running::Running;
 use session::{Error, Recovery, Session, Start};
+#[cfg(desktop)]
+use tauri::Emitter as _;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{Manager, State};
 use tokio::sync::oneshot;
@@ -300,6 +312,14 @@ async fn allow_device(state: Shared<'_>, device: String) -> Result<(), Error> {
 #[tauri::command]
 async fn set_entity_open(app: tauri::AppHandle, open: bool) -> Result<(), Error> {
     menu::set_entity_open(&app, open);
+    Ok(())
+}
+
+/// The page's answer to `flush`: it has sent everything it had, so the app can
+/// finish closing (`leaving.rs`).
+#[tauri::command]
+async fn flushed(leaving: State<'_, Leaving>) -> Result<(), Error> {
+    leaving.answered();
     Ok(())
 }
 
@@ -619,6 +639,7 @@ pub fn run() {
                     }
                 }
             };
+            app.manage(Leaving::default());
             app.manage(Startup(Mutex::new(problem)));
             app.manage(FirstRun(Mutex::new(waiting)));
             if let Some(window) = app.get_webview_window("main") {
@@ -648,12 +669,78 @@ pub fn run() {
             put_blob,
             get_blob,
             set_entity_open,
+            flushed,
             updates::updates_supported,
             updates::check_for_update,
             updates::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the Quiddity app");
+        .build(tauri::generate_context!())
+        .expect("error while building the Quiddity app")
+        .run(|app, event| {
+            #[cfg(desktop)]
+            hold_for_flush(app, &event);
+            #[cfg(not(desktop))]
+            drop((app, event));
+        });
+}
+
+/// Holds the main window's closing, and the app's exit, until the page has
+/// pushed what it was typing and the graph is saved (`leaving.rs`): an edit
+/// made in the last moment is in neither place yet. A phone has no window to
+/// close, and is stopped by the system whatever it says, so this is the
+/// desktop's.
+#[cfg(desktop)]
+fn hold_for_flush(app: &tauri::AppHandle, event: &tauri::RunEvent) {
+    use tauri::{RunEvent, WindowEvent};
+
+    let start = || {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            app.state::<Leaving>()
+                .leave(leaving::GRACE, &Desktop(app.clone()))
+                .await;
+        });
+    };
+    match event {
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" => app
+            .state::<Leaving>()
+            .request(|| api.prevent_close(), start),
+        RunEvent::ExitRequested { api, .. } => {
+            app.state::<Leaving>().request(|| api.prevent_exit(), start);
+        }
+        _ => {}
+    }
+}
+
+/// What leaving does in the running app.
+#[cfg(desktop)]
+struct Desktop(tauri::AppHandle);
+
+#[cfg(desktop)]
+impl leaving::Departure for Desktop {
+    type Error = tauri::Error;
+
+    fn ask(&self) -> Result<(), tauri::Error> {
+        self.0.emit("flush", ())
+    }
+
+    fn save(&self) {
+        // There is no session when the graph didn't open or hasn't been chosen.
+        if let Some(session) = self.0.try_state::<Mutex<Session>>() {
+            let session = session.lock().expect("session lock poisoned").clone();
+            if let Err(e) = session.save() {
+                error!(error = %e, "couldn't save the graph before leaving");
+            }
+        }
+    }
+
+    fn exit(&self) {
+        self.0.exit(0);
+    }
 }
 
 #[cfg(test)]

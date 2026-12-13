@@ -4,6 +4,7 @@ import { Handed } from './share';
 import { trackBoot } from './boot-progress';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
+import { listenForFlush } from './leaving';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
 import type {
@@ -100,6 +101,8 @@ const TYPING_MS = 800;
 const PUSH_MS = 300;
 const PUSH_MAX_MS = 1000;
 const RETRY_MS = 2000;
+/** How often closing tries to send what the shell hasn't seen. */
+const SETTLE_TRIES = 5;
 /** A push that hasn't been answered by now is taken as failed and tried again,
  * since one that never returns would hold up every push behind it. */
 const PUSH_TIMEOUT_MS = 15_000;
@@ -661,6 +664,20 @@ export class Graph {
     this.replica.clearUndo();
   }
 
+  /** Sends the shell everything, including what is typed while it is being
+   * sent, and says whether it has all been told. For the app closing, which
+   * can't wait for the debounce. A few tries, since a failed push is retried
+   * only after a delay that closing won't wait for. */
+  async flushForClose(): Promise<boolean> {
+    for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
+      await this.flush();
+      if (sameBytes(this.replica.version(), this.pushed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Sends the shell what it hasn't seen. Resolves once it has been told. */
   flush(): Promise<void> {
     this.pushSoon.cancel();
@@ -842,6 +859,8 @@ export function bootGraph(): Promise<Graph> {
     const sync = () => graph.setHidden(document.hidden);
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('pageshow', sync);
+    // The app closing: the shell holds it until this has been sent.
+    listenForFlush(() => graph.flushForClose());
     // The browser's word that connectivity came back or changed, which is
     // when a device that couldn't be reached may be reachable.
     window.addEventListener('online', () => graph.networkMayHaveChanged());

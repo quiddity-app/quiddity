@@ -30,6 +30,7 @@
     "allow-put-blob",
     "allow-get-blob",
     "allow-set-entity-open",
+    "allow-flushed",
     "allow-updates-supported",
     "allow-check-for-update",
     "allow-install-update"

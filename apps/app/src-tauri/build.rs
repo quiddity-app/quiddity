@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "put_blob",
     "get_blob",
     "set_entity_open",
+    "flushed",
     "updates_supported",
     "check_for_update",
     "install_update",
