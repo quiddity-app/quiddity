@@ -199,6 +199,9 @@ struct Inner {
     changes: watch::Sender<u64>,
     /// Why the last attempt to save the graph failed, until one succeeds.
     save_problem: Mutex<Option<String>>,
+    /// The devices that have refused to sync with this one, or that this one
+    /// has refused, and why: until one of them connects. See [`Refusal`].
+    refused: Mutex<BTreeMap<String, Refusal>>,
     /// Bumped when the changes so far are to be sent, so every connection
     /// flushes. It follows `changes` except while edits are held back.
     publish: watch::Sender<u64>,
@@ -351,6 +354,7 @@ impl Peer {
                 trust_changes: watch::Sender::new(0),
                 changes: watch::Sender::new(0),
                 save_problem: Mutex::new(None),
+                refused: Mutex::new(BTreeMap::new()),
             }),
         }
     }
@@ -423,6 +427,17 @@ impl Peer {
     /// Records how a connection to `device` ended: a peer going away is
     /// routine, and anything else is why devices may not be syncing.
     fn record_end(&self, device: &str, how: &str, result: &Result<(), Error>) {
+        if let Err(e) = result
+            && let Some(refusal) = Refusal::of(e)
+        {
+            warn!(device, error = %e, "sync refused: {}", refusal.as_str());
+            self.inner
+                .refused
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(device.to_owned(), refusal);
+            bump(&self.inner.status_changes);
+        }
         match result {
             Ok(()) => self.record(Level::Info, Some(device), format!("{how} ended")),
             // The other device shut the door on purpose, and said why.
@@ -1247,8 +1262,30 @@ impl Peer {
         } else {
             Attempts::Failed
         };
+        let refused: Vec<RefusedDevice> = self
+            .inner
+            .refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(device, reason)| RefusedDevice {
+                device: device.clone(),
+                reason: *reason,
+            })
+            .collect();
+        let state = match classify(roster, attempts, &theirs, &ours, typing, attention) {
+            // Refused is the reason nobody is connected, and worth more to
+            // the person than "offline": waiting won't mend it.
+            SyncState::Alone | SyncState::Connecting | SyncState::Offline
+                if !refused.is_empty() =>
+            {
+                SyncState::Refused
+            }
+            state => state,
+        };
         SyncDetails {
-            state: classify(roster, attempts, &theirs, &ours, typing, attention),
+            state,
+            refused,
             listed,
             connected,
             held,
@@ -1357,6 +1394,11 @@ impl Peer {
             tiering.unreachable.remove(device);
             tiering.failed.remove(device);
         }
+        self.inner
+            .refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(device);
         bump(&self.inner.tiering_changes);
         self.presence_changed();
     }
@@ -1621,6 +1663,12 @@ pub enum SyncState {
     /// Other devices are listed, none is connected, and an attempt to connect
     /// has failed.
     Offline,
+    /// None is connected, and at least one device has refused to sync, or
+    /// been refused, in a way that waiting won't mend. Even a device that
+    /// lists no one yet, such as a fresh install, has been told it is
+    /// stranded: see
+    /// [`SyncDetails::refused`] for who and why.
+    Refused,
     /// Connected, but this device lacks something a peer has, or has typing
     /// held back that its peers don't have yet.
     Behind,
@@ -1645,6 +1693,61 @@ pub struct SyncDetails {
     /// Why the graph couldn't be saved the last time it was tried, if that
     /// is so: a connection that is up says nothing of it.
     pub save_problem: Option<String>,
+    /// Devices that have refused to sync, or been refused, since they last
+    /// connected. Only these are listed; devices that were merely unreachable
+    /// aren't.
+    pub refused: Vec<RefusedDevice>,
+}
+
+/// A device that refused to sync with this one, or that this one refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedDevice {
+    pub device: String,
+    pub reason: Refusal,
+}
+
+/// Why two devices will not sync, when waiting won't change it: the person
+/// has to act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// This device is behind the other's history (it was away while the
+    /// others compacted, or was restored from an older copy): it has to start
+    /// again from a snapshot, and its own edits need saving first.
+    Behind,
+    /// The other device is behind this one's history. Nothing is wrong here:
+    /// the other device is the one that needs to start again.
+    PeerBehind,
+    /// The other device holds another graph.
+    OtherGraph,
+    /// The other device's changes carry this device's own node ID: the graph
+    /// was copied and both copies have gone on.
+    Twin,
+}
+
+impl Refusal {
+    /// What refused the sync, if `error` is a refusal.
+    fn of(error: &Error) -> Option<Self> {
+        match error {
+            Error::Behind => Some(Self::Behind),
+            Error::PeerBehind => Some(Self::PeerBehind),
+            Error::OtherGraph => Some(Self::OtherGraph),
+            Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(_))) => {
+                Some(Self::Twin)
+            }
+            _ => None,
+        }
+    }
+
+    /// The reason as one lower-case word, for output that a program reads.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Behind => "behind",
+            Self::PeerBehind => "peer-behind",
+            Self::OtherGraph => "other-graph",
+            Self::Twin => "twin",
+        }
+    }
 }
 
 /// A device this one is connected to.
@@ -1658,7 +1761,7 @@ pub struct ConnectedDevice {
 impl SyncState {
     /// Whether there is nothing more to wait for: no one to sync with, or
     /// connected with nothing outstanding. `Connecting` and `Offline` aren't (a
-    /// device may yet be reached) and neither is `Behind`.
+    /// device may yet be reached) and neither are `Refused` and `Behind`.
     #[must_use]
     pub const fn is_settled(self) -> bool {
         matches!(self, Self::Alone | Self::Synced | Self::Present)
@@ -1671,6 +1774,7 @@ impl SyncState {
             Self::Alone => "alone",
             Self::Connecting => "connecting",
             Self::Offline => "offline",
+            Self::Refused => "refused",
             Self::Behind => "behind",
             Self::Synced => "synced",
             Self::Present => "present",
@@ -2507,6 +2611,48 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Each way a sync can be refused is recognised for what it is, and
+    /// nothing else is: a lost connection is not a refusal. The reason is
+    /// kept per device until that device connects, and with nobody connected
+    /// it is what the state says, whatever else would have been said.
+    #[test]
+    fn a_refusal_is_kept_until_the_device_connects() {
+        let twin = Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(
+            NodeId::new(7),
+        )));
+        for (error, refusal, word) in [
+            (Error::Behind, Refusal::Behind, "behind"),
+            (Error::PeerBehind, Refusal::PeerBehind, "peer-behind"),
+            (Error::OtherGraph, Refusal::OtherGraph, "other-graph"),
+            (twin, Refusal::Twin, "twin"),
+        ] {
+            assert_eq!(Refusal::of(&error), Some(refusal), "{error}");
+            assert_eq!(refusal.as_str(), word);
+        }
+        assert_eq!(Refusal::of(&Error::TimedOut), None);
+
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        assert_eq!(peer.sync_state(), SyncState::Alone);
+        peer.record_end("a", "dialled connection", &Err(Error::TimedOut));
+        assert_eq!(peer.sync_details().refused, []);
+
+        peer.record_end("a", "dialled connection", &Err(Error::Behind));
+        let details = peer.sync_details();
+        assert_eq!(details.state, SyncState::Refused);
+        assert_eq!(
+            details.refused,
+            [RefusedDevice {
+                device: "a".to_owned(),
+                reason: Refusal::Behind
+            }]
+        );
+        assert!(!details.state.is_settled());
+        assert_eq!(details.state.as_str(), "refused");
+
+        peer.connected("a");
+        assert_eq!(peer.sync_details().refused, []);
     }
 
     #[test]

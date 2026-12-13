@@ -12,7 +12,12 @@ import Link from 'next/link';
 
 import { linkClass } from './ui';
 
-import type { Device, SyncDetails, SyncState } from '@/lib/model';
+import type {
+  Device,
+  RefusalReason,
+  SyncDetails,
+  SyncState,
+} from '@/lib/model';
 
 import { useGraph, useRead } from '@/lib/use-graph';
 
@@ -41,6 +46,12 @@ export const states: Record<
     about:
       'Other devices are listed in the graph, none is connected, and an attempt to connect has failed.',
   },
+  refused: {
+    label: "Can't sync with another device",
+    dot: 'bg-danger',
+    about:
+      'Other devices are listed, none is connected, and one has refused to sync in a way that waiting will not mend.',
+  },
   behind: {
     label: 'Connected, but out of date',
     dot: 'bg-sync-behind',
@@ -57,6 +68,17 @@ export const states: Record<
     dot: 'bg-sync-present',
     about: 'Up to date, and another device has a block open.',
   },
+};
+
+/** What each refusal means for the person, and what to do about it. */
+export const refusals: Record<RefusalReason, string> = {
+  behind:
+    "This device is behind the history the others have kept, usually because it was away while they tidied up, or was restored from an older copy. It can't catch up, so its edits since can't be merged automatically. Export anything you want to keep, then start again from another device's snapshot.",
+  'peer-behind':
+    "That device is behind this one's history, and needs to start again from a snapshot. Nothing is wrong here.",
+  'other-graph':
+    "That device holds a different graph, and Quiddity won't merge two. Check you paired the right device.",
+  twin: "That device carries changes under this device's own ID, which means the graph was copied and both copies have gone on separately. A fresh ID wouldn't repair what has already diverged. Keep anything you want from this copy, then start again from a clean snapshot.",
 };
 
 /** An ID short enough to read; the whole of it is the tooltip. */
@@ -96,7 +118,7 @@ export function DeviceLabel({
  * Stats and debug page.
  */
 export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
-  const { connected, listed, held, watching, saveProblem } = details;
+  const { connected, listed, held, watching, saveProblem, refused } = details;
   const devices = useRead((g) => g.devices());
   // The devices the graph lists that this one isn't talking to: who it
   // expected to reach, which matters once a connection can fall back to
@@ -150,6 +172,23 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
       <dd className="tabular-nums">{held}</dd>
       <dt title="Devices with a block open.">Here now</dt>
       <dd className="tabular-nums">{watching}</dd>
+      {refused.length === 0 ? null : (
+        <>
+          <dt title="Devices that won't sync until someone acts.">Refused</dt>
+          <dd>
+            <ul>
+              {refused.map(({ device, reason }) => (
+                <li key={device}>
+                  <DeviceLabel id={device} devices={devices} />
+                  <span className="block text-ink-secondary">
+                    {refusals[reason]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      )}
       {saveProblem === null ? null : (
         <>
           <dt title="Whether this device is keeping the graph on disk.">
@@ -281,7 +320,7 @@ export function SyncIndicator() {
           id={`${id}-details`}
           role="dialog"
           aria-label="Sync details"
-          className="absolute right-0 top-full z-(--z-overlay) mt-1 w-72 rounded-lg border border-border bg-surface p-3 text-sm shadow-overlay"
+          className="absolute right-0 top-full z-(--z-overlay) mt-1 max-h-[calc(100dvh-4rem)] w-72 overflow-y-auto rounded-lg border border-border bg-surface p-3 text-sm shadow-overlay"
         >
           <p className="mb-1 flex items-center gap-2 font-medium">
             <span

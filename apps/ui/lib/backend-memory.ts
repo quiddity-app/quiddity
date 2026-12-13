@@ -374,6 +374,7 @@ export const memoryBackend: Backend = {
         device: 'this-device',
         log: [],
         saveProblem: null,
+        refused: [],
         ...details,
       });
     };

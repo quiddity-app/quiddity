@@ -20,6 +20,8 @@ export type SyncState =
   | 'connecting'
   /** Others are listed, none is connected, and an attempt to connect failed. */
   | 'offline'
+  /** Others are listed, none is connected, and one refused: see `refused`. */
+  | 'refused'
   /** Connected, but something is missing on one side, or typing is held back. */
   | 'behind'
   /** Connected and up to date. */
@@ -45,6 +47,26 @@ export interface SyncDetails {
   /** Why the graph couldn't be saved the last time it was tried, or null.
    * A connection that is up says nothing of whether anything is kept. */
   saveProblem: string | null;
+  /** Devices that refused to sync, or were refused, since they last
+   * connected: waiting won't mend it. */
+  refused: RefusedDevice[];
+}
+
+/** Why two devices won't sync until someone acts. */
+export type RefusalReason =
+  /** This device is behind the other's history and must start again. */
+  | 'behind'
+  /** The other device is behind this one's history. */
+  | 'peer-behind'
+  /** The other device holds a different graph. */
+  | 'other-graph'
+  /** Both have gone on from a copy that kept this device's ID. */
+  | 'twin';
+
+/** A device that refused to sync, or was refused. */
+export interface RefusedDevice {
+  device: string;
+  reason: RefusalReason;
 }
 
 /** One thing the network did: a connection made, refused or ended. */
