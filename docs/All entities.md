@@ -27,7 +27,7 @@
 	- Times are to the second, and a change keeps the time of its first edit. So that Last modified is not left behind by a long run of typing, the replica never joins one commit to the next.
 	- Deleting a block does not count as modifying the entity: it leaves nothing to ask.
 	- Merged duplicates of a journal move their blocks into one entity, and a move counts.
-	- Created dates are lost when history is compacted. Modified dates are only known for edits made afterwards.
+	- A save appends to the log until the log grows to half the size of the snapshot, then folds it into a new snapshot. A device on its own compacts that to everything it has stored, so at a fold the dates of every earlier change are lost: Created is blank for those blocks, and Last modified is known only for later edits. The times come from [[Loro]]'s record of changes, which compaction drops. Keeping them as data that survives it is planned, not built. [[History]]
 - Tags
 	- What a tag is is on [[tags]]. An entity's tags are those of its properties block, in either form, and any `#tag` written in its other blocks.
 	- They are shown only where two entities have the same title, ignoring case. For each such entity the fewest tags are picked, greedily, that every other entity with the title lacks at least one of. Entities that cannot be told apart show none.
