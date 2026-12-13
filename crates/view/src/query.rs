@@ -123,6 +123,10 @@ pub struct Block {
     /// Whether this is its entity's properties block, which the UI draws and
     /// edits differently.
     pub properties_block: bool,
+    /// Whether `children` leaves some of the block's children out: it is
+    /// shown only as the way to a reference. The UI draws no side bar beside
+    /// children that are not all there.
+    pub partial: bool,
     pub children: Vec<Block>,
 }
 
@@ -442,6 +446,19 @@ pub struct BlobInfo {
     pub name: Option<String>,
 }
 
+/// Which of a block's children [`View::block_shown`] includes.
+#[derive(Debug, Clone, Copy)]
+enum Shown<'a> {
+    /// All of them, all the way down.
+    Whole,
+    /// A way to the blocks in `found`: for a block in `ways`, only the
+    /// children that are in `found` or in `ways`. Any other block is whole.
+    Path {
+        found: &'a BTreeSet<BlockId>,
+        ways: &'a BTreeSet<BlockId>,
+    },
+}
+
 /// The blocks of one entity that mention another.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -451,7 +468,8 @@ pub struct Reference {
     /// day a `##date-for` property gives it. References with a day come
     /// first, latest first.
     pub date: Option<String>,
-    /// Each with its children, for context.
+    /// Each with its children, for context, under the ancestors that lead to
+    /// it (but not their other children), in the order they are written.
     pub blocks: Vec<Block>,
     /// As [`Entity::links`], for the links in these blocks.
     pub links: BTreeMap<String, ResolvedLink>,
@@ -1080,6 +1098,17 @@ impl View {
     }
 
     fn block(&self, id: BlockId, links: &mut BTreeMap<String, ResolvedLink>) -> Result<Block> {
+        self.block_shown(id, links, Shown::Whole)
+    }
+
+    /// A block as [`Self::block`] gives it, with only the children that
+    /// `shown` lets through.
+    fn block_shown(
+        &self,
+        id: BlockId,
+        links: &mut BTreeMap<String, ResolvedLink>,
+        shown: Shown<'_>,
+    ) -> Result<Block> {
         let text = self.graph.text(id)?;
         // A properties block is its entity's first child, if it starts like
         // one; only its property, tag and `##` lines are read.
@@ -1145,11 +1174,18 @@ impl View {
             }));
             properties.sort_by_key(|p| p.start);
         }
+        let (partial, wanted) = match shown {
+            Shown::Path { found, ways } if ways.contains(&id) => (true, Some((found, ways))),
+            Shown::Path { .. } | Shown::Whole => (false, None),
+        };
         let children = self
             .graph
             .children(id)
             .into_iter()
-            .map(|child| self.block(child, links))
+            .filter(|child| {
+                wanted.is_none_or(|(found, ways)| found.contains(child) || ways.contains(child))
+            })
+            .map(|child| self.block_shown(child, links, shown))
             .collect::<Result<_>>()?;
         let blob = blob.and_then(std::result::Result::ok).map(|a| BlobInfo {
             hash: a.hash,
@@ -1163,6 +1199,7 @@ impl View {
             properties,
             blob,
             properties_block: here,
+            partial,
             children,
         })
     }
@@ -1266,22 +1303,38 @@ impl View {
         target: Option<BlockId>,
         blocks: BTreeSet<BlockId>,
     ) -> Result<Vec<Reference>> {
-        let mut by_entity: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
+        let mut by_entity: BTreeMap<BlockId, BTreeSet<BlockId>> = BTreeMap::new();
         for &block in &blocks {
             let root = self.graph.entity_of(block);
             let entity = self.index()?.canonical(root);
             let nested = std::iter::successors(self.graph.parent(block), |&p| self.graph.parent(p))
                 .any(|ancestor| blocks.contains(&ancestor));
             if Some(entity) != target && block != root && !nested {
-                by_entity.entry(entity).or_default().push(block);
+                by_entity.entry(entity).or_default().insert(block);
             }
         }
         let mut groups = Vec::new();
-        for (entity, blocks) in by_entity {
+        for (entity, found) in by_entity {
+            // The blocks between each one found and its entity, so that it is
+            // seen in place. Their other children are left out.
+            let ways: BTreeSet<BlockId> = found
+                .iter()
+                .flat_map(|&b| {
+                    std::iter::successors(self.graph.parent(b), |&p| self.graph.parent(p))
+                })
+                .filter(|&p| self.graph.parent(p).is_some())
+                .collect();
+            let roots: BTreeSet<BlockId> = found.iter().map(|&b| self.graph.entity_of(b)).collect();
+            let shown = Shown::Path {
+                found: &found,
+                ways: &ways,
+            };
             let mut links = BTreeMap::new();
-            let blocks = blocks
+            let blocks = roots
                 .into_iter()
-                .map(|b| self.block(b, &mut links))
+                .flat_map(|root| self.graph.children(root))
+                .filter(|child| found.contains(child) || ways.contains(child))
+                .map(|b| self.block_shown(b, &mut links, shown))
                 .collect::<Result<_>>()?;
             let date = self.index()?.effective_date(entity);
             let source = self.entity_ref(entity)?;

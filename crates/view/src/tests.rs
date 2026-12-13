@@ -317,6 +317,39 @@ mod queries {
     }
 
     #[test]
+    fn a_reference_is_shown_under_its_ancestors_but_not_their_other_children() {
+        let v = view_with(|g| {
+            g.create_entity("Alpha", &[]).unwrap();
+            let beta = g.create_entity("Beta", &[]).unwrap();
+            let top = note(g, beta, "top");
+            note(g, top, "sibling before");
+            let middle = note(g, top, "middle");
+            let hit = note(g, middle, "see [[Alpha]]");
+            note(g, hit, "child of the hit");
+            note(g, middle, "sibling after");
+            let other = note(g, top, "other branch");
+            note(g, other, "also [[Alpha]]");
+            note(g, beta, "elsewhere");
+        });
+        let refs = v.references(&id_of(&v, "Alpha")).unwrap();
+        let [beta] = &refs[..] else {
+            panic!("one entity: {refs:?}")
+        };
+        assert_eq!(texts(&beta.blocks), ["top"], "elsewhere is left out");
+        let top = &beta.blocks[0];
+        assert!(top.partial);
+        assert_eq!(texts(&top.children), ["middle", "other branch"]);
+        let middle = &top.children[0];
+        assert!(middle.partial);
+        assert_eq!(texts(&middle.children), ["see [[Alpha]]"]);
+        let hit = &middle.children[0];
+        assert!(!hit.partial, "all its children are there");
+        assert_eq!(texts(&hit.children), ["child of the hit"]);
+        assert!(top.children[1].partial);
+        assert!(!top.children[1].children[0].partial);
+    }
+
+    #[test]
     fn undated_references_are_in_natural_order() {
         let v = view_with(|g| {
             g.create_entity("Target", &[]).unwrap();

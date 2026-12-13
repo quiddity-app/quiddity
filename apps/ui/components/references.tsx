@@ -7,7 +7,7 @@ import { EntityLink } from './entity-link';
 import { Outline } from './entity-view';
 import { ErrorLine, linkClass, sectionHeading, subsectionTitle } from './ui';
 
-import type { EntityId, Reference } from '@/lib/model';
+import type { Block, EntityId, Reference } from '@/lib/model';
 
 import { useDeferredRead } from '@/lib/use-graph';
 
@@ -54,8 +54,13 @@ function Groups({ references }: Readonly<{ references: Reference[] }>) {
   );
 }
 
+/** The blocks that are references themselves: a partial block is only the way
+ * to those under it. */
+const found = (blocks: Block[]): number =>
+  blocks.reduce((n, b) => n + (b.partial ? found(b.children) : 1), 0);
+
 const count = (references: Reference[]) =>
-  references.reduce((n, r) => n + r.blocks.length, 0);
+  references.reduce((n, r) => n + found(r.blocks), 0);
 
 function Linked({ id }: Readonly<{ id: EntityId }>) {
   const references = useDeferredRead((g) => g.references(id), [id]);
