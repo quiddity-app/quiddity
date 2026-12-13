@@ -42,6 +42,30 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// A graph that something has open to edit is refused at once by a command
+/// that would edit it, and not overwritten later; commands that only read go
+/// on working.
+#[test]
+fn a_graph_open_elsewhere_is_not_edited_by_a_second_process() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("graph");
+    let store = common::store(&dir);
+    store.init(false).unwrap();
+    store.load().unwrap();
+
+    let md = tmp.path().join("md");
+    fs::create_dir_all(&md).unwrap();
+    fs::write(md.join("Hello.md"), "- hello\n").unwrap();
+    let refused = node(&dir).arg("import").arg(&md).output().unwrap();
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("open in another process"), "{stderr}");
+
+    run(node(&dir).arg("export").arg(tmp.path().join("out")));
+    drop(store);
+    run(node(&dir).arg("import").arg(&md));
+}
+
 #[test]
 fn import_serve_sync_export() {
     let tmp = tempfile::tempdir().unwrap();
@@ -351,13 +375,17 @@ fn a_graph_from_before_ids_is_given_one_by_identify() {
     let store = common::store(&dir);
     store.init(false).unwrap();
     store.save(&old).unwrap();
-    assert_eq!(store.load().unwrap().graph_id(), None, "saving gives none");
+    assert_eq!(
+        store.load_to_read().unwrap().graph_id(),
+        None,
+        "saving gives none"
+    );
 
     let id = run(node(&dir).arg("identify"));
     assert!(id.starts_with("qgi_"), "{id}");
     assert_eq!(run(node(&dir).arg("identify")), id, "it is kept");
 
-    let loaded = store.load().unwrap();
+    let loaded = store.load_to_read().unwrap();
     assert_eq!(loaded.graph_id().unwrap().to_string(), id);
     let names = |graph: &Graph| {
         let mut names: Vec<_> = graph

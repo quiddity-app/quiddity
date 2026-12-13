@@ -276,6 +276,10 @@ pub struct Store {
     /// file is known to hold: what a save may say this device has stored.
     /// Clones share it.
     durable: Arc<Mutex<Version>>,
+    /// The lock on the graph, once [`Store::load`] has taken it: kept for as long
+    /// as any clone of this store lives. Clones share it, so that the save-on-change
+    /// task and the command that started it are one holder, not two.
+    lock: Arc<Mutex<Option<fs::File>>>,
     contents: Contents,
 }
 
@@ -285,6 +289,7 @@ impl Store {
             dir: dir.into(),
             keyring,
             durable: Arc::default(),
+            lock: Arc::default(),
             contents: Contents::Ignored,
         }
     }
@@ -395,8 +400,82 @@ impl Store {
         }
     }
 
+    /// The graph, to edit and save. Takes an exclusive lock on the graph (see
+    /// `Store::lock`) and keeps it until the last clone of this store is dropped, so that no
+    /// other process edits it meanwhile; a graph another process has open is
+    /// [`StoreError::InUse`].
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
     pub fn load(&self) -> Result<Graph, StoreError> {
+        self.lock()?;
+        self.read()
+    }
+
+    /// The graph, to look at: it takes no lock, so it works while another
+    /// process has the graph open. What it returns must not be saved, since it
+    /// edits as the same node as that process does.
+    #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
+    pub fn load_to_read(&self) -> Result<Graph, StoreError> {
+        self.read()
+    }
+
+    /// Takes the graph's lock, if this store doesn't hold it already.
+    ///
+    /// Two processes editing one graph would edit as the same node, which a
+    /// merge can't tell from one node editing twice: the saves of one would
+    /// shadow the other's. So one process at a time edits a graph, and the lock
+    /// is a file beside it, held from loading to the end of the process (the
+    /// operating system lets go of it if the process dies, so it is never left
+    /// stale). It fails at once rather than wait: the other process may run for
+    /// as long as the machine does.
+    fn lock(&self) -> Result<(), StoreError> {
+        let mut held = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_some() {
+            return Ok(());
+        }
+        let file = match self.lock_path().and_then(|path| {
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)
+        }) {
+            Ok(file) => file,
+            // No directory, so no graph, and nothing to lock.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::Missing(self.dir.clone()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                *held = Some(file);
+                Ok(())
+            }
+            Err(fs::TryLockError::WouldBlock) => Err(StoreError::InUse(self.dir.clone())),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
+    /// The lock's file: beside the graph's file as it is really called, so that
+    /// a path through a symlink, to the file or to its directory, is locked as
+    /// the path it stands for is. A graph yet to be made has no file to resolve,
+    /// so its directory is.
+    fn lock_path(&self) -> io::Result<PathBuf> {
+        let file = self.file();
+        let real = match fs::canonicalize(&file) {
+            Ok(real) => real,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::canonicalize(self.folder())?.join(file.file_name().unwrap_or(FILE.as_ref()))
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(with_suffix(&real, ".lock"))
+    }
+
+    fn read(&self) -> Result<Graph, StoreError> {
         let db = self.open()?;
         // The cheap checks ran on opening; this reads every page, which is
         // what a file from elsewhere deserves once, on being read.
@@ -824,6 +903,15 @@ impl Store {
     /// too damaged to read has no key to give, and the device gets a new one.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
     pub fn set_aside(&self) -> io::Result<Vec<PathBuf>> {
+        // Not from under a process that is editing it.
+        match self.lock() {
+            Ok(()) => {}
+            // No folder, so nothing to move; and nothing here to hold the lock
+            // that a graph made meanwhile would need respecting.
+            Err(StoreError::Missing(_)) => return Ok(Vec::new()),
+            Err(StoreError::Io(e)) => return Err(e),
+            Err(e) => return Err(io::Error::other(e)),
+        }
         let mut durable = self.durable();
         let mut moved = Vec::new();
         if self.file().exists() {
@@ -1549,7 +1637,9 @@ mod tests {
         store.save(&graph).unwrap();
         assert_eq!(claim(&graph), first);
 
-        // A fresh handle that loads the file records what it found there.
+        // A fresh handle that loads the file records what it found there. The
+        // first lets go of the graph, which only one handle at a time edits.
+        drop(store);
         let loaded = store_at(tmp.path());
         let graph = loaded.load().unwrap();
         let found = graph.version();
@@ -1719,6 +1809,75 @@ mod tests {
             )
             .unwrap();
         assert_eq!(store.load().unwrap().text(block).unwrap(), "first");
+    }
+
+    /// A graph is edited by one store at a time (stores stand in for processes:
+    /// the lock is the operating system's, which doesn't tell them apart), and
+    /// a second says so at once, naming the graph, rather than waiting or
+    /// carrying on. Reading takes no lock, and the lock goes with the holder.
+    #[test]
+    fn a_graph_is_edited_by_one_store_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = store_at(tmp.path());
+        first.init(false).unwrap();
+        first.load().unwrap();
+        // The clone is the same holder: the save-on-change task has one.
+        first.clone().load().unwrap();
+
+        let second = store_at(tmp.path());
+        assert!(matches!(second.load(), Err(StoreError::InUse(dir)) if dir == tmp.path()));
+        second.load_to_read().unwrap();
+
+        drop(first);
+        second.load().unwrap();
+    }
+
+    /// A graph in use isn't set aside, and a path through a symlink is the
+    /// same graph as the path it stands for.
+    #[cfg(unix)]
+    #[test]
+    fn a_graph_in_use_is_not_set_aside_and_a_symlink_is_the_same_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, alias) = (tmp.path().join("real.quiddity"), tmp.path().join("alias"));
+        let store = store_named(&real, tmp.path());
+        store.init(false).unwrap();
+        store.load().unwrap();
+        symlink(&real, &alias).unwrap();
+
+        let through = store_named(&alias, tmp.path());
+        assert!(matches!(through.load(), Err(StoreError::InUse(_))));
+        assert!(through.set_aside().is_err());
+        assert!(real.exists(), "it was not moved");
+
+        let (folder, link) = (tmp.path().join("folder"), tmp.path().join("link"));
+        let inside = store_at(&folder);
+        fs::create_dir(&folder).unwrap();
+        inside.init(false).unwrap();
+        inside.load().unwrap();
+        symlink(&folder, &link).unwrap();
+        assert!(matches!(store_at(&link).load(), Err(StoreError::InUse(_))));
+    }
+
+    /// A graph that isn't there is missing, not in use.
+    #[test]
+    fn loading_a_graph_that_is_not_there_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("nowhere");
+        assert!(matches!(store_at(&dir).load(), Err(StoreError::Missing(_))));
+        assert!(!dir.exists());
+    }
+
+    /// A graph named by its file is locked by a file beside it, and two such
+    /// graphs in one folder don't share it.
+    #[test]
+    fn graphs_named_by_their_files_have_locks_of_their_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.quiddity"), tmp.path().join("b.quiddity"));
+        let (a, b) = (store_named(&a, tmp.path()), store_named(&b, tmp.path()));
+        a.init(false).unwrap();
+        b.init(false).unwrap();
+        a.load().unwrap();
+        b.load().unwrap();
     }
 
     /// Several processes' saves each add to the log, none replacing another's.

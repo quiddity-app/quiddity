@@ -165,7 +165,12 @@ impl Session {
         let store = Store::new(dir, keys);
         let graph = match store.load() {
             Ok(graph) => graph,
-            Err(quiddity_node::StoreError::Missing(_)) => store.init(false)?,
+            // Made, then loaded as any graph is, so that this session holds the
+            // lock on it too.
+            Err(quiddity_node::StoreError::Missing(_)) => {
+                store.init(false)?;
+                store.load()?
+            }
             Err(e) => return Err(e.into()),
         };
         Self::from_graph(store, graph)
@@ -461,7 +466,9 @@ mod tests {
         let join = Session::create(&joined, keys(&joined), true).unwrap();
         assert!(!new.joining(), "its own graph has history");
         assert!(join.joining(), "a joined one has none until one arrives");
-        // Either is found afterwards, and starting never replaces it.
+        // Either is found afterwards, and starting never replaces it. A graph
+        // is open in one session at a time, so these let go first.
+        drop((new, join));
         assert!(Session::find(&own, keys(&own)).unwrap().is_some());
         assert!(Session::find(&joined, keys(&joined)).unwrap().is_some());
         assert!(matches!(
@@ -497,6 +504,7 @@ mod tests {
         session
             .apply(&ui.updates_since(&before).unwrap(), &[])
             .unwrap();
+        drop(session);
 
         let reopened = open(dir.path()).unwrap();
         let graph = Graph::from_snapshot(&reopened.snapshot().unwrap()).unwrap();
@@ -804,6 +812,7 @@ mod tests {
         assert_ne!(fresh.peer().graph().version(), Version::default());
         assert_eq!(kept(dir.path()), 1);
         // And it opens as any graph does now.
+        drop(fresh);
         open(dir.path()).unwrap();
     }
 
@@ -831,10 +840,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = open(dir.path()).unwrap();
         let key = session.store().key().unwrap();
-        assert_eq!(session.device_id().unwrap(), key.public().to_string());
+        let id = session.device_id().unwrap();
+        assert_eq!(id, key.public().to_string());
         // The same on the next start: the key is kept.
+        drop(session);
         let again = open(dir.path()).unwrap();
-        assert_eq!(again.device_id().unwrap(), session.device_id().unwrap());
+        assert_eq!(again.device_id().unwrap(), id);
     }
 
     /// Starts a UI replica from the session, as the app does.

@@ -126,6 +126,10 @@ pub enum StoreError {
     /// A file is there, but it isn't a graph this build can read.
     #[error("{} is not a graph this build can read: {}", .0.display(), .1)]
     Unreadable(PathBuf, String),
+    /// Another process has the graph open to edit it, and two must not: they
+    /// would edit as the same node, and one's changes would shadow the other's.
+    #[error("{} is open in another process: stop that first, as only one may edit a graph at a time", .0.display())]
+    InUse(PathBuf),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     /// This device's key is there but isn't one: it is never replaced.
