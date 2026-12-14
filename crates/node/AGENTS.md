@@ -2,6 +2,13 @@
 
 Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 
+- **`lock.rs` keeps a graph to one process**: the `owner` table (layout 7) holds
+  pid, host, process start time (via `sysinfo`) and a token. A row whose process
+  is gone, or began at another time (a reused pid), is taken over; one from
+  another host is believed until `unlock`. `main.rs`'s `Holding` says which
+  commands lock; those that only read don't. The app's `Session` doesn't yet.
+  `PRAGMA locking_mode=EXCLUSIVE` was rejected: connections are made per
+  operation, and it would block readers.
 - **A `Peer` relays.** Updates from one connection call `changed()`, which
   flushes every other connection, so the headless node passes edits between
   devices that are never online together.
@@ -293,8 +300,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   was a collector run on a stopped store while iroh-blobs kept its own database;
   now there is nothing to collect. **The node must still not be serving**, for
   another reason: `gc` saves the graph it loaded, which would be written over
-  what a serving node saved since. The old store's lock stopped that by
-  accident, and nothing does now. The empty file is built in: `has` is always
+  what a serving node saved since. `lock.rs` (the `owner` row) now refuses it, but only against processes that take it: the app's `Session` doesn't yet, so stop the app before `gc`. The empty file is built in: `has` is always
   true for it and `stored` never lists it. **The ledger is the `unreferenced`
   table**, saved whole in one transaction, and a text `unreferenced-blobs.txt`
   from before is taken in on the first load (existing rows win, being the later

@@ -77,8 +77,8 @@ const APPLICATION_ID: i32 = 0x5144_4459;
 /// 1: the snapshot, and the device's endpoint key. 2: and the blobs. 3: and the
 /// salt that a new graph's endpoint key is derived with. 4: and this replica's
 /// node ID. 5: and the record of which files nothing refers to. 6: and the log
-/// of updates that follow the snapshot.
-const LAYOUT: i32 = 6;
+/// of updates that follow the snapshot. 7: and who holds the process lock.
+const LAYOUT: i32 = 7;
 /// The first layout that has the `node` table.
 const NODE_SINCE: i32 = 4;
 
@@ -88,7 +88,7 @@ const NODE_SINCE: i32 = 4;
 /// The snapshot has two: row 1 is the current one, and row 2 the one before
 /// it, which `load` falls back to if row 1 can't be decoded. Each has its own
 /// run of the update log.
-const TABLES: [(&str, &str); 7] = [
+const TABLES: [(&str, &str); 8] = [
     BLOB_TABLE,
     UNREFERENCED_TABLE,
     SNAPSHOT_TABLE,
@@ -96,7 +96,15 @@ const TABLES: [(&str, &str); 7] = [
     SLOT_TABLE,
     NODE_TABLE,
     LOG_TABLE,
+    OWNER_TABLE,
 ];
+
+/// Who holds the graph's lock, if anyone: see [`crate::lock`]. One row, and no
+/// row when nobody does.
+const OWNER_TABLE: (&str, &str) = (
+    "owner",
+    "CREATE TABLE owner (id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER NOT NULL, host TEXT NOT NULL, started INTEGER NOT NULL, token BLOB NOT NULL CHECK (length(token) = 16)) STRICT",
+);
 
 /// Complete blobs by BLAKE3 hash. `outboard` (the hashes iroh-blobs needs to
 /// prove parts of the blob) comes before `data` so that reading it never walks
@@ -154,6 +162,15 @@ const TABLES_V4: [(&str, &str); 5] = [
     ENDPOINT_KEY_TABLE,
     SLOT_TABLE,
     NODE_TABLE,
+];
+const TABLES_V6: [(&str, &str); 7] = [
+    BLOB_TABLE,
+    UNREFERENCED_TABLE,
+    SNAPSHOT_TABLE,
+    ENDPOINT_KEY_TABLE,
+    SLOT_TABLE,
+    NODE_TABLE,
+    LOG_TABLE,
 ];
 const TABLES_V5: [(&str, &str); 6] = [
     BLOB_TABLE,
@@ -318,7 +335,7 @@ impl Store {
     /// be renamed), and a path that is not there yet is a file if it ends in
     /// `.quiddity` and a directory if not, so that a path that has always named
     /// a directory still does.
-    fn file(&self) -> PathBuf {
+    pub(crate) fn file(&self) -> PathBuf {
         if self.names_the_file() {
             self.dir.clone()
         } else {
@@ -996,7 +1013,7 @@ impl Store {
         }
         match layout {
             LAYOUT => {}
-            1..=5 => self.upgrade(&mut db)?,
+            1..=6 => self.upgrade(&mut db)?,
             _ => {
                 return Err(self.not_ours(format!(
                     "its layout is version {layout}, and this build reads version {LAYOUT}"
@@ -1042,13 +1059,14 @@ impl Store {
         let layout: i32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match layout {
             LAYOUT => {}
-            1..=5 => {
+            1..=6 => {
                 let held: &[(&str, &str)] = match layout {
                     1 => &TABLES_V1,
                     2 => &TABLES_V2,
                     3 => &TABLES_V3,
                     4 => &TABLES_V4,
-                    _ => &TABLES_V5,
+                    5 => &TABLES_V5,
+                    _ => &TABLES_V6,
                 };
                 self.check_schema(&tx, held)?;
                 info!(layout, "converting the graph's file to layout {LAYOUT}");
@@ -1070,7 +1088,10 @@ impl Store {
                 }
                 // The snapshot already in the file is the snapshot the log
                 // follows, with nothing yet after it.
-                tx.execute_batch(LOG_TABLE.1)?;
+                if layout < 6 {
+                    tx.execute_batch(LOG_TABLE.1)?;
+                }
+                tx.execute_batch(OWNER_TABLE.1)?;
                 tx.pragma_update(None, "user_version", LAYOUT)?;
             }
             _ => {
@@ -1280,14 +1301,17 @@ mod tests {
     fn as_layout(store: &Store, layout: i32) {
         let tables = match layout {
             1 => {
-                "DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node; DROP TABLE slot; DROP TABLE blob;"
+                "DROP TABLE owner; DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node; DROP TABLE slot; DROP TABLE blob;"
             }
             2 => {
-                "DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node; DROP TABLE slot;"
+                "DROP TABLE owner; DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node; DROP TABLE slot;"
             }
-            3 => "DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node;",
-            4 => "DROP TABLE update_log; DROP TABLE unreferenced;",
-            5 => "DROP TABLE update_log;",
+            3 => {
+                "DROP TABLE owner; DROP TABLE update_log; DROP TABLE unreferenced; DROP TABLE node;"
+            }
+            4 => "DROP TABLE owner; DROP TABLE update_log; DROP TABLE unreferenced;",
+            5 => "DROP TABLE owner; DROP TABLE update_log;",
+            6 => "DROP TABLE owner;",
             _ => panic!("no such earlier layout"),
         };
         store
@@ -1884,7 +1908,7 @@ mod tests {
     fn a_file_that_is_not_ours_is_refused() {
         let cases: [(&str, &str); 6] = [
             ("another application", "PRAGMA application_id = 7"),
-            ("a later layout", "PRAGMA user_version = 7"),
+            ("a later layout", "PRAGMA user_version = 8"),
             (
                 "a trigger",
                 "CREATE TRIGGER t AFTER UPDATE ON snapshot BEGIN SELECT 1; END",
@@ -2068,7 +2092,7 @@ mod tests {
     /// many layouts behind it was.
     #[test]
     fn an_older_layout_gains_the_tables_it_lacks() {
-        for layout in 1..=5 {
+        for layout in 1..=6 {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
             let graph = store.init(false).unwrap();

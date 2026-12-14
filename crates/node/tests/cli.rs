@@ -188,6 +188,38 @@ fn serve_debug_http_reports_status() {
     assert!(post.starts_with("HTTP/1.1 405"), "{post}");
 }
 
+/// One process keeps the graph to itself: a command that would save it whole
+/// is refused beside a node that is serving, one that only reads is not, and a
+/// node killed outright leaves a lock that the next process takes over.
+#[test]
+fn a_serving_node_keeps_the_graph_to_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let graph = tmp.path().join("g");
+    run(node(&graph).arg("init"));
+    let mut server = node(&graph)
+        .args(["serve", "--allow-any", "--local", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut String::new())
+        .unwrap();
+
+    let refused = node(&graph).arg("identify").output().unwrap();
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        message.contains(&format!("in use by process {}", server.id())),
+        "{message}"
+    );
+    run(node(&graph).arg("devices"));
+
+    // No chance to let go.
+    server.kill().unwrap();
+    server.wait().unwrap();
+    run(node(&graph).arg("identify"));
+}
+
 #[test]
 fn serve_needs_to_be_told_who_may_connect() {
     let tmp = tempfile::tempdir().unwrap();

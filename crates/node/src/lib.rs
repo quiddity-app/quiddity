@@ -21,6 +21,7 @@ pub mod history_blobs;
 pub mod keyring;
 pub mod legacy_blobs;
 mod link_new;
+pub mod lock;
 pub mod mcp;
 pub mod places;
 mod recorder;
@@ -135,6 +136,9 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Graph(#[from] quiddity_core::Error),
+    /// Another process holds the graph's lock.
+    #[error("{} is in use by {}: stop it first, or if it is on another machine and has gone, run `quiddity-node unlock`", .0.display(), .1)]
+    InUse(PathBuf, lock::Owner),
 }
 
 /// Which devices may connect.

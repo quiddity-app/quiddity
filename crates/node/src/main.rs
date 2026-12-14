@@ -89,6 +89,9 @@ enum Command {
     Allow { device: EndpointId },
     /// Print this device's ID, for `allow`.
     Id,
+    /// Clear the lock that a process on another machine left, when it can't be
+    /// told to have gone. Refuses one that is running here.
+    Unlock,
     /// Print the graph's ID. A graph made before graphs had IDs is given one
     /// first: do that on one device and let it sync, since two that each make
     /// one will not agree.
@@ -441,6 +444,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     // not been written, so a one-shot save can't compact it away before `serve`
     // has written it.
     let store = Store::new(cli.graph, keys).with_contents(quiddity_node::store::Contents::Kept);
+    // Held until the command ends. A command that only reads takes none, so it
+    // can run beside a node that is serving.
+    let _lock = match Holding::of(&cli.command) {
+        Holding::Lock => Some(store.lock()?),
+        Holding::Nothing => None,
+    };
     match cli.command {
         Command::Init { blank } => {
             store.init(blank)?;
@@ -465,6 +474,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{device} may connect");
         }
         Command::Id => println!("{}", store.key()?.public()),
+        Command::Unlock => match store.unlock()? {
+            Some(owner) => println!("cleared the lock held by {owner}"),
+            None => println!("nothing holds the lock"),
+        },
         Command::Identify => identify(&store)?,
         Command::Devices => devices(&store)?,
         Command::Serve {
@@ -504,6 +517,39 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         } => sync(&store, id, addr, net).await?,
     }
     Ok(())
+}
+
+/// Whether a command keeps the graph to itself while it runs.
+#[derive(Debug, PartialEq)]
+enum Holding {
+    /// It loads the graph and may save it whole, which would lose what another
+    /// process saved meanwhile.
+    Lock,
+    Nothing,
+}
+
+impl Holding {
+    fn of(command: &Command) -> Self {
+        match command {
+            Command::Import { .. }
+            | Command::Allow { .. }
+            | Command::Identify
+            | Command::Serve { .. }
+            | Command::Mcp { .. }
+            | Command::Sync { .. }
+            | Command::Init { .. }
+            | Command::DecodeNames { dry_run: false }
+            | Command::Gc { dry_run: false, .. } => Self::Lock,
+            Command::DecodeNames { dry_run: true }
+            | Command::Gc { dry_run: true, .. }
+            | Command::Export { .. }
+            | Command::Snapshot { .. }
+            | Command::Names { .. }
+            | Command::Id
+            | Command::Unlock
+            | Command::Devices => Self::Nothing,
+        }
+    }
 }
 
 /// Whether a command that changes the graph or its files does so, or only
