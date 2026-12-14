@@ -88,7 +88,7 @@ dependencies {
     implementation(project(":tauri-android"))
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.work:work-testing:2.12.0")
 }
