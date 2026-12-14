@@ -49,7 +49,7 @@ pub use graph::{BlockId, Graph, SCHEMA_VERSION, Scanned, Version};
 pub use history::{Commit, CommitKey, Session, parents};
 pub use horizon::Heads;
 pub use index::{
-    Backlink, EntityInfo, Identity, Index, KeyUse, Mention, Resolution, canonical_value,
+    Backlink, EntityInfo, Identity, Index, KeyUse, Mention, ReadCache, Resolution, canonical_value,
 };
 pub use journal::{create_journal, ensure_journal};
 pub use merge::merge_duplicates;

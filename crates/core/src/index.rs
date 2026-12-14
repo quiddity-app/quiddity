@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::civil::Date;
@@ -13,6 +14,7 @@ use crate::tags;
 use crate::{BlockId, Day, Flag, Graph, Result, Scanned};
 
 /// What the index reads from one block's text.
+#[derive(Debug)]
 struct Read {
     /// Its properties and `##` lines, links and block references, with tags of
     /// either form among the properties.
@@ -55,6 +57,66 @@ fn read_block(text: &str, first_child: bool) -> Read {
         links,
         stray,
         properties_block,
+    }
+}
+
+/// What [`Index::from_scan_cached`] has read from each block's text, kept so
+/// that building the index again parses only the text that has changed since.
+/// Parsing every block is most of what a build costs, and an edit changes the
+/// text of one.
+#[derive(Debug, Default)]
+pub struct ReadCache {
+    reads: HashMap<BlockId, Cached>,
+    /// Which build last used each entry, so that a block that has gone is
+    /// forgotten at the end of the next.
+    build: u64,
+}
+
+#[derive(Debug)]
+struct Cached {
+    text: String,
+    first_child: bool,
+    build: u64,
+    read: Read,
+}
+
+impl Cached {
+    fn new(text: &str, first_child: bool, build: u64) -> Self {
+        Self {
+            text: text.to_owned(),
+            first_child,
+            build,
+            read: read_block(text, first_child),
+        }
+    }
+}
+
+impl ReadCache {
+    /// `read_block` for `text`, from an earlier build if it was read from the
+    /// same text in the same place.
+    fn read(&mut self, block: BlockId, text: &str, first_child: bool) -> &Read {
+        let build = self.build;
+        match self.reads.entry(block) {
+            Entry::Occupied(entry) => {
+                let cached = entry.into_mut();
+                if cached.first_child != first_child || cached.text != text {
+                    *cached = Cached::new(text, first_child, build);
+                }
+                cached.build = build;
+                &cached.read
+            }
+            Entry::Vacant(entry) => &entry.insert(Cached::new(text, first_child, build)).read,
+        }
+    }
+
+    fn start(&mut self) {
+        self.build += 1;
+    }
+
+    /// Forgets the blocks the build that has just finished didn't read.
+    fn finish(&mut self) {
+        let build = self.build;
+        self.reads.retain(|_, cached| cached.build == build);
     }
 }
 
@@ -220,8 +282,16 @@ impl Index {
     /// Loro for it again.
     #[must_use]
     pub fn from_scan(blocks: &[Scanned]) -> Self {
+        Self::from_scan_cached(blocks, &mut ReadCache::default())
+    }
+
+    /// [`Index::from_scan`], parsing only the text that `cache` has not
+    /// already parsed, and leaving it holding what this build read.
+    #[must_use]
+    pub fn from_scan_cached(blocks: &[Scanned], cache: &mut ReadCache) -> Self {
+        cache.start();
         let mut index = Self::default();
-        index.read_entities(blocks);
+        index.read_entities(blocks, cache);
         index.merge_duplicates();
         index.index_names();
 
@@ -246,7 +316,7 @@ impl Index {
                 .filter(|before| before.parent.is_none())
                 .map(|before| before.id);
             let first_child = owner.is_some();
-            let read = read_block(&scanned.text, first_child);
+            let read = cache.read(block, &scanned.text, first_child);
             if read.properties_block {
                 index.properties_blocks.insert(block);
             }
@@ -260,7 +330,7 @@ impl Index {
                 let entry = index.by_ref_id.entry(id.to_owned()).or_insert(block);
                 *entry = (*entry).min(block);
             }
-            references.extend(read.links.into_iter().map(|link| (block, link)));
+            references.extend(read.links.iter().cloned().map(|link| (block, link)));
             // Only a properties block's lines are the entity's properties, so
             // for any other first child this finds nothing.
             if let Some(entity) = owner {
@@ -286,12 +356,13 @@ impl Index {
             })
             .collect();
         index.add_backlinks(references, annual);
+        cache.finish();
         index
     }
 
     /// Reads each root block as an entity, and notes which entity every
     /// block belongs to.
-    fn read_entities(&mut self, blocks: &[Scanned]) {
+    fn read_entities(&mut self, blocks: &[Scanned], cache: &mut ReadCache) {
         let mut root = None;
         for (at, block) in blocks.iter().enumerate() {
             let entity = *root.get_or_insert(block.id);
@@ -303,11 +374,16 @@ impl Index {
                 let found = blocks
                     .get(at + 1)
                     .filter(|next| next.parent == Some(entity))
-                    .filter(|next| parse_properties_block(&next.text).is_some())
-                    .map(|next| read_block(&next.text, true));
+                    .map(|next| cache.read(next.id, &next.text, true))
+                    .filter(|read| read.properties_block);
                 let ((properties, meta), stray) = found.map_or_else(
                     || ((Vec::new(), Vec::new()), Vec::new()),
-                    |read| ((read.block.properties, read.block.meta), read.stray),
+                    |read| {
+                        (
+                            (read.block.properties.clone(), read.block.meta.clone()),
+                            read.stray.clone(),
+                        )
+                    },
                 );
                 let info = EntityInfo {
                     id: entity,
