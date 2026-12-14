@@ -21,7 +21,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use quiddity_core::{BlockId, Graph, Index, Scanned, Version};
+use quiddity_core::{BlockId, Graph, Index, ReadCache, Scanned, Version};
 
 pub use actions::{KeySuggestion, LinkChoice};
 pub use completion::{KeyHit, ValueHit};
@@ -65,6 +65,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct View {
     graph: Graph,
     index: RefCell<Index>,
+    /// What building the index read from each block, so that building it again
+    /// parses only the text that changed.
+    reads: RefCell<ReadCache>,
     stale: Cell<bool>,
     /// Every block with its text, kept between revisions because reading it
     /// from Loro is the most expensive part of any whole-graph answer.
@@ -179,6 +182,7 @@ impl View {
             work: Cell::default(),
             typing: Cell::new(false),
             activity: RefCell::default(),
+            reads: RefCell::default(),
             facts: RefCell::default(),
             title_keys: RefCell::default(),
         };
@@ -347,7 +351,7 @@ impl View {
             };
             if !updated {
                 self.count(|w| w.index_builds += 1);
-                *index = Index::from_scan(&corpus.blocks);
+                *index = Index::from_scan_cached(&corpus.blocks, &mut self.reads.borrow_mut());
             }
             self.stale.set(false);
         }
