@@ -21,7 +21,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use quiddity_core::{BlockId, Graph, Index, ReadCache, Scanned, Version};
+use quiddity_core::{BlockId, Graph, Index, ReadCache, Scanned, Settings, Version};
 
 pub use actions::{KeySuggestion, LinkChoice};
 pub use completion::{KeyHit, ValueHit};
@@ -69,6 +69,8 @@ pub struct View {
     /// parses only the text that changed.
     reads: RefCell<ReadCache>,
     stale: Cell<bool>,
+    /// The formats the index was built with, from the graph's settings.
+    journal_aliases: RefCell<Vec<String>>,
     /// Every block with its text, kept between revisions because reading it
     /// from Loro is the most expensive part of any whole-graph answer.
     corpus: RefCell<Corpus>,
@@ -175,6 +177,7 @@ impl View {
             graph,
             index: RefCell::default(),
             stale: Cell::new(true),
+            journal_aliases: RefCell::default(),
             corpus: RefCell::new(Corpus {
                 all: true,
                 ..Corpus::default()
@@ -221,6 +224,33 @@ impl View {
     /// index is rebuilt before it is next used.
     pub fn changed(&self) {
         self.changed_by(Change::Anything);
+    }
+
+    /// The formats the graph's settings give for writing a journal's day in a
+    /// link, besides its name.
+    pub fn journal_aliases(&self) -> Vec<String> {
+        self.graph.settings().journal_aliases.unwrap_or_default()
+    }
+
+    /// Makes each journal answer to its day written in each of `formats`
+    /// (see [`quiddity_core::journal::format_day`]), as well as to its name.
+    /// A setting of the graph, so every device has it. The index is built
+    /// again if that is a change.
+    ///
+    /// A replica that has joined no graph records nothing: an edit there
+    /// would rest on history the graph it joins won't have.
+    pub fn set_journal_aliases(&self, formats: Vec<String>) -> Result<()> {
+        if self.is_blank() {
+            return Ok(());
+        }
+        self.structural();
+        self.graph.apply_settings(&Settings {
+            journal_aliases: Some(formats),
+            ..Settings::default()
+        })?;
+        self.stale.set(true);
+        self.corpus.borrow_mut().log = Log::Rescanned;
+        Ok(())
     }
 
     pub(crate) fn changed_by(&self, change: Change) {
@@ -350,8 +380,16 @@ impl View {
                 Log::Rescanned => false,
             };
             if !updated {
+                // Read only here: typing, which is most of what is asked,
+                // never changes a setting, and one that arrives by sync or
+                // import (`changed`) or is set here rescans.
+                *self.journal_aliases.borrow_mut() = self.journal_aliases();
                 self.count(|w| w.index_builds += 1);
-                *index = Index::from_scan_cached(&corpus.blocks, &mut self.reads.borrow_mut());
+                *index = Index::from_scan_with(
+                    &corpus.blocks,
+                    &mut self.reads.borrow_mut(),
+                    &self.journal_aliases.borrow(),
+                );
             }
             self.stale.set(false);
         }

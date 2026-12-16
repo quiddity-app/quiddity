@@ -55,6 +55,81 @@ pub(crate) fn problems(meta: &[MetaProperty]) -> Vec<&'static str> {
     problems
 }
 
+/// The day written in `format`, as the UI writes a journal's title: `dddd`
+/// and `ddd` are the weekday, `Do`, `DD` and `D` the day of the month, `MMMM`,
+/// `MMM`, `MM` and `M` the month and `YYYY` the year, and `[text]` is kept as
+/// written. Names are English. Anything else is copied.
+#[must_use]
+pub fn format_day(date: Date, format: &str) -> String {
+    const WEEKDAYS: [&str; 7] = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let day = date.day();
+    let month = usize::try_from(date.month() - 1).unwrap_or(0);
+    let weekday = WEEKDAYS[usize::try_from(date.weekday().to_monday_zero_offset()).unwrap_or(0)];
+    let ordinal = match (day % 10, day / 10 == 1) {
+        (1, false) => "st",
+        (2, false) => "nd",
+        (3, false) => "rd",
+        _ => "th",
+    };
+    // Longest first, so that `dddd` isn't read as `ddd` and a `d`.
+    let tokens: [(&str, String); 10] = [
+        ("dddd", weekday.to_owned()),
+        ("ddd", weekday[..3].to_owned()),
+        ("Do", format!("{day}{ordinal}")),
+        ("DD", format!("{day:02}")),
+        ("D", day.to_string()),
+        ("MMMM", MONTHS[month].to_owned()),
+        ("MMM", MONTHS[month][..3].to_owned()),
+        ("MM", format!("{:02}", month + 1)),
+        ("M", (month + 1).to_string()),
+        ("YYYY", format!("{:04}", date.year())),
+    ];
+    let mut out = String::new();
+    let mut rest = format;
+    'next: while !rest.is_empty() {
+        if let Some(inner) = rest.strip_prefix('[')
+            && let Some(end) = inner.find(']')
+        {
+            out.push_str(&inner[..end]);
+            rest = &inner[end + 1..];
+            continue;
+        }
+        for (name, text) in &tokens {
+            if let Some(after) = rest.strip_prefix(name) {
+                out.push_str(text);
+                rest = after;
+                continue 'next;
+            }
+        }
+        let mut chars = rest.chars();
+        out.extend(chars.next());
+        rest = chars.as_str();
+    }
+    out
+}
+
 /// Returns the journal page for `date`, creating it if the index has none.
 ///
 /// Two devices doing this offline will each create a page; once they sync,
@@ -77,6 +152,35 @@ pub fn create_journal(graph: &Graph, date: Date) -> Result<BlockId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_are_written_in_a_format() {
+        let day: Date = "2026-12-03".parse().unwrap();
+        let said = |format| format_day(day, format);
+        assert_eq!(said("dddd, Do MMMM YYYY"), "Thursday, 3rd December 2026");
+        assert_eq!(said("ddd D MMM"), "Thu 3 Dec");
+        assert_eq!(said("DD/MM/YYYY"), "03/12/2026");
+        assert_eq!(said("M/D/YYYY"), "12/3/2026");
+        assert_eq!(said("[Day] D [of] MMMM"), "Day 3 of December");
+        assert_eq!(said("[unclosed D"), "[unclosed 3");
+        assert_eq!(said(""), "");
+        assert_eq!(said("[a [b] [c D"), "a [b [c 3", "the first `]` closes");
+        assert_eq!(said("[[ [ D"), "[[ [ 3", "none to close them");
+        // The ordinal's suffix goes by the last digit, except for 11 to 13.
+        let ordinals: Vec<String> = (1..=31)
+            .map(|d| {
+                let day: Date = format!("2026-12-{d:02}").parse().unwrap();
+                format_day(day, "Do")
+            })
+            .collect();
+        assert_eq!(
+            ordinals.join(" "),
+            "1st 2nd 3rd 4th 5th 6th 7th 8th 9th 10th 11th 12th 13th 14th 15th \
+             16th 17th 18th 19th 20th 21st 22nd 23rd 24th 25th 26th 27th 28th \
+             29th 30th 31st"
+        );
+        assert_eq!(format_day("0099-01-02".parse().unwrap(), "YYYY"), "0099");
+    }
 
     #[test]
     fn creates_once() -> Result<()> {
