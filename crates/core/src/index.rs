@@ -217,6 +217,11 @@ pub enum Identity {
     Journal(Date),
 }
 
+/// The longest alias format, in bytes, that is used. A day is written in a
+/// handful of characters, and formatting repeats for every journal on every
+/// build of the index, so a longer one is a mistake that mustn't slow it.
+const MAX_ALIAS_FORMAT: usize = 64;
+
 /// The outcome of following a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolution {
@@ -240,6 +245,11 @@ pub struct Backlink {
 pub struct Index {
     entities: BTreeMap<BlockId, EntityInfo>,
     by_name: HashMap<String, BTreeSet<BlockId>>,
+    /// The journal each name made from a day in the graph's alias formats
+    /// leads to. Apart from `by_name` because they are for following links
+    /// and nothing else: not what a property key is, nor what makes a name
+    /// taken.
+    journal_names: HashMap<String, BlockId>,
     by_identity: BTreeMap<Identity, Vec<BlockId>>,
     /// Duplicates, mapped to the entity they are merged into.
     canonical: HashMap<BlockId, BlockId>,
@@ -281,7 +291,12 @@ pub struct Index {
 
 impl Index {
     pub fn build(graph: &Graph) -> Result<Self> {
-        Ok(Self::from_scan(&graph.scan()?))
+        let formats = graph.settings().journal_aliases.unwrap_or_default();
+        Ok(Self::from_scan_with(
+            &graph.scan()?,
+            &mut ReadCache::default(),
+            &formats,
+        ))
     }
 
     /// Builds the index from blocks read by [`Graph::scan`], or kept from an
@@ -296,6 +311,19 @@ impl Index {
     /// already parsed, and leaving it holding what this build read.
     #[must_use]
     pub fn from_scan_cached(blocks: &[Scanned], cache: &mut ReadCache) -> Self {
+        Self::from_scan_with(blocks, cache, &[])
+    }
+
+    /// [`Index::from_scan_cached`], with every journal answering also to its
+    /// day written in each of `journal_aliases` (formats as
+    /// [`crate::journal::format_day`] reads them). Those names only find the
+    /// journal: they are not aliases it has and are not part of its identity.
+    #[must_use]
+    pub fn from_scan_with(
+        blocks: &[Scanned],
+        cache: &mut ReadCache,
+        journal_aliases: &[String],
+    ) -> Self {
         cache.start();
         let mut index = Self::default();
         index.read_entities(blocks, cache);
@@ -306,6 +334,7 @@ impl Index {
         // Before the links are read: which bare text is a link depends on
         // each property's type.
         index.read_schemas();
+        index.add_journal_aliases(journal_aliases);
 
         let mut references = Vec::new();
         // Properties blocks and their entities, for the days that recur.
@@ -430,6 +459,42 @@ impl Index {
                 .chain(info.aliases().into_iter().map(canonical_value));
             for name in names.filter(|n| !n.is_empty()) {
                 self.by_name.entry(name).or_default().insert(info.id);
+            }
+        }
+    }
+
+    /// Lets each journal be found by its day written in each of `formats` (see
+    /// [`crate::journal::format_day`]), as if they were its aliases: links
+    /// from software that wrote days another way then still arrive.
+    ///
+    /// These names are only for finding a journal. They aren't aliases the
+    /// entity has, so they are never written, never part of its
+    /// [`crate::Identity`] (which is what makes duplicates, so they can't
+    /// merge anything) and never seen by anything but a link. A name yields
+    /// to anything that has it already, and is given up if two days write
+    /// it, so a format that leaves out the year doesn't make every link
+    /// ambiguous. A name that reads as a day on its own is never given: it
+    /// means that day.
+    fn add_journal_aliases(&mut self, formats: &[String]) {
+        let mut claims: BTreeMap<String, BTreeSet<BlockId>> = BTreeMap::new();
+        for (identity, group) in &self.by_identity {
+            let Identity::Journal(day) = identity;
+            let journal = group[0];
+            for format in formats.iter().filter(|f| f.len() <= MAX_ALIAS_FORMAT) {
+                let name = normalise_name(&crate::journal::format_day(*day, format));
+                // A day written as `2026-10-25` is that day, which is what
+                // the journal's name says: a format can't move it to another.
+                if !name.is_empty()
+                    && !self.by_name.contains_key(&name)
+                    && name.parse::<Date>().is_err()
+                {
+                    claims.entry(name).or_default().insert(journal);
+                }
+            }
+        }
+        for (name, journals) in claims {
+            if let [journal] = journals.into_iter().collect::<Vec<_>>()[..] {
+                self.journal_names.insert(name, journal);
             }
         }
     }
@@ -819,8 +884,13 @@ impl Index {
     /// Entities with this name or alias.
     #[must_use]
     pub fn named(&self, name: &str) -> Vec<BlockId> {
+        self.named_as(&normalise_name(name))
+    }
+
+    /// [`Index::named`] for a name that has been normalised already.
+    fn named_as(&self, key: &str) -> Vec<BlockId> {
         self.by_name
-            .get(&normalise_name(name))
+            .get(key)
             .map(|ids| ids.iter().copied().collect())
             .unwrap_or_default()
     }
@@ -841,8 +911,12 @@ impl Index {
     }
 
     fn resolve_with(&self, link: &Link, inherited: bool) -> Resolution {
-        let mut matches: Vec<_> = self
-            .named(&link.name)
+        let key = normalise_name(&link.name);
+        let mut found = self.named_as(&key);
+        if found.is_empty() {
+            found.extend(self.journal_names.get(&key));
+        }
+        let mut matches: Vec<_> = found
             .into_iter()
             .filter(|&id| {
                 link.qualifiers
@@ -1118,6 +1192,110 @@ mod tests {
                 text_value("2026-10-27"),
             ])
         );
+        Ok(())
+    }
+
+    /// An index of `graph` in which journals answer to `formats` too.
+    fn with_formats(graph: &Graph, formats: &[&str]) -> Result<Index> {
+        let formats: Vec<String> = formats.iter().map(|f| (*f).to_owned()).collect();
+        Ok(Index::from_scan_with(
+            &graph.scan()?,
+            &mut ReadCache::default(),
+            &formats,
+        ))
+    }
+
+    /// The journals a link to `name` leads to.
+    fn reached(index: &Index, name: &str) -> Vec<BlockId> {
+        match index.resolve(&Link {
+            name: name.to_owned(),
+            qualifiers: Vec::new(),
+        }) {
+            Resolution::Missing => Vec::new(),
+            Resolution::Unique(id) => vec![id],
+            Resolution::Ambiguous(ids) => ids,
+        }
+    }
+
+    /// A journal answers to its day in each format, and to nothing that
+    /// would make links to it unclear.
+    #[test]
+    fn a_journal_answers_to_its_day_in_each_alias_format() -> Result<()> {
+        let graph = Graph::new();
+        let day = crate::create_journal(&graph, "2026-10-25".parse().unwrap())?;
+        let other = crate::create_journal(&graph, "2026-10-26".parse().unwrap())?;
+        let taken = graph.create_entity("26/10/2026", &[])?;
+        let index = with_formats(&graph, &["DD/MM/YYYY", "MMMM D, YYYY", "MMM"])?;
+        assert_eq!(reached(&index, "25/10/2026"), [day]);
+        assert_eq!(reached(&index, "october 25, 2026"), [day], "as names are");
+        assert_eq!(reached(&index, "2026-10-25"), [day]);
+        assert_eq!(reached(&index, "26/10/2026"), [taken], "a real name wins");
+        assert_eq!(reached(&index, "Oct"), [], "two days write it: no one's");
+        assert_eq!(reached(&index, "October 26, 2026"), [other]);
+        assert_eq!(reached(&index, "25/10/2025"), []);
+        let link = Link {
+            name: "25/10/2026".to_owned(),
+            qualifiers: Vec::new(),
+        };
+        assert_eq!(index.link_day(&link), Some("2026-10-25".parse().unwrap()));
+        assert!(index.mentions().next().is_none());
+        Ok(())
+    }
+
+    /// The names are for links alone: nobody has them as a name or an alias,
+    /// nothing is duplicated, and a page called one stays a page of its own.
+    #[test]
+    fn alias_formats_make_no_aliases_and_merge_nothing() -> Result<()> {
+        let graph = Graph::new();
+        let on: Date = "2026-10-25".parse().unwrap();
+        let day = crate::create_journal(&graph, on)?;
+        let page = graph.create_entity("25/10/2026", &[])?;
+        let with = with_formats(&graph, &["DD/MM/YYYY", "M/D"])?;
+        assert_eq!(with.duplicates().count(), 0);
+        assert_eq!(with.canonical(page), page);
+        assert_eq!(with.journal(on), Some(day));
+        assert!(with.entity(day).unwrap().aliases().is_empty());
+        assert_eq!(reached(&with, "25/10/2026"), [page]);
+        assert_eq!(with.named("10/25"), [], "not a name, so not a property");
+        assert_eq!(with.property_entity("10/25"), None);
+        assert_eq!(reached(&with, "10/25"), [day]);
+
+        // Two journals of one day are duplicates whatever the formats say,
+        // and the one kept is the one the name leads to.
+        let twin = crate::create_journal(&graph, on)?;
+        let with = with_formats(&graph, &["M/D"])?;
+        assert_eq!(with.duplicates().collect::<Vec<_>>(), [[day, twin]]);
+        assert_eq!(reached(&with, "10/25"), [day]);
+        Ok(())
+    }
+
+    /// A format that is too long to be a day is not used.
+    #[test]
+    fn a_very_long_format_is_ignored() -> Result<()> {
+        let graph = Graph::new();
+        let day = crate::create_journal(&graph, "2026-10-25".parse().unwrap())?;
+        let fits = format!("{}D", "x".repeat(MAX_ALIAS_FORMAT - 1));
+        let too_long = format!("{}M", "y".repeat(MAX_ALIAS_FORMAT));
+        let index = with_formats(&graph, &[&fits, &too_long])?;
+        assert_eq!(
+            reached(&index, &format!("{}25", "x".repeat(MAX_ALIAS_FORMAT - 1))),
+            [day]
+        );
+        assert_eq!(
+            reached(&index, &format!("{}10", "y".repeat(MAX_ALIAS_FORMAT))),
+            []
+        );
+        Ok(())
+    }
+
+    /// A format can't make one day's journal answer to another day's name.
+    #[test]
+    fn a_format_does_not_move_a_day_to_another() -> Result<()> {
+        let graph = Graph::new();
+        let day = crate::create_journal(&graph, "2026-10-12".parse().unwrap())?;
+        let index = with_formats(&graph, &["YYYY-DD-MM"])?;
+        assert_eq!(reached(&index, "2026-12-10"), [], "that day has no journal");
+        assert_eq!(reached(&index, "2026-10-12"), [day]);
         Ok(())
     }
 

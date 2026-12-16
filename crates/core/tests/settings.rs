@@ -23,6 +23,14 @@ fn link_name() -> impl Strategy<Value = String> {
     .prop_filter("trimmed", |n| !n.is_empty() && n.trim() == n)
 }
 
+/// Day formats as a person writes them: the tokens, brackets and separators.
+fn formats() -> impl Strategy<Value = Option<Vec<String>>> {
+    option::of(vec(
+        r"[DMYd\[\]/ ,.-]{1,12}".prop_filter("trimmed", |f| f.trim() == f),
+        0..4,
+    ))
+}
+
 fn home() -> impl Strategy<Value = Home> {
     let qualifier =
         ("[a-z]{1,5}", option::of(r#"[a-z \]\)"]{1,5}"#)).prop_map(|(key, value)| Qualifier {
@@ -48,15 +56,15 @@ proptest! {
     }
 
     #[test]
-    fn settings_survive_toml(home in option::of(home()), evict_beyond in option::of(any::<u32>())) {
-        let settings = Settings { home, evict_beyond };
+    fn settings_survive_toml(home in option::of(home()), evict_beyond in option::of(any::<u32>()), journal_aliases in formats()) {
+        let settings = Settings { home, evict_beyond, journal_aliases };
         prop_assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap(), settings);
     }
 
     #[test]
-    fn settings_survive_the_graph(home in option::of(home()), evict_beyond in option::of(any::<u32>())) {
+    fn settings_survive_the_graph(home in option::of(home()), evict_beyond in option::of(any::<u32>()), journal_aliases in formats()) {
         let graph = Graph::new();
-        let settings = Settings { home, evict_beyond };
+        let settings = Settings { home, evict_beyond, journal_aliases };
         graph.apply_settings(&settings).unwrap();
         prop_assert_eq!(graph.settings(), settings);
     }
@@ -111,6 +119,7 @@ fn applying_leaves_what_is_unset() {
     let all = Settings {
         home: Some(Home::All),
         evict_beyond: Some(7),
+        journal_aliases: Some(vec!["DD/MM/YYYY".to_owned()]),
     };
     graph.apply_settings(&all).unwrap();
     graph.apply_settings(&Settings::default()).unwrap();
@@ -123,6 +132,18 @@ fn applying_leaves_what_is_unset() {
         .unwrap();
     assert_eq!(graph.settings().home, Some(Home::All), "home is left alone");
     assert_eq!(graph.settings().evict_beyond, Some(9));
+    assert_eq!(graph.settings().journal_aliases, all.journal_aliases);
+    graph
+        .apply_settings(&Settings {
+            journal_aliases: Some(Vec::new()),
+            ..Settings::default()
+        })
+        .unwrap();
+    assert_eq!(
+        graph.settings().journal_aliases,
+        Some(Vec::new()),
+        "cleared"
+    );
 }
 
 #[test]
@@ -169,4 +190,19 @@ fn a_bad_settings_file_stops_the_import() -> Result<()> {
     assert!(import_dir(&graph, tmp.path()).is_err());
     assert!(graph.roots().is_empty(), "nothing imported");
     Ok(())
+}
+
+#[test]
+fn a_format_with_a_line_break_is_refused() {
+    let broken = vec!["DD/MM/YYYY\n[Unexpected]".to_owned()];
+    let settings = Settings {
+        journal_aliases: Some(broken),
+        ..Settings::default()
+    };
+    let graph = Graph::new();
+    assert!(graph.apply_settings(&settings).is_err());
+    assert_eq!(graph.settings(), Settings::default(), "nothing was set");
+    assert!(Settings::from_toml("journal_aliases = [\"a\\nb\"]").is_err());
+    assert!(Settings::from_toml("journal_aliases = [\"a\\rb\"]").is_err());
+    assert!(Settings::from_toml("journal_aliases = [\"a\", \"b\"]").is_ok());
 }

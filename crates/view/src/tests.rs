@@ -188,6 +188,62 @@ mod queries {
         );
     }
 
+    /// A journal answers to links written in the formats chosen, from the
+    /// moment they are chosen, and an edit of a block's text keeps it so.
+    #[test]
+    fn links_in_alias_formats_reach_the_journal() {
+        let (v, _, ids) = page(&["From [[25/12/2026]]"]);
+        let day = v.ensure_journal("2026-12-25".parse().unwrap()).unwrap().id;
+        let linked = |v: &View| v.references(&day).unwrap().len();
+        assert_eq!(linked(&v), 0, "not until it is said");
+
+        v.set_journal_aliases(vec!["DD/MM/YYYY".to_owned()])
+            .unwrap();
+        assert_eq!(linked(&v), 1);
+        assert_eq!(v.check().unwrap().faults(), 0);
+        v.splice_text(&ids[0], 4, 0, "see ").unwrap();
+        assert_eq!(linked(&v), 1);
+        assert_eq!(v.check().unwrap().faults(), 0);
+
+        v.set_journal_aliases(Vec::new()).unwrap();
+        assert_eq!(linked(&v), 0, "and not once it is unsaid");
+
+        // Another device's setting arrives as an import, not a call here.
+        let other = Graph::from_snapshot(&v.graph().snapshot().unwrap()).unwrap();
+        other
+            .apply_settings(&Settings {
+                journal_aliases: Some(vec!["DD/MM/YYYY".to_owned()]),
+                ..Settings::default()
+            })
+            .unwrap();
+        v.graph()
+            .import(&other.updates_since(&v.graph().version()).unwrap())
+            .unwrap();
+        v.changed();
+        assert_eq!(linked(&v), 1, "and so is one that sync brings");
+    }
+
+    /// Setting the formats is an edit of its own, and a replica that has
+    /// joined nothing takes none.
+    #[test]
+    fn alias_formats_are_a_step_of_their_own_and_not_for_a_blank_replica() {
+        let blank = View::new(Graph::blank()).unwrap();
+        blank
+            .set_journal_aliases(vec!["DD/MM/YYYY".to_owned()])
+            .unwrap();
+        assert!(blank.is_blank());
+        assert!(blank.journal_aliases().is_empty());
+
+        let (v, _, ids) = page(&["text"]);
+        v.graph().enable_undo();
+        v.splice_text(&ids[0], 0, 0, "typed ").unwrap();
+        v.set_journal_aliases(vec!["DD/MM/YYYY".to_owned()])
+            .unwrap();
+        assert!(v.undo().unwrap(), "something to undo");
+        assert_eq!(v.block_text(&ids[0]).unwrap(), "typed text", "kept");
+        assert!(v.journal_aliases().is_empty(), "only the setting went");
+    }
+
     /// A journal knows its day, and so does a link to a day nobody has
     /// written to; nothing else does.
     #[test]

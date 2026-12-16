@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity_core::syntax::{natural_key, normalise_name};
-use quiddity_core::{BlockId, Identity, Index, Scanned};
+use quiddity_core::{BlockId, Identity, Index, ReadCache, Scanned};
 use serde::Serialize;
 
 use crate::virtual_entity::{self, Virtual};
@@ -222,7 +222,14 @@ impl View {
             ),
             outcome(
                 "The index agrees with one built afresh",
-                diff_indexes(&index, &Index::from_scan(&self.corpus()?)),
+                diff_indexes(
+                    &index,
+                    &Index::from_scan_with(
+                        &self.corpus()?,
+                        &mut ReadCache::default(),
+                        &self.journal_aliases.borrow(),
+                    ),
+                ),
             ),
             outcome(
                 "Every link is from a block and to an entity",

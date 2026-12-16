@@ -235,6 +235,17 @@ export class Graph {
     this.read<EntityRef[]>('entities', () => this.replica.entities());
   summaries = () =>
     this.read<Summary[]>('summaries', () => this.replica.summaries());
+  /** The formats besides its name that a journal's day may be written in to
+   * link to it: a setting of the graph. */
+  journalAliases = () =>
+    this.read<string[]>('journalAliases', () => this.replica.journalAliases());
+
+  /** Sets them: each journal then answers to its day in all of them. */
+  setJournalAliases(formats: readonly string[]) {
+    this.replica.setJournalAliases([...formats]);
+    this.edited(undefined);
+  }
+
   stats = () => this.read<Stats>('stats', () => this.replica.stats());
   /** Reads the whole graph again, so it is asked for only when wanted. */
   check = () => this.read<Check>('check', () => this.replica.check());

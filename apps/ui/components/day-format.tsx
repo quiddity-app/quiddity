@@ -1,6 +1,6 @@
 'use client';
 
-import { useId } from 'react';
+import { Suspense, useId, useState, useSyncExternalStore } from 'react';
 
 import { sectionTitle } from './ui';
 
@@ -10,6 +10,10 @@ import {
   formatDay,
   useDayFormat,
 } from '@/lib/day-format';
+import { useGraph, useRead } from '@/lib/use-graph';
+
+/** Nothing to subscribe to: whether this is the browser never changes. */
+const noChanges = () => () => undefined;
 
 /** A day to show the format on: one whose weekday, ordinal and month differ. */
 const EXAMPLE = '2026-12-13';
@@ -23,6 +27,11 @@ const EXAMPLE = '2026-12-13';
 export function DayFormat() {
   const format = useDayFormat();
   const id = useId();
+  const inBrowser = useSyncExternalStore(
+    noChanges,
+    () => true,
+    () => false,
+  );
   return (
     <section aria-labelledby="settings-day-format" className="mb-8">
       <h2 id="settings-day-format" className={sectionTitle}>
@@ -47,6 +56,81 @@ export function DayFormat() {
         YYYY for the year; [square brackets] are kept as written. Empty goes
         back to {DEFAULT_DAY_FORMAT}.
       </p>
+      {inBrowser && (
+        <Suspense fallback={null}>
+          <JournalAliases />
+        </Suspense>
+      )}
     </section>
+  );
+}
+
+/**
+ * The formats as lines of text. What is typed is kept until the box is left,
+ * since a blank line or a trailing space is dropped from what the graph keeps
+ * and would be taken from under the cursor.
+ */
+function AliasFormats({
+  id,
+  formats,
+  onChange,
+}: {
+  id: string;
+  formats: readonly string[];
+  onChange: (formats: string[]) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <textarea
+      id={id}
+      value={typed ?? formats.join('\n')}
+      rows={3}
+      spellCheck={false}
+      className="w-full rounded border border-border bg-transparent px-2 py-1"
+      onChange={(e) => {
+        setTyped(e.target.value);
+      }}
+      onBlur={() => {
+        if (typed !== null) {
+          onChange(typed.split('\n'));
+          setTyped(null);
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * The other formats links may use. They are the graph's, so unlike the
+ * title's format they wait for it, and aren't drawn when the site is built,
+ * which has no graph: the rest of the page doesn't wait.
+ */
+function JournalAliases() {
+  const id = useId();
+  const graph = useGraph();
+  const aliases = useRead((g) => g.journalAliases());
+  return (
+    <>
+      <label htmlFor={id} className="mt-4 mb-1 block text-ink-secondary">
+        Other formats links may use
+      </label>
+      <AliasFormats
+        id={id}
+        formats={aliases}
+        onChange={(formats) => {
+          graph.setJournalAliases(formats);
+        }}
+      />
+      <p className="mt-1 text-sm text-ink-secondary">
+        One format to a line, kept in the graph so every device has them. Every
+        journal answers to a link written in any of them, as if each were an
+        alias, so links from other software reach the right day: with{' '}
+        <strong>DD/MM/YYYY</strong> here,{' '}
+        <strong>[[{formatDay(EXAMPLE, 'DD/MM/YYYY')}]]</strong> is the page for
+        the 13th of December 2026. A name that something else already has, or
+        that more than one day would write, is left alone. It leads only to a
+        journal that exists.
+      </p>
+    </>
   );
 }

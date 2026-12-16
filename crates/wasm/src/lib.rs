@@ -204,6 +204,19 @@ impl Replica {
         js(&self.view.journal_days()?)
     }
 
+    /// The other ways a journal's day may be written in a link, as formats
+    /// like the journal title's: a setting of the graph.
+    #[wasm_bindgen(js_name = journalAliases)]
+    pub fn journal_aliases(&self) -> Vec<String> {
+        self.view.journal_aliases()
+    }
+
+    /// Sets them.
+    #[wasm_bindgen(js_name = setJournalAliases)]
+    pub fn set_journal_aliases(&self, formats: Vec<String>) -> Result<(), JsError> {
+        Ok(self.view.set_journal_aliases(formats)?)
+    }
+
     /// The day `id` is the journal of, or null.
     #[wasm_bindgen(js_name = journalDay)]
     pub fn journal_day(&self, id: &str) -> Result<JsValue, JsError> {
