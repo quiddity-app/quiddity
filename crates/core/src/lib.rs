@@ -12,6 +12,7 @@
 
 mod asset;
 mod check;
+mod consistency;
 mod content;
 mod cut;
 mod day;
@@ -40,6 +41,7 @@ mod tidy;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use check::Flag;
+pub use consistency::{Finding, check_consistency};
 pub use content::{Chunk, ChunkBlock, Content, Digest};
 pub use day::{Day, NotADay};
 pub use devices::{AvailabilityTier, Device};
