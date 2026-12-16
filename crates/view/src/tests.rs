@@ -4360,6 +4360,44 @@ mod stats {
     }
 
     #[test]
+    fn a_page_an_earlier_merge_may_have_folded_into_a_journal_is_reported() {
+        let v = view_with(|g| {
+            let day = g.create_block(None, None, "2026-10-25").unwrap();
+            note(g, day, "##journal(2026-10-25)");
+            let diary = g.create_block(None, None, "Trip diary").unwrap();
+            note(g, diary, "##journal(2026-10-25)");
+        });
+        let check = v.check().unwrap();
+        let left = found(&check, "merges");
+        assert_eq!(left.problems.len(), 1, "{left:?}");
+        assert!(left.problems[0].message.starts_with("Trip diary: "));
+        assert_eq!(left.problems[0].id, Some(id_of(&v, "Trip diary")));
+        assert_eq!(
+            check.faults(),
+            0,
+            "it is in the text, not a fault in the graph"
+        );
+    }
+
+    #[test]
+    fn a_hidden_copy_holding_content_is_reported_without_a_link() {
+        let v = view_with(|g| {
+            let day = g.create_block(None, None, "2026-10-25").unwrap();
+            note(g, day, "##journal(2026-10-25)");
+            let copy = g.create_block(None, None, "2026-10-25").unwrap();
+            note(g, copy, "##journal(2026-10-25)");
+            g.create_block(Some(copy), None, "Walked up the hill")
+                .unwrap();
+        });
+        let check = v.check().unwrap();
+        let left = found(&check, "merges");
+        assert_eq!(left.problems.len(), 1, "{left:?}");
+        assert!(left.problems[0].message.contains("hidden as a duplicate"));
+        // It would open as the page it was merged into.
+        assert_eq!(left.problems[0].id, None);
+    }
+
+    #[test]
     fn a_blob_line_that_cant_be_read_is_a_problem() {
         let (v, entity, _) = page(&["##blob(nonsense)"]);
         let check = v.check().unwrap();

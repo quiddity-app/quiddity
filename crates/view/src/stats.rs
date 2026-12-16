@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity_core::syntax::{natural_key, normalise_name};
-use quiddity_core::{BlockId, Identity, Index, ReadCache, Scanned};
+use quiddity_core::{BlockId, Finding, Identity, Index, ReadCache, Scanned};
 use serde::Serialize;
 
 use crate::virtual_entity::{self, Virtual};
@@ -245,7 +245,10 @@ impl View {
             outcome("Every ##blob line can be read", self.unreadable_blobs()?),
         ];
         drop(index);
-        let content = vec![outcome("Properties fit their schemas", self.flagged()?)];
+        let content = vec![
+            outcome("Properties fit their schemas", self.flagged()?),
+            outcome("Earlier merges left nothing behind", self.left_behind()?),
+        ];
         Ok(Check { integrity, content })
     }
 
@@ -262,6 +265,20 @@ impl View {
         } else {
             Vec::new()
         })
+    }
+
+    /// Pages that earlier versions merged into a journal they weren't named
+    /// for, or hid as duplicates while they still held content.
+    fn left_behind(&self) -> Result<Vec<Problem>> {
+        Ok(quiddity_core::check_consistency(&self.graph)?
+            .into_iter()
+            .map(|f| match f {
+                // A hidden copy opens as the page it was merged into, which
+                // doesn't show what the copy holds, so there is nowhere to go.
+                Finding::DuplicateWithContent { .. } => Problem::new(f.to_string()),
+                Finding::JournalNotNamedForDay { page, .. } => Problem::about(page, f.to_string()),
+            })
+            .collect())
     }
 
     /// What every entity's own properties say is wrong with them, in words.
