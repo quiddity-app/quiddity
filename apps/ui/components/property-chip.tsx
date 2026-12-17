@@ -305,7 +305,7 @@ export function PropertyLine({
   );
 }
 
-/** What follows a chip's opening: a bare tag, or its key and value. */
+/** What follows a chip's opening: its key and value. */
 function Body({
   property,
   links,
@@ -313,12 +313,9 @@ function Body({
   property: Property;
   links: Record<string, ResolvedLink>;
 }>) {
+  // A bare tag is a plain link, drawn by `PropertyChip`.
   if (property.value === null) {
-    return (
-      <PropertyKey property={property} className="">
-        #{property.key}
-      </PropertyKey>
-    );
+    return null;
   }
   return (
     <>
@@ -333,8 +330,9 @@ function Body({
 }
 
 /**
- * A tag, as a pill: the key, then its value if it has one. A
- * meta-property shows `##key` and its parameter as written. A chip whose
+ * An inline property. A bare tag is an ordinary link, `#` included in its
+ * text. One with a value is a pill: the key, then its value. A
+ * meta-property shows `##key` and its parameter as written. One whose
  * property doesn't fit its schema is ringed, and says why on hover.
  */
 export function PropertyChip({
@@ -345,6 +343,19 @@ export function PropertyChip({
   links: Record<string, ResolvedLink>;
 }>) {
   const flagged = property.flags.length > 0;
+  if (!property.meta && property.value === null) {
+    return (
+      <span
+        className={flagged ? `rounded ${flaggedChip}` : undefined}
+        title={flagged ? property.flags.join('\n') : undefined}
+        data-flagged={flagged || undefined}
+      >
+        <PropertyKey property={property} className={linkClass}>
+          #{property.key}
+        </PropertyKey>
+      </span>
+    );
+  }
   return (
     <span
       className={`inline-flex items-baseline gap-1 rounded-full bg-surface-hover px-2 py-0.5 text-xs leading-5 ${flagged ? flaggedChip : ''}`}
