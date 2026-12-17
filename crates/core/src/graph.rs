@@ -16,6 +16,9 @@ use crate::{Error, NodeId, Result};
 const BLOCKS: &str = "blocks";
 pub(crate) const GRAPH: &str = "graph";
 const TEXT: &str = "text";
+/// Entity ID to when it was made and last changed, as seconds since the epoch
+/// separated by a space: dates that were set rather than recorded.
+const DATES: &str = "dates";
 const SCHEMA_VERSION_KEY: &str = "schemaVersion";
 
 /// The storage schema version written by this build.
@@ -197,7 +200,38 @@ impl Graph {
     /// When the block was created, if that was recorded and is still in the
     /// history this replica holds.
     pub fn created_at(&self, id: BlockId) -> Option<Timestamp> {
+        if let Some((created, _)) = self.dates(id) {
+            return Some(created);
+        }
         self.recorded(ID::new(id.0.peer, id.0.counter))
+    }
+
+    /// When the entity was last changed, if [`Graph::set_dates`] was told.
+    /// Otherwise the answer is in the changes to its blocks, which this
+    /// doesn't read.
+    pub fn modified_at(&self, id: BlockId) -> Option<Timestamp> {
+        self.dates(id).map(|(_, modified)| modified)
+    }
+
+    /// Says when an entity was made and last changed, where history can't:
+    /// a page imported from a file, whose own history is in git, say. They
+    /// are data in the graph, so unlike the times Loro records they survive
+    /// compaction.
+    pub fn set_dates(&self, id: BlockId, created: Timestamp, modified: Timestamp) -> Result<()> {
+        self.check(id)?;
+        let dates = format!("{} {}", created.as_second(), modified.as_second());
+        self.doc.get_map(DATES).insert(&id.to_string(), dates)?;
+        Ok(())
+    }
+
+    fn dates(&self, id: BlockId) -> Option<(Timestamp, Timestamp)> {
+        let value = self.doc.get_map(DATES).get(&id.to_string())?;
+        let text = value.into_value().ok()?.into_string().ok()?;
+        let (created, modified) = text.split_once(' ')?;
+        Some((
+            Timestamp::from_second(created.parse().ok()?).ok()?,
+            Timestamp::from_second(modified.parse().ok()?).ok()?,
+        ))
     }
 
     /// When the block was created or last moved (indented, say, or put under

@@ -105,9 +105,29 @@ pub fn export_entity(graph: &Graph, entity: BlockId) -> Result<String> {
     Ok(format_outline(&outline_of(graph, entity)?))
 }
 
+/// When a page was made and last changed, if somewhere else (a file's history
+/// in git, say) knows better than the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageTimes {
+    pub created: jiff::Timestamp,
+    pub modified: jiff::Timestamp,
+}
+
 /// Adds an outline to the graph as a new entity, named `fallback_name` if the
 /// outline has no title.
 pub fn import_outline(graph: &Graph, outline: &Outline, fallback_name: &str) -> Result<BlockId> {
+    import_outline_at(graph, outline, fallback_name, None)
+}
+
+/// [`import_outline`], with the entity dated as `times` say, if there are
+/// any, instead of by the clock. Loro never records a change as earlier than
+/// those it follows, so the dates are set as data: see [`Graph::set_dates`].
+pub fn import_outline_at(
+    graph: &Graph,
+    outline: &Outline,
+    fallback_name: &str,
+    times: Option<PageTimes>,
+) -> Result<BlockId> {
     let name = outline.title.as_deref().unwrap_or(fallback_name);
     let entity = graph.create_block(None, None, name)?;
     if let Some(props) = &outline.properties {
@@ -121,6 +141,9 @@ pub fn import_outline(graph: &Graph, outline: &Outline, fallback_name: &str) -> 
         Ok(())
     }
     add(graph, entity, &outline.blocks)?;
+    if let Some(times) = times {
+        graph.set_dates(entity, times.created, times.modified)?;
+    }
     graph.commit();
     Ok(entity)
 }

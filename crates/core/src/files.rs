@@ -23,7 +23,10 @@ use quiddity_syntax::{
 use tracing::{debug, instrument, trace, warn};
 
 use crate::merge::is_spent_duplicate;
-use crate::outline::{Indent, Outline, OutlineBlock, export_entity, import_outline, parse_outline};
+use crate::outline::{
+    Indent, Outline, OutlineBlock, PageTimes, export_entity, import_outline, import_outline_at,
+    parse_outline,
+};
 use crate::{BlockId, Graph, Identity, Index, Result, Settings};
 
 pub const MANIFEST: &str = "quiddity.json";
@@ -164,8 +167,19 @@ fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
 /// journal that is linked to that way gets the Logseq form as an `alias`, and
 /// one that is linked to but has no file (Logseq makes a day's file only once
 /// something is written on it) is made, so that the link has somewhere to go.
-#[instrument(level = "debug", skip(graph), fields(dir = %dir.display()))]
 pub fn import_dir(graph: &Graph, dir: &Path) -> Result<Vec<BlockId>> {
+    import_dir_dated(graph, dir, &HashMap::new())
+}
+
+/// [`import_dir`], dating the pages in `times`, keyed by the file's path
+/// relative to `dir`, as they say. A page with no entry is dated by the
+/// clock, as it would be by [`import_dir`].
+#[instrument(level = "debug", skip(graph, times), fields(dir = %dir.display()))]
+pub fn import_dir_dated<S: std::hash::BuildHasher>(
+    graph: &Graph,
+    dir: &Path,
+    times: &HashMap<PathBuf, PageTimes, S>,
+) -> Result<Vec<BlockId>> {
     // Name the directory: the error from reading it doesn't.
     if !dir.is_dir() {
         return Err(io::Error::new(
@@ -252,7 +266,12 @@ pub fn import_dir(graph: &Graph, dir: &Path) -> Result<Vec<BlockId>> {
             }
             outline.title = Some(name);
         }
-        ids.push(import_outline(graph, &outline, &stem)?);
+        let at = path
+            .strip_prefix(dir)
+            .ok()
+            .and_then(|p| times.get(p))
+            .copied();
+        ids.push(import_outline_at(graph, &outline, &stem, at)?);
     }
     for date in linked.iter().filter(|d| !journalled.contains(*d)) {
         let day = date.to_string();

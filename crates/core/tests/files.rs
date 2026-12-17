@@ -1,10 +1,14 @@
 #![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
-use quiddity_core::files::{DecodedNames, decode_page_names, export_dir, import_dir};
+use quiddity_core::files::{
+    DecodedNames, decode_page_names, export_dir, import_dir, import_dir_dated,
+};
+use quiddity_core::outline::PageTimes;
 use quiddity_core::syntax::{Link, Value};
 use quiddity_core::{Graph, Index, Resolution, Result, ensure_journal};
 
@@ -588,5 +592,56 @@ fn a_quiddity_export_has_no_day_aliases_added() -> Result<()> {
     let day = index.journal("2026-11-10".parse().unwrap()).unwrap();
     assert_eq!(graph.text(graph.children(day)[0])?, "##journal(2026-11-10)");
     assert_eq!(index.journal("2026-11-10".parse().unwrap()), Some(day));
+    Ok(())
+}
+
+fn at(seconds: i64) -> jiff::Timestamp {
+    jiff::Timestamp::from_second(seconds).unwrap()
+}
+
+#[test]
+fn pages_are_dated_as_the_times_say_and_others_by_the_clock() -> Result<()> {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("quiddity.json"),
+        "{\"format\": \"quiddity\", \"version\": 1}\n",
+    )?;
+    fs::create_dir_all(dir.join("entities"))?;
+    fs::write(dir.join("entities/Old.md"), "- a block\n\t- a child\n")?;
+    fs::write(dir.join("entities/New.md"), "- a block\n")?;
+    let times = HashMap::from([(
+        PathBuf::from("entities/Old.md"),
+        PageTimes {
+            created: at(1_000_000),
+            modified: at(2_000_000),
+        },
+    )]);
+
+    let graph = Graph::new();
+    let ids = import_dir_dated(&graph, dir, &times)?;
+    let by_name = |name: &str| {
+        *ids.iter()
+            .find(|id| graph.entity_name(**id).unwrap() == name)
+            .unwrap()
+    };
+    let old = by_name("Old");
+    assert_eq!(graph.created_at(old), Some(at(1_000_000)));
+    assert_eq!(graph.modified_at(old), Some(at(2_000_000)));
+
+    let new = by_name("New");
+    assert!(graph.created_at(new).unwrap() > at(2_000_000));
+    Ok(())
+}
+
+#[test]
+fn set_dates_survive_compaction_and_sync() -> Result<()> {
+    let graph = Graph::new();
+    let page = graph.create_block(None, None, "Page")?;
+    graph.set_dates(page, at(1_000_000), at(2_000_000))?;
+    graph.commit();
+    let compacted = Graph::from_snapshot(&graph.shallow_snapshot(&graph.version())?)?;
+    assert_eq!(compacted.created_at(page), Some(at(1_000_000)));
+    assert_eq!(compacted.modified_at(page), Some(at(2_000_000)));
     Ok(())
 }

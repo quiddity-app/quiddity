@@ -53,7 +53,10 @@ jobs:
     - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" init
       env:
         QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
-    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" import docs
+    # Each page is dated from the history of its file, which is why the checkout
+    # is complete.
+    - run: node scripts/git-times.mjs > "$RUNNER_TEMP/times.tsv"
+    - run: cargo run --locked -p quiddity-node -- -g "$RUNNER_TEMP/graph" import docs --times "$RUNNER_TEMP/times.tsv"
       env:
         QUIDDITY_CONFIG_DIR: ${{ runner.temp }}/keys
     # ...then build the UI around that graph's snapshot. Only the snapshot is

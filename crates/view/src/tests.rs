@@ -2994,6 +2994,30 @@ mod summaries {
     }
 
     #[test]
+    fn dates_that_were_set_stand_in_for_the_history() {
+        let v = view_with(|g| {
+            let page = g.create_entity("Dated", &[]).unwrap();
+            note(g, page, "text");
+            g.set_dates(
+                page,
+                Timestamp::from_second(1_000_000).unwrap(),
+                Timestamp::from_second(2_000_000).unwrap(),
+            )
+            .unwrap();
+            let other = g.create_entity("Undated", &[]).unwrap();
+            note(g, other, "text");
+        });
+        let dated = row(&v, "Dated");
+        assert_eq!(
+            (dated.created, dated.modified),
+            (Some(1_000_000), Some(2_000_000))
+        );
+        let undated = row(&v, "Undated");
+        assert!(undated.created.unwrap() > 2_000_000, "{undated:?}");
+        assert!(undated.modified.unwrap() > 2_000_000, "{undated:?}");
+    }
+
+    #[test]
     fn created_and_modified_follow_the_history() {
         let mut b_text = None;
         let v = view_with(|g| {

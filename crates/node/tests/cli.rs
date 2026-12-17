@@ -701,3 +701,33 @@ fn mcp_allow_host_needs_http() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("--http"), "{stderr}");
 }
+
+/// `import --times` dates the pages it names, and a line that is not
+/// `created`, `modified` and a path stops the import before it changes
+/// anything.
+#[test]
+fn import_reads_the_times_it_is_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("graph");
+    run(node(&dir).arg("init"));
+    let md = tmp.path().join("md");
+    fs::create_dir_all(&md).unwrap();
+    fs::write(md.join("Hello.md"), "- hello\n").unwrap();
+
+    let times = tmp.path().join("times.tsv");
+    fs::write(&times, "1000000000\tsoon\tHello.md\n").unwrap();
+    let refused = node(&dir)
+        .arg("import")
+        .arg(&md)
+        .arg("--times")
+        .arg(&times)
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("times.tsv:1"), "{stderr}");
+
+    fs::write(&times, "1000000000\t1100000000\tHello.md\n").unwrap();
+    let said = run(node(&dir).arg("import").arg(&md).arg("--times").arg(&times));
+    assert!(said.contains("imported 1 entities"), "{said}");
+}
