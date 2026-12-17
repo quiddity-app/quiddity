@@ -5391,6 +5391,7 @@ dependencies = [
 name = "quiddity-app"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "iroh",
  "jni 0.21.1",
  "quiddity-core",
@@ -5459,6 +5460,7 @@ dependencies = [
  "clap",
  "clap-verbosity-flag",
  "getrandom 0.4.4",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "iroh",

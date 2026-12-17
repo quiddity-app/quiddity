@@ -10,6 +10,7 @@ use quiddity_node::{Allowed, Peer};
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt, object};
+use tokio::sync::oneshot;
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -586,4 +587,70 @@ async fn a_replica_that_has_not_joined_is_not_edited() {
         assert!(said.contains("has not synced"), "{tool}: {said}");
     }
     assert!(peer.graph().roots().is_empty());
+}
+
+#[tokio::test]
+async fn read_only_offers_nothing_that_writes() {
+    let (_, client) = connect_as(graph(), Access::ReadOnly).await;
+    let tools = client.list_all_tools().await.unwrap();
+    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    all.sort();
+    assert_eq!(
+        all,
+        ["get_journal", "get_page", "list_pages", "query", "search"]
+    );
+}
+
+/// One HTTP/1.1 POST to `addr` with an optional `Authorization`: the status line.
+async fn status_of(addr: std::net::SocketAddr, authorization: Option<&str>) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
+    let auth =
+        authorization.map_or_else(String::new, |value| format!("Authorization: {value}\r\n"));
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{auth}\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    reply.lines().next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn the_http_server_wants_its_key() {
+    let peer = Peer::new(graph(), Allowed::Only(HashSet::new()), "me");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(quiddity_node::mcp::serve_http(
+        peer,
+        Access::ReadOnly,
+        listener,
+        vec![],
+        quiddity_node::mcp::Auth::Key("sesame".to_owned()),
+        async move {
+            drop(stopped.await);
+        },
+    ));
+    assert!(status_of(addr, None).await.contains("401"));
+    for wrong in [
+        "Bearer sesam",
+        "Bearer sesamee",
+        "Bearer ",
+        "Basic sesame",
+        "sesame",
+    ] {
+        assert!(
+            status_of(addr, Some(wrong)).await.contains("401"),
+            "{wrong}"
+        );
+    }
+    assert!(status_of(addr, Some("Bearer sesame")).await.contains("200"));
+    assert!(status_of(addr, Some("bearer sesame")).await.contains("200"));
+    stop.send(()).ok();
+    server.await.unwrap().unwrap();
 }

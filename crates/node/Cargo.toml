@@ -28,6 +28,7 @@ rmcp = { version = "3", default-features = false, features = ["server", "macros"
 # Hosts the streamable HTTP service: rmcp provides a tower service, not a server.
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
 serde.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

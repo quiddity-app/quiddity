@@ -748,7 +748,15 @@ async fn mcp_node(
         // Stdout is free in this mode. A caller that asked for port 0
         // learns the port from this line.
         println!("listening on http://{}", listener.local_addr()?);
-        mcp::serve_http(peer.clone(), access, listener, allow_host, stop).await?;
+        mcp::serve_http(
+            peer.clone(),
+            access,
+            listener,
+            allow_host,
+            mcp::Auth::Open,
+            stop,
+        )
+        .await?;
     } else {
         mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
     }

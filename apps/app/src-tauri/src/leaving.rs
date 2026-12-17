@@ -46,6 +46,9 @@ pub trait Departure {
 
     /// Asks the page to push what it has and answer (`Leaving::answered`).
     fn ask(&self) -> Result<(), Self::Error>;
+    /// Stops whatever else writes to the graph, and waits for it, so that
+    /// nothing is written after the save.
+    async fn stop_writers(&self);
     /// Writes the graph out.
     fn save(&self);
     /// Ends the process. It is asked to leave again, and `begin` lets it through.
@@ -115,6 +118,7 @@ impl Leaving {
             Ok(()) => self.wait(grace).await,
             Err(e) => warn!(error = %e, "couldn't ask the page to save before leaving"),
         }
+        to.stop_writers().await;
         to.save();
         self.finish();
         to.exit();
@@ -171,6 +175,10 @@ mod tests {
             if self.asks { Ok(()) } else { Err("no window") }
         }
 
+        async fn stop_writers(&self) {
+            self.steps.lock().unwrap().push("stop");
+        }
+
         fn save(&self) {
             self.steps.lock().unwrap().push("save");
         }
@@ -199,21 +207,21 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn leaving_asks_then_saves_then_exits() {
         let (steps, took) = left(true, true).await;
-        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert_eq!(steps, ["ask", "stop", "save", "exit"]);
         assert!(took < GRACE);
     }
 
     #[tokio::test(start_paused = true)]
     async fn leaving_saves_and_exits_after_the_grace_if_the_page_is_silent() {
         let (steps, took) = left(false, true).await;
-        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert_eq!(steps, ["ask", "stop", "save", "exit"]);
         assert_eq!(took, GRACE);
     }
 
     #[tokio::test(start_paused = true)]
     async fn leaving_does_not_wait_for_a_page_it_could_not_ask() {
         let (steps, took) = left(false, false).await;
-        assert_eq!(steps, ["ask", "save", "exit"]);
+        assert_eq!(steps, ["ask", "stop", "save", "exit"]);
         assert_eq!(took, Duration::ZERO);
     }
 
