@@ -17,6 +17,9 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
+use http_body_util::{BodyExt as _, Full};
+use hyper::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -165,11 +168,16 @@ struct RenamePageArgs {
 /// What the tools may do to what is already in the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
+    /// Read only: search, pages, journals, queries and listings.
+    ReadOnly,
     /// Read, and add. Nothing is changed or deleted.
     AddOnly,
     /// Everything `AddOnly` does, and edit, rename and delete too.
     Editable,
 }
+
+/// The tools that add, which [`Access::ReadOnly`] leaves out.
+const ADD_TOOLS: [&str; 3] = ["append_to_journal", "append_to_page", "create_page"];
 
 /// The tools only [`Access::Editable`] offers.
 const EDIT_TOOLS: [&str; 6] = [
@@ -192,8 +200,13 @@ impl Mcp {
     #[must_use]
     pub fn new(peer: Peer, access: Access) -> Self {
         let mut tool_router = Self::tool_router();
-        if access == Access::AddOnly {
+        if access != Access::Editable {
             for name in EDIT_TOOLS {
+                tool_router.remove_route(name);
+            }
+        }
+        if access == Access::ReadOnly {
+            for name in ADD_TOOLS {
                 tool_router.remove_route(name);
             }
         }
@@ -666,11 +679,60 @@ pub async fn serve_stdio(
     Ok(())
 }
 
+/// Who may use the HTTP server.
+#[derive(Debug, Clone)]
+pub enum Auth {
+    /// Anyone who can reach the port.
+    Open,
+    /// Only a request that says `Authorization: Bearer <key>`.
+    Key(String),
+}
+
+impl Auth {
+    /// Whether a request's `Authorization` header lets it in.
+    fn admits(&self, header: Option<&str>) -> bool {
+        match self {
+            Self::Open => true,
+            Self::Key(key) => header
+                .and_then(|value| {
+                    let (scheme, token) = value.split_once(' ')?;
+                    scheme.eq_ignore_ascii_case("bearer").then_some(token)
+                })
+                .is_some_and(|token| same_bytes(token.trim().as_bytes(), key.as_bytes())),
+        }
+    }
+}
+
+/// Whether two byte strings are equal, taking as long whatever the first
+/// difference is, so that a client can't find a key out a byte at a time.
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    let mut difference = a.len() ^ b.len();
+    for (x, y) in a.iter().zip(b) {
+        difference |= usize::from(x ^ y);
+    }
+    difference == 0
+}
+
+/// The answer to a request that didn't present the key.
+fn unauthorised() -> hyper::Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let mut response =
+        hyper::Response::new(Full::new(Bytes::from_static(b"unauthorised\n")).boxed());
+    *response.status_mut() = hyper::StatusCode::UNAUTHORIZED;
+    response.headers_mut().insert(
+        WWW_AUTHENTICATE,
+        hyper::header::HeaderValue::from_static("Bearer"),
+    );
+    response
+}
+
 /// Serves MCP over streamable HTTP on `listener`, at any path, until `stop`
 /// finishes.
 ///
-/// There is no authentication: whoever can reach the port can do what the
-/// tools allow, so bind it to loopback or put something in front of it.
+/// With [`Auth::Open`] there is no authentication: whoever can reach the port
+/// can do what the tools allow, so bind it to loopback or put something in
+/// front of it. [`Auth::Key`] turns away a request without the key, before it
+/// reaches MCP; the key travels in the clear, so it guards against other
+/// programs on the machine and not against anyone who can watch the network.
 /// Requests are refused unless their `Host` is loopback or one of
 /// `allowed_hosts`, which stops a web page from reaching a local server by
 /// rebinding its DNS name.
@@ -679,6 +741,7 @@ pub async fn serve_http(
     access: Access,
     listener: TcpListener,
     allowed_hosts: Vec<String>,
+    auth: Auth,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let mut config = StreamableHttpServerConfig::default();
@@ -689,6 +752,7 @@ pub async fn serve_http(
         Arc::new(LocalSessionManager::default()),
         config,
     );
+    let auth = Arc::new(auth);
     tokio::pin!(stop);
     let mut connections = JoinSet::new();
     loop {
@@ -704,13 +768,22 @@ pub async fn serve_http(
             },
             () = &mut stop => break,
         };
-        let service = service.clone();
+        let (service, auth) = (service.clone(), Arc::clone(&auth));
         // Finished connections are collected as we go, so the set stays small.
         while connections.try_join_next().is_some() {}
         connections.spawn(async move {
             let handler = service_fn(move |request: hyper::Request<_>| {
-                let service = service.clone();
-                async move { Ok::<_, Infallible>(service.handle(request).await) }
+                let (service, auth) = (service.clone(), Arc::clone(&auth));
+                async move {
+                    let header = request
+                        .headers()
+                        .get(AUTHORIZATION)
+                        .and_then(|value| value.to_str().ok());
+                    if !auth.admits(header) {
+                        return Ok::<_, Infallible>(unauthorised());
+                    }
+                    Ok(service.handle(request).await)
+                }
             });
             let connection = http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
             if let Err(e) = connection.await {

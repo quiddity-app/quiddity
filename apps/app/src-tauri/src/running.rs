@@ -6,6 +6,8 @@ use iroh::Endpoint;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::oneshot;
 
+use crate::mcp_server;
+
 /// What a session has running: the UI's subscriptions hold the session, and
 /// the network holds the graph's files and its endpoint, so a graph opened
 /// again later would find them taken. Cloning shares it, which is how the
@@ -26,6 +28,9 @@ pub struct Tasks {
     /// with the network task, which fills it and empties it, so that a graph
     /// switched away from leaves nothing behind to be told.
     pub endpoint: Arc<Mutex<Option<Endpoint>>>,
+    /// The MCP server, if the settings turned one on, and where it stands.
+    pub mcp: Option<mcp_server::Task>,
+    pub mcp_status: mcp_server::Status,
 }
 
 impl Running {
@@ -33,8 +38,22 @@ impl Running {
         self.0.lock().expect("running lock poisoned")
     }
 
+    /// Stops the MCP server, and waits for what it was doing to finish. Before
+    /// a graph is saved to be left, so that nothing is written after it.
+    pub async fn stop_mcp(&self) {
+        let task = {
+            let mut tasks = self.tasks();
+            tasks.mcp_status = mcp_server::Status::Off;
+            tasks.mcp.take()
+        };
+        if let Some(task) = task {
+            task.stop().await;
+        }
+    }
+
     /// Stops the session's tasks, and waits for the network to close.
     pub async fn stop(&self) {
+        self.stop_mcp().await;
         let tasks = std::mem::take(&mut *self.tasks());
         for task in [&tasks.updates, &tasks.status].into_iter().flatten() {
             task.abort();

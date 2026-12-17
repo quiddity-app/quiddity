@@ -33,6 +33,9 @@
     "allow-flushed",
     "allow-updates-supported",
     "allow-check-for-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-mcp-settings",
+    "allow-set-mcp-settings",
+    "allow-regenerate-mcp-key"
   ]
 }

@@ -29,6 +29,9 @@ const COMMANDS: &[&str] = &[
     "updates_supported",
     "check_for_update",
     "install_update",
+    "mcp_settings",
+    "set_mcp_settings",
+    "regenerate_mcp_key",
 ];
 
 fn main() {
