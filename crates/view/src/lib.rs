@@ -7,6 +7,7 @@
 //! to WASM (`quiddity-wasm`), so every replica answers from its own copy.
 
 mod actions;
+mod audit;
 mod completion;
 mod edit;
 mod fts;
@@ -24,6 +25,7 @@ use jiff::Timestamp;
 use quiddity_core::{BlockId, Graph, Index, ReadCache, Scanned, Settings, Version};
 
 pub use actions::{KeySuggestion, LinkChoice};
+pub use audit::{AuditEntity, AuditEvent, AuditLog, AuditNode, EVENT_LIMIT};
 pub use completion::{KeyHit, ValueHit};
 pub use edit::{Merged, PastedText, classify_paste};
 pub use fts::BlockHit;

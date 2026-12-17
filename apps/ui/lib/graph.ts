@@ -27,6 +27,7 @@ import type {
   ValueHit,
   Start,
   Stats,
+  AuditLog,
   Summary,
   TitleHit,
 } from './model';
@@ -249,6 +250,9 @@ export class Graph {
   stats = () => this.read<Stats>('stats', () => this.replica.stats());
   /** Reads the whole graph again, so it is asked for only when wanted. */
   check = () => this.read<Check>('check', () => this.replica.check());
+
+  /** The retained history by node and by entity. */
+  audit = () => this.read<AuditLog>('audit', () => this.replica.audit());
   connections = () =>
     this.read<Connections>('connections', () => this.replica.connections());
   favourites = () =>

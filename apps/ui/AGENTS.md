@@ -163,7 +163,7 @@ app's Go menu share) and Delete Entity for the main pane's entity
 (`docs/Menus.md`). **`/settings/` (`components/settings.tsx`) is the
 one place the menu leads for the app itself**: it links the entrypoints with
 `in: "settings"` (Devices) and About under The app, with `in: "stats"` (Graph
-counts, Virtual entities) under Stats and `in: "debugging"` (Sync, Consistency
+counts, Virtual entities, Audit log) under Stats and `in: "debugging"` (Sync, Consistency
 check) under Debugging, so a new page of that kind goes in `nav.ts` (the Go menu
 in `menu.rs` too: a test holds them together) and gets a line in `purposes`, not
 a menu item. **Check for Updates is a button on Settings**, drawn once the shell has
@@ -223,7 +223,8 @@ by `e2e/calendar-model.spec.ts`) for the journals page and a journal, shown by
 
 A page per function, linked from Settings under Stats and Debugging
 (`docs/Stats and debug.md`): `/stats/` (Graph counts) and `/virtual-entities/`
-(`components/stats.tsx`) show `graph.stats()`, and `/sync/` and `/check/`
+(`components/stats.tsx`) show `graph.stats()`, `/audit/` (`components/audit.tsx`) shows
+`graph.audit()`, and `/sync/` and `/check/`
 (`components/debugging.tsx`) show the sync state and the result of
 `graph.check()`.
 

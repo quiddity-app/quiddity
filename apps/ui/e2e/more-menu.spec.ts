@@ -25,6 +25,7 @@ test('the More menu leads to Settings, which is not in the sidebar', async ({
     'Devices',
     'Graph counts',
     'Virtual entities',
+    'Audit log',
     'Sync',
     'Consistency check',
     'About',
@@ -49,7 +50,7 @@ test('Settings links to About, Devices, and a page for each stat and debugging t
   // Stats and Debugging are sections of their own, each with a page per function.
   for (const [section, links] of [
     ['The app', ['Devices', 'About']],
-    ['Stats', ['Graph counts', 'Virtual entities']],
+    ['Stats', ['Graph counts', 'Virtual entities', 'Audit log']],
     ['Debugging', ['Sync', 'Consistency check']],
   ] as const) {
     const region = main.getByRole('region', { name: section, exact: true });
@@ -64,6 +65,7 @@ test('Settings links to About, Devices, and a page for each stat and debugging t
     ['Devices', 'Devices'],
     ['Graph counts', 'Graph counts'],
     ['Virtual entities', 'Virtual entities'],
+    ['Audit log', 'Audit log'],
     ['Sync', 'Sync'],
     ['Consistency check', 'Consistency check'],
   ]) {

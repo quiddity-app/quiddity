@@ -15,6 +15,8 @@ const purposes: Record<string, string> = {
   '/stats/': 'How many blocks, entities, links and the rest the graph holds.',
   '/virtual-entities/':
     'The names that are linked to but have no page, with how often.',
+  '/audit/':
+    'What the retained history says each device changed, and to which entity, and what compaction has dropped.',
   '/sync/': 'How this device stands with the others, and the network log.',
   '/check/': 'Whether what Quiddity derives from the graph agrees with it.',
   [ABOUT_PATH]: 'What Quiddity is built from, and each part’s licence.',

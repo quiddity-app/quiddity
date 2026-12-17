@@ -147,6 +147,11 @@ impl Replica {
         js(&self.view.check()?)
     }
 
+    /// What the retained history says happened, by node and by entity.
+    pub fn audit(&self) -> Result<JsValue, JsError> {
+        js(&self.view.audit()?)
+    }
+
     /// The devices the graph lists, most recently seen first.
     pub fn devices(&self) -> Result<JsValue, JsError> {
         js(&self.view.devices())

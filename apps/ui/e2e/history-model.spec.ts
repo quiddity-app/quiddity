@@ -87,6 +87,7 @@ test('every page of the app is a place, not only the sidebar ones', () => {
     '/virtual-entities/',
     '/devices/',
     '/stats/',
+    '/audit/',
     '/sync/',
     '/check/',
     '/about/',
