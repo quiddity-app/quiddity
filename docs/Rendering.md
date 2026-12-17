@@ -2,7 +2,7 @@
 - Properties are text, as in Logseq. [[Properties]]
 	- `key:: value` lines come out of the text and are drawn below it, one to a line. The `key::` is bold and links to the entity that defines the property; the value is plain text, unless it is a link, which is a live link. A list is a comma-separated run.
 	- Meta-property lines are drawn as `##key` with the parameter as written. A line whose property doesn't fit its schema is ringed, and says why when hovered over. [[Built-in properties]]
-	- Inline `#tag`s become pills where they were written.
+	- Inline `#tag`s are ordinary links where they were written, with the `#` in the link text. One with a value is still drawn as a pill.
 	- A block of nothing but properties has its bullet hidden. The bullet keeps its place so the lines line up with the text around them, and comes back while the block is edited.
 	- A faint track, half as strong as the bullets, runs down the bullets' column from each block to its next sibling, alongside any children, stopping short of both dots. The last sibling has no next dot, so its track ends at the baseline of the last line in the block, which is its last descendant's if it has any. A block of a single line has no track. The descent below the baseline is a constant in em, so the track follows the font size, but a last line in a larger or smaller type than its surroundings (a heading, say) ends a little off. The properties block, drawn as a tinted panel, has none. It is the `--track` colour.
 - The view reports where each property is written, in UTF-16 units, so the UI never parses block text itself.

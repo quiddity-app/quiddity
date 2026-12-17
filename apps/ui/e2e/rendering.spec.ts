@@ -98,10 +98,14 @@ test("a block's ##id line isn't shown, unless it needs fixing", async ({
   await expect(broken.locator('[data-flagged]')).toHaveCount(1);
 });
 
-test('tags are chips in the text', async ({ page }) => {
+test('tags are links in the text, hash included', async ({ page }) => {
   const block = await write(page, 'ship it #urgent #due soon');
-  await expect(block.getByText('#urgent')).toBeVisible();
-  await expect(block.getByText('#due')).toBeVisible();
+  await expect(
+    block.getByRole('link', { name: '#urgent', exact: true }),
+  ).toBeVisible();
+  await expect(
+    block.getByRole('link', { name: '#due', exact: true }),
+  ).toBeVisible();
   await expect(block).toContainText('ship it');
   await expect(block).toContainText('soon');
 });
