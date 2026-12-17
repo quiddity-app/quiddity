@@ -366,6 +366,8 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        # The pages are dated from the history of their files.
+        fetch-depth: 0
         persist-credentials: false
     - uses: $/.github/actions/setup
       with:
@@ -390,7 +392,8 @@ jobs:
       run: |
         node="$RUNNER_TEMP/bin/quiddity-node"
         "$node" -g "$RUNNER_TEMP/graph" init
-        "$node" -g "$RUNNER_TEMP/graph" import docs
+        node scripts/git-times.mjs > "$RUNNER_TEMP/times.tsv"
+        "$node" -g "$RUNNER_TEMP/graph" import docs --times "$RUNNER_TEMP/times.tsv"
         "$node" -g "$RUNNER_TEMP/graph" snapshot "$RUNNER_TEMP/graph/graph.loro"
         # Stops here if two pages share a name.
         "$node" -g "$RUNNER_TEMP/graph" names "$RUNNER_TEMP/graph/names.txt"

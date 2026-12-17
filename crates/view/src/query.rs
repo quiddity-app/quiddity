@@ -660,7 +660,11 @@ impl View {
                 words: words.get(id).copied().unwrap_or(0),
                 incoming,
                 created: self.graph.created_at(*id).map(Timestamp::as_second),
-                modified: modified.get(id).copied().map(Timestamp::as_second),
+                modified: self
+                    .graph
+                    .modified_at(*id)
+                    .or_else(|| modified.get(id).copied())
+                    .map(Timestamp::as_second),
                 journal: matches!(
                     index
                         .entity(*id)

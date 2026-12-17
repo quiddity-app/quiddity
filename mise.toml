@@ -84,7 +84,9 @@ node scripts/journals.mjs
 # The device's key goes beside the graph, not in the real configuration directory.
 export QUIDDITY_CONFIG_DIR=$PWD/target/docs-keys
 cargo run -p quiddity-node -- -g target/docs-graph init
-cargo run -p quiddity-node -- -g target/docs-graph import docs
+# Pages are dated from their files' history; in a shallow clone there is none, and they have no Created date.
+node scripts/git-times.mjs > target/docs-times.tsv
+cargo run -p quiddity-node -- -g target/docs-graph import docs --times target/docs-times.tsv
 # Only the snapshot is published, not the graph's own file.
 cargo run -p quiddity-node -- -g target/docs-graph snapshot target/docs-graph/graph.loro
 # Pages are addressed by name, so two sharing one is an error here, not a broken link later.
@@ -144,7 +146,7 @@ depends = ["setup"]
 run = "node scripts/licenses.mjs"
 
 [tasks."test:scripts"]
-description = "Test the scripts in scripts/ (the journal roll-up, the fuzz target filter, the Sonar test report)"
+description = "Test the scripts in scripts/ (the journal roll-up, page dates from git, the fuzz target filter, the Sonar test report)"
 run = "node --test scripts/*.test.mjs"
 
 [tasks.check]

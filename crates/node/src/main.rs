@@ -1,16 +1,20 @@
 //! `quiddity-node`: a bare-bones command line for a graph on disk, and the
 //! headless sync node.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use clap_verbosity_flag::{Verbosity, WarnLevel};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
-use quiddity_core::files::{MANIFEST, decode_page_names, discard_export, export_dir, import_dir};
+use quiddity_core::files::{
+    MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
+};
+use quiddity_core::outline::PageTimes;
 use quiddity_core::{AvailabilityTier, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
@@ -48,7 +52,15 @@ enum Command {
         blank: bool,
     },
     /// Import a directory of Markdown: a Quiddity export or a Logseq graph.
-    Import { dir: PathBuf },
+    Import {
+        dir: PathBuf,
+        /// A file saying when each page was made and last changed, one per
+        /// line: seconds since the epoch made, the same for last changed, and
+        /// the page's path in `dir`, separated by tabs (see
+        /// `scripts/git-times.mjs`). Pages it doesn't name are dated now.
+        #[arg(long)]
+        times: Option<PathBuf>,
+    },
     /// A one-off repair for a Logseq graph imported before the import decoded
     /// percent-encoded file names: rename the entities called `What%3F` to
     /// `What?`, and give a name that has become a namespace (`Places%2FWales`)
@@ -446,7 +458,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             store.init(blank)?;
             println!("{}", store.key()?.public());
         }
-        Command::Import { dir } => import(&store, &dir).await?,
+        Command::Import { dir, times } => {
+            let times = match times {
+                Some(file) => read_times(&file)?,
+                None => HashMap::new(),
+            };
+            import(&store, &dir, &times).await?;
+        }
         Command::DecodeNames { dry_run } => decode_names(&store, Mode::of(dry_run))?,
         Command::Export { dir } => export(&store, &dir).await?,
         Command::Snapshot { file } => {
@@ -521,15 +539,53 @@ impl Mode {
     }
 }
 
+/// Reads the file `--times` names: see [`Command::Import`].
+fn read_times(file: &Path) -> anyhow::Result<HashMap<PathBuf, PageTimes>> {
+    let text = std::fs::read_to_string(file)
+        .with_context(|| format!("reading the times in {}", file.display()))?;
+    let mut times = HashMap::new();
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
+        let bad = || {
+            anyhow::anyhow!(
+                "{}:{}: expected created, modified and a path, separated by tabs",
+                file.display(),
+                n + 1
+            )
+        };
+        let mut fields = line.splitn(3, '\t');
+        let (Some(created), Some(modified), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(bad());
+        };
+        let second = |s: &str| {
+            let seconds: i64 = s.parse().map_err(|_| bad())?;
+            jiff::Timestamp::from_second(seconds).map_err(|_| bad())
+        };
+        times.insert(
+            PathBuf::from(path),
+            PageTimes {
+                created: second(created)?,
+                modified: second(modified)?,
+            },
+        );
+    }
+    Ok(times)
+}
+
 /// Imports a directory of Markdown, and its files if it has any.
-async fn import(store: &Store, dir: &Path) -> anyhow::Result<()> {
+async fn import(
+    store: &Store,
+    dir: &Path,
+    times: &HashMap<PathBuf, PageTimes>,
+) -> anyhow::Result<()> {
     let graph = store.load()?;
     if graph.version() == quiddity_core::Version::default() {
         // Edits made before joining rest on nothing a compacted
         // device could apply.
         anyhow::bail!("this is a blank replica: sync it before importing into it");
     }
-    let imported = import_dir(&graph, dir)?;
+    let imported = import_dir_dated(&graph, dir, times)?;
     merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
     store.save(&graph)?;
     println!("imported {} entities", imported.len());
