@@ -118,6 +118,18 @@ impl Graph {
     }
 
     fn touched(&self, id: ID, len: usize) -> Touched {
+        let (blocks, structure) = self.touched_parts(id, len);
+        match (structure, blocks.is_empty()) {
+            (true, _) => Touched::Structure,
+            (false, false) => Touched::Text(blocks),
+            (false, true) => Touched::Nothing,
+        }
+    }
+
+    /// The blocks whose text the operations edited, and whether they also
+    /// changed the tree (or a deleted block, which Loro can't place). Loro
+    /// joins changes made within a second, so one change can be both.
+    pub(crate) fn touched_parts(&self, id: ID, len: usize) -> (BTreeSet<BlockId>, bool) {
         let mut blocks = BTreeSet::new();
         let mut structure = false;
         for container in self.doc().get_changed_containers_in(id, len) {
@@ -132,11 +144,7 @@ impl Graph {
                 structure = true;
             }
         }
-        match (structure, blocks.is_empty()) {
-            (true, _) => Touched::Structure,
-            (false, false) => Touched::Text(blocks),
-            (false, true) => Touched::Nothing,
-        }
+        (blocks, structure)
     }
 }
 

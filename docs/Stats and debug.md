@@ -2,6 +2,7 @@
 - Stats
 	- **Graph counts**, at `/stats/`: the numbers under The graph below.
 	- **Virtual entities**, at `/virtual-entities/`: the table under Virtual entities below.
+	- **Audit log**, at `/audit/`: what the retained history says each node changed and to which entity. [[Audit log]]
 - Debugging
 	- **Sync**, at `/sync/`: the Sync section below.
 	- **Consistency check**, at `/check/`: the consistency check below.

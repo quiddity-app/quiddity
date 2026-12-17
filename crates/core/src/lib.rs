@@ -11,6 +11,7 @@
 //! computed by an [`Index`], which can always be rebuilt from the graph.
 
 mod asset;
+mod audit;
 mod check;
 mod consistency;
 mod content;
@@ -40,6 +41,7 @@ pub mod tags;
 mod tidy;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
+pub use audit::{Audit, EntityAudit, Event, NodeAudit};
 pub use check::Flag;
 pub use consistency::{Finding, check_consistency};
 pub use content::{Chunk, ChunkBlock, Content, Digest};

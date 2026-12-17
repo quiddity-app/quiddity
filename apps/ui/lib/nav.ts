@@ -128,6 +128,7 @@ export const entrypoints = [
   { title: 'Devices', href: '/devices/', in: 'settings' },
   { title: 'Graph counts', href: '/stats/', in: 'stats' },
   { title: 'Virtual entities', href: '/virtual-entities/', in: 'stats' },
+  { title: 'Audit log', href: '/audit/', in: 'stats' },
   { title: 'Sync', href: '/sync/', in: 'debugging' },
   { title: 'Consistency check', href: '/check/', in: 'debugging' },
 ] as const;

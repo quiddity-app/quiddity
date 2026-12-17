@@ -418,3 +418,65 @@ export interface ValueHit {
   /** How many entities have it. */
   uses: number;
 }
+
+/** What the retained history says happened, by node and by entity. */
+export interface AuditLog {
+  /** Whether compaction has thrown away any of the op log. */
+  compacted: boolean;
+  nodes: AuditNode[];
+  /** Entities with a retained edit or a kept commit, most recently edited first. */
+  entities: AuditEntity[];
+  /** The newest changes, newest first, cut short at a limit. */
+  events: AuditEvent[];
+  /** How many changes there are in all, bookkeeping apart. */
+  eventsTotal: number;
+}
+
+/** What one node (a replica that edited) did, and what has been lost of it. */
+export interface AuditNode {
+  /** The node's ID, as a string. */
+  node: string;
+  /** The device that claimed the node, if any has. */
+  device: string | null;
+  /** What a person calls that device. */
+  deviceName: string | null;
+  retainedOps: number;
+  /** Operations compaction threw away: what the node did before is gone. */
+  droppedOps: number;
+  /** Changes that edited text, changed the tree, or did neither. A change can be both of the first two. */
+  text: number;
+  structure: number;
+  bookkeeping: number;
+  /** Changes with no time recorded. */
+  untimed: number;
+  first: string | null;
+  last: string | null;
+  commitsKept: number;
+  commitsFolded: number;
+}
+
+export interface AuditEntity {
+  id: EntityId;
+  title: string;
+  /** Whether it is still in the graph: history can name one that was deleted. */
+  live: boolean;
+  /** Retained changes that edited the text of its blocks. */
+  edits: number;
+  /** The nodes that made them. */
+  nodes: string[];
+  first: string | null;
+  last: string | null;
+  /** Commits still in history that touched only this entity. */
+  commitsKept: number;
+}
+
+export interface AuditEvent {
+  node: string;
+  counter: number;
+  ops: number;
+  at: string | null;
+  /** The entities whose text it edited. */
+  entities: { id: EntityId; title: string }[];
+  /** Whether it also created, moved or deleted blocks. */
+  structure: boolean;
+}
