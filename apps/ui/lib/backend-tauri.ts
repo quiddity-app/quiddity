@@ -1,8 +1,17 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, invoke as invokeNow } from '@tauri-apps/api/core';
+
+import { whenShellReady } from './shell-ready';
 
 import type { Begin, GraphList, Problem } from './recovery';
 import type { Backend } from './graph';
 import type { SyncDetails } from './model';
+
+/**
+ * `invoke`, once the shell has finished starting: on Android the page can ask
+ * before the shell has managed what its commands need (`lib/shell-ready.ts`).
+ */
+const invoke: typeof invokeNow = (command, args, options) =>
+  whenShellReady(() => invokeNow(command, args, options));
 
 /** The shell holds the graph on disk; bytes cross as raw IPC bodies. */
 export const tauriBackend: Backend = {
