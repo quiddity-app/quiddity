@@ -5,7 +5,7 @@
 //! counts: entities by title, nodes by the device that claimed them and the
 //! name a person gave it.
 
-use quiddity_core::Audit;
+use quiddity_core::{Audit, Session};
 use serde::Serialize;
 
 use crate::{Result, View};
@@ -26,6 +26,28 @@ pub struct AuditLog {
     pub events: Vec<AuditEvent>,
     /// How many changes there are in all, bookkeeping not counted.
     pub events_total: usize,
+    /// The commits still in history, newest first, at most [`EVENT_LIMIT`].
+    /// Each is a record in the document, so the list survives compaction.
+    pub commits: Vec<AuditCommit>,
+    pub commits_total: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditCommit {
+    pub node: String,
+    pub device: Option<String>,
+    pub device_name: Option<String>,
+    pub at: String,
+    /// The entity it touched, if only one.
+    pub entity: Option<crate::EntityRef>,
+    /// Whether it starts a session of its device's work.
+    pub begins_session: bool,
+    /// Whether its content has been written down, so that what it held can be
+    /// read once the op log is gone.
+    pub has_content: bool,
+    /// Whether the op log no longer holds its changes.
+    pub dropped: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -88,6 +110,7 @@ impl View {
             nodes,
             entities,
             events,
+            commits,
         } = self.graph.audit();
         let devices = self.graph.devices();
         let when = |t: Option<jiff::Timestamp>| t.map(|t| t.to_string());
@@ -135,6 +158,25 @@ impl View {
                         last: when(e.last),
                         commits_kept: e.commits_kept,
                     }
+                })
+                .collect(),
+            commits_total: commits.len(),
+            commits: commits
+                .into_iter()
+                .take(limit)
+                .map(|c| AuditCommit {
+                    node: c.key.node.get().to_string(),
+                    device_name: c
+                        .device
+                        .as_ref()
+                        .and_then(|d| devices.iter().find(|x| x.id == *d))
+                        .and_then(|d| d.name.clone()),
+                    device: c.device,
+                    at: c.at.to_string(),
+                    entity: c.entity.map(entity_ref),
+                    begins_session: c.session == Session::Begins,
+                    has_content: c.content.is_some(),
+                    dropped: c.dropped,
                 })
                 .collect(),
             events_total: events.len(),
@@ -190,6 +232,63 @@ mod tests {
         let log = v.audit_listing(3).unwrap();
         assert_eq!(log.events.len(), 3);
         assert_eq!(log.events_total, 5);
+    }
+
+    /// A kept commit is listed with its entity's title, whether its content
+    /// is written down, and whether the op log has lost its changes.
+    #[test]
+    fn kept_commits_are_listed() {
+        let v = view_with(|g| {
+            g.claim_node(g.node_id(), "named").unwrap();
+            for device in ["named", "other"] {
+                g.vouch_for(
+                    device,
+                    &Version::default(),
+                    "2026-10-01T00:00:00Z".parse().unwrap(),
+                )
+                .unwrap();
+            }
+            g.name_device("named", "Laptop").unwrap();
+            g.name_device("other", "Phone").unwrap();
+            let record = |session| {
+                for c in g
+                    .cut_commits(
+                        g.node_id(),
+                        session,
+                        "2026-10-01T00:00:00Z".parse().unwrap(),
+                    )
+                    .unwrap()
+                {
+                    g.record_commit(&c).unwrap();
+                }
+            };
+            let page = g.create_block(None, None, "Page").unwrap();
+            g.commit();
+            record(quiddity_core::Session::Begins);
+            g.set_text(page, "Page edited").unwrap();
+            g.commit();
+            record(quiddity_core::Session::Continues);
+        });
+        let log = v.audit().unwrap();
+        assert_eq!(log.commits_total, log.commits.len());
+        let commit = log
+            .commits
+            .iter()
+            .find(|c| c.entity.is_some())
+            .expect("the edit touched one entity");
+        assert_eq!(commit.entity.as_ref().unwrap().title, "Page edited");
+        assert!(commit.at.parse::<jiff::Timestamp>().is_ok());
+        assert_eq!(commit.device.as_deref(), Some("named"));
+        assert_eq!(
+            commit.device_name.as_deref(),
+            Some("Laptop"),
+            "named for its own device, not another's"
+        );
+        assert!(!commit.begins_session && !commit.has_content && !commit.dropped);
+        assert!(
+            log.commits.iter().any(|c| c.begins_session),
+            "the first one began a session"
+        );
     }
 
     /// A node is named for its device if the graph lists it and someone named

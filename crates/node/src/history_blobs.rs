@@ -12,7 +12,7 @@
 //! tidies history, since rebuilding a commit's state costs about a second on
 //! a graph of tens of thousands of blocks and its manifest lists every entity.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph, Scanned};
 
@@ -20,6 +20,26 @@ use crate::blobs::{BlobError, Blobs, Hash};
 
 pub(crate) fn hash_of(digest: Digest) -> Hash {
     Hash::from_bytes(*digest.as_bytes())
+}
+
+/// What a commit's content says happened to one block, from the content before
+/// it. A block that only moved is not a change here: content records a block's
+/// depth, not its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockChange {
+    Added {
+        entity: BlockId,
+        text: String,
+    },
+    Removed {
+        entity: BlockId,
+        text: String,
+    },
+    Edited {
+        entity: BlockId,
+        from: String,
+        to: String,
+    },
 }
 
 /// One entity's blocks, as a commit's content holds them.
@@ -57,6 +77,66 @@ impl Blobs {
             });
         }
         Ok(entities)
+    }
+
+    /// What changed from `before` to `after`, block by block, in block ID
+    /// order, read from the blobs alone, so that it works for a commit whose op
+    /// log has been compacted away. `before` is the content of the commit's
+    /// parent in its lane, or `None` for a lane's first commit, which then adds
+    /// everything it holds.
+    pub async fn changes_between(
+        &self,
+        before: Option<Digest>,
+        after: Digest,
+    ) -> Result<Vec<(BlockId, BlockChange)>, BlobError> {
+        let texts = |content: Vec<EntityContent>| -> BTreeMap<BlockId, (BlockId, String)> {
+            content
+                .into_iter()
+                .flat_map(|e| {
+                    let entity = e.entity;
+                    e.blocks.into_iter().map(move |b| (b.id, (entity, b.text)))
+                })
+                .collect()
+        };
+        let before = match before {
+            Some(digest) => texts(self.read_content(digest).await?),
+            None => BTreeMap::new(),
+        };
+        let after = texts(self.read_content(after).await?);
+        let mut changes = Vec::new();
+        for (id, (entity, text)) in &after {
+            match before.get(id) {
+                None => changes.push((
+                    *id,
+                    BlockChange::Added {
+                        entity: *entity,
+                        text: text.clone(),
+                    },
+                )),
+                Some((_, was)) if was != text => changes.push((
+                    *id,
+                    BlockChange::Edited {
+                        entity: *entity,
+                        from: was.clone(),
+                        to: text.clone(),
+                    },
+                )),
+                Some(_) => {}
+            }
+        }
+        for (id, (entity, text)) in &before {
+            if !after.contains_key(id) {
+                changes.push((
+                    *id,
+                    BlockChange::Removed {
+                        entity: *entity,
+                        text: text.clone(),
+                    },
+                ));
+            }
+        }
+        changes.sort_by_key(|(id, _)| *id);
+        Ok(changes)
     }
 
     /// The blocks of the content with this digest, as a scan of the graph

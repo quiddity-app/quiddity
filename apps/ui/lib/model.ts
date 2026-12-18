@@ -430,6 +430,24 @@ export interface AuditLog {
   events: AuditEvent[];
   /** How many changes there are in all, bookkeeping apart. */
   eventsTotal: number;
+  /** The commits still in history, newest first, cut short at a limit. */
+  commits: AuditCommit[];
+  commitsTotal: number;
+}
+
+/** A commit still in history. Its record lives in the document, so it outlasts the op log it was cut from. */
+export interface AuditCommit {
+  node: string;
+  device: string | null;
+  deviceName: string | null;
+  at: string;
+  /** The entity it touched, when only one. */
+  entity: { id: EntityId; title: string } | null;
+  beginsSession: boolean;
+  /** Whether its content is written down, so what it held can still be read after the op log is gone. */
+  hasContent: boolean;
+  /** Whether the op log has lost its changes: only the record is left. */
+  dropped: boolean;
 }
 
 /** What one node (a replica that edited) did, and what has been lost of it. */

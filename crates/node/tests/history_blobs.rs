@@ -387,3 +387,73 @@ async fn a_commit_with_a_chunk_missing_is_written_again() {
     assert_eq!((done.written, done.kept), (1, 1));
     assert!(store.read_content(digest).await.is_ok());
 }
+
+/// What changed between two commits' contents is read from the blobs alone:
+/// added, edited and removed blocks, and a first commit adds everything.
+#[tokio::test]
+async fn changes_between_contents_are_read_from_the_blobs() {
+    use quiddity_node::history_blobs::BlockChange;
+
+    let (_dir, blobs) = blobs().await;
+    let graph = Graph::new_as(NodeId::new(1));
+    let page = graph.create_block(None, None, "Page").unwrap();
+    let gone = graph.create_block(Some(page), None, "gone").unwrap();
+    let edited = graph.create_block(Some(page), None, "before").unwrap();
+    graph.commit();
+    let first = blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+    graph.set_text(edited, "after").unwrap();
+    graph.delete_block(gone).unwrap();
+    let added = graph.create_block(Some(page), None, "new").unwrap();
+    graph.commit();
+    let second = blobs
+        .put_content(&Content::of(&graph).unwrap())
+        .await
+        .unwrap();
+
+    let all = blobs.changes_between(None, first).await.unwrap();
+    assert_eq!(all.len(), 3);
+    assert!(
+        all.iter()
+            .all(|(_, c)| matches!(c, BlockChange::Added { entity, .. } if *entity == page))
+    );
+
+    let changes: std::collections::BTreeMap<_, _> = blobs
+        .changes_between(Some(first), second)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(changes.len(), 3, "the page itself didn't change");
+    assert_eq!(
+        changes[&edited],
+        BlockChange::Edited {
+            entity: page,
+            from: "before".into(),
+            to: "after".into()
+        }
+    );
+    assert_eq!(
+        changes[&gone],
+        BlockChange::Removed {
+            entity: page,
+            text: "gone".into()
+        }
+    );
+    assert_eq!(
+        changes[&added],
+        BlockChange::Added {
+            entity: page,
+            text: "new".into()
+        }
+    );
+    assert!(
+        blobs
+            .changes_between(Some(first), first)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
