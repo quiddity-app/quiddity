@@ -35,6 +35,8 @@ pub struct AuditLog {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditCommit {
+    /// The commit's key as the shell reads it, for asking what it changed.
+    pub key: String,
     pub node: String,
     pub device: Option<String>,
     pub device_name: Option<String>,
@@ -165,6 +167,7 @@ impl View {
                 .into_iter()
                 .take(limit)
                 .map(|c| AuditCommit {
+                    key: c.key.to_string(),
                     node: c.key.node.get().to_string(),
                     device_name: c
                         .device
@@ -278,6 +281,8 @@ mod tests {
             .expect("the edit touched one entity");
         assert_eq!(commit.entity.as_ref().unwrap().title, "Page edited");
         assert!(commit.at.parse::<jiff::Timestamp>().is_ok());
+        let key: quiddity_core::CommitKey = commit.key.parse().expect("the shell reads this form");
+        assert_eq!(key.node.get().to_string(), commit.node);
         assert_eq!(commit.device.as_deref(), Some("named"));
         assert_eq!(
             commit.device_name.as_deref(),

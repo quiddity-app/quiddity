@@ -437,6 +437,8 @@ export interface AuditLog {
 
 /** A commit still in history. Its record lives in the document, so it outlasts the op log it was cut from. */
 export interface AuditCommit {
+  /** Names the commit when asking the shell what it changed. */
+  key: string;
   node: string;
   device: string | null;
   deviceName: string | null;
@@ -449,6 +451,18 @@ export interface AuditCommit {
   /** Whether the op log has lost its changes: only the record is left. */
   dropped: boolean;
 }
+
+/** What a commit changed from the commit before it, read by the shell from the blobs kept for it. */
+export interface CommitChanges {
+  /** The commit it was measured from, if it has one before it. */
+  from: string | null;
+  changes: CommitChange[];
+}
+
+export type CommitChange =
+  | { kind: 'added'; block: string; entity: string; text: string }
+  | { kind: 'removed'; block: string; entity: string; text: string }
+  | { kind: 'edited'; block: string; entity: string; from: string; to: string };
 
 /** What one node (a replica that edited) did, and what has been lost of it. */
 export interface AuditNode {

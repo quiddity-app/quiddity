@@ -29,6 +29,7 @@
     "allow-allow-device",
     "allow-put-blob",
     "allow-get-blob",
+    "allow-commit-changes",
     "allow-set-entity-open",
     "allow-flushed",
     "allow-updates-supported",

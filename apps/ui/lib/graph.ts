@@ -28,6 +28,7 @@ import type {
   Start,
   Stats,
   AuditLog,
+  CommitChanges,
   Summary,
   TitleHit,
 } from './model';
@@ -63,6 +64,11 @@ export interface Backend {
   /** The bytes with this hash. Rejects if this device doesn't have them (yet):
    * another device may have them, and they arrive when it is reached. */
   getBlob?(hash: string): Promise<Uint8Array>;
+  /** What a commit changed, read from the blobs the shell keeps for it, so
+   * it works where compaction has dropped the changes themselves. Rejects
+   * with the reason if this device doesn't have them (yet). Only the app
+   * keeps blobs. */
+  commitChanges?(key: string): Promise<CommitChanges>;
   /** Why the graph on this device couldn't be opened, if it couldn't. Only
    * the app has a graph on disk to fail to open. */
   startupProblem?(): Promise<Problem | null>;
@@ -446,6 +452,20 @@ export class Graph {
   async readFile(hash: string): Promise<Uint8Array> {
     try {
       return await this.backend.getBlob!(hash);
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Whether a commit's changes can be read: only where the shell keeps the
+   * blobs they are written to. */
+  canReadCommits = () => this.backend.commitChanges !== undefined;
+
+  /** What a commit changed, from the shell. Rejects with a message the user
+   * can read. */
+  async commitChanges(key: string): Promise<CommitChanges> {
+    try {
+      return await this.backend.commitChanges!(key);
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error));
     }

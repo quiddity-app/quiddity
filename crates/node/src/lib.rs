@@ -36,7 +36,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use events::{Events, Level};
-pub use history_blobs::{EntityContent, Written};
+pub use history_blobs::{
+    BlockChange, ChangeReport, CommitChanges, CommitChangesError, CommitChangesReport,
+    EntityContent, Written, commit_changes,
+};
 use iroh::endpoint::{
     Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError, presets,
 };
@@ -999,6 +1002,22 @@ impl Peer {
             return Ok(Written::default());
         }
         self.write_contents(&commits).await
+    }
+
+    /// What a commit changed, as the UI reads it, from the blobs written for
+    /// it and the commit before it (see [`history_blobs::commit_changes`]).
+    /// `key` is a commit's key as [`CommitKey`] writes it. It is a method of
+    /// the peer, which holds the blob store, so a caller need only hold the
+    /// peer, not the session that opened the graph.
+    pub async fn commit_changes(
+        &self,
+        key: &str,
+    ) -> Result<CommitChangesReport, CommitChangesError> {
+        let key = key
+            .parse::<CommitKey>()
+            .map_err(|()| CommitChangesError::NotACommit(key.to_owned()))?;
+        let blobs = self.blobs().ok_or(CommitChangesError::NoBlobs)?;
+        Ok(commit_changes(self.graph(), &blobs, key).await?.into())
     }
 
     /// The blob store, if this peer keeps one.

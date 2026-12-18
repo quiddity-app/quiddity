@@ -91,6 +91,8 @@ pub enum Error {
     NotBytes,
     #[error("{0}")]
     Blob(#[from] quiddity_node::blobs::BlobError),
+    #[error("{0}")]
+    CommitChanges(#[from] quiddity_node::CommitChangesError),
     #[error("this device keeps no binaries")]
     NoBlobs,
     #[error("the graph opened, so there is nothing to recover from")]

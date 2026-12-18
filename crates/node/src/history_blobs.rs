@@ -14,7 +14,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use quiddity_core::{BlockId, Chunk, ChunkBlock, Commit, Content, Digest, Error, Graph, Scanned};
+use quiddity_core::{
+    BlockId, Chunk, ChunkBlock, Commit, CommitKey, Content, Digest, Error, Graph, Scanned, parents,
+};
+use serde::Serialize;
 
 use crate::blobs::{BlobError, Blobs, Hash};
 
@@ -40,6 +43,127 @@ pub enum BlockChange {
         from: String,
         to: String,
     },
+}
+
+/// What went wrong reading what a commit changed.
+#[derive(Debug, thiserror::Error)]
+pub enum CommitChangesError {
+    #[error("the graph has no commit {0}: tidying may have folded it away")]
+    NoSuchCommit(CommitKey),
+    /// The content hasn't been written for it yet, or it hasn't reached this
+    /// device.
+    #[error("commit {0} has no content written on this device yet")]
+    NoContent(CommitKey),
+    #[error("{0:?} is not a commit")]
+    NotACommit(String),
+    #[error("this device keeps no binaries")]
+    NoBlobs,
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+}
+
+/// What a commit changed from the commit before it: [`commit_changes`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct CommitChanges {
+    /// The commit it was measured from, or `None` where the commit has no
+    /// commit before it, so that it adds everything it holds.
+    pub from: Option<CommitKey>,
+    pub changes: Vec<(BlockId, BlockChange)>,
+}
+
+/// [`CommitChanges`] as the UI reads it: IDs as strings, and each change
+/// tagged with what happened to the block.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitChangesReport {
+    /// The commit it was measured from, as [`CommitKey`] writes it.
+    pub from: Option<String>,
+    pub changes: Vec<ChangeReport>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ChangeReport {
+    Added {
+        block: String,
+        entity: String,
+        text: String,
+    },
+    Removed {
+        block: String,
+        entity: String,
+        text: String,
+    },
+    Edited {
+        block: String,
+        entity: String,
+        from: String,
+        to: String,
+    },
+}
+
+impl From<CommitChanges> for CommitChangesReport {
+    fn from(read: CommitChanges) -> Self {
+        Self {
+            from: read.from.map(|k| k.to_string()),
+            changes: read
+                .changes
+                .into_iter()
+                .map(|(id, change)| {
+                    let block = id.to_string();
+                    match change {
+                        BlockChange::Added { entity, text } => ChangeReport::Added {
+                            block,
+                            entity: entity.to_string(),
+                            text,
+                        },
+                        BlockChange::Removed { entity, text } => ChangeReport::Removed {
+                            block,
+                            entity: entity.to_string(),
+                            text,
+                        },
+                        BlockChange::Edited { entity, from, to } => ChangeReport::Edited {
+                            block,
+                            entity: entity.to_string(),
+                            from,
+                            to,
+                        },
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What the commit `key` changed, read from the blobs alone, so that it works
+/// once the op log that made the commit is gone.
+///
+/// It is measured from the commit's parent in history (see [`parents`]); a
+/// commit that merges two has the first by key. Tidying folds commits into the
+/// one after, so the parent is the newest kept commit before this one, and what
+/// was folded between them is counted as this commit's.
+pub async fn commit_changes(
+    graph: &Graph,
+    blobs: &Blobs,
+    key: CommitKey,
+) -> Result<CommitChanges, CommitChangesError> {
+    let commits = graph.commits();
+    let commit = commits
+        .iter()
+        .find(|c| c.key == key)
+        .ok_or(CommitChangesError::NoSuchCommit(key))?;
+    let parents = parents(&commits, commit);
+    let from = parents.first().copied();
+    let content_of = |wanted: CommitKey| {
+        commits
+            .iter()
+            .find(|c| c.key == wanted)
+            .and_then(|c| c.content)
+            .ok_or(CommitChangesError::NoContent(wanted))
+    };
+    let before = from.map(content_of).transpose()?;
+    let changes = blobs.changes_between(before, content_of(key)?).await?;
+    Ok(CommitChanges { from, changes })
 }
 
 /// One entity's blocks, as a commit's content holds them.
