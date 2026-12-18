@@ -29,6 +29,7 @@ import type {
   Stats,
   AuditLog,
   CommitChanges,
+  EntityHistoryLog,
   Summary,
   TitleHit,
 } from './model';
@@ -259,6 +260,9 @@ export class Graph {
 
   /** The retained history by node and by entity. */
   audit = () => this.read<AuditLog>('audit', () => this.replica.audit());
+  /** What the retained history says about one entity, all of its changes. */
+  entityAudit = (id: EntityId) =>
+    this.read<EntityHistoryLog>(`ea:${id}`, () => this.replica.entityAudit(id));
   connections = () =>
     this.read<Connections>('connections', () => this.replica.connections());
   favourites = () =>

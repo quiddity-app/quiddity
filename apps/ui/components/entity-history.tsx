@@ -12,19 +12,14 @@ import type { EntityId } from '@/lib/model';
 import { useRead } from '@/lib/use-graph';
 
 function History({ id }: Readonly<{ id: EntityId }>) {
-  const log = useRead((g) => g.audit());
-  const row = log.entities.find((e) => e.id === id);
-  const events = log.events.filter((e) => e.entities.some((r) => r.id === id));
+  const log = useRead((g) => g.entityAudit(id));
+  const row = log.entity;
   const names = new Map(log.nodes.map((n) => [n.node, nodeName(n)]));
-  const dropped = log.nodes.reduce((n, node) => n + node.droppedOps, 0);
-  // The log lists only the newest changes, so an entity's older ones may be
-  // retained and still not be here.
-  const cut = log.events.length < log.eventsTotal;
   return (
     <div className="space-y-2 p-3 text-sm">
       <p role="status" className="text-ink-secondary">
         {log.compacted
-          ? `History has been compacted: ${count(dropped, 'earlier operation has', 'earlier operations have')} been dropped, so older edits may be missing.`
+          ? `History has been compacted: ${count(log.droppedOps, 'earlier operation has', 'earlier operations have')} been dropped, so older edits may be missing.`
           : 'History has not been compacted: every change is kept.'}
       </p>
       {row ? (
@@ -37,9 +32,9 @@ function History({ id }: Readonly<{ id: EntityId }>) {
       ) : (
         <p>No retained edits to this entity.</p>
       )}
-      {events.length > 0 ? (
+      {log.events.length > 0 ? (
         <ul>
-          {events.map((event) => (
+          {log.events.map((event) => (
             <li
               key={`${event.node}:${event.counter}`}
               className="border-b border-border py-1 coarse:py-3"
@@ -51,20 +46,13 @@ function History({ id }: Readonly<{ id: EntityId }>) {
           ))}
         </ul>
       ) : null}
-      {cut ? (
-        <p className="text-ink-secondary">
-          Only changes to the graph among the newest {log.events.length} of{' '}
-          {log.eventsTotal} retained are searched, so older edits to this entity
-          may be missing.
-        </p>
-      ) : null}
     </div>
   );
 }
 
 /**
  * The right pane's audit log of the main entity (`View.entityHistory`): the
- * Audit log page's rows for it. The header sits outside the region that
+ * history of it that the graph retains (`Graph::entity_audit`). The header sits outside the region that
  * suspends so it can always be closed.
  */
 export function EntityHistory({ id }: Readonly<{ id: EntityId }>) {
