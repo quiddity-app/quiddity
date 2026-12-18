@@ -13,7 +13,7 @@ pinact = { version = "5.0.2", lazy = true }
 # What CI and the testing in AGENTS.md run. cargo-binstall makes mise fetch
 # these prebuilt rather than compile them.
 cargo-binstall = "1.30.0"
-"cargo:cargo-nextest" = "0.9.152"
+"cargo:cargo-nextest" = "0.9.154"
 "cargo:cargo-llvm-cov" = "0.9.4"
 "cargo:cargo-mutants" = "27.1.0"
 "cargo:cargo-fuzz" = "0.13.2"

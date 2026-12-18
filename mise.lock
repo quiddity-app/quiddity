@@ -65,9 +65,9 @@ backend = "cargo:cargo-mutants"
 specifiers = ["27.1.0"]
 
 [[tools."cargo:cargo-nextest"]]
-version = "0.9.152"
+version = "0.9.154"
 backend = "cargo:cargo-nextest"
-specifiers = ["0.9.152"]
+specifiers = ["0.9.154"]
 
 [[tools."cargo:gungraun-runner"]]
 version = "0.20.1"
