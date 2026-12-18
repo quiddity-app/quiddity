@@ -152,6 +152,12 @@ impl Replica {
         js(&self.view.audit()?)
     }
 
+    /// What the retained history says about one entity, every change of it.
+    #[wasm_bindgen(js_name = entityAudit)]
+    pub fn entity_audit(&self, id: &str) -> Result<JsValue, JsError> {
+        js(&self.view.entity_audit(id)?)
+    }
+
     /// The devices the graph lists, most recently seen first.
     pub fn devices(&self) -> Result<JsValue, JsError> {
         js(&self.view.devices())

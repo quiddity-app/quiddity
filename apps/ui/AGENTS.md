@@ -186,9 +186,10 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   are `pageGraph` in `lib/page-graph.ts` (`docs/Page graph.md`). The sr-only links
   have no size, so a test focuses one and presses Enter.
 - **Show Entity History** toggles `View.entityHistory` (`history=1`), which
-  `RightPane` draws below the page graph as `EntityHistory`. It filters the same
-  `audit()` read the Audit log page uses to `main` (no per-entity query), so it
-  only sees the newest `EVENT_LIMIT` changes, and says so when they were cut.
+  `RightPane` draws below the page graph as `EntityHistory`, from
+  `entityAudit(id)` (`Graph::entity_audit`): all of that entity's retained
+  changes, not capped at `EVENT_LIMIT`. It scans the whole op log, as the page
+  does, so it is read again after each edit while the pane is open.
 - **The same component hears the app's native menu** (`lib/menu.ts`): the shell
   sends one string on the `menu` event (`delete-entity`, `check-for-updates`, `about`, or `go:<path>` for an
   entrypoint; anything else is ignored), and the page tells the shell

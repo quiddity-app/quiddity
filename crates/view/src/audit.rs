@@ -5,10 +5,12 @@
 //! counts: entities by title, nodes by the device that claimed them and the
 //! name a person gave it.
 
-use quiddity_core::{Audit, Session};
+use quiddity_core::{
+    Audit, BlockId, CommitAudit, Device, EntityAudit, EntityHistory, Event, NodeAudit, Session,
+};
 use serde::Serialize;
 
-use crate::{Result, View};
+use crate::{Error, Result, View};
 
 /// How many changes [`View::audit`] lists. A long-lived graph holds hundreds of
 /// thousands, and the page only shows the newest.
@@ -100,7 +102,99 @@ pub struct AuditEvent {
     pub structure: bool,
 }
 
+/// What the retained history says about one entity. Unlike [`AuditLog`] it
+/// lists every change, so none is lost to [`EVENT_LIMIT`].
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityHistoryLog {
+    pub compacted: bool,
+    /// Operations compaction threw away, over every node.
+    pub dropped_ops: u64,
+    /// The entity's row, if any change or commit of it is retained.
+    pub entity: Option<AuditEntity>,
+    /// The nodes that edited it.
+    pub nodes: Vec<AuditNode>,
+    /// Every retained change that edited it, newest first.
+    pub events: Vec<AuditEvent>,
+    pub commits: Vec<AuditCommit>,
+}
+
 impl View {
+    /// The retained history of one entity.
+    pub fn entity_audit(&self, id: &str) -> Result<EntityHistoryLog> {
+        let id: BlockId = id.parse().map_err(|_| Error::NotAnEntity(id.to_owned()))?;
+        let EntityHistory {
+            compacted,
+            dropped_ops,
+            entity,
+            nodes,
+            events,
+            commits,
+        } = self.graph.entity_audit(id);
+        let devices = self.graph.devices();
+        Ok(EntityHistoryLog {
+            compacted,
+            dropped_ops,
+            entity: entity.map(|e| self.audit_entity(e)),
+            nodes: nodes.into_iter().map(|n| audit_node(&devices, n)).collect(),
+            events: events.into_iter().map(|e| self.audit_event(e)).collect(),
+            commits: commits
+                .into_iter()
+                .map(|c| self.audit_commit(&devices, c))
+                .collect(),
+        })
+    }
+
+    fn entity_ref_or_id(&self, id: BlockId) -> crate::EntityRef {
+        self.entity_ref(id).unwrap_or_else(|_| crate::EntityRef {
+            id: id.to_string(),
+            title: id.to_string(),
+        })
+    }
+
+    fn audit_entity(&self, e: EntityAudit) -> AuditEntity {
+        let r = self.entity_ref_or_id(e.entity);
+        AuditEntity {
+            id: r.id,
+            title: r.title,
+            live: self.graph.contains(e.entity),
+            edits: e.edits,
+            nodes: e.nodes.iter().map(|n| n.get().to_string()).collect(),
+            first: when(e.first),
+            last: when(e.last),
+            commits_kept: e.commits_kept,
+        }
+    }
+
+    fn audit_event(&self, e: Event) -> AuditEvent {
+        AuditEvent {
+            node: e.node.get().to_string(),
+            counter: e.counter,
+            ops: e.ops,
+            at: when(e.at),
+            entities: e
+                .entities
+                .into_iter()
+                .map(|id| self.entity_ref_or_id(id))
+                .collect(),
+            structure: e.structure,
+        }
+    }
+
+    fn audit_commit(&self, devices: &[Device], c: CommitAudit) -> AuditCommit {
+        AuditCommit {
+            key: c.key.to_string(),
+            node: c.key.node.get().to_string(),
+            device_name: device_name(devices, c.device.as_ref()),
+            device: c.device,
+            at: c.at.to_string(),
+            entity: c.entity.map(|id| self.entity_ref_or_id(id)),
+            begins_session: c.session == Session::Begins,
+            has_content: c.content.is_some(),
+            dropped: c.dropped,
+        }
+    }
+
     /// The retained history by node and by entity.
     pub fn audit(&self) -> Result<AuditLog> {
         self.audit_listing(EVENT_LIMIT)
@@ -115,87 +209,52 @@ impl View {
             commits,
         } = self.graph.audit();
         let devices = self.graph.devices();
-        let when = |t: Option<jiff::Timestamp>| t.map(|t| t.to_string());
-        let entity_ref = |id| {
-            self.entity_ref(id).unwrap_or_else(|_| crate::EntityRef {
-                id: id.to_string(),
-                title: id.to_string(),
-            })
-        };
         Ok(AuditLog {
             compacted,
-            nodes: nodes
-                .into_iter()
-                .map(|n| AuditNode {
-                    node: n.node.get().to_string(),
-                    device_name: n
-                        .device
-                        .as_ref()
-                        .and_then(|d| devices.iter().find(|x| x.id == *d))
-                        .and_then(|d| d.name.clone()),
-                    device: n.device,
-                    retained_ops: n.retained_ops,
-                    dropped_ops: n.dropped_ops,
-                    text: n.text,
-                    structure: n.structure,
-                    bookkeeping: n.bookkeeping,
-                    untimed: n.untimed,
-                    first: when(n.first),
-                    last: when(n.last),
-                    commits_kept: n.commits_kept,
-                    commits_folded: n.commits_folded,
-                })
-                .collect(),
-            entities: entities
-                .into_iter()
-                .map(|e| {
-                    let r = entity_ref(e.entity);
-                    AuditEntity {
-                        id: r.id,
-                        title: r.title,
-                        live: self.graph.contains(e.entity),
-                        edits: e.edits,
-                        nodes: e.nodes.iter().map(|n| n.get().to_string()).collect(),
-                        first: when(e.first),
-                        last: when(e.last),
-                        commits_kept: e.commits_kept,
-                    }
-                })
-                .collect(),
+            nodes: nodes.into_iter().map(|n| audit_node(&devices, n)).collect(),
+            entities: entities.into_iter().map(|e| self.audit_entity(e)).collect(),
             commits_total: commits.len(),
             commits: commits
                 .into_iter()
                 .take(limit)
-                .map(|c| AuditCommit {
-                    key: c.key.to_string(),
-                    node: c.key.node.get().to_string(),
-                    device_name: c
-                        .device
-                        .as_ref()
-                        .and_then(|d| devices.iter().find(|x| x.id == *d))
-                        .and_then(|d| d.name.clone()),
-                    device: c.device,
-                    at: c.at.to_string(),
-                    entity: c.entity.map(entity_ref),
-                    begins_session: c.session == Session::Begins,
-                    has_content: c.content.is_some(),
-                    dropped: c.dropped,
-                })
+                .map(|c| self.audit_commit(&devices, c))
                 .collect(),
             events_total: events.len(),
             events: events
                 .into_iter()
                 .take(limit)
-                .map(|e| AuditEvent {
-                    node: e.node.get().to_string(),
-                    counter: e.counter,
-                    ops: e.ops,
-                    at: when(e.at),
-                    entities: e.entities.into_iter().map(entity_ref).collect(),
-                    structure: e.structure,
-                })
+                .map(|e| self.audit_event(e))
                 .collect(),
         })
+    }
+}
+
+fn when(t: Option<jiff::Timestamp>) -> Option<String> {
+    t.map(|t| t.to_string())
+}
+
+/// What a person calls the device, if the graph lists it and someone named it.
+fn device_name(devices: &[Device], device: Option<&String>) -> Option<String> {
+    device
+        .and_then(|d| devices.iter().find(|x| x.id == *d))
+        .and_then(|d| d.name.clone())
+}
+
+fn audit_node(devices: &[Device], n: NodeAudit) -> AuditNode {
+    AuditNode {
+        node: n.node.get().to_string(),
+        device_name: device_name(devices, n.device.as_ref()),
+        device: n.device,
+        retained_ops: n.retained_ops,
+        dropped_ops: n.dropped_ops,
+        text: n.text,
+        structure: n.structure,
+        bookkeeping: n.bookkeeping,
+        untimed: n.untimed,
+        first: when(n.first),
+        last: when(n.last),
+        commits_kept: n.commits_kept,
+        commits_folded: n.commits_folded,
     }
 }
 
@@ -320,5 +379,45 @@ mod tests {
         let log = v.audit().unwrap();
         assert_eq!(log.nodes[0].device.as_deref(), Some("named"));
         assert_eq!(log.nodes[0].device_name.as_deref(), Some("Laptop"));
+    }
+
+    /// An entity's history is named, and holds every one of its changes, past
+    /// the limit that the whole log's listing keeps to.
+    #[test]
+    fn an_entity_lists_all_its_changes() {
+        let mut page = None;
+        let v = view_with(|g| {
+            page = Some(g.create_block(None, None, "Page").unwrap());
+            for node in 1..=5 {
+                let other = Graph::new_as(NodeId::new(node + 1000));
+                other
+                    .import(&g.updates_since(&Version::default()).unwrap())
+                    .unwrap();
+                other
+                    .set_text(page.unwrap(), &format!("Page edited {node}"))
+                    .unwrap();
+                other.commit();
+                g.import(&other.updates_since(&g.version()).unwrap())
+                    .unwrap();
+            }
+        });
+        let id = page.unwrap().to_string();
+        let log = v.audit_listing(3).unwrap();
+        assert_eq!(log.events.len(), 3, "the page's listing is cut");
+
+        let history = v.entity_audit(&id).unwrap();
+        assert!(!history.compacted);
+        assert_eq!(history.dropped_ops, 0);
+        assert_eq!(history.events.len(), 6, "made once, edited five times");
+        assert_eq!(history.events[0].entities[0].title, "Page edited 5");
+        let row = history.entity.unwrap();
+        assert_eq!((row.id, row.edits, row.live), (id, 6, true));
+        assert_eq!(history.nodes.len(), 6);
+    }
+
+    #[test]
+    fn something_that_is_not_an_entity_id_is_refused() {
+        let v = view_with(|_| {});
+        assert!(v.entity_audit("not an id").is_err());
     }
 }

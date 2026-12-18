@@ -110,7 +110,62 @@ pub struct Audit {
     pub commits: Vec<CommitAudit>,
 }
 
+/// What the retained history says about one entity: [`Graph::entity_audit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityHistory {
+    /// Whether compaction has thrown any of the op log away.
+    pub compacted: bool,
+    /// Operations compaction has thrown away, over every node: what any of
+    /// them did to this entity before then is gone.
+    pub dropped_ops: u64,
+    /// The entity's row of the report, if it has an edit or a kept commit.
+    pub entity: Option<EntityAudit>,
+    /// The nodes that edited it, with what each lost.
+    pub nodes: Vec<NodeAudit>,
+    /// Every retained change that edited its text, newest first. Unlike
+    /// [`Audit::events`] this isn't cut short.
+    pub events: Vec<Event>,
+    /// The commits kept that touched only this entity, newest first.
+    pub commits: Vec<CommitAudit>,
+}
+
 impl Graph {
+    /// Reports what the retained history says about one entity.
+    ///
+    /// It reads the whole op log, as [`Graph::audit`] does, but keeps only the
+    /// entity's changes, so none of them is lost to a limit on how many are
+    /// listed.
+    #[must_use]
+    pub fn entity_audit(&self, id: BlockId) -> EntityHistory {
+        let Audit {
+            compacted,
+            nodes,
+            entities,
+            events,
+            commits,
+        } = self.audit();
+        let dropped_ops = nodes.iter().map(|n| n.dropped_ops).sum();
+        let entity = entities.into_iter().find(|e| e.entity == id);
+        let edited_by = entity.as_ref().map(|e| e.nodes.clone()).unwrap_or_default();
+        EntityHistory {
+            compacted,
+            dropped_ops,
+            entity,
+            nodes: nodes
+                .into_iter()
+                .filter(|n| edited_by.contains(&n.node))
+                .collect(),
+            events: events
+                .into_iter()
+                .filter(|e| e.entities.contains(&id))
+                .collect(),
+            commits: commits
+                .into_iter()
+                .filter(|c| c.entity == Some(id))
+                .collect(),
+        }
+    }
+
     /// Reports the retained history by node and by entity.
     #[must_use]
     pub fn audit(&self) -> Audit {
@@ -479,5 +534,65 @@ mod tests {
         assert_eq!(kept(&other), 1);
         other.fold_commits(&[commits[0].key]).unwrap();
         assert_eq!(kept(&other), 0);
+    }
+
+    /// One entity's history holds only its own changes and commits, however
+    /// many others there are, and the nodes that made them.
+    #[test]
+    fn an_entity_has_only_its_own_history() {
+        let main = Graph::new_as(NodeId::new(1));
+        let a = main.create_block(None, None, "A").unwrap();
+        let b = main.create_block(None, None, "B").unwrap();
+        main.commit();
+        let other = Graph::new_as(NodeId::new(2));
+        other
+            .import(&main.updates_since(&Version::default()).unwrap())
+            .unwrap();
+        other.set_text(a, "A edited").unwrap();
+        other.commit();
+        let commits = other
+            .cut_commits(NodeId::new(2), Session::Begins, Timestamp::UNIX_EPOCH)
+            .unwrap();
+        for commit in &commits {
+            other.record_commit(commit).unwrap();
+        }
+        main.import(&other.updates_since(&main.version()).unwrap())
+            .unwrap();
+
+        let history = other.entity_audit(a);
+        assert!(!history.compacted);
+        assert_eq!(history.dropped_ops, 0);
+        assert_eq!(history.entity.as_ref().unwrap().entity, a);
+        assert_eq!(
+            history.nodes.iter().map(|n| n.node).collect::<Vec<_>>(),
+            [NodeId::new(1), NodeId::new(2)]
+        );
+        assert!(!history.events.is_empty());
+        assert!(history.events.iter().all(|e| e.entities.contains(&a)));
+        assert!(history.commits.iter().all(|c| c.entity == Some(a)));
+        assert_eq!(history.commits.len(), 1);
+
+        // B was made by node 1 alone, and no commit of it was kept.
+        let history = other.entity_audit(b);
+        assert_eq!(history.nodes.len(), 1);
+        assert_eq!(history.nodes[0].node, NodeId::new(1));
+        assert!(history.events.iter().all(|e| e.entities.contains(&b)));
+        assert!(history.commits.is_empty());
+    }
+
+    /// An entity with no retained edit has no row, and nothing listed.
+    #[test]
+    fn an_entity_with_nothing_retained_has_an_empty_history() {
+        let (graph, a, _) = graph_with_two_edits();
+        let compacted =
+            Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap();
+        let history = compacted.entity_audit(BlockId::from_parts(9, 9));
+        assert!(history.compacted);
+        assert!(history.dropped_ops > 0);
+        assert_eq!(history.entity, None);
+        assert!(
+            history.nodes.is_empty() && history.events.is_empty() && history.commits.is_empty()
+        );
+        assert!(compacted.entity_audit(a).entity.is_some());
     }
 }

@@ -502,6 +502,20 @@ export interface AuditEntity {
   commitsKept: number;
 }
 
+/** What the retained history says about one entity: every change of it, not only the newest. */
+export interface EntityHistoryLog {
+  compacted: boolean;
+  /** Operations compaction threw away, over every node. */
+  droppedOps: number;
+  /** Its row, if any change or commit of it is retained. */
+  entity: AuditEntity | null;
+  /** The nodes that edited it. */
+  nodes: AuditNode[];
+  /** Newest first. */
+  events: AuditEvent[];
+  commits: AuditCommit[];
+}
+
 export interface AuditEvent {
   node: string;
   counter: number;
