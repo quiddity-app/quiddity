@@ -2,6 +2,7 @@
 - The More menu is three dots to the right of the search button. [[The UI]]
 	- **Settings** opens the [[Settings page]], which leads to the rest of what is about the app rather than the graph: **Devices**, where another device is added ([[Add a device]]); **Graph counts**, **Virtual entities**, **Audit log**, **Sync** and **Consistency check** under Stats and Debugging ([[Stats and debug]]); **Check for Updates**; and **About**.
 	- **Show Page Graph** opens a [[Page graph]] in the right pane, and becomes **Hide Page Graph** while it is open. It is greyed out where there is no entity in the main pane.
+	- **Show Entity History** opens the [[Audit log]] for the entity in the main pane, in the right pane, and becomes **Hide Entity History** while it is open. It is greyed out where there is no entity in the main pane.
 	- **Delete Entity** deletes the entity in the main pane, and is greyed out where there is none (the journals, the graph). It asks first, naming the entity, and the answer that keeps it has the focus. Links to a deleted entity stay in the text, as links to nothing, and Undo brings it back. [[Links to nowhere]] [[Undo]]
 	- Escape closes it, and the arrow keys move through it.
 - On macOS the menu bar has the same things. [[The shell]]

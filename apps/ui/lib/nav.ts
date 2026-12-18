@@ -19,6 +19,8 @@ export interface View {
   link?: string | null;
   /** Whether the right pane shows the graph around the main entity. */
   pageGraph?: boolean;
+  /** Whether the right pane shows the audit log of the main entity. */
+  entityHistory?: boolean;
 }
 
 /**
@@ -81,16 +83,35 @@ export function parseView(
     open: [...new Set(open)],
     link,
     pageGraph: params.get('pagegraph') === '1',
+    entityHistory: params.get('history') === '1',
   };
 }
 
+/** The side pane's entities: one `open` each by name on a published site, else one list of IDs. */
+function setOpen(
+  params: URLSearchParams,
+  open: EntityId[],
+  names?: Names | null,
+) {
+  if (names) {
+    for (const id of open) {
+      params.append('open', names.name(id) ?? id);
+    }
+  } else if (open.length > 0) {
+    params.set('open', open.join(','));
+  }
+}
+
 export function viewHref(
-  { path, main, open, link, pageGraph }: View,
+  { path, main, open, link, pageGraph, entityHistory }: View,
   names?: Names | null,
 ): string {
   const params = new URLSearchParams();
   if (main && pageGraph) {
     params.set('pagegraph', '1');
+  }
+  if (main && entityHistory) {
+    params.set('history', '1');
   }
   if (!main && path === '/disambiguate/' && link) {
     params.set('link', link);
@@ -99,13 +120,7 @@ export function viewHref(
   if (main && !mainName) {
     params.set('id', main);
   }
-  if (names) {
-    for (const id of open) {
-      params.append('open', names.name(id) ?? id);
-    }
-  } else if (open.length > 0) {
-    params.set('open', open.join(','));
-  }
+  setOpen(params, open, names);
   const query = params.size > 0 ? `?${params}` : '';
   if (mainName) {
     return `/page/${encodeURIComponent(mainName)}/${query}`;

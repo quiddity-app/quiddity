@@ -155,6 +155,18 @@ export function MoreMenu() {
             type="button"
             role="menuitem"
             disabled={main === null}
+            className={itemClass}
+            onClick={() => {
+              setOpen(false);
+              router.push(view.toggleEntityHistory());
+            }}
+          >
+            {view.entityHistory ? 'Hide Entity History' : 'Show Entity History'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={main === null}
             className={`${itemClass} text-danger`}
             onClick={() => {
               setOpen(false);
