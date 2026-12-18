@@ -21,7 +21,31 @@ pub fn store(dir: &Path) -> Store {
     Store::new(dir, Keyring::new(keys(dir)))
 }
 
-/// Kills the server it holds when dropped, so that a failed assertion doesn't
+/// Stops a server the way a person would, with Ctrl-C, and waits for it to
+/// finish. A killed process never writes the coverage it has gathered, so a
+/// test that kills the server leaves what only the server runs (`serve`)
+/// looking untested. One that doesn't stop within a few seconds is killed.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only some tests run a server themselves")]
+pub fn interrupt(child: &mut std::process::Child) {
+    use std::time::{Duration, Instant};
+    drop(
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(child.kill());
+    drop(child.wait());
+}
+
+/// Stops the server it holds when dropped, so that a failed assertion doesn't
 /// leave it running.
 #[cfg(unix)]
 #[allow(dead_code, reason = "only some tests run a server themselves")]
@@ -30,8 +54,7 @@ pub struct Server(pub std::process::Child);
 #[cfg(unix)]
 impl Drop for Server {
     fn drop(&mut self) {
-        drop(self.0.kill());
-        drop(self.0.wait());
+        interrupt(&mut self.0);
     }
 }
 
