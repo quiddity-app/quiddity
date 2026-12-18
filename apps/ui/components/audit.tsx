@@ -25,7 +25,12 @@ const when = new Intl.DateTimeFormat(undefined, {
   timeStyle: 'short',
 });
 
-function time(at: string | null): string {
+/** `1 edit`, `2 edits`. */
+export function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function time(at: string | null): string {
   return at ? when.format(new Date(at)) : 'no time recorded';
 }
 
@@ -34,7 +39,7 @@ const cell = 'px-3 py-1 coarse:py-3';
 const numeric = `${cell} text-right tabular-nums`;
 
 /** What a node is called: its device's name if anyone gave it one, else the device or the node's ID. */
-function nodeName(node: AuditNode): string {
+export function nodeName(node: AuditNode): string {
   return node.deviceName ?? node.device?.slice(0, 8) ?? `Node ${node.node}`;
 }
 
@@ -49,7 +54,7 @@ function Retention({ log }: Readonly<{ log: AuditLog }>) {
       </h2>
       <p role="status" className="mb-2 font-medium">
         {log.compacted
-          ? `History has been compacted: ${dropped} earlier ${dropped === 1 ? 'operation has' : 'operations have'} been dropped.`
+          ? `History has been compacted: ${count(dropped, 'earlier operation has', 'earlier operations have')} been dropped.`
           : 'History has not been compacted: every change is kept.'}
       </p>
       <p className="text-ink-secondary">
@@ -57,7 +62,7 @@ function Retention({ log }: Readonly<{ log: AuditLog }>) {
         oldest first once every device that is waited for has them, and tidying
         folds commits together, so older work shows less detail, or none.{' '}
         {folded > 0
-          ? `Tidying has folded ${folded} ${folded === 1 ? 'commit' : 'commits'} away.`
+          ? `Tidying has folded ${count(folded, 'commit', 'commits')} away.`
           : null}
       </p>
     </section>
@@ -229,7 +234,7 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
       <p className="mb-2 text-ink-secondary">
         {log.events.length < log.eventsTotal
           ? `The newest ${log.events.length} of ${log.eventsTotal} retained changes.`
-          : `${log.eventsTotal} retained ${log.eventsTotal === 1 ? 'change' : 'changes'}.`}{' '}
+          : `${count(log.eventsTotal, 'retained change', 'retained changes')}.`}{' '}
         Changes that only keep the books are left out.
       </p>
       {log.events.length === 0 ? (

@@ -6,6 +6,7 @@ import Link from 'next/link';
 
 import { Region, Skeleton } from './boundary';
 import { EntityBody, EntityTitle } from './entity-view';
+import { EntityHistory } from './entity-history';
 import { PageGraph } from './page-graph';
 import { useView } from './use-view';
 import { ErrorLine, iconButtonClass, paneHeading } from './ui';
@@ -71,14 +72,16 @@ function Secondary({ id }: Readonly<{ id: EntityId }>) {
 }
 
 export function RightPane() {
-  const { main, open, pageGraph, toAllClosed } = useView();
+  const { main, open, pageGraph, entityHistory, toAllClosed } = useView();
   const graph = main !== null && pageGraph === true;
-  if (open.length === 0 && !graph) {
+  const history = main !== null && entityHistory === true;
+  if (open.length === 0 && !graph && !history) {
     return null;
   }
   return (
     <>
       {graph && <PageGraph id={main} />}
+      {history && <EntityHistory id={main} />}
       {open.length > 0 && (
         <>
           <div className="flex items-center justify-between px-3 py-2">
