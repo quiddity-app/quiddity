@@ -30,8 +30,11 @@ use tracing::{debug, error, info, warn};
 struct Cli {
     /// The graph: a directory, which holds `graph.quiddity`, or the file
     /// itself (a path that ends in `.quiddity`, or that is a file already).
+    /// `serve` takes this more than once, to serve several graphs from one
+    /// process; each is known by the name of its directory (or, for a file,
+    /// of its directory too), which must differ. Every other command takes one.
     #[arg(long, short, default_value = ".")]
-    graph: PathBuf,
+    graph: Vec<PathBuf>,
     /// Where this device keeps its key, which is not in any graph: copying a
     /// graph doesn't copy the device. By default, the platform's directory
     /// for configuration, such as `~/.config/quiddity`.
@@ -340,9 +343,9 @@ async fn export_files(
 #[cfg(unix)]
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
-/// What ends `serve`: Ctrl-C. With `export`, SIGUSR1 meanwhile writes an export
-/// there and says so on stdout, which is how a caller that sent the signal
-/// knows the export is complete.
+/// What ends `serve`: Ctrl-C. With `--export`, SIGUSR1 meanwhile writes an
+/// export of each graph that has one and says so on stdout, which is how a
+/// caller that sent the signal knows the exports are complete.
 ///
 /// It is made before `serve` says `serving`, not when `serve` starts waiting:
 /// a caller sends SIGUSR1 as soon as it has read that line, and a signal that
@@ -360,19 +363,18 @@ impl Stop {
         })
     }
 
-    async fn wait(
-        mut self,
-        peer: &Peer,
-        blobs: &Blobs,
-        export: Option<&Path>,
-    ) -> anyhow::Result<()> {
+    async fn wait(mut self, nodes: &[Node]) -> anyhow::Result<()> {
         loop {
             tokio::select! {
                 result = tokio::signal::ctrl_c() => return Ok(result?),
-                _ = self.usr1.recv() => if let Some(dir) = export { match export_replacing(peer, blobs, dir).await {
-                    Ok(written) => println!("exported {written} entities to {}", dir.display()),
-                    Err(e) => error!(error = %e, "export failed"),
-                } } else { warn!("SIGUSR1 ignored: serve was not given --export") },
+                _ = self.usr1.recv() => {
+                    if nodes.iter().all(|node| node.export.is_none()) {
+                        warn!("SIGUSR1 ignored: serve was not given --export");
+                    }
+                    for node in nodes {
+                        node.export().await;
+                    }
+                }
             }
         }
     }
@@ -387,12 +389,7 @@ impl Stop {
         Ok(Self)
     }
 
-    async fn wait(
-        self,
-        _peer: &Peer,
-        _blobs: &Blobs,
-        _export: Option<&Path>,
-    ) -> anyhow::Result<()> {
+    async fn wait(self, _nodes: &[Node]) -> anyhow::Result<()> {
         Ok(tokio::signal::ctrl_c().await?)
     }
 }
@@ -442,7 +439,7 @@ fn interrupted() -> impl Future<Output = ()> {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
-    debug!(graph = %cli.graph.display(), command = ?cli.command, "running");
+    debug!(graphs = ?cli.graph, command = ?cli.command, "running");
     let keys = match cli.config_dir.or_else(Keyring::default_dir) {
         Some(dir) => Keyring::new(dir),
         None => anyhow::bail!(
@@ -452,7 +449,38 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     // Every command that saves keeps the history of commits whose content has
     // not been written, so a one-shot save can't compact it away before `serve`
     // has written it.
-    let store = Store::new(cli.graph, keys).with_contents(quiddity_node::store::Contents::Kept);
+    let stores: Vec<Store> = cli
+        .graph
+        .into_iter()
+        .map(|graph| {
+            Store::new(graph, keys.clone()).with_contents(quiddity_node::store::Contents::Kept)
+        })
+        .collect();
+    let [store] = stores.as_slice() else {
+        // Only `serve` can hold more than one.
+        return match cli.command {
+            Command::Serve {
+                allow,
+                allow_any,
+                export,
+                debug_http,
+                net,
+            } => {
+                serve(
+                    &stores,
+                    &allowed(allow, allow_any),
+                    export.as_deref(),
+                    debug_http,
+                    net,
+                )
+                .await
+            }
+            _ => anyhow::bail!(
+                "this command takes one graph, and --graph was given {} times",
+                stores.len()
+            ),
+        };
+    };
     match cli.command {
         Command::Init { blank } => {
             store.init(blank)?;
@@ -463,19 +491,19 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 Some(file) => read_times(&file)?,
                 None => HashMap::new(),
             };
-            import(&store, &dir, &times).await?;
+            import(store, &dir, &times).await?;
         }
-        Command::DecodeNames { dry_run } => decode_names(&store, Mode::of(dry_run))?,
-        Command::Export { dir } => export(&store, &dir).await?,
+        Command::DecodeNames { dry_run } => decode_names(store, Mode::of(dry_run))?,
+        Command::Export { dir } => export(store, &dir).await?,
         Command::Snapshot { file } => {
             tokio::fs::write(&file, store.load_to_read()?.publishable_snapshot()?).await?;
             println!("wrote {}", file.display());
         }
-        Command::Names { file } => names(&store, &file).await?,
+        Command::Names { file } => names(store, &file).await?,
         Command::Gc {
             dry_run,
             grace_days,
-        } => collect_files(&store, Mode::of(dry_run), grace_days).await?,
+        } => collect_files(store, Mode::of(dry_run), grace_days).await?,
         Command::Allow { device } => {
             let graph = store.load()?;
             allow_device(&graph, &device.to_string(), jiff::Timestamp::now())?;
@@ -483,15 +511,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("{device} may connect");
         }
         Command::Id => println!("{}", store.key()?.public()),
-        Command::Identify => identify(&store)?,
-        Command::Devices => devices(&store)?,
+        Command::Identify => identify(store)?,
+        Command::Devices => devices(store)?,
         Command::Serve {
             allow,
             allow_any,
             export,
             debug_http,
             net,
-        } => serve(&store, allowed(allow, allow_any), export, debug_http, net).await?,
+        } => {
+            serve(
+                std::slice::from_ref(store),
+                &allowed(allow, allow_any),
+                export.as_deref(),
+                debug_http,
+                net,
+            )
+            .await?;
+        }
         Command::Mcp {
             allow,
             allow_any,
@@ -506,7 +543,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 Access::AddOnly
             };
             mcp_node(
-                &store,
+                store,
                 allowed(allow, allow_any),
                 access,
                 http,
@@ -519,7 +556,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             peer: id,
             addr,
             net,
-        } => sync(&store, id, addr, net).await?,
+        } => sync(store, id, addr, net).await?,
     }
     Ok(())
 }
@@ -739,47 +776,150 @@ fn devices(store: &Store) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Serves the graph until asked to stop.
-async fn serve(
-    store: &Store,
-    allowed: Allowed,
+/// A graph that `serve` holds: its store, its peer and its files, and where
+/// to export it.
+struct Node {
+    name: String,
+    store: Store,
+    peer: Peer,
+    blobs: Blobs,
+    /// Where SIGUSR1 writes this graph, if it should.
     export: Option<PathBuf>,
+}
+
+impl Node {
+    /// Writes the export, and says so.
+    async fn export(&self) {
+        let Some(dir) = &self.export else { return };
+        match export_replacing(&self.peer, &self.blobs, dir).await {
+            Ok(written) => println!("exported {written} entities to {}", dir.display()),
+            Err(e) => error!(graph = %self.name, error = %e, "export failed"),
+        }
+    }
+}
+
+/// What a graph is called: the name of its directory, or of the file's
+/// directory. A relative path is made absolute first, so `.` has a name.
+fn graph_name(store: &Store) -> anyhow::Result<String> {
+    let dir = std::path::absolute(store.dir())?;
+    let dir = if dir.extension().is_some_and(|e| e == "quiddity") || dir.is_file() {
+        dir.parent().map(Path::to_owned).unwrap_or_default()
+    } else {
+        dir
+    };
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| anyhow::anyhow!("{} has no name to know it by", store.dir().display()))
+}
+
+/// Where `name`'s export goes: `export` itself for the only graph, and a
+/// directory of its name inside for each of several.
+fn export_for(export: Option<&Path>, name: &str, graphs: usize) -> Option<PathBuf> {
+    export.map(|dir| {
+        if graphs == 1 {
+            dir.to_owned()
+        } else {
+            dir.join(name)
+        }
+    })
+}
+
+/// Serves the graphs until asked to stop.
+async fn serve(
+    stores: &[Store],
+    allowed: &Allowed,
+    export: Option<&Path>,
     debug_http: Option<SocketAddr>,
     net: Net,
 ) -> anyhow::Result<()> {
-    let me = store.key()?.public().to_string();
-    let others = store.load_to_read()?.devices().iter().any(|d| d.id != me);
-    if matches!(&allowed, Allowed::Only(only) if only.is_empty()) && !others {
-        anyhow::bail!("no device is allowed to connect: use `allow`, or --allow or --allow-any");
+    let names = names_of(stores)?;
+    let mut nodes = Vec::new();
+    for (store, name) in stores.iter().zip(names) {
+        let me = store.key()?.public().to_string();
+        let others = store.load_to_read()?.devices().iter().any(|d| d.id != me);
+        if matches!(allowed, Allowed::Only(only) if only.is_empty()) && !others {
+            anyhow::bail!(
+                "no device is allowed to connect to {name}: use `allow`, or --allow or --allow-any"
+            );
+        }
+        let (peer, blobs) = open_node(store, allowed.clone()).await?;
+        let export = export_for(export, &name, stores.len());
+        nodes.push(Node {
+            name,
+            store: store.clone(),
+            peer,
+            blobs,
+            export,
+        });
     }
-    let (peer, blobs) = open_node(store, allowed).await?;
     let stop = Stop::listen()?;
-    let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
-    let endpoint = server.endpoint();
-    match net.local {
-        Some(_) => println!(
-            "serving {} at {}",
-            endpoint.id(),
-            endpoint.bound_sockets()[0]
-        ),
-        None => println!("serving {}", endpoint.id()),
+    let mut servers = Vec::new();
+    for node in &nodes {
+        let server =
+            self::net(quiddity_node::serve(&node.peer, node.store.key()?, net.local).await)?;
+        let endpoint = server.endpoint();
+        // One graph says what it always has, so a caller that waits for the
+        // line doesn't change; several say whose each is.
+        let which = if nodes.len() == 1 {
+            String::new()
+        } else {
+            format!("{} ", node.name)
+        };
+        let at = net
+            .local
+            .map(|_| format!(" at {}", endpoint.bound_sockets()[0]))
+            .unwrap_or_default();
+        println!("serving {which}{}{at}", endpoint.id());
+        quiddity_node::save_on_change(node.peer.clone(), node.store.clone());
+        servers.push(server);
     }
-    quiddity_node::save_on_change(peer.clone(), store.clone());
     let debug = match debug_http {
         Some(addr) => {
             let listener = tokio::net::TcpListener::bind(addr).await?;
             println!("debug http at {}", listener.local_addr()?);
-            Some(debug_http::spawn(listener, peer.clone(), me))
+            let graphs = nodes
+                .iter()
+                .map(|node| {
+                    Ok(debug_http::Reported {
+                        name: node.name.clone(),
+                        peer: node.peer.clone(),
+                        device: node.store.key()?.public().to_string(),
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?;
+            Some(debug_http::spawn(listener, graphs))
         }
         None => None,
     };
-    stop.wait(&peer, &blobs, export.as_deref()).await?;
+    stop.wait(&nodes).await?;
     if let Some(debug) = debug {
         debug.abort();
     }
-    self::net(server.shutdown().await)?;
-    store.save(peer.graph())?;
-    Ok(())
+    // Each graph is saved even if another's shutdown failed: the first error
+    // is the one reported.
+    let mut result = Ok(());
+    for (node, server) in nodes.iter().zip(servers) {
+        let stopped = self::net(server.shutdown().await);
+        let saved = node.store.save(node.peer.graph());
+        result = result.and(stopped).and(saved.map_err(Into::into));
+    }
+    result
+}
+
+/// What each graph is called, which must differ.
+fn names_of(stores: &[Store]) -> anyhow::Result<Vec<String>> {
+    let names = stores
+        .iter()
+        .map(graph_name)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    for (i, name) in names.iter().enumerate() {
+        if names[..i].contains(name) {
+            anyhow::bail!(
+                "two graphs are called {name}: serve graphs in directories of different names"
+            );
+        }
+    }
+    Ok(names)
 }
 
 /// Serves the graph to an assistant over MCP, as well as to other devices.
@@ -844,6 +984,31 @@ async fn sync(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_graph_is_named_for_its_directory_or_its_files_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keys = Keyring::new(tmp.path().join("keys"));
+        let named = |path: PathBuf| graph_name(&Store::new(path, keys.clone())).unwrap();
+        assert_eq!(named(tmp.path().join("notes")), "notes");
+        // A file that isn't there yet is a file if it ends in `.quiddity`.
+        assert_eq!(named(tmp.path().join("notes/g.quiddity")), "notes");
+        // A file that is there is a file whatever it is called.
+        fs::create_dir_all(tmp.path().join("kept")).unwrap();
+        fs::write(tmp.path().join("kept/copy"), "").unwrap();
+        assert_eq!(named(tmp.path().join("kept/copy")), "kept");
+        // `.` has a name too, once it is made absolute.
+        assert!(!named(PathBuf::from(".")).is_empty());
+        assert!(graph_name(&Store::new("/", keys)).is_err());
+    }
+
+    #[test]
+    fn an_export_goes_where_it_was_said_for_one_graph_and_in_a_directory_of_its_name_for_several() {
+        let dir = Path::new("out");
+        assert_eq!(export_for(None, "a", 1), None);
+        assert_eq!(export_for(Some(dir), "a", 1), Some(dir.to_owned()));
+        assert_eq!(export_for(Some(dir), "a", 2), Some(dir.join("a")));
+    }
 
     /// A directory holding one file, to tell it from another by.
     fn export_with(dir: &Path, marker: &str) {

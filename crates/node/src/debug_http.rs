@@ -8,6 +8,7 @@
 //! proxy can reach.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -23,9 +24,22 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest request line read: far more than `GET /status HTTP/1.1`.
 const MAX_REQUEST_LINE: usize = 2048;
 
-/// Serves `peer`'s status on `listener` until the returned task is aborted.
-/// `device` is this node's own ID.
-pub fn spawn(listener: TcpListener, peer: Peer, device: String) -> JoinHandle<()> {
+/// One graph the node serves, as the debug page knows it.
+#[derive(Clone, Debug)]
+pub struct Reported {
+    /// What the graph is called in the path: `/NAME/status`.
+    pub name: String,
+    pub peer: Peer,
+    /// This node's own ID for the graph.
+    pub device: String,
+}
+
+/// Serves the status of `graphs` on `listener` until the returned task is
+/// aborted. With one graph `/` and `/status` are its status, as they always
+/// were; with several they list the names, and each graph is at `/NAME` or
+/// `/NAME/status`.
+pub fn spawn(listener: TcpListener, graphs: Vec<Reported>) -> JoinHandle<()> {
+    let graphs = Arc::new(graphs);
     tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
@@ -34,16 +48,16 @@ pub fn spawn(listener: TcpListener, peer: Peer, device: String) -> JoinHandle<()
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             };
-            let (peer, device) = (peer.clone(), device.clone());
+            let graphs = Arc::clone(&graphs);
             tokio::spawn(async move {
                 // Nothing to tell a client that has gone away.
-                drop(tokio::time::timeout(REQUEST_TIMEOUT, answer(stream, &peer, &device)).await);
+                drop(tokio::time::timeout(REQUEST_TIMEOUT, answer(stream, &graphs)).await);
             });
         }
     })
 }
 
-async fn answer(mut stream: TcpStream, peer: &Peer, device: &str) -> std::io::Result<()> {
+async fn answer(mut stream: TcpStream, graphs: &[Reported]) -> std::io::Result<()> {
     // Only the first line matters, and only as much of it as a request line can
     // be: what follows is never read.
     let mut request = Vec::new();
@@ -52,17 +66,23 @@ async fn answer(mut stream: TcpStream, peer: &Peer, device: &str) -> std::io::Re
         .await?;
     let line = String::from_utf8_lossy(&request);
     let line = line.lines().next().unwrap_or_default();
-    let (status, body) = respond(line, || {
-        // One snapshot, so that the state and the devices it rests on agree.
-        let details = peer.sync_details();
-        let connected: Vec<String> = details.connected.into_iter().map(|c| c.device).collect();
-        let listed: Vec<(String, String)> = peer
-            .graph()
-            .devices()
-            .iter()
-            .map(|d| (d.id.clone(), d.seen.to_string()))
-            .collect();
-        render(device, details.state.as_str(), &connected, &listed)
+    let names: Vec<&str> = graphs.iter().map(|g| g.name.as_str()).collect();
+    let (status, body) = respond(line, &names, |which| match which {
+        Which::Graph(i) => {
+            let graph = &graphs[i];
+            // One snapshot, so that the state and the devices it rests on agree.
+            let details = graph.peer.sync_details();
+            let connected: Vec<String> = details.connected.into_iter().map(|c| c.device).collect();
+            let listed: Vec<(String, String)> = graph
+                .peer
+                .graph()
+                .devices()
+                .iter()
+                .map(|d| (d.id.clone(), d.seen.to_string()))
+                .collect();
+            render(&graph.device, details.state.as_str(), &connected, &listed)
+        }
+        Which::Names => render_names(&names),
     });
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\
@@ -73,18 +93,48 @@ async fn answer(mut stream: TcpStream, peer: &Peer, device: &str) -> std::io::Re
     stream.shutdown().await
 }
 
+/// What a request asks for.
+#[derive(Debug, PartialEq)]
+enum Which {
+    /// The status of the graph at this position.
+    Graph(usize),
+    /// Which graphs there are.
+    Names,
+}
+
 /// The status line and body for a request line. `status` is only called for a
 /// request that is answered with it.
-fn respond(request_line: &str, status: impl FnOnce() -> String) -> (&'static str, String) {
+fn respond(
+    request_line: &str,
+    names: &[&str],
+    status: impl FnOnce(Which) -> String,
+) -> (&'static str, String) {
     let mut parts = request_line.split_whitespace();
     match (parts.next(), parts.next()) {
-        (Some("GET"), Some("/" | "/status")) => ("200 OK", status()),
-        (Some("GET"), _) => ("404 Not Found", r#"{"error":"not found"}"#.to_owned()),
+        (Some("GET"), path) => match path.and_then(|path| find(path, names)) {
+            Some(which) => ("200 OK", status(which)),
+            None => ("404 Not Found", r#"{"error":"not found"}"#.to_owned()),
+        },
         _ => (
             "405 Method Not Allowed",
             r#"{"error":"only GET"}"#.to_owned(),
         ),
     }
+}
+
+/// What `path` is, if it is anything: `/` and `/status` are the only graph's,
+/// or the names of several, and `/NAME` and `/NAME/status` are a graph's.
+fn find(path: &str, names: &[&str]) -> Option<Which> {
+    if matches!(path, "/" | "/status") {
+        return Some(if names.len() == 1 {
+            Which::Graph(0)
+        } else {
+            Which::Names
+        });
+    }
+    let name = path.strip_prefix('/')?;
+    let name = name.strip_suffix("/status").unwrap_or(name);
+    names.iter().position(|n| *n == name).map(Which::Graph)
 }
 
 /// The status as JSON: this node's ID, its sync state, the devices connected
@@ -102,6 +152,12 @@ fn render(device: &str, state: &str, connected: &[String], listed: &[(String, St
         connected.join(","),
         listed.join(",")
     )
+}
+
+/// The names of the graphs served, for a node that serves several.
+fn render_names(names: &[&str]) -> String {
+    let names: Vec<String> = names.iter().map(|n| quote(n)).collect();
+    format!(r#"{{"graphs":[{}]}}"#, names.join(","))
 }
 
 /// `text` as a JSON string.
@@ -134,10 +190,22 @@ mod tests {
     /// Sends `request` to a node serving on a loopback port, and returns
     /// everything it answers.
     async fn ask(request: &[u8]) -> String {
-        let peer = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "me");
+        ask_of(&["a"], request).await
+    }
+
+    /// [`ask`], of a node serving graphs with these names.
+    async fn ask_of(names: &[&str], request: &[u8]) -> String {
+        let graphs = names
+            .iter()
+            .map(|name| Reported {
+                name: (*name).to_owned(),
+                peer: Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "me"),
+                device: format!("me-{name}"),
+            })
+            .collect();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = spawn(listener, peer, "me".to_owned());
+        let server = spawn(listener, graphs);
         let mut stream = TcpStream::connect(addr).await.unwrap();
         stream.write_all(request).await.unwrap();
         // Having said all it will, the client waits for the answer.
@@ -160,7 +228,29 @@ mod tests {
         );
         assert_eq!(
             body,
-            r#"{"device":"me","state":"alone","connected":[],"devices":[]}"#
+            r#"{"device":"me-a","state":"alone","connected":[],"devices":[]}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn several_graphs_are_listed_and_each_has_its_own_status() {
+        let body = |response: String| response.split_once("\r\n\r\n").unwrap().1.to_owned();
+        let names = ["a", "b"];
+        assert_eq!(
+            body(ask_of(&names, b"GET / HTTP/1.1\r\n\r\n").await),
+            r#"{"graphs":["a","b"]}"#
+        );
+        for path in ["/b", "/b/status"] {
+            let request = format!("GET {path} HTTP/1.1\r\n\r\n");
+            assert!(
+                body(ask_of(&names, request.as_bytes()).await).starts_with(r#"{"device":"me-b""#),
+                "{path}"
+            );
+        }
+        assert!(
+            ask_of(&names, b"GET /c HTTP/1.1\r\n\r\n")
+                .await
+                .starts_with("HTTP/1.1 404")
         );
     }
 
@@ -227,22 +317,47 @@ mod tests {
 
     #[test]
     fn only_get_of_the_status_is_answered_with_it() {
-        let body = || "status".to_owned();
+        let body = |_| "status".to_owned();
+        let one = ["a"];
         assert_eq!(
-            respond("GET /status HTTP/1.1", body),
+            respond("GET /status HTTP/1.1", &one, body),
             ("200 OK", "status".into())
         );
-        assert_eq!(respond("GET / HTTP/1.1", body).0, "200 OK");
-        assert_eq!(respond("GET /graph HTTP/1.1", body).0, "404 Not Found");
+        assert_eq!(respond("GET / HTTP/1.1", &one, body).0, "200 OK");
         assert_eq!(
-            respond("POST /status HTTP/1.1", body).0,
-            "405 Method Not Allowed"
-        );
-        assert_eq!(respond("", body).0, "405 Method Not Allowed");
-        // The status is not worked out for a request it isn't sent to.
-        assert_eq!(
-            respond("GET /x HTTP/1.1", || unreachable!()).0,
+            respond("GET /graph HTTP/1.1", &one, body).0,
             "404 Not Found"
         );
+        assert_eq!(
+            respond("POST /status HTTP/1.1", &one, body).0,
+            "405 Method Not Allowed"
+        );
+        assert_eq!(respond("", &one, body).0, "405 Method Not Allowed");
+        // The status is not worked out for a request it isn't sent to.
+        assert_eq!(
+            respond("GET /x HTTP/1.1", &one, |_| unreachable!()).0,
+            "404 Not Found"
+        );
+    }
+
+    #[test]
+    fn a_path_is_a_graph_or_the_list_of_them() {
+        let two = ["a", "b"];
+        assert_eq!(find("/", &two), Some(Which::Names));
+        assert_eq!(find("/status", &two), Some(Which::Names));
+        assert_eq!(find("/", &["a"]), Some(Which::Graph(0)));
+        assert_eq!(find("/b", &two), Some(Which::Graph(1)));
+        assert_eq!(find("/a/status", &two), Some(Which::Graph(0)));
+        // Names are matched whole, and a name is not a path.
+        assert_eq!(find("/a/", &two), None);
+        assert_eq!(find("/a/status/x", &two), None);
+        assert_eq!(find("/c", &two), None);
+        assert_eq!(find("a", &two), None);
+        assert_eq!(find("//status", &two), None);
+    }
+
+    #[test]
+    fn names_are_quoted() {
+        assert_eq!(render_names(&["a", "b\"c"]), r#"{"graphs":["a","b\"c"]}"#);
     }
 }

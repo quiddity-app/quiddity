@@ -18,6 +18,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   installed (`Stop::listen`) before `serving` is printed**, since callers send
   the signal as soon as they read that line, and one that arrives first kills
   the node; a test reads the process's caught signals rather than racing it.
+- **`serve` takes `--graph` more than once** (`Node` in `main.rs`: store, peer,
+  blobs and export directory for each; one endpoint each, since a graph's device
+  ID is its own). A graph's name is its directory's, and two the same are
+  refused. One graph behaves as it always did (the `serving ID` line, `--export
+  DIR`, `/status`), which scripts rely on; several say `serving NAME ID`, export
+  to `DIR/NAME` and answer at `/NAME/status`. Other commands refuse more than
+  one `--graph`. `mcp` is one graph until it is changed.
 - **`serve --debug-http ADDR` is `debug_http.rs`**: a hand-written HTTP/1.1
   responder (no HTTP dependency, one request per connection, `GET /` or
   `/status` only) over tokio's `TcpListener`. It is how anything learns about a

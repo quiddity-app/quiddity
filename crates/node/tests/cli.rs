@@ -731,3 +731,159 @@ fn import_reads_the_times_it_is_given() {
     let said = run(node(&dir).arg("import").arg(&md).arg("--times").arg(&times));
     assert!(said.contains("imported 1 entities"), "{said}");
 }
+
+/// One process serves several graphs, each known by its directory's name, with
+/// an ID and a status of its own; and a command that edits one graph refuses
+/// to be pointed at two.
+#[test]
+fn serve_holds_several_graphs_at_once() {
+    use std::io::{Read, Write};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    // One device holds both, so they share its key directory.
+    let (a_id, b_id) = (
+        run(node(&a).arg("init")),
+        run(node(&b)
+            .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+            .arg("init")),
+    );
+    assert_ne!(a_id, b_id, "each graph has its own device ID");
+
+    // `node` names one graph, so the second is added after it.
+    let mut server = node(&a)
+        .arg("--graph")
+        .arg(&b)
+        .args(["serve", "--allow-any", "--local", "127.0.0.1:0"])
+        .args(["--debug-http", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(server.stdout.take().unwrap());
+    let mut lines = vec![String::new(); 3];
+    for line in &mut lines {
+        out.read_line(line).unwrap();
+    }
+    assert!(
+        lines[0].starts_with(&format!("serving a {a_id} at ")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[1].starts_with(&format!("serving b {b_id} at ")),
+        "{lines:?}"
+    );
+    let addr = lines[2].trim().strip_prefix("debug http at ").unwrap();
+    let get = |path: &str| {
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    let (list, first, second) = (get("/"), get("/a/status"), get("/b"));
+    common::interrupt(&mut server);
+
+    assert!(list.ends_with(r#"{"graphs":["a","b"]}"#), "{list}");
+    assert!(first.contains(&format!(r#""device":"{a_id}""#)), "{first}");
+    assert!(
+        second.contains(&format!(r#""device":"{b_id}""#)),
+        "{second}"
+    );
+
+    let two = node(&a)
+        .arg("--graph")
+        .arg(&b)
+        .arg("devices")
+        .output()
+        .unwrap();
+    assert!(!two.status.success());
+    assert!(
+        String::from_utf8_lossy(&two.stderr).contains("takes one graph"),
+        "{}",
+        String::from_utf8_lossy(&two.stderr)
+    );
+}
+
+/// Two graphs with one name could not be told apart in a status or an export.
+#[test]
+fn graphs_of_one_name_are_not_served_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (first, second) = (tmp.path().join("x/g"), tmp.path().join("y/g"));
+    run(node(&first).arg("init"));
+    run(node(&second).arg("init"));
+    let refused = node(&first)
+        .arg("--graph")
+        .arg(&second)
+        .args(["serve", "--allow-any", "--local", "127.0.0.1:0"])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("two graphs are called g"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+}
+
+/// With several graphs, SIGUSR1 exports each into a directory of its name.
+#[test]
+fn sigusr1_exports_each_of_several_graphs_to_its_own_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, out) = (
+        tmp.path().join("a"),
+        tmp.path().join("b"),
+        tmp.path().join("out"),
+    );
+    run(node(&a).arg("init"));
+    run(node(&b)
+        .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+        .arg("init"));
+    for (graph, page) in [(&a, "Jane"), (&b, "Joan")] {
+        let source = tmp.path().join(format!("source-{page}"));
+        fs::create_dir_all(source.join("pages")).unwrap();
+        fs::write(source.join(format!("pages/{page}.md")), "- A person\n").unwrap();
+        run(node(graph)
+            .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+            .arg("import")
+            .arg(&source));
+    }
+
+    let (printed, _) = common::serve_and_export(
+        node(&a)
+            .arg("--graph")
+            .arg(&b)
+            .args(["serve", "--allow-any", "--local", "127.0.0.1:0", "--export"])
+            .arg(&out),
+        "out/b",
+    );
+    assert!(printed.contains("exported 1 entities to"), "{printed}");
+    assert_eq!(
+        files(&out.join("a")).keys().collect::<Vec<_>>(),
+        ["entities/Jane.md"]
+    );
+    assert_eq!(
+        files(&out.join("b")).keys().collect::<Vec<_>>(),
+        ["entities/Joan.md"]
+    );
+}
+
+/// Without `--export`, SIGUSR1 is logged and does nothing, and the node goes
+/// on serving (the signal's default action would end it).
+#[test]
+fn sigusr1_without_an_export_is_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    run(node(&a).arg("init"));
+    run(node(&b)
+        .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+        .arg("init"));
+    let (printed, logged) = common::serve_and_export(
+        node(&a)
+            .arg("--graph")
+            .arg(&b)
+            .args(["serve", "--allow-any", "--local", "127.0.0.1:0"]),
+        "SIGUSR1 ignored",
+    );
+    assert!(!printed.contains("exported"), "{printed}");
+    assert!(logged.contains("--export"), "{logged}");
+}
