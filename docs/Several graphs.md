@@ -13,5 +13,6 @@
 	- Not built: renaming or deleting a graph from the app (the directory can be removed by hand while the app is closed), and moving a graph to another place.
 - In the headless node
 	- `quiddity-node --graph A --graph B serve` serves both from one process. A graph is known by the name of its directory (the file's directory, for a graph named by its file), and two with the same name are refused. Each graph has its own store, edit lock, blob store and endpoint, so each is a device with an ID of its own, as it is in the app. [[quiddity-node]] [[Identity]]
-	- With one graph everything is as it was. With several, `serving` lines say which graph they are for (`serving NAME ID`), SIGUSR1 exports each to `DIR/NAME`, and the debug page is at `/NAME/status`, with `/` listing the names. Every other command takes one graph and refuses more.
-	- Not built: the MCP server over several graphs (planned: `/NAME` over HTTP, a `graph` argument over standard input and output), and the app serving every graph in the background while showing one.
+	- With one graph everything is as it was. With several, `serving` lines say which graph they are for (`serving NAME ID`), SIGUSR1 exports each to `DIR/NAME`, and the debug page is at `/NAME/status`, with `/` listing the names. Every command but `serve` and `mcp` takes one graph and refuses more.
+	- `quiddity-node --graph A --graph B mcp` serves each graph to the assistant too: over HTTP at `/NAME`, and over standard input and output with a `graph` argument on every tool. [[MCP server]]
+	- Not built: the app serving every graph in the background while showing one.

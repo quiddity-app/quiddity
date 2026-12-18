@@ -622,11 +622,16 @@ fn mcp_offers_editing_only_with_editable() {
 /// One HTTP/1.1 POST of `body` to `addr`, with `host` as its `Host`: the
 /// status line and everything after it.
 fn post(addr: &str, host: &str, body: &str) -> String {
+    post_to(addr, "/mcp", host, body)
+}
+
+/// As `post`, to `path`.
+fn post_to(addr: &str, path: &str, host: &str, body: &str) -> String {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     write!(
         stream,
-        "POST /mcp HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
          Content-Length: {}\r\n\r\n{body}",
         body.len()
@@ -684,6 +689,64 @@ fn mcp_serves_http_when_asked() {
             .unwrap()
             .success()
     );
+    assert!(process.wait().unwrap().success());
+}
+
+/// With several `--graph`s, each is served at a path of its name, and any other
+/// path says which there are.
+#[cfg(unix)]
+#[test]
+fn mcp_serves_each_of_several_graphs_at_its_own_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    run(node(&a).arg("init"));
+    run(node(&b)
+        .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+        .arg("init"));
+    let mut process = node(&a)
+        .arg("--graph")
+        .arg(&b)
+        .args(["mcp", "--local", "127.0.0.1:0", "--http", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(process.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let addr = line
+        .trim()
+        .strip_prefix("listening on http://")
+        .unwrap_or_else(|| panic!("unexpected first line {line:?}"))
+        .to_owned();
+
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    })
+    .to_string();
+    for path in ["/a", "/b/", "/b/anything"] {
+        let reply = post_to(&addr, path, &addr, &initialize);
+        assert!(reply.starts_with("HTTP/1.1 200"), "{path}: {reply}");
+        assert!(reply.contains("\"name\":\"quiddity\""), "{path}: {reply}");
+    }
+    for path in ["/", "/mcp", "/c"] {
+        let reply = post_to(&addr, path, &addr, &initialize);
+        assert!(reply.starts_with("HTTP/1.1 404"), "{path}: {reply}");
+        assert!(reply.contains("/a, /b"), "{path}: {reply}");
+        // The names are for a client the server would talk to at all.
+        let rebound = post_to(&addr, path, "evil.example", &initialize);
+        assert!(rebound.starts_with("HTTP/1.1 403"), "{path}: {rebound}");
+        assert!(!rebound.contains("/a, /b"), "{path}: {rebound}");
+    }
+    // An escaped name is the name.
+    let reply = post_to(&addr, "/%61", &addr, &initialize);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    common::interrupt(&mut process);
     assert!(process.wait().unwrap().success());
 }
 

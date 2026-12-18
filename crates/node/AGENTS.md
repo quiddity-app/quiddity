@@ -23,8 +23,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   ID is its own). A graph's name is its directory's, and two the same are
   refused. One graph behaves as it always did (the `serving ID` line, `--export
   DIR`, `/status`), which scripts rely on; several say `serving NAME ID`, export
-  to `DIR/NAME` and answer at `/NAME/status`. Other commands refuse more than
-  one `--graph`. `mcp` is one graph until it is changed.
+  to `DIR/NAME` and answer at `/NAME/status`. `mcp` takes several
+  too (`mcp::Several` adds a `graph` argument to each tool for stdio; HTTP is a
+  service per graph at `/NAME`, any path for one graph). Other commands refuse
+  more than one `--graph`.
 - **`serve --debug-http ADDR` is `debug_http.rs`**: a hand-written HTTP/1.1
   responder (no HTTP dependency, one request per connection, `GET /` or
   `/status` only) over tokio's `TcpListener`. It is how anything learns about a
