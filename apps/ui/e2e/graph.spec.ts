@@ -226,6 +226,29 @@ test('the pan and zoom are kept too, and a new entity joins without moving the r
   }
 });
 
+test('ticking a filter box shows more without moving what was there', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openGraph(page);
+  await settled(page);
+  const before = await placements(page);
+  await showOptions(page);
+  await option(page, 'Journal pages').check();
+  await option(page, 'Property links').check();
+  await option(page, 'Empty leaf pages').check();
+  await option(page, 'Orphan pages').check();
+  await settled(page);
+  // Everything is laid out whether or not it is drawn, so showing it
+  // reflows nothing.
+  const after = await placements(page);
+  expect(Object.keys(after).length).toBeGreaterThan(Object.keys(before).length);
+  for (const [name, was] of Object.entries(before)) {
+    const now = after[name]!;
+    expect(Math.hypot(was.x - now.x, was.y - now.y), name).toBeLessThan(1);
+  }
+});
+
 test("dragging a node moves it, and doesn't open it", async ({ page }) => {
   await page.goto('/');
   await openGraph(page);

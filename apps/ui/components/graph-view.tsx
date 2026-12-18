@@ -86,7 +86,9 @@ const readColours = () => {
 
 /** How the graph draws itself, kept apart from React. */
 interface Drawing {
-  update(data: Connections): void;
+  /** Gives the drawing the graph, and what of it to show (all, if not said):
+   * every entity in `all` is laid out, but only those in `data` are drawn. */
+  update(all: Connections, data?: Connections): void;
   /** Runs the layout on these weights. */
   tune(forces: Forces): void;
   /** Frames the main body of the graph. */
@@ -304,14 +306,24 @@ export function draw(
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let colours = readColours();
 
+  // Every entity and link takes part in the layout, whether or not it is
+  // shown: hiding a kind only leaves it out of what is drawn, so the rest
+  // doesn't move.
   let nodes: Node[] = [];
   let links: Link[] = [];
-  // The same links by weight, and by the entities they join, so a paint
+  // What is drawn and can be pointed at: the entities and links that pass the
+  // view's filter, a subset of the above.
+  let shown: Node[] = [];
+  let shownLinks: Link[] = [];
+  // The shown links by weight, and by the entities they join, so a paint
   // doesn't sort them out again.
   let strong: Link[] = [];
   let loose: Link[] = [];
   let incident = new Map<string, Link[]>();
   let edges: Connections['edges'] = [];
+  // What `update` was last given in full, so that a change of filter alone
+  // doesn't set the layout going again.
+  let lastAll: Connections | null = null;
   let view: ZoomTransform = zoomIdentity;
   // The layout runs off this thread, and reports where everything is: `frame`
   // copies that into the nodes (by index, in the order `update` gave them).
@@ -506,13 +518,14 @@ export function draw(
   ): number => {
     const key = linkKey();
     const moves = noteMoves();
-    still = !moves && key === lastKey && links === lastLinks ? still + 1 : 0;
+    still =
+      !moves && key === lastKey && shownLinks === lastLinks ? still + 1 : 0;
     lastKey = key;
-    lastLinks = links;
+    lastLinks = shownLinks;
     // The picture is the links as they were when it was made.
     const holds =
       linkLayer?.key === key &&
-      linkLayer.links === links &&
+      linkLayer.links === shownLinks &&
       linkLayer.at.length === seen.length &&
       linkLayer.at.every((v, i) => v === seen[i]);
     let how = 'direct';
@@ -525,7 +538,12 @@ export function draw(
       const built = buildLinkLayer(ctx, port);
       if (built !== null) {
         drawn = built;
-        linkLayer = { key, links, at: Float64Array.from(seen), drawn };
+        linkLayer = {
+          key,
+          links: shownLinks,
+          at: Float64Array.from(seen),
+          drawn,
+        };
         how = 'built';
       }
     }
@@ -564,7 +582,7 @@ export function draw(
    * strength. */
   const paintSubject = (ctx: CanvasRenderingContext2D, px: number) => {
     const subject =
-      current === null ? undefined : nodes.find((n) => n.id === current);
+      current === null ? undefined : shown.find((n) => n.id === current);
     if (subject?.x === undefined) {
       return;
     }
@@ -601,7 +619,7 @@ export function draw(
     ctx.fillStyle = colours.text;
     const snap = (v: number) => Math.round(v * ratio) / ratio;
     let labels = 0;
-    for (const n of nodes) {
+    for (const n of shown) {
       if (n.x === undefined || !labelled(n, port)) {
         continue;
       }
@@ -697,11 +715,11 @@ export function draw(
     if (focused === null) {
       ctx.globalAlpha = 1;
       ctx.lineWidth = px;
-      circles(ctx, nodes, () => true, port);
+      circles(ctx, shown, () => true, port);
     } else {
       drawFocused(
         ctx,
-        nodes,
+        shown,
         focused,
         near ?? new Set<string>(),
         1 - 0.75 * emphasis,
@@ -826,7 +844,7 @@ export function draw(
     const y = (py - view.y) / view.k;
     let best: Node | undefined;
     let nearest = Infinity;
-    for (const n of nodes) {
+    for (const n of shown) {
       if (n.x === undefined || n.y === undefined) {
         continue;
       }
@@ -893,12 +911,12 @@ export function draw(
     const wanted =
       ids ??
       largestGroup(
-        nodes.map((n) => n.id),
+        shown.map((n) => n.id),
         edges,
       );
     const box = canvas.getBoundingClientRect();
     const target = fitTransform(
-      nodes
+      shown
         .filter(
           (n) => wanted.has(n.id) && n.x !== undefined && n.y !== undefined,
         )
@@ -1089,25 +1107,11 @@ export function draw(
 
   /** The links for `data`, with each node's links to hand. */
   const adoptLinks = (data: Connections) => {
-    edges = data.edges;
     links = data.edges.map(({ source, target, weak }) => ({
       source,
       target,
       weak,
     }));
-    strong = links.filter((l) => !l.weak);
-    loose = links.filter((l) => l.weak);
-    incident = new Map();
-    for (const l of links) {
-      for (const end of [l.source, l.target] as string[]) {
-        const list = incident.get(end);
-        if (list) {
-          list.push(l);
-        } else {
-          incident.set(end, [l]);
-        }
-      }
-    }
     // A link's ends are IDs until they are found: `paint` draws a link
     // between the nodes, and one left as IDs is not drawn. Whether or not
     // anything moves, every link whose ends are there is joined to them.
@@ -1121,6 +1125,38 @@ export function draw(
       if (from && to) {
         l.source = from;
         l.target = to;
+      }
+    }
+  };
+
+  /** What is drawn: the entities and links of `data`, which is some of what
+   * `adoptNodes` and `adoptLinks` took from the whole graph. */
+  const adoptShown = (data: Connections) => {
+    const entities = new Set(data.nodes.map((n) => n.id));
+    const key = (source: string, target: string, weak: boolean) =>
+      `${source}\0${target}\0${weak}`;
+    const wanted = new Set(
+      data.edges.map((e) => key(e.source, e.target, e.weak)),
+    );
+    shown = nodes.filter((n) => entities.has(n.id));
+    shownLinks = links.filter(
+      (l) =>
+        typeof l.source === 'object' &&
+        typeof l.target === 'object' &&
+        wanted.has(key(l.source.id, l.target.id, l.weak)),
+    );
+    edges = data.edges;
+    strong = shownLinks.filter((l) => !l.weak);
+    loose = shownLinks.filter((l) => l.weak);
+    incident = new Map();
+    for (const l of shownLinks) {
+      for (const end of [l.source, l.target] as Node[]) {
+        const list = incident.get(end.id);
+        if (list) {
+          list.push(l);
+        } else {
+          incident.set(end.id, [l]);
+        }
       }
     }
   };
@@ -1166,18 +1202,22 @@ export function draw(
   };
 
   return {
-    update(data) {
-      adoptNodes(data);
-      adoptLinks(data);
+    update(all, data = all) {
+      const changed = all !== lastAll;
+      if (changed) {
+        lastAll = all;
+        adoptNodes(all);
+        adoptLinks(all);
+      }
+      adoptShown(data);
       // For tests: how many links are drawn (those whose ends were found), and
       // how many of them are weak.
-      const drawn = links.filter((l) => typeof l.source === 'object');
-      canvas.dataset.links = String(drawn.length);
-      canvas.dataset.weak = String(drawn.filter((l) => l.weak).length);
+      canvas.dataset.links = String(shownLinks.length);
+      canvas.dataset.weak = String(shownLinks.filter((l) => l.weak).length);
 
       items = select(list)
         .selectAll<HTMLAnchorElement, Node>('a')
-        .data(nodes, (n) => n.id)
+        .data(shown, (n) => n.id)
         .join((enter) =>
           enter
             .append('a')
@@ -1197,6 +1237,16 @@ export function draw(
         .attr('aria-current', (n) => (n.id === current ? 'page' : null))
         .text((n) => n.title);
 
+      // Only a change to the graph itself is the layout's business: a change
+      // of what is shown leaves it, and so everything's place, alone.
+      if (!changed) {
+        linkLayer = null;
+        if (tracking) {
+          fit(null, false);
+        }
+        repaint();
+        return;
+      }
       // Entities that have a position are held there while the new ones find
       // theirs; with nothing new the layout is left still.
       const hot = unsettled.size > 0;
@@ -1408,7 +1458,7 @@ function Canvas() {
     saveForces(forces);
   }, [forces]);
 
-  useEffect(() => drawing.current?.update(data), [data]);
+  useEffect(() => drawing.current?.update(all, data), [all, data]);
 
   return (
     <div
