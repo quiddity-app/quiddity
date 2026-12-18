@@ -34,9 +34,10 @@ export const labelFits = (r: number, k: number): boolean =>
 export const LINK_DEVICE_PX = 0.98;
 
 /** How hard a link pulls, before its ends' degrees are taken into account:
- * a link a property makes to the entity defining it is a little looser than
- * one a person wrote. */
-export const linkWeight = (weak: boolean): number => (weak ? 0.7 : 1);
+ * a link a property makes to the entity defining it barely pulls at all,
+ * so that a property shared by many entities doesn't draw them together:
+ * they are shown, and take part in the layout, but are not what shapes it. */
+export const linkWeight = (weak: boolean): number => (weak ? 0.05 : 1);
 
 /** Which of a link's two ends sets how slack it is: the one with fewer links
  * (d3's default, so a hub's link to a leaf stays firm) or the one with more
