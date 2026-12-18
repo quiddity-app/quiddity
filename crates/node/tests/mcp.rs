@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use quiddity_core::{Graph, Index, create_journal};
-use quiddity_node::mcp::{Access, Mcp};
+use quiddity_node::mcp::{Access, Mcp, Several};
 use quiddity_node::{Allowed, Peer};
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
@@ -627,7 +627,7 @@ async fn the_http_server_wants_its_key() {
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(quiddity_node::mcp::serve_http(
-        peer,
+        vec![("g".to_owned(), peer)],
         Access::ReadOnly,
         listener,
         vec![],
@@ -653,4 +653,110 @@ async fn the_http_server_wants_its_key() {
     assert!(status_of(addr, Some("bearer sesame")).await.contains("200"));
     stop.send(()).ok();
     server.await.unwrap().unwrap();
+}
+
+/// The tools over `a` and `b`, and a client connected to them.
+async fn connect_several() -> (Peer, Peer, Client) {
+    let peers: Vec<Peer> = (0..2)
+        .map(|_| Peer::new(graph(), Allowed::Only(HashSet::new()), "me"))
+        .collect();
+    let (server, client) = tokio::io::duplex(64 * 1024);
+    let handler = Several::new(
+        vec![
+            ("a".to_owned(), peers[0].clone()),
+            ("b".to_owned(), peers[1].clone()),
+        ],
+        Access::AddOnly,
+    );
+    tokio::spawn(async move { handler.serve(server).await.unwrap().waiting().await });
+    (
+        peers[0].clone(),
+        peers[1].clone(),
+        ().serve(client).await.unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn over_several_graphs_each_tool_says_which_it_is_for() {
+    let (a, b, client) = connect_several().await;
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(!tools.is_empty());
+    for tool in &tools {
+        let schema = serde_json::Value::Object((*tool.input_schema).clone());
+        assert_eq!(
+            schema["properties"]["graph"]["enum"],
+            serde_json::json!(["a", "b"]),
+            "{}",
+            tool.name
+        );
+        let required = schema["required"].as_array().unwrap();
+        assert!(required.contains(&"graph".into()), "{}", tool.name);
+    }
+    let info = client.peer_info().unwrap();
+    assert!(
+        info.instructions
+            .as_deref()
+            .unwrap()
+            .contains("several graphs (a, b)")
+    );
+
+    ok(
+        &client,
+        "append_to_page",
+        serde_json::json!({"graph": "b", "page": "Jane", "text": "only in b"}),
+    )
+    .await;
+    assert_eq!(blocks(&b, "Jane").last().unwrap(), "only in b");
+    assert!(!blocks(&a, "Jane").contains(&"only in b".to_owned()));
+    // What is read is read from the graph asked for.
+    let found = ok(
+        &client,
+        "search",
+        serde_json::json!({"graph": "a", "query": "only in b"}),
+    )
+    .await;
+    assert!(!found.contains("Jane"), "{found}");
+    let found = ok(
+        &client,
+        "search",
+        serde_json::json!({"graph": "b", "query": "only in b"}),
+    )
+    .await;
+    assert!(found.contains("Jane"), "{found}");
+}
+
+#[tokio::test]
+async fn a_call_over_several_graphs_that_names_none_is_told_which_there_are() {
+    let (a, b, client) = connect_several().await;
+    for args in [
+        serde_json::json!({"query": "Jane"}),
+        serde_json::json!({"graph": "c", "query": "Jane"}),
+        serde_json::json!({"graph": 7, "query": "Jane"}),
+    ] {
+        let said = refused(&client, "search", args).await;
+        assert!(said.contains("one of a, b"), "{said}");
+    }
+    assert!(blocks(&a, "Jane").len() == 2 && blocks(&b, "Jane").len() == 2);
+}
+
+#[tokio::test]
+async fn over_one_graph_the_tools_are_as_they_were() {
+    let peer = Peer::new(graph(), Allowed::Only(HashSet::new()), "me");
+    let (server, client) = tokio::io::duplex(64 * 1024);
+    let handler = Several::new(vec![("only".to_owned(), peer)], Access::AddOnly);
+    tokio::spawn(async move { handler.serve(server).await.unwrap().waiting().await });
+    let client: Client = ().serve(client).await.unwrap();
+    for tool in client.list_all_tools().await.unwrap() {
+        assert!(
+            !serde_json::to_string(&tool.input_schema)
+                .unwrap()
+                .contains("\"graph\""),
+            "{}",
+            tool.name
+        );
+    }
+    let info = client.peer_info().unwrap();
+    assert!(!info.instructions.as_deref().unwrap().contains("several"));
+    let found = ok(&client, "search", serde_json::json!({"query": "Jane"})).await;
+    assert!(found.contains("Jane"), "{found}");
 }

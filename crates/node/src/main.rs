@@ -141,6 +141,9 @@ enum Command {
     ///
     /// With `--http ADDR` it serves streamable HTTP on `ADDR` instead, and
     /// ends on Ctrl-C or SIGTERM.
+    ///
+    /// With several `--graph`s each is served at `/NAME` over HTTP, and every
+    /// tool takes a `graph` argument over standard input and output.
     Mcp {
         /// A device allowed to connect. Repeat for more.
         #[arg(long)]
@@ -457,7 +460,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         })
         .collect();
     let [store] = stores.as_slice() else {
-        // Only `serve` can hold more than one.
+        // Only `serve` and `mcp` can hold more than one.
         return match cli.command {
             Command::Serve {
                 allow,
@@ -471,6 +474,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     &allowed(allow, allow_any),
                     export.as_deref(),
                     debug_http,
+                    net,
+                )
+                .await
+            }
+            Command::Mcp {
+                allow,
+                allow_any,
+                editable,
+                http,
+                allow_host,
+                net,
+            } => {
+                mcp_node(
+                    &stores,
+                    allowed(allow, allow_any),
+                    access_for(editable),
+                    http,
+                    allow_host,
                     net,
                 )
                 .await
@@ -537,15 +558,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             allow_host,
             net,
         } => {
-            let access = if editable {
-                Access::Editable
-            } else {
-                Access::AddOnly
-            };
             mcp_node(
-                store,
+                std::slice::from_ref(store),
                 allowed(allow, allow_any),
-                access,
+                access_for(editable),
                 http,
                 allow_host,
                 net,
@@ -906,8 +922,13 @@ async fn serve(
     result
 }
 
-/// What each graph is called, which must differ.
+/// What each graph is called, which must differ. A graph served alone is
+/// never asked for by name, so it needn't have one: a graph at the root of a
+/// filesystem is served as it always was.
 fn names_of(stores: &[Store]) -> anyhow::Result<Vec<String>> {
+    if let [only] = stores {
+        return Ok(vec![graph_name(only).unwrap_or_default()]);
+    }
     let names = stores
         .iter()
         .map(graph_name)
@@ -922,43 +943,59 @@ fn names_of(stores: &[Store]) -> anyhow::Result<Vec<String>> {
     Ok(names)
 }
 
-/// Serves the graph to an assistant over MCP, as well as to other devices.
+/// What an assistant may do, as `--editable` says.
+fn access_for(editable: bool) -> Access {
+    if editable {
+        Access::Editable
+    } else {
+        Access::AddOnly
+    }
+}
+
+/// Serves the graphs to an assistant over MCP, as well as to other devices.
 async fn mcp_node(
-    store: &Store,
+    stores: &[Store],
     allowed: Allowed,
     access: Access,
     http: Option<SocketAddr>,
     allow_host: Vec<String>,
     net: Net,
 ) -> anyhow::Result<()> {
-    // Unlike `serve`, a node with nobody to talk to is still of use
-    // to the assistant, so no device being allowed is not an error.
-    // The peer holds the blob store, and serves it.
-    let (peer, _) = open_node(store, allowed).await?;
-    let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
-    info!(id = %server.endpoint().id(), "serving");
-    quiddity_node::save_on_change(peer.clone(), store.clone());
+    let names = names_of(stores)?;
+    let mut nodes = Vec::new();
+    for (store, name) in stores.iter().zip(names) {
+        // Unlike `serve`, a node with nobody to talk to is still of use
+        // to the assistant, so no device being allowed is not an error.
+        // The peer holds the blob store, and serves it.
+        let (peer, _) = open_node(store, allowed.clone()).await?;
+        let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
+        info!(graph = %name, id = %server.endpoint().id(), "serving");
+        quiddity_node::save_on_change(peer.clone(), store.clone());
+        nodes.push((name, store, peer, server));
+    }
+    let graphs: Vec<(String, Peer)> = nodes
+        .iter()
+        .map(|(name, _, peer, _)| (name.clone(), peer.clone()))
+        .collect();
     if let Some(addr) = http {
         let stop = interrupted();
         let listener = tokio::net::TcpListener::bind(addr).await?;
         // Stdout is free in this mode. A caller that asked for port 0
         // learns the port from this line.
         println!("listening on http://{}", listener.local_addr()?);
-        mcp::serve_http(
-            peer.clone(),
-            access,
-            listener,
-            allow_host,
-            mcp::Auth::Open,
-            stop,
-        )
-        .await?;
+        mcp::serve_http(graphs, access, listener, allow_host, mcp::Auth::Open, stop).await?;
     } else {
-        mcp::serve_stdio(peer.clone(), access, interrupted()).await?;
+        mcp::serve_stdio(graphs, access, interrupted()).await?;
     }
-    self::net(server.shutdown().await)?;
-    store.save(peer.graph())?;
-    Ok(())
+    // Each graph is saved even if another's shutdown failed: the first error
+    // is the one reported.
+    let mut result = Ok(());
+    for (_, store, peer, server) in nodes {
+        let stopped = self::net(server.shutdown().await);
+        let saved = store.save(peer.graph());
+        result = result.and(stopped).and(saved.map_err(Into::into));
+    }
+    result
 }
 
 /// Syncs once with another device, then stops.
@@ -992,6 +1029,15 @@ async fn sync(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_graph_served_alone_needs_no_name_but_one_of_several_does() {
+        let keys = Keyring::new(std::env::temp_dir());
+        let root = Store::new(PathBuf::from("/"), keys.clone());
+        assert_eq!(names_of(std::slice::from_ref(&root)).unwrap(), [""]);
+        let other = Store::new(PathBuf::from("/tmp/other"), keys);
+        assert!(names_of(&[root, other]).is_err());
+    }
 
     #[test]
     fn a_graph_is_named_for_its_directory_or_its_files_directory() {

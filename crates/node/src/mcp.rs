@@ -30,10 +30,18 @@ use quiddity_core::syntax::{fold, natural_cmp, parse_query};
 use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+    PaginatedRequestParams, ServerConfig, Tool,
+};
+use rmcp::serde_json::{Map, Value};
+use rmcp::service::RequestContext;
 use rmcp::transport::stdio_pipes;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
+};
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
@@ -654,17 +662,138 @@ fn list(graph: &Graph, block: BlockId, depth: usize, out: &mut String) -> Result
 )]
 impl ServerHandler for Mcp {}
 
+/// The tools over several graphs at once, for a client that has one
+/// connection to talk to them all.
+///
+/// Each tool is the one [`Mcp`] offers, with one more argument, `graph`, naming
+/// the graph it applies to: a call that doesn't say, or names a graph that
+/// isn't here, is told which there are. Over a single graph nothing changes,
+/// so a client that has only ever had one needn't be taught about the rest.
+#[derive(Debug, Clone)]
+pub struct Several {
+    graphs: Arc<Vec<(String, Mcp)>>,
+}
+
+/// What the `graph` argument is called.
+const GRAPH_ARG: &str = "graph";
+
+impl Several {
+    /// The tools over each of `graphs`, named as given.
+    ///
+    /// # Panics
+    ///
+    /// If there are no graphs: there would be nothing to serve.
+    #[must_use]
+    pub fn new(graphs: Vec<(String, Peer)>, access: Access) -> Self {
+        assert!(!graphs.is_empty(), "there must be a graph to serve");
+        let graphs = graphs
+            .into_iter()
+            .map(|(name, peer)| (name, Mcp::new(peer, access)))
+            .collect();
+        Self {
+            graphs: Arc::new(graphs),
+        }
+    }
+
+    fn several(&self) -> bool {
+        self.graphs.len() > 1
+    }
+
+    fn names(&self) -> String {
+        let names: Vec<&str> = self.graphs.iter().map(|(n, _)| n.as_str()).collect();
+        names.join(", ")
+    }
+
+    /// `tool` told about the `graph` argument.
+    fn naming(&self, mut tool: Tool) -> Tool {
+        let mut schema = (*tool.input_schema).clone();
+        let mut property = Map::new();
+        property.insert("type".into(), "string".into());
+        property.insert(
+            "enum".into(),
+            self.graphs.iter().map(|(n, _)| n.as_str()).collect(),
+        );
+        property.insert("description".into(), "Which graph this applies to.".into());
+        let properties = schema
+            .entry("properties")
+            .or_insert_with(|| Map::new().into());
+        if let Some(properties) = properties.as_object_mut() {
+            properties.insert(GRAPH_ARG.into(), property.into());
+        }
+        let required = schema
+            .entry("required")
+            .or_insert_with(|| Vec::<Value>::new().into());
+        if let Some(required) = required.as_array_mut() {
+            required.push(GRAPH_ARG.into());
+        }
+        tool.input_schema = Arc::new(schema);
+        tool
+    }
+}
+
+impl ServerHandler for Several {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = ServerHandler::get_info(&self.graphs[0].1);
+        if self.several() {
+            let said = info.instructions.take().unwrap_or_default();
+            info.instructions = Some(format!(
+                "{said} This server holds several graphs ({}): every tool takes `graph`, \
+                 which says which one it applies to.",
+                self.names()
+            ));
+        }
+        info
+    }
+
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let mut listed = ServerHandler::list_tools(&self.graphs[0].1, request, context).await?;
+        if self.several() {
+            listed.tools = listed.tools.into_iter().map(|t| self.naming(t)).collect();
+        }
+        Ok(listed)
+    }
+
+    async fn call_tool(
+        &self,
+        mut request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let mcp = if self.several() {
+            let asked = request
+                .arguments
+                .as_mut()
+                .and_then(|args| args.remove(GRAPH_ARG));
+            let found = asked
+                .as_ref()
+                .and_then(|name| name.as_str())
+                .and_then(|name| self.graphs.iter().find(|(n, _)| n == name));
+            let Some((_, mcp)) = found else {
+                let said = format!("say which graph, with `graph`: one of {}", self.names());
+                return Ok(CallToolResult::error(vec![ContentBlock::text(said)]).into());
+            };
+            mcp
+        } else {
+            &self.graphs[0].1
+        };
+        ServerHandler::call_tool(mcp, request, context).await
+    }
+}
+
 /// Serves MCP over this process's standard input and output until the client
 /// closes its end or `stop` finishes.
 ///
 /// Standard output carries the protocol and nothing else, so nothing may print
 /// to it while this runs: the log goes to standard error.
 pub async fn serve_stdio(
-    peer: Peer,
+    graphs: Vec<(String, Peer)>,
     access: Access,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    let service = Mcp::new(peer, access).serve(stdio_pipes()).await?;
+    let service = Several::new(graphs, access).serve(stdio_pipes()).await?;
     let token = service.cancellation_token();
     let waiting = service.waiting();
     tokio::pin!(waiting);
@@ -725,8 +854,10 @@ fn unauthorised() -> hyper::Response<http_body_util::combinators::BoxBody<Bytes,
     response
 }
 
-/// Serves MCP over streamable HTTP on `listener`, at any path, until `stop`
-/// finishes.
+/// Serves MCP over streamable HTTP on `listener` until `stop` finishes.
+///
+/// One graph is served at any path. Several are each served at `/NAME`, named
+/// as given, and any other path is a 404 that lists the names.
 ///
 /// With [`Auth::Open`] there is no authentication: whoever can reach the port
 /// can do what the tools allow, so bind it to loopback or put something in
@@ -737,7 +868,7 @@ fn unauthorised() -> hyper::Response<http_body_util::combinators::BoxBody<Bytes,
 /// `allowed_hosts`, which stops a web page from reaching a local server by
 /// rebinding its DNS name.
 pub async fn serve_http(
-    peer: Peer,
+    graphs: Vec<(String, Peer)>,
     access: Access,
     listener: TcpListener,
     allowed_hosts: Vec<String>,
@@ -747,10 +878,20 @@ pub async fn serve_http(
     let mut config = StreamableHttpServerConfig::default();
     config.allowed_hosts.extend(allowed_hosts);
     let token = config.cancellation_token.clone();
-    let service = StreamableHttpService::new(
-        move || Ok(Mcp::new(peer.clone(), access)),
-        Arc::new(LocalSessionManager::default()),
-        config,
+    let alone = graphs.len() == 1;
+    let names: Arc<Vec<String>> = Arc::new(graphs.iter().map(|(n, _)| n.clone()).collect());
+    let services: Arc<Vec<_>> = Arc::new(
+        graphs
+            .into_iter()
+            .map(|(name, peer)| {
+                let service = StreamableHttpService::new(
+                    move || Ok(Mcp::new(peer.clone(), access)),
+                    Arc::new(LocalSessionManager::default()),
+                    config.clone(),
+                );
+                (name, service)
+            })
+            .collect(),
     );
     let auth = Arc::new(auth);
     tokio::pin!(stop);
@@ -768,12 +909,14 @@ pub async fn serve_http(
             },
             () = &mut stop => break,
         };
-        let (service, auth) = (service.clone(), Arc::clone(&auth));
+        let (services, names, auth) =
+            (Arc::clone(&services), Arc::clone(&names), Arc::clone(&auth));
         // Finished connections are collected as we go, so the set stays small.
         while connections.try_join_next().is_some() {}
         connections.spawn(async move {
             let handler = service_fn(move |request: hyper::Request<_>| {
-                let (service, auth) = (service.clone(), Arc::clone(&auth));
+                let (services, names, auth) =
+                    (Arc::clone(&services), Arc::clone(&names), Arc::clone(&auth));
                 async move {
                     let header = request
                         .headers()
@@ -782,7 +925,20 @@ pub async fn serve_http(
                     if !auth.admits(header) {
                         return Ok::<_, Infallible>(unauthorised());
                     }
-                    Ok(service.handle(request).await)
+                    let found = if alone {
+                        services.first()
+                    } else {
+                        let wanted = request.uri().path().trim_start_matches('/');
+                        let wanted = wanted.split('/').next().unwrap_or_default();
+                        let wanted = percent_decoded(wanted);
+                        services
+                            .iter()
+                            .find(|(name, _)| Some(name) == wanted.as_ref())
+                    };
+                    Ok(match found {
+                        Some((_, service)) => service.handle(request).await,
+                        None => unknown_graph(&services[0].1, request, &names).await,
+                    })
                 }
             });
             let connection = http1::Builder::new().serve_connection(TokioIo::new(stream), handler);
@@ -808,3 +964,85 @@ pub async fn serve_http(
 
 /// How long a stopping HTTP server waits for its connections to finish.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// What a request for a graph that isn't here is told: where the graphs are.
+fn not_found(
+    names: &[String],
+) -> hyper::Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let said = format!(
+        "there is no such graph: ask for one of {}\n",
+        names
+            .iter()
+            .map(|n| format!("/{n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut response = hyper::Response::new(Full::new(Bytes::from(said)).boxed());
+    *response.status_mut() = hyper::StatusCode::NOT_FOUND;
+    response
+}
+
+/// `segment` with its `%XX` escapes undone, if that leaves text: a directory
+/// called `Work Notes` is asked for as `/Work%20Notes`.
+fn percent_decoded(segment: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let hex = [bytes.next()?, bytes.next()?];
+            out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            out.push(byte);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The answer to a request for a graph that isn't here.
+///
+/// Which graphs there are is only said to a `Host` the service would answer,
+/// so that a web page can't learn the names by rebinding its DNS name. The
+/// service does that check itself, and the request is put to it as a
+/// `DELETE` of no session, which it answers without doing anything: a refusal
+/// is passed on, anything else is the 404.
+async fn unknown_graph<B>(
+    service: &StreamableHttpService<Mcp, LocalSessionManager>,
+    request: hyper::Request<B>,
+    names: &[String],
+) -> hyper::Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let (mut parts, _) = request.into_parts();
+    parts.method = hyper::Method::DELETE;
+    parts.headers.remove("mcp-session-id");
+    let probe = service
+        .handle(hyper::Request::from_parts(
+            parts,
+            http_body_util::Empty::<Bytes>::new(),
+        ))
+        .await;
+    if probe.status() == hyper::StatusCode::FORBIDDEN {
+        probe
+    } else {
+        not_found(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_decoded;
+
+    #[test]
+    fn escapes_are_undone_once_and_bad_ones_match_nothing() {
+        assert_eq!(
+            percent_decoded("Work%20Notes").as_deref(),
+            Some("Work Notes")
+        );
+        assert_eq!(percent_decoded("a%2Fb").as_deref(), Some("a/b"));
+        assert_eq!(percent_decoded("%2520").as_deref(), Some("%20"));
+        assert_eq!(percent_decoded("plain").as_deref(), Some("plain"));
+        assert_eq!(percent_decoded("é%C3%A9").as_deref(), Some("éé"));
+        assert_eq!(percent_decoded("%"), None);
+        assert_eq!(percent_decoded("%4"), None);
+        assert_eq!(percent_decoded("%zz"), None);
+        assert_eq!(percent_decoded("%ff"), None);
+    }
+}

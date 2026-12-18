@@ -384,8 +384,10 @@ pub async fn start(running: &Running, session: &Session, settings: &Settings) {
         let stopped = async {
             let _ = stopped.await;
         };
+        // One graph, so its name is never asked for: any path reaches it.
+        let graphs = vec![(String::new(), peer)];
         if let Err(e) =
-            mcp::serve_http(peer, access, listener, vec![], Auth::Key(key), stopped).await
+            mcp::serve_http(graphs, access, listener, vec![], Auth::Key(key), stopped).await
         {
             tracing::error!(error = %e, "the MCP server stopped");
         }
