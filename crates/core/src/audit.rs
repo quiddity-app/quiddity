@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use loro::ID;
 
 use crate::history::{FOLDED, HISTORY};
-use crate::{BlockId, CommitKey, Graph, NodeId};
+use crate::{BlockId, CommitKey, Digest, Graph, NodeId, Session};
 
 /// One retained change. Loro joins changes a node makes within the same second,
 /// so one can both edit text and change the tree.
@@ -73,6 +73,26 @@ pub struct EntityAudit {
     pub commits_kept: usize,
 }
 
+/// A commit still in history, as its record says. This is what survives
+/// compaction of the op log: the record lives in the document, and its content,
+/// if it has one, in the blob store, so `dropped` commits can still be listed
+/// and read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitAudit {
+    pub key: CommitKey,
+    pub device: Option<String>,
+    /// When the device made it, for display.
+    pub at: Timestamp,
+    /// The entity it touched, if it touched only one.
+    pub entity: Option<BlockId>,
+    pub session: Session,
+    /// The digest of its content in the blob store, once it has been written.
+    pub content: Option<Digest>,
+    /// Whether the op log no longer holds the commit's own changes, so that
+    /// only its record and its content say what it did.
+    pub dropped: bool,
+}
+
 /// The report: [`Graph::audit`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
@@ -85,6 +105,9 @@ pub struct Audit {
     /// Every retained change that wasn't only bookkeeping, newest first. Changes
     /// with no time come last.
     pub events: Vec<Event>,
+    /// The commits still in history, newest first by the time their device
+    /// recorded, then by key.
+    pub commits: Vec<CommitAudit>,
 }
 
 impl Graph {
@@ -200,6 +223,20 @@ impl Graph {
                     .commits_kept += 1;
             }
         }
+        let mut commits: Vec<CommitAudit> = self
+            .commits()
+            .into_iter()
+            .map(|c| CommitAudit {
+                device: self.device_of(c.key.node),
+                dropped: c.key.count <= start.count_of(c.key.node),
+                key: c.key,
+                at: c.wall,
+                entity: c.entity,
+                session: c.session,
+                content: c.content,
+            })
+            .collect();
+        commits.sort_by_key(|c| (std::cmp::Reverse(c.at), c.key));
         let mut entities: Vec<_> = by_entity.into_values().collect();
         entities.sort_by_key(|e| std::cmp::Reverse((e.last, e.entity)));
 
@@ -208,6 +245,7 @@ impl Graph {
             nodes,
             entities,
             events,
+            commits,
         }
     }
 
@@ -309,6 +347,34 @@ mod tests {
             .unwrap();
         assert_eq!(node.commits_folded, 1);
         assert_eq!(node.commits_kept, commits.len() - 1);
+    }
+
+    /// A commit's record outlives the op log that made it: once compaction has
+    /// dropped its changes it is still listed, marked as dropped, with its
+    /// entity and time, and a folded one is not listed.
+    #[test]
+    fn kept_commits_are_listed_and_marked_once_their_changes_are_dropped() {
+        let (graph, ..) = graph_with_two_edits();
+        let commits = graph
+            .cut_commits(NodeId::new(1), Session::Begins, Timestamp::UNIX_EPOCH)
+            .unwrap();
+        for commit in &commits {
+            graph.record_commit(commit).unwrap();
+        }
+        let live = graph.audit();
+        assert_eq!(live.commits.len(), commits.len());
+        assert!(live.commits.iter().all(|c| !c.dropped));
+        let compacted =
+            Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap();
+        let audit = compacted.audit();
+        assert_eq!(audit.commits.len(), commits.len());
+        assert!(audit.commits.iter().all(|c| c.dropped));
+        assert_eq!(
+            audit.commits.iter().map(|c| c.entity).collect::<Vec<_>>(),
+            live.commits.iter().map(|c| c.entity).collect::<Vec<_>>(),
+        );
+        compacted.fold_commits(&[commits[0].key]).unwrap();
+        assert_eq!(compacted.audit().commits.len(), commits.len() - 1);
     }
 
     /// Each node's changes are told apart by what they did: a creation edits

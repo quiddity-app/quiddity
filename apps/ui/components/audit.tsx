@@ -286,6 +286,67 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
   );
 }
 
+/** Commits are records in the document, so they are listed even where compaction has dropped the changes. */
+function Commits({ log }: Readonly<{ log: AuditLog }>) {
+  const [shown, setShown] = useState(ROWS);
+  const names = new Map(log.nodes.map((n) => [n.node, nodeName(n)]));
+  return (
+    <section aria-labelledby="commits" className="mb-8">
+      <h2 id="commits" className={sectionTitle}>
+        Commits kept
+      </h2>
+      <p className="mb-2 text-ink-secondary">
+        {log.commits.length < log.commitsTotal
+          ? `The newest ${log.commits.length} of ${log.commitsTotal} commits.`
+          : `${log.commitsTotal} ${log.commitsTotal === 1 ? 'commit' : 'commits'}.`}{' '}
+        These records outlast the changes they were cut from, so they show what
+        compaction has dropped. Those marked “changes dropped” can only be read
+        from their written content, where there is any.
+      </p>
+      {log.commits.length === 0 ? (
+        <p>None.</p>
+      ) : (
+        <>
+          <ul>
+            {log.commits.slice(0, shown).map((commit) => (
+              <li
+                key={`${commit.node}:${commit.at}:${commit.entity?.id ?? ''}:${commit.beginsSession}`}
+                className="border-b border-border py-1 coarse:py-3"
+              >
+                <span className="text-ink-secondary">{time(commit.at)}</span>{' '}
+                {commit.deviceName ??
+                  commit.device?.slice(0, 8) ??
+                  names.get(commit.node) ??
+                  commit.node}{' '}
+                {commit.entity ? (
+                  <EntityLink id={commit.entity.id} className={linkClass}>
+                    {commit.entity.title}
+                  </EntityLink>
+                ) : (
+                  'several entities'
+                )}
+                {commit.beginsSession ? ', began a session' : null}
+                {commit.dropped ? ', changes dropped' : null}
+                {commit.hasContent ? ', content written' : null}
+              </li>
+            ))}
+          </ul>
+          {shown < log.commits.length ? (
+            <p className="mt-3 flex items-center gap-3">
+              <span className="text-ink-secondary">
+                {shown} of {log.commits.length}
+              </span>
+              <Button onClick={() => setShown((n) => n + ROWS)}>
+                Show more
+              </Button>
+            </p>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
 function Log() {
   const log = useRead((g) => g.audit());
   return (
@@ -293,6 +354,7 @@ function Log() {
       <Retention log={log} />
       <Nodes log={log} />
       <Entities log={log} />
+      <Commits log={log} />
       <Recent log={log} />
     </>
   );
