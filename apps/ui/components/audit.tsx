@@ -13,9 +13,15 @@ import {
   sectionTitle,
 } from './ui';
 
-import type { AuditLog, AuditNode } from '@/lib/model';
+import type {
+  AuditCommit,
+  AuditLog,
+  AuditNode,
+  CommitChange,
+  CommitChanges,
+} from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useGraph, useRead } from '@/lib/use-graph';
 
 /** Rows drawn at first, and added by "Show more". */
 const ROWS = 50;
@@ -286,6 +292,115 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
   );
 }
 
+/** One block's change, as text: before and after for an edit. */
+function ChangeLine({ change }: Readonly<{ change: CommitChange }>) {
+  switch (change.kind) {
+    case 'added': {
+      return (
+        <li>
+          <span className="text-ink-secondary">Added</span>{' '}
+          <span className="whitespace-pre-wrap">{change.text}</span>
+        </li>
+      );
+    }
+    case 'removed': {
+      return (
+        <li>
+          <span className="text-ink-secondary">Removed</span>{' '}
+          <span className="whitespace-pre-wrap">{change.text}</span>
+        </li>
+      );
+    }
+    case 'edited': {
+      return (
+        <li>
+          <span className="text-ink-secondary">Edited</span>{' '}
+          <del className="whitespace-pre-wrap">{change.from}</del>{' '}
+          <ins className="whitespace-pre-wrap">{change.to}</ins>
+        </li>
+      );
+    }
+  }
+}
+
+type Read =
+  | { state: 'loading' }
+  | { state: 'failed'; reason: string }
+  | { state: 'read'; changes: CommitChanges };
+
+/**
+ * What a commit changed, read by the shell from the blobs kept for it, which
+ * is there after compaction has dropped the changes themselves. It is asked
+ * for when the row is opened: rebuilding it costs a read of two manifests.
+ */
+function CommitChangesView({ commit }: Readonly<{ commit: AuditCommit }>) {
+  const graph = useGraph();
+  const [read, setRead] = useState<Read>();
+  const [shown, setShown] = useState(ROWS);
+  if (!graph.canReadCommits() || !commit.hasContent) {
+    return null;
+  }
+  if (!read) {
+    return (
+      <Button
+        onClick={() => {
+          setRead({ state: 'loading' });
+          graph.commitChanges(commit.key).then(
+            (changes) => {
+              setRead({ state: 'read', changes });
+            },
+            (error: Error) => {
+              setRead({ state: 'failed', reason: error.message });
+            },
+          );
+        }}
+      >
+        Show changes
+      </Button>
+    );
+  }
+  if (read.state === 'loading') {
+    return <p className="text-ink-secondary">Reading…</p>;
+  }
+  if (read.state === 'failed') {
+    return (
+      <>
+        <ErrorLine>{read.reason}</ErrorLine>
+        <Button
+          onClick={() => {
+            setRead(undefined);
+          }}
+        >
+          Try again
+        </Button>
+      </>
+    );
+  }
+  const { changes, from } = read.changes;
+  return (
+    <div className="mt-1">
+      <p className="text-ink-secondary">
+        {changes.length === 0
+          ? 'No block changed.'
+          : `${changes.length} ${changes.length === 1 ? 'block' : 'blocks'} changed`}
+        {from
+          ? ', since the commit before it.'
+          : changes.length === 0
+            ? ''
+            : ': it has no commit before it, so everything it holds is new.'}
+      </p>
+      <ul>
+        {changes.slice(0, shown).map((change) => (
+          <ChangeLine key={change.block} change={change} />
+        ))}
+      </ul>
+      {shown < changes.length ? (
+        <Button onClick={() => setShown((n) => n + ROWS)}>Show more</Button>
+      ) : null}
+    </div>
+  );
+}
+
 /** Commits are records in the document, so they are listed even where compaction has dropped the changes. */
 function Commits({ log }: Readonly<{ log: AuditLog }>) {
   const [shown, setShown] = useState(ROWS);
@@ -310,7 +425,7 @@ function Commits({ log }: Readonly<{ log: AuditLog }>) {
           <ul>
             {log.commits.slice(0, shown).map((commit) => (
               <li
-                key={`${commit.node}:${commit.at}:${commit.entity?.id ?? ''}:${commit.beginsSession}`}
+                key={commit.key}
                 className="border-b border-border py-1 coarse:py-3"
               >
                 <span className="text-ink-secondary">{time(commit.at)}</span>{' '}
@@ -328,6 +443,7 @@ function Commits({ log }: Readonly<{ log: AuditLog }>) {
                 {commit.beginsSession ? ', began a session' : null}
                 {commit.dropped ? ', changes dropped' : null}
                 {commit.hasContent ? ', content written' : null}
+                <CommitChangesView commit={commit} />
               </li>
             ))}
           </ul>

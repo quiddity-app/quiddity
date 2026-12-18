@@ -457,3 +457,189 @@ async fn changes_between_contents_are_read_from_the_blobs() {
             .is_empty()
     );
 }
+
+/// What a commit changed is read from the blobs once compaction has dropped
+/// the op log that made it, measured from the commit before it.
+#[tokio::test]
+async fn a_commits_changes_are_read_after_its_op_log_is_gone() {
+    use quiddity_core::Session;
+    use quiddity_node::history_blobs::{BlockChange, CommitChangesError, commit_changes};
+
+    let (_dir, blobs) = blobs().await;
+    let graph = Graph::new_as(NodeId::new(1));
+    let page = graph.create_block(None, None, "Page").unwrap();
+    graph.commit();
+    let now = "2026-10-01T00:00:00Z".parse().unwrap();
+    let mut first = graph
+        .cut_commits(NodeId::new(1), Session::Begins, now)
+        .unwrap();
+    for c in &first {
+        graph.record_commit(c).unwrap();
+    }
+    graph.set_text(page, "Page edited").unwrap();
+    graph.commit();
+    let second = graph
+        .cut_commits(NodeId::new(1), Session::Continues, now)
+        .unwrap();
+    for c in &second {
+        graph.record_commit(c).unwrap();
+    }
+    let all = graph.commits();
+    write_contents(&graph, &blobs, &all).await.unwrap();
+
+    let compacted =
+        Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap();
+    assert!(compacted.content_at(&first.pop().unwrap().version).is_err());
+
+    let last = second.last().unwrap().key;
+    let read = commit_changes(&compacted, &blobs, last).await.unwrap();
+    assert_eq!(
+        read.from,
+        Some(compacted.commits().iter().rev().nth(1).unwrap().key)
+    );
+    assert_eq!(
+        read.changes,
+        [(
+            page,
+            BlockChange::Edited {
+                entity: page,
+                from: "Page".into(),
+                to: "Page edited".into()
+            }
+        )]
+    );
+
+    // The UI reads it as JSON, with IDs as strings and each change tagged.
+    let json = serde_json::to_value(quiddity_node::CommitChangesReport::from(read)).unwrap();
+    assert_eq!(
+        json["changes"],
+        serde_json::json!([{
+            "kind": "edited",
+            "block": page.to_string(),
+            "entity": page.to_string(),
+            "from": "Page",
+            "to": "Page edited",
+        }])
+    );
+    assert!(json["from"].is_string());
+
+    let missing = quiddity_core::CommitKey {
+        node: NodeId::new(9),
+        count: 1,
+    };
+    assert!(matches!(
+        commit_changes(&compacted, &blobs, missing).await,
+        Err(CommitChangesError::NoSuchCommit(k)) if k == missing
+    ));
+}
+
+/// A commit with no parent adds everything it holds, and one whose content
+/// isn't written yet says so, rather than reporting everything as new.
+#[tokio::test]
+async fn a_first_commit_adds_everything_and_unwritten_content_is_reported() {
+    use quiddity_core::Session;
+    use quiddity_node::history_blobs::{BlockChange, CommitChangesError, commit_changes};
+
+    let (_dir, blobs) = blobs().await;
+    let graph = graph();
+    let now = "2026-10-01T00:00:00Z".parse().unwrap();
+    let cut = graph
+        .cut_commits(NodeId::new(1), Session::Begins, now)
+        .unwrap();
+    for c in &cut {
+        graph.record_commit(c).unwrap();
+    }
+    let key = cut[0].key;
+    assert!(matches!(
+        commit_changes(&graph, &blobs, key).await,
+        Err(CommitChangesError::NoContent(k)) if k == key
+    ));
+
+    write_contents(&graph, &blobs, &graph.commits())
+        .await
+        .unwrap();
+    let read = commit_changes(&graph, &blobs, key).await.unwrap();
+    assert_eq!(read.from, None);
+    assert_eq!(read.changes.len(), 6, "three pages and their children");
+    assert!(
+        read.changes
+            .iter()
+            .all(|(_, c)| matches!(c, BlockChange::Added { .. }))
+    );
+}
+
+/// Added and removed blocks are told apart in what the UI reads.
+#[test]
+fn the_report_tags_each_kind_of_change() {
+    use quiddity_node::{BlockChange, ChangeReport, CommitChanges, CommitChangesReport};
+
+    let graph = Graph::new_as(NodeId::new(1));
+    let a = graph.create_block(None, None, "a").unwrap();
+    let b = graph.create_block(None, None, "b").unwrap();
+    let report = CommitChangesReport::from(CommitChanges {
+        from: None,
+        changes: vec![
+            (
+                a,
+                BlockChange::Added {
+                    entity: a,
+                    text: "new".into(),
+                },
+            ),
+            (
+                b,
+                BlockChange::Removed {
+                    entity: b,
+                    text: "old".into(),
+                },
+            ),
+        ],
+    });
+    assert_eq!(report.from, None);
+    assert_eq!(
+        report.changes,
+        [
+            ChangeReport::Added {
+                block: a.to_string(),
+                entity: a.to_string(),
+                text: "new".into()
+            },
+            ChangeReport::Removed {
+                block: b.to_string(),
+                entity: b.to_string(),
+                text: "old".into()
+            },
+        ]
+    );
+}
+
+/// The peer reads a commit's changes by its key as the audit log writes it,
+/// and says plainly when it can't: no key, no commit, no blob store, no content.
+#[tokio::test]
+async fn a_peer_reads_a_commits_changes_by_its_key() {
+    use quiddity_node::{ChangeReport, CommitChangesError};
+
+    let (peer, _) = recorded(2);
+    let commits = peer.graph().commits();
+    let last = commits.last().unwrap().key;
+
+    assert!(matches!(
+        peer.commit_changes(&last.to_string()).await,
+        Err(CommitChangesError::NoBlobs)
+    ));
+    let (_dir, blobs) = blobs().await;
+    peer.set_blobs(blobs);
+    assert!(matches!(
+        peer.commit_changes(&last.to_string()).await,
+        Err(CommitChangesError::NoContent(_))
+    ));
+    assert!(matches!(
+        peer.commit_changes("not a key").await,
+        Err(CommitChangesError::NotACommit(s)) if s == "not a key"
+    ));
+
+    peer.write_contents(&commits).await.unwrap();
+    let report = peer.commit_changes(&last.to_string()).await.unwrap();
+    assert!(report.from.is_some());
+    assert!(matches!(report.changes[..], [ChangeReport::Added { .. }]));
+}

@@ -352,6 +352,20 @@ async fn get_blob(state: Shared<'_>, hash: String) -> Result<Response, Error> {
     Ok(Response::new(session.blob(&hash).await?))
 }
 
+/// What a commit changed, block by block, read from the blobs kept for it
+/// and the commit before it, for the audit log. It works once compaction has
+/// dropped the changes themselves.
+#[tauri::command]
+async fn commit_changes(
+    state: Shared<'_>,
+    key: String,
+) -> Result<quiddity_node::CommitChangesReport, Error> {
+    // The peer alone is cloned out: the session itself would keep the
+    // graph's lock until the read finished.
+    let peer = state.lock().expect("session lock poisoned").peer().clone();
+    Ok(peer.commit_changes(&key).await?)
+}
+
 /// Which graphs there are and which is open, for the UI's picker.
 #[tauri::command]
 async fn list_graphs(state: Shared<'_>, library: State<'_, Library>) -> Result<Graphs, Error> {
@@ -789,6 +803,7 @@ pub fn run() {
             allow_device,
             put_blob,
             get_blob,
+            commit_changes,
             set_entity_open,
             flushed,
             updates::updates_supported,
