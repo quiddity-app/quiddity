@@ -61,100 +61,131 @@ pub async fn network_changed() {
     }
 }
 
-/// The live session, and whether a window has taken it. One a background run
-/// started and no window has taken is the run's to stop when it is done; once
-/// a window has it, it is the window's, and stopping it would leave the window
-/// without a network.
-struct Held {
+/// A graph that is live without being the one shown.
+struct Other {
     live: Live,
-    taken: bool,
+    /// Whether a background run opened it and is to stop it when it is done,
+    /// unless a window has taken it by then. Stopping one a window has taken
+    /// would leave the window without a network.
+    lent: bool,
 }
 
-static LIVE: Mutex<Option<Held>> = Mutex::new(None);
-
-/// The graphs that were shown and are running still, but aren't now.
-static SHELVED: Mutex<Vec<Live>> = Mutex::new(Vec::new());
-
-fn shelved() -> MutexGuard<'static, Vec<Live>> {
-    SHELVED.lock().unwrap_or_else(PoisonError::into_inner)
+/// What is live: the graph a window shows, and the others, which are kept
+/// running so that every graph on the device stays in step.
+struct Registry {
+    shown: Option<Live>,
+    others: Vec<Other>,
 }
 
-fn held() -> MutexGuard<'static, Option<Held>> {
+static LIVE: Mutex<Registry> = Mutex::new(Registry {
+    shown: None,
+    others: Vec::new(),
+});
+
+fn registry() -> MutexGuard<'static, Registry> {
     LIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Keeps `live` as the one that is running, for a window: it is called each
-/// time a session begins there, so switching graphs changes it too.
+fn dir_of(live: &Live) -> &Path {
+    live.session.store().dir()
+}
+
+/// Taken by whatever opens a graph, for as long as it takes to open it and
+/// say that it is live: a graph's file and endpoint can each be held once, so
+/// two that would open the same graph must not run side by side. Whoever has
+/// it looks first (`look_for`) and opens only if the graph isn't live.
+pub async fn opening() -> tokio::sync::MutexGuard<'static, ()> {
+    static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    OPENING.lock().await
+}
+
+impl Registry {
+    fn forget_other(&mut self, dir: &Path) -> Option<Other> {
+        let at = self.others.iter().position(|o| dir_of(&o.live) == dir)?;
+        Some(self.others.remove(at))
+    }
+}
+
+/// Keeps `live` as the one that is shown, for a window: it is called each time
+/// a session begins there, so switching graphs changes it too.
 pub fn hold(live: Live) {
-    *held() = Some(Held { live, taken: true });
+    let mut registry = registry();
+    registry.forget_other(dir_of(&live));
+    registry.shown = Some(live);
 }
 
-/// Keeps `live` as the one that is running, for a background run, which stops
-/// it when it is done unless a window has taken it by then (`release`).
+/// Keeps `live`, which a background run opened, running until the run is done
+/// with it (`release`), unless a window has taken it by then.
 pub fn lend(live: Live) {
-    *held() = Some(Held { live, taken: false });
+    let mut registry = registry();
+    registry.forget_other(dir_of(&live));
+    registry.others.push(Other { live, lent: true });
 }
 
-/// Keeps `live`, a graph the window has stopped showing, running in the
-/// background. A graph already kept here is replaced.
+/// Keeps `live`, a graph that isn't the one shown, running in the background.
+/// A graph already kept here is replaced.
 pub fn shelve(live: Live) {
-    let mut shelved = shelved();
-    let dir = live.session.store().dir().to_owned();
-    shelved.retain(|other| other.session.store().dir() != dir);
-    shelved.push(live);
+    let mut registry = registry();
+    registry.forget_other(dir_of(&live));
+    registry.others.push(Other { live, lent: false });
 }
 
-/// The kept graph in `dir`, taken out to be shown again.
+/// The kept graph in `dir`, taken out to be shown. A background run that lent
+/// it finds it gone, and leaves it alone.
 pub fn unshelve(dir: &Path) -> Option<Live> {
-    let mut shelved = shelved();
-    let at = shelved
-        .iter()
-        .position(|live| live.session.store().dir() == dir)?;
-    Some(shelved.remove(at))
+    registry().forget_other(dir).map(|other| other.live)
 }
 
-/// Every live session: the one a window shows, or a run's, and those kept in
-/// the background.
+/// Every live session: the one shown, and the others.
 pub fn everyone() -> Vec<Live> {
-    let shown = held().as_ref().map(|h| h.live.clone());
-    shown.into_iter().chain(shelved().iter().cloned()).collect()
+    let registry = registry();
+    let others = registry.others.iter().map(|o| o.live.clone());
+    registry.shown.iter().cloned().chain(others).collect()
 }
 
 /// The live session, if it is the graph in `dir`, for a window to take. A
 /// different graph is none: whatever is asking will open its own, as it would
-/// have without this.
+/// have without this. A graph a run lent or kept is the one shown from now on.
 pub fn take_for(dir: &Path) -> Option<Live> {
-    let mut held = held();
-    let held = held
-        .as_mut()
-        .filter(|h| h.live.session.store().dir() == dir)?;
-    held.taken = true;
-    Some(held.live.clone())
+    let mut registry = registry();
+    if let Some(shown) = registry.shown.as_ref().filter(|l| dir_of(l) == dir) {
+        return Some(shown.clone());
+    }
+    let taken = registry.forget_other(dir)?.live;
+    // Whatever was shown is kept running, as it is when the window switches.
+    if let Some(before) = registry.shown.replace(taken.clone()) {
+        registry.others.push(Other {
+            live: before,
+            lent: false,
+        });
+    }
+    Some(taken)
 }
 
 /// The live session, if it is the graph in `dir`, for a background run to
 /// sync with. It is not taken: whoever started it still owns it.
 pub fn look_for(dir: &Path) -> Option<Live> {
-    everyone()
-        .into_iter()
-        .find(|live| live.session.store().dir() == dir)
+    everyone().into_iter().find(|live| dir_of(live) == dir)
 }
 
-/// Lets go of what a background run lent, once it is done, and returns it to
-/// be stopped. A window that took it meanwhile keeps it, and this returns none.
-pub fn release() -> Option<Live> {
-    let mut held = held();
-    if held.as_ref()?.taken {
-        return None;
-    }
-    held.take().map(|h| h.live)
+/// Lets go of what a background run lent in `dir`, once it is done, and
+/// returns it to be stopped. A graph that a window took meanwhile, or that was
+/// never lent, stays, and this returns none.
+pub fn release(dir: &Path) -> Option<Live> {
+    let mut registry = registry();
+    let at = registry
+        .others
+        .iter()
+        .position(|o| o.lent && dir_of(&o.live) == dir)?;
+    Some(registry.others.remove(at).live)
 }
 
 /// Forgets what is held, for a test that needs there to be nothing.
 #[cfg(test)]
 pub fn forget() {
-    *held() = None;
-    shelved().clear();
+    let mut registry = registry();
+    registry.shown = None;
+    registry.others.clear();
 }
 
 /// Tests that use what is held take this first: it is the process's, and
@@ -180,9 +211,10 @@ mod tests {
     #[test]
     fn what_is_held_is_found_for_its_graph_and_lent_only_until_a_window_takes_it() {
         let _alone = TESTING.blocking_lock();
+        forget();
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, b) = (first.path().join("a"), second.path().join("b"));
-        assert!(take_for(&a).is_none() && look_for(&a).is_none() && release().is_none());
+        assert!(take_for(&a).is_none() && look_for(&a).is_none() && release(&a).is_none());
 
         // A window's session is found again, and is the same graph, not
         // another opened from the file.
@@ -198,21 +230,37 @@ mod tests {
         assert_eq!(original.session.peer().graph().blocks().len(), 1);
         assert!(take_for(&b).is_none(), "another graph is not it");
         assert!(look_for(&b).is_none());
-        assert!(release().is_none(), "a window's is not the run's to stop");
+        assert!(release(&a).is_none(), "a window's is not the run's to stop");
         assert!(look_for(&a).is_some(), "and it is still held");
 
-        // A later one replaces it, and a run's is let go when it is done...
+        // A run's is let go when it is done, and the window's is not touched...
         lend(live(&b));
-        assert!(take_for(&a).is_none(), "the one before was replaced");
+        assert!(take_for(&a).is_some(), "the window's graph is still there");
         assert!(look_for(&b).is_some(), "looking doesn't take it");
-        assert!(release().is_some());
-        assert!(look_for(&b).is_none(), "and nothing is held after");
+        assert!(release(&a).is_none(), "it was not lent");
+        assert!(release(&b).is_some());
+        assert!(
+            look_for(&b).is_none(),
+            "and nothing of the run's is held after"
+        );
 
         // ...unless a window took it while the run was going.
         lend(live(&b));
         assert!(take_for(&b).is_some());
-        assert!(release().is_none());
+        assert!(release(&b).is_none());
         assert!(look_for(&b).is_some());
+        assert_eq!(
+            everyone()[0].session.store().dir(),
+            b,
+            "it is the one shown now"
+        );
+
+        // ...or it was shown by being switched to.
+        forget();
+        lend(live(&b));
+        assert!(unshelve(&b).is_some());
+        assert!(release(&b).is_none(), "it went to be shown");
+        forget();
     }
 
     /// One test, since what it holds is the process's.
@@ -239,7 +287,6 @@ mod tests {
         };
         assert_eq!(dirs(everyone()), [a.clone(), b.clone()]);
         assert!(look_for(&b).is_some(), "a run syncs it where it is");
-        assert!(take_for(&b).is_none(), "but a window takes only the shown");
         assert!(unshelve(&c).is_none());
 
         // Kept once: the same graph again replaces it. (The graph's file is
@@ -254,7 +301,16 @@ mod tests {
         let taken = unshelve(&b).expect("kept");
         assert_eq!(taken.session.peer().graph().blocks().len(), 1);
         assert!(look_for(&b).is_none(), "and it is no longer kept");
-        assert_eq!(dirs(everyone()), [a]);
+        assert_eq!(dirs(everyone()), std::slice::from_ref(&a));
+
+        // A window made again that finds its graph kept makes it the one
+        // shown, and what was shown is kept in its place.
+        shelve(taken);
+        let taken = take_for(&b).expect("kept");
+        assert_eq!(taken.session.store().dir(), b);
+        assert_eq!(dirs(everyone()), [b.clone(), a]);
+        assert_eq!(take_for(&b).unwrap().session.store().dir(), b, "once");
+        assert_eq!(everyone().len(), 2);
         forget();
     }
 

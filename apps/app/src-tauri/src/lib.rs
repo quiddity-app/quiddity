@@ -524,6 +524,9 @@ async fn switch_graph(
     if dir == state.lock().expect("session lock poisoned").store().dir() {
         return Ok(());
     }
+    // Held until the graph is shown, so that the opening of the other graphs
+    // at startup can't open this one too.
+    let _opening = process::opening().await;
     // A graph shown before is still running, and has its file and its endpoint.
     let next = if let Some(live) = process::unshelve(&dir) {
         Next::Resume(live)
@@ -767,6 +770,7 @@ pub fn run() {
             let dir = library.start()?;
             app.manage(library);
             let keys = keyring(app.handle())?;
+            let (rest_keys, shown) = (keys.clone(), dir.clone());
             app.manage(mcp_server::Config::load(&config_dir(app.handle())?));
             let mut waiting = None;
             let problem = if let Some(live) = process::take_for(&dir) {
@@ -806,6 +810,15 @@ pub fn run() {
             app.manage(Leaving::default());
             app.manage(Startup(Mutex::new(problem)));
             app.manage(FirstRun(Mutex::new(waiting)));
+            // The other graphs sync too, whichever is in front. After the
+            // window has what it shows, and not holding it up.
+            let library = app.state::<Library>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                background::open_rest(&library, &shown, &rest_keys, async |session, running| {
+                    start(session, running, true).await;
+                })
+                .await;
+            });
             if let Some(window) = app.get_webview_window("main") {
                 appearance::follow_theme(&window);
             }

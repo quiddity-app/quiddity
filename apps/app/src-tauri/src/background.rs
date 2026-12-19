@@ -8,6 +8,7 @@
 //! nothing about Tauri's windows, so it is tested on its own.
 
 use std::path::{Path, PathBuf};
+use std::task::Poll;
 use std::time::Duration;
 
 use quiddity_node::SyncState;
@@ -47,6 +48,24 @@ impl Outcome {
     }
 }
 
+impl Outcome {
+    /// Which of several graphs' outcomes to report: the one that most needs
+    /// another try (`BEHIND`, then `OFFLINE`, then settled), and no graph at
+    /// all only if that is every one's.
+    #[must_use]
+    pub fn most_to_do(outcomes: impl IntoIterator<Item = Self>) -> Self {
+        let mut outcomes = outcomes.into_iter().filter(|o| *o != Self::NoGraph);
+        let first = outcomes.next().unwrap_or(Self::NoGraph);
+        outcomes.fold(first, |worst, next| {
+            if next.code() > worst.code() {
+                next
+            } else {
+                worst
+            }
+        })
+    }
+}
+
 pub const SETTLED: i32 = 0;
 pub const OFFLINE: i32 = 1;
 pub const BEHIND: i32 = 2;
@@ -66,9 +85,12 @@ pub fn android_dir(data_dir: &Path, identifier: &str) -> PathBuf {
     data_dir.join(identifier)
 }
 
-/// Syncs the graph the app has open on this device (the one in `data_dir` that
-/// the app chose last, as its startup does), keeping the device's key in
-/// `config_dir`. See [`sync_once`].
+/// Syncs every graph the app has on this device, all at once, keeping the
+/// device's key in `config_dir`. See [`sync_once`].
+///
+/// A graph that won't open is skipped, and its error reported only if none of
+/// the others could be synced, so that one bad graph doesn't leave the rest
+/// behind. The outcome is the one that most needs another try.
 pub async fn sync_in(
     data_dir: &Path,
     config_dir: &Path,
@@ -86,10 +108,97 @@ async fn sync_in_with(
     data_dir: &Path,
     config_dir: &Path,
     timeout: Duration,
-    start: impl AsyncFnOnce(&Session, &Running),
+    start: impl AsyncFn(&Session, &Running),
 ) -> Result<Outcome, Error> {
-    let dir = Library::new(data_dir.to_owned(), None).start()?;
-    sync_with(&dir, Keyring::new(config_dir), timeout, start).await
+    let dirs = Library::new(data_dir.to_owned(), None).all()?;
+    let keys = Keyring::new(config_dir);
+    let start = &start;
+    let runs = dirs.iter().map(|dir| {
+        let keys = keys.clone();
+        Box::pin(async move {
+            sync_with(dir, keys, timeout, async |session, running| {
+                start(session, running).await;
+            })
+            .await
+        }) as std::pin::Pin<Box<dyn Future<Output = Result<Outcome, Error>> + '_>>
+    });
+    let results = all_of(runs.collect()).await;
+    let mut outcomes = Vec::new();
+    let mut failure = None;
+    for (dir, result) in dirs.iter().zip(results) {
+        match result {
+            Ok(outcome) => outcomes.push(outcome),
+            Err(e) => {
+                warn!(error = %e, dir = %dir.display(), "couldn't sync a graph");
+                failure.get_or_insert(e);
+            }
+        }
+    }
+    match (outcomes.is_empty(), failure) {
+        (true, Some(e)) => Err(e),
+        _ => Ok(Outcome::most_to_do(outcomes)),
+    }
+}
+
+/// Runs `futures` side by side and returns what each gave, in order. There
+/// is no spawning, so they needn't be `Send` or `'static`.
+async fn all_of<T>(mut futures: Vec<std::pin::Pin<Box<dyn Future<Output = T> + '_>>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|context| {
+        let mut pending = false;
+        for (future, result) in futures.iter_mut().zip(&mut done) {
+            if result.is_none() {
+                match future.as_mut().poll(context) {
+                    Poll::Ready(value) => *result = Some(value),
+                    Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
+}
+
+/// Opens the graphs in `library` other than `shown`, which a window has, and
+/// keeps them running in the background, so that every graph on the device
+/// syncs and not only the one in front. One that has no graph in it, won't
+/// open, or is already live is left alone (and a failure logged).
+///
+/// It starts them one at a time, behind [`process::opening`], so that a
+/// graph the window or a background run is opening isn't opened twice.
+pub(crate) async fn open_rest(
+    library: &Library,
+    shown: &Path,
+    keys: &Keyring,
+    start: impl AsyncFn(&Session, &Running),
+) {
+    let dirs = match library.all() {
+        Ok(dirs) => dirs,
+        Err(e) => {
+            warn!(error = %e, "couldn't list the graphs to sync");
+            return;
+        }
+    };
+    for dir in dirs.iter().filter(|dir| dir.as_path() != shown) {
+        let _opening = process::opening().await;
+        if process::look_for(dir).is_some() {
+            continue;
+        }
+        match Session::find(dir, keys.clone()) {
+            Ok(Some(session)) => {
+                let running = Running::default();
+                start(&session, &running).await;
+                process::shelve(Live { session, running });
+            }
+            Ok(None) => {}
+            Err(e) => warn!(error = %e, dir = %dir.display(), "couldn't open a graph to sync"),
+        }
+    }
 }
 
 /// Whether a sync is under way that the user shouldn't interrupt: the live
@@ -130,25 +239,32 @@ async fn sync_with(
     timeout: Duration,
     start: impl AsyncFnOnce(&Session, &Running),
 ) -> Result<Outcome, Error> {
-    if let Some(live) = process::look_for(dir) {
-        // The wait between attempts can be as long as a day.
-        live.session.peer().retry_now();
-        return Ok(Outcome::Done(live.session.peer().settled(timeout).await));
-    }
-    let Some(session) = Session::find(dir, keys)? else {
-        return Ok(Outcome::NoGraph);
+    // Looked for and opened under the lock, so that nothing else opens it
+    // between; the wait for it to settle is not.
+    let session = {
+        let opening = process::opening().await;
+        if let Some(live) = process::look_for(dir) {
+            drop(opening);
+            // The wait between attempts can be as long as a day.
+            live.session.peer().retry_now();
+            return Ok(Outcome::Done(live.session.peer().settled(timeout).await));
+        }
+        let Some(session) = Session::find(dir, keys)? else {
+            return Ok(Outcome::NoGraph);
+        };
+        let running = Running::default();
+        start(&session, &running).await;
+        process::lend(Live {
+            session: session.clone(),
+            running,
+        });
+        session
     };
-    let running = Running::default();
-    start(&session, &running).await;
-    process::lend(Live {
-        session: session.clone(),
-        running,
-    });
     let state = session.peer().settled(timeout).await;
     if let Err(e) = session.save() {
         warn!(error = %e, "couldn't save the graph after syncing");
     }
-    if let Some(live) = process::release() {
+    if let Some(live) = process::release(dir) {
         live.running.stop().await;
     }
     Ok(Outcome::Done(state))
@@ -280,5 +396,143 @@ mod tests {
             process::look_for(&dir).is_some(),
             "the window's is not let go"
         );
+        process::forget();
+    }
+
+    #[test]
+    fn the_outcome_reported_is_the_one_that_most_needs_another_try() {
+        use Outcome::{Done, NoGraph};
+        let most = |list: &[Outcome]| Outcome::most_to_do(list.iter().copied());
+        assert_eq!(most(&[]), NoGraph);
+        assert_eq!(most(&[NoGraph, NoGraph]), NoGraph);
+        assert_eq!(
+            most(&[NoGraph, Done(SyncState::Synced)]),
+            Done(SyncState::Synced),
+            "a graph that isn't there doesn't count"
+        );
+        assert_eq!(
+            most(&[Done(SyncState::Synced), Done(SyncState::Offline)]),
+            Done(SyncState::Offline)
+        );
+        assert_eq!(
+            most(&[Done(SyncState::Behind), Done(SyncState::Offline)]),
+            Done(SyncState::Behind)
+        );
+        assert_eq!(
+            most(&[Done(SyncState::Offline), Done(SyncState::Behind)]),
+            Done(SyncState::Behind),
+            "whichever order"
+        );
+    }
+
+    /// Side by side, so that the one that finishes last doesn't hold up how
+    /// long the others waited, and the answers come back in order.
+    #[tokio::test(start_paused = true)]
+    async fn futures_run_together_and_answer_in_order() {
+        let started = tokio::time::Instant::now();
+        let slow = |ms: u64, answer: u32| {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                answer
+            }) as std::pin::Pin<Box<dyn Future<Output = u32>>>
+        };
+        let answers = all_of(vec![slow(300, 1), slow(100, 2), slow(200, 3)]).await;
+        assert_eq!(answers, [1, 2, 3]);
+        assert_eq!(started.elapsed(), Duration::from_millis(300));
+        assert!(all_of::<u32>(vec![]).await.is_empty());
+    }
+
+    /// Every graph in the data directory is synced, not only the one last
+    /// shown, and one that won't open doesn't stop the others.
+    #[tokio::test]
+    async fn it_syncs_every_graph_and_one_that_wont_open_does_not_stop_the_rest() {
+        let _alone = process::TESTING.lock().await;
+        process::forget();
+        let root = tempfile::tempdir().unwrap();
+        let (data, config) = (root.path().join("data"), root.path().join("config"));
+        let graphs = data.join("graphs");
+        let sync = || sync_in_with(&data, &config, Duration::from_millis(200), offline);
+        for name in ["Home", "Work"] {
+            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+        }
+        // One with somebody to wait for is not settled, so it is what is reported.
+        let work = Session::open(&graphs.join("Work"), Keyring::new(&config)).unwrap();
+        work.peer().allow("somebody").unwrap();
+        work.save().unwrap();
+        drop(work);
+        assert_eq!(
+            sync().await.unwrap(),
+            Outcome::Done(SyncState::Connecting),
+            "Home is alone and Work is waiting for a device, so the run is not done"
+        );
+        assert!(process::everyone().is_empty(), "and all are let go");
+
+        // A graph that is damaged is skipped.
+        std::fs::create_dir_all(graphs.join("Broken")).unwrap();
+        std::fs::write(graphs.join("Broken").join("graph.quiddity"), "not a graph").unwrap();
+        assert_eq!(
+            sync().await.unwrap(),
+            Outcome::Done(SyncState::Connecting),
+            "the others are synced all the same"
+        );
+        // Where nothing opens, the error is the answer.
+        std::fs::remove_dir_all(graphs.join("Home")).unwrap();
+        std::fs::remove_dir_all(graphs.join("Work")).unwrap();
+        assert!(sync().await.is_err());
+    }
+
+    /// The graphs the window isn't showing are opened and kept, once each,
+    /// and what is live already is left as it is.
+    #[tokio::test]
+    async fn the_other_graphs_are_opened_and_kept_running_once() {
+        let _alone = process::TESTING.lock().await;
+        process::forget();
+        let root = tempfile::tempdir().unwrap();
+        let (data, config) = (root.path().join("data"), root.path().join("config"));
+        let graphs = data.join("graphs");
+        for name in ["A", "B", "C"] {
+            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+        }
+        // A directory with no graph in it is passed over.
+        std::fs::create_dir_all(graphs.join("Empty")).unwrap();
+        let library = Library::new(data.clone(), None);
+        let shown = graphs.join("A");
+        let window = Session::open(&shown, Keyring::new(&config)).unwrap();
+        process::hold(Live {
+            session: window,
+            running: Running::default(),
+        });
+        // One of them is live already.
+        let c = Session::open(&graphs.join("C"), Keyring::new(&config)).unwrap();
+        c.peer().graph().create_block(None, None, "typed").unwrap();
+        process::shelve(Live {
+            session: c,
+            running: Running::default(),
+        });
+
+        let started = std::cell::RefCell::new(Vec::new());
+        let note = async |session: &Session, _: &Running| {
+            started.borrow_mut().push(session.store().dir().to_owned());
+        };
+        open_rest(&library, &shown, &Keyring::new(&config), note).await;
+        assert_eq!(*started.borrow(), [graphs.join("B")], "only B was opened");
+        let mut live: Vec<_> = process::everyone()
+            .iter()
+            .map(|l| l.session.store().dir().to_owned())
+            .collect();
+        live.sort();
+        assert_eq!(live, [graphs.join("A"), graphs.join("B"), graphs.join("C")]);
+        assert_eq!(
+            process::look_for(&graphs.join("C"))
+                .unwrap()
+                .session
+                .peer()
+                .graph()
+                .blocks()
+                .len(),
+            1,
+            "C is the one that was there, not opened again"
+        );
+        process::forget();
     }
 }
