@@ -12,7 +12,7 @@
 //! commit is before another if the other's [`Version`] has every change it has
 //! (and isn't the same version). Wall time is kept to be shown.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -270,6 +270,38 @@ fn read_commit(key: &str, entry: &loro::LoroMap) -> Option<Commit> {
 }
 
 impl Graph {
+    /// When each entity was first and last touched by a commit that names it,
+    /// from the records alone. Unlike the times Loro keeps with its changes,
+    /// these survive compaction, and a record tidied away still counts, since
+    /// the marks only hide it from history. A commit that touched several
+    /// blocks names no entity and counts for none, and a graph recorded
+    /// before commits were kept has none.
+    #[must_use]
+    pub fn commit_dates(&self) -> BTreeMap<BlockId, (Timestamp, Timestamp)> {
+        let mut dates: BTreeMap<BlockId, (Timestamp, Timestamp)> = BTreeMap::new();
+        self.doc().get_map(HISTORY).for_each(|_, entry| {
+            let ValueOrContainer::Container(Container::Map(entry)) = entry else {
+                return;
+            };
+            let entity = match entry.get(ENTITY) {
+                Some(ValueOrContainer::Value(LoroValue::String(s))) => s.parse::<BlockId>().ok(),
+                _ => None,
+            };
+            let wall = match entry.get(WALL) {
+                Some(ValueOrContainer::Value(LoroValue::I64(n))) => {
+                    Timestamp::from_millisecond(n).ok()
+                }
+                _ => None,
+            };
+            if let (Some(entity), Some(wall)) = (entity, wall) {
+                let range = dates.entry(entity).or_insert((wall, wall));
+                range.0 = range.0.min(wall);
+                range.1 = range.1.max(wall);
+            }
+        });
+        dates
+    }
+
     /// How many of `node`'s changes the newest record of a commit by it
     /// covers, folded away or not, or 0 if it has none. Commits are cut from
     /// here on.
