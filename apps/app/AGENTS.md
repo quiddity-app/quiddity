@@ -95,8 +95,13 @@ holds its own replica and answers its own queries (see `apps/ui` and
   for `Peer::settled`, saves, and stops the network gracefully. **It never makes
   a graph** (`NoGraph`), for the reason `first_run` exists. **A session a run
   started is `lend`ed, not `hold`ed**: if a window takes it while the run is
-  going (`take_for`), `release` leaves it to the window, so the run never closes
-  a network the window is using. `start` is `begin` without holding; tests give
+  going (`take_for`), `release(dir)` leaves it to the window, so the run never
+  closes a network the window is using. `sync_in` runs `sync_once` for every
+  graph in the data directory at once (`Library::all`, `all_of`), and **opening
+  any graph, here or at startup (`open_rest`) or on a switch, is done behind
+  `process::opening`** after looking for it live, since a graph's file lock and
+  endpoint can each be held once. `process.rs` keeps the one shown and the
+  others (`shelve`, `lend`): `take_for` makes a graph that is kept the one shown. `start` is `begin` without holding; tests give
   `sync_with` a start that does nothing, so none of them uses the network, and
   the real network path is the app's own, run by `begin`. They share the
   process's held session, so they take `process::TESTING` first.

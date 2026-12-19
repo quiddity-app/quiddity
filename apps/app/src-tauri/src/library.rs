@@ -103,6 +103,23 @@ impl Library {
         Ok(self.dir(&name))
     }
 
+    /// The directory of every graph there is, for syncing them all: the graph
+    /// opened at startup first, then the rest in the picker's order.
+    pub fn all(&self) -> Result<Vec<PathBuf>, Error> {
+        let start = self.start()?;
+        if self.fixed.is_some() {
+            return Ok(vec![start]);
+        }
+        let mut dirs = vec![start];
+        for name in self.names()? {
+            let dir = self.dir(&name);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        Ok(dirs)
+    }
+
     fn names(&self) -> Result<Vec<String>, Error> {
         let mut names = match fs::read_dir(self.graphs()) {
             Ok(entries) => entries
@@ -250,6 +267,24 @@ mod tests {
         assert_eq!(library.start().unwrap(), library.dir("Work"));
         fs::remove_dir(library.dir("Work")).unwrap();
         assert_eq!(library.start().unwrap(), library.dir("Home"));
+    }
+
+    #[test]
+    fn every_graph_is_listed_to_be_synced_the_one_to_open_first() {
+        let (_root, library) = library();
+        for name in ["b", "A", "c"] {
+            fs::create_dir_all(library.dir(name)).unwrap();
+        }
+        library.choose("c").unwrap();
+        assert_eq!(
+            library.all().unwrap(),
+            [library.dir("c"), library.dir("A"), library.dir("b")]
+        );
+        // Nothing made yet: the graph that would be, so that it is looked for.
+        let (_empty, library) = tests::library();
+        assert_eq!(library.all().unwrap(), [library.dir(DEFAULT)]);
+        let fixed = Library::new("/x".into(), Some("/somewhere/Notes".into()));
+        assert_eq!(fixed.all().unwrap(), [PathBuf::from("/somewhere/Notes")]);
     }
 
     #[test]
