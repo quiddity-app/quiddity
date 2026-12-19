@@ -51,6 +51,40 @@ impl Running {
         }
     }
 
+    /// Takes the network out of this, to go on running without it, and stops
+    /// what belonged to the page: its subscriptions (and the MCP server, which
+    /// is stopped first, by `stop_mcp`). The result holds what keeps the graph
+    /// in step with other devices, and is stopped as any is, by `stop`.
+    ///
+    /// For a graph that the window has stopped showing: it is kept running so
+    /// that its changes go on being sent and received.
+    pub fn shelve(&self) -> Running {
+        let mut tasks = self.tasks();
+        for task in [tasks.updates.take(), tasks.status.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+        Running(Arc::new(Mutex::new(Tasks {
+            stop: tasks.stop.take(),
+            network: tasks.network.take(),
+            // The network task fills and empties this one, so it moves as it is.
+            endpoint: std::mem::take(&mut tasks.endpoint),
+            ..Tasks::default()
+        })))
+    }
+
+    /// Takes over the network that [`Running::shelve`] took out, for the graph
+    /// to be shown again.
+    pub fn adopt(&self, other: &Running) {
+        let mut kept = std::mem::take(&mut *other.tasks());
+        let mut tasks = self.tasks();
+        tasks.stop = kept.stop.take();
+        tasks.network = kept.network.take();
+        tasks.endpoint = kept.endpoint;
+    }
+
     /// Stops the session's tasks, and waits for the network to close.
     pub async fn stop(&self) {
         self.stop_mcp().await;
@@ -97,6 +131,59 @@ mod tests {
             std::future::pending::<()>().await;
         });
         (task, dropped)
+    }
+
+    /// Shelving takes the network out and stops the page's subscriptions;
+    /// adopting puts the network back, and stopping that stops it.
+    #[tokio::test]
+    async fn a_network_is_taken_out_to_run_on_and_put_back() {
+        let running = Running::default();
+        let (network, network_dropped) = forever();
+        let (stop, mut stopped) = oneshot::channel();
+        let (updates, updates_dropped) = forever();
+        let (status, status_dropped) = forever();
+        {
+            let mut tasks = running.tasks();
+            tasks.network = Some(network);
+            tasks.stop = Some(stop);
+            tasks.updates = Some(updates);
+            tasks.status = Some(status);
+        }
+        let slot = Arc::clone(&running.tasks().endpoint);
+
+        let kept = running.shelve();
+        for dropped in [updates_dropped, status_dropped] {
+            assert!(
+                timeout(Duration::from_secs(5), dropped).await.is_ok(),
+                "the page's subscription still runs"
+            );
+        }
+        {
+            let left = running.tasks();
+            assert!(left.network.is_none() && left.stop.is_none());
+            assert!(!Arc::ptr_eq(&left.endpoint, &slot), "a fresh slot is left");
+        }
+        {
+            let tasks = kept.tasks();
+            assert!(tasks.network.is_some() && tasks.stop.is_some());
+            assert!(Arc::ptr_eq(&tasks.endpoint, &slot), "the network's slot");
+            assert!(tasks.updates.is_none() && tasks.status.is_none());
+        }
+        assert!(stopped.try_recv().is_err(), "the network goes on");
+
+        // Shown again: what was kept is the running one's, and the kept is empty.
+        let again = Running::default();
+        again.adopt(&kept);
+        assert!(kept.tasks().network.is_none());
+        assert!(Arc::ptr_eq(&again.tasks().endpoint, &slot));
+        // A network task that ends when told to, as the real one does.
+        let ends = tauri::async_runtime::spawn(async move {
+            let _ = stopped.await;
+            drop(network_dropped);
+        });
+        again.tasks().network = Some(ends);
+        again.stop().await;
+        assert!(again.tasks().stop.is_none());
     }
 
     #[tokio::test]

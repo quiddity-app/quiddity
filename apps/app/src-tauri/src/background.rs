@@ -93,12 +93,15 @@ async fn sync_in_with(
 }
 
 /// Whether a sync is under way that the user shouldn't interrupt: the live
-/// session, if there is one, has a peer with something to fetch or typing to
+/// sessions, if there are any, has a peer with something to fetch or typing to
 /// send. The Android plugin asks it when the user leaves the app, to decide
-/// whether to hold a short foreground service.
+/// whether to hold a short foreground service. A graph kept running in the
+/// background counts as much as the one shown.
 #[must_use]
 pub fn outstanding() -> bool {
-    process::any().is_some_and(|live| live.session.peer().sync_state() == SyncState::Behind)
+    process::everyone()
+        .iter()
+        .any(|live| live.session.peer().sync_state() == SyncState::Behind)
 }
 
 /// Syncs the graph in `dir` and stops, within `timeout`.

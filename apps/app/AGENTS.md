@@ -186,11 +186,19 @@ holds its own replica and answers its own queries (see `apps/ui` and
   one to open at startup. The graph from before there could be several
   (`graph/`) is renamed to `graphs/Quiddity`. **Switching opens the new graph
   first**, so one that won't open changes nothing, then saves the old one and
-  stops what ran for it (`Running`: the UI's subscriptions, and the network,
-  whose endpoint is shut down and awaited), and puts the new `Session` in the
-  same managed state. **Everything per-session must be registered in
-  `Running`**, or the old session stays alive holding its graph's binaries and
-  switching back fails. The UI reloads afterwards.
+  **shelves** it (`process::shelve`): `Running::shelve` aborts what was the
+  page's (the UI's subscriptions) and hands the network (its stop signal, task
+  and endpoint slot) to a `Running` of its own, which goes on in the
+  background with the `Session`, and the new `Session` goes in the same managed
+  state. Switching back finds the graph on the shelf (`process::unshelve`) and
+  `Running::adopt`s its network, since a graph's file lock and endpoint can
+  each be held only once, so it must never be opened a second time. **Anything
+  that looks for "the live session" must look at `process::everyone()`**, not
+  only at the one shown (`look_for`, `network_changed`, `outstanding` and
+  leaving's save do). **Per-session state is in `Running`**, and is either the
+  page's (aborted by `shelve`) or the network's (moved by it): a new kind
+  needs to be put in one of them. The UI reloads afterwards. The MCP server
+  serves the graph shown only, and is stopped before the old graph is saved.
 - **`QUIDDITY_GRAPH`** names a graph made by `quiddity-node` (a directory, or its
   `.quiddity` file) to work on instead of the graphs in the data directory. It
   is then the only graph: the commands that make or open another refuse.
