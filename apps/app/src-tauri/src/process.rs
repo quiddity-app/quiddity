@@ -189,6 +189,20 @@ pub fn release(dir: &Path) -> Option<Live> {
     Some(registry.others.remove(at).live)
 }
 
+/// Makes a graph that a background run lent in `dir` the app's own, so that
+/// the run finishing no longer lets it go. A graph that isn't lent is left as
+/// it is, as one the window shows or the app keeps already is.
+pub fn keep(dir: &Path) {
+    let mut registry = registry();
+    if let Some(other) = registry
+        .others
+        .iter_mut()
+        .find(|o| o.lent && dir_of(&o.live) == dir)
+    {
+        other.lent = false;
+    }
+}
+
 /// Forgets what is held, for a test that needs there to be nothing.
 #[cfg(test)]
 pub fn forget() {

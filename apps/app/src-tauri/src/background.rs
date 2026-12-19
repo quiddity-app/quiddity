@@ -134,8 +134,15 @@ async fn sync_in_with(
             }
         }
     }
-    match (outcomes.is_empty(), failure) {
-        (true, Some(e)) => Err(e),
+    // A graph that wouldn't open is a failure to try again from, even beside
+    // a directory with no graph in it: only a graph that was synced says the
+    // run got anywhere.
+    let synced = outcomes.iter().any(|outcome| match outcome {
+        Outcome::Done(_) => true,
+        Outcome::NoGraph => false,
+    });
+    match failure {
+        Some(e) if !synced => Err(e),
         _ => Ok(Outcome::most_to_do(outcomes)),
     }
 }
@@ -186,7 +193,15 @@ pub(crate) async fn open_rest(
     };
     for dir in dirs.iter().filter(|dir| dir.as_path() != shown) {
         let _opening = process::opening().await;
-        if process::look_for(dir).is_some() {
+        if let Some(live) = process::look_for(dir) {
+            // Lent to a background run that is still going: it is the app's
+            // now, so the run finishing doesn't close it. Not if the run left
+            // the binaries off (a metered network): a window that took it
+            // over couldn't use files, so it is left to be let go and opened
+            // afresh when it is shown.
+            if live.session.keeps_blobs() {
+                process::keep(dir);
+            }
             continue;
         }
         match Session::find(dir, keys.clone()) {
@@ -264,9 +279,15 @@ async fn sync_with(
     if let Err(e) = session.save() {
         warn!(error = %e, "couldn't save the graph after syncing");
     }
+    // Let go behind the opening lock, and only once the session's last
+    // reference is gone: a graph opened while this one still holds its file
+    // lock would be refused, and not tried again.
+    let opening = process::opening().await;
     if let Some(live) = process::release(dir) {
         live.running.stop().await;
     }
+    drop(session);
+    drop(opening);
     Ok(Outcome::Done(state))
 }
 
@@ -475,10 +496,57 @@ mod tests {
             Outcome::Done(SyncState::Connecting),
             "the others are synced all the same"
         );
-        // Where nothing opens, the error is the answer.
+        // Where nothing opens, the error is the answer, and a directory with
+        // no graph in it beside the one that won't open doesn't hide it.
         std::fs::remove_dir_all(graphs.join("Home")).unwrap();
         std::fs::remove_dir_all(graphs.join("Work")).unwrap();
         assert!(sync().await.is_err());
+        std::fs::create_dir_all(graphs.join("Empty")).unwrap();
+        assert!(sync().await.is_err(), "not the \"no graph\" answer");
+    }
+
+    /// A graph a background run has lent, which the window finds at startup,
+    /// stays when the run lets go of it.
+    #[tokio::test]
+    async fn a_graph_lent_to_a_run_is_kept_when_startup_finds_it() {
+        let _alone = process::TESTING.lock().await;
+        process::forget();
+        let root = tempfile::tempdir().unwrap();
+        let (data, config) = (root.path().join("data"), root.path().join("config"));
+        let graphs = data.join("graphs");
+        for name in ["A", "B", "C"] {
+            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+        }
+        // B is lent by a run that keeps binaries; C by one that doesn't (a
+        // metered network), which a window couldn't use for files.
+        let b = Session::open(&graphs.join("B"), Keyring::new(&config)).unwrap();
+        b.keep_blobs().await.unwrap();
+        let c = Session::open(&graphs.join("C"), Keyring::new(&config)).unwrap();
+        for session in [b, c] {
+            process::lend(Live {
+                session,
+                running: Running::default(),
+            });
+        }
+        let library = Library::new(data.clone(), None);
+        let opened = std::cell::Cell::new(0);
+        let note = async |_: &Session, _: &Running| opened.set(opened.get() + 1);
+        open_rest(&library, &graphs.join("A"), &Keyring::new(&config), note).await;
+        assert_eq!(
+            opened.get(),
+            0,
+            "both were already live, so not opened again"
+        );
+        assert!(
+            process::release(&graphs.join("B")).is_none(),
+            "B is the app's now, so the run can't let it go"
+        );
+        assert!(process::look_for(&graphs.join("B")).is_some());
+        assert!(
+            process::release(&graphs.join("C")).is_some(),
+            "C stays the run's, to be opened afresh when it is shown"
+        );
+        process::forget();
     }
 
     /// The graphs the window isn't showing are opened and kept, once each,

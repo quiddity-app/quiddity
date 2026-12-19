@@ -64,6 +64,17 @@ impl Library {
         self.graphs().join(name)
     }
 
+    /// The name `dir` is listed under: its whole name where it is one of the
+    /// library's own (`Work.v2` is not `Work`), else [`Library::name_of`].
+    fn listed_as(&self, dir: &Path) -> String {
+        match dir.file_name() {
+            Some(name) if dir.parent() == Some(self.graphs().as_path()) => {
+                name.to_string_lossy().into_owned()
+            }
+            _ => Self::name_of(dir),
+        }
+    }
+
     /// The name a directory is listed under: the last part of its path.
     #[must_use]
     pub fn name_of(dir: &Path) -> String {
@@ -142,7 +153,7 @@ impl Library {
 
     /// The graphs there are, given that `current` is the one open.
     pub fn list(&self, current: &Path) -> Result<Graphs, Error> {
-        let current = Self::name_of(current);
+        let current = self.listed_as(current);
         if self.fixed.is_some() {
             return Ok(Graphs {
                 all: vec![current.clone()],
@@ -175,7 +186,7 @@ impl Library {
     ) -> Result<Graphs, Error> {
         let mut graphs = self.list(current)?;
         for (dir, state) in std::iter::once((current.to_owned(), state)).chain(others) {
-            graphs.sync.entry(Self::name_of(&dir)).or_insert(state);
+            graphs.sync.entry(self.listed_as(&dir)).or_insert(state);
         }
         Ok(graphs)
     }
@@ -327,6 +338,18 @@ mod tests {
             BTreeMap::from([("a".to_owned(), "synced"), ("b".to_owned(), "behind")])
         );
         assert_eq!(graphs.current, "b");
+    }
+
+    #[test]
+    fn a_name_with_a_dot_in_it_is_listed_whole() {
+        let (_root, library) = library();
+        fs::create_dir_all(library.dir("Work.v2")).unwrap();
+        let graphs = library
+            .list_running(&library.dir("Work.v2"), "behind", [])
+            .unwrap();
+        assert_eq!(graphs.current, "Work.v2");
+        assert_eq!(graphs.all, ["Work.v2"]);
+        assert_eq!(graphs.sync.keys().collect::<Vec<_>>(), ["Work.v2"]);
     }
 
     #[test]

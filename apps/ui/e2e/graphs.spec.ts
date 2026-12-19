@@ -126,3 +126,24 @@ test('a graph that is only behind while it is shown does not worry the corner', 
   await expect(corner).toBeVisible();
   await expect(corner.locator('.bg-sync-behind')).toHaveCount(0);
 });
+
+test('a graph named like an object member is listed without a state', async ({
+  page,
+}) => {
+  await page.goto('/?graphs&behind=Quiddity');
+  await page
+    .getByRole('button', { name: /^Graph: Quiddity/ })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: 'New empty graph…' }).click();
+  await page.getByLabel('Name').fill('constructor');
+  await page.getByRole('button', { name: 'Create' }).click();
+  const corner = page.getByRole('button', { name: /^Graph: constructor/ });
+  await expect(corner.first()).toBeVisible();
+  // Quiddity is behind, out of sight: said in the name, as well as shown.
+  await expect(corner.first()).toHaveAccessibleName(
+    /Connected, but out of date/,
+  );
+  await corner.first().click();
+  await expect(page.getByRole('menuitemradio')).toHaveCount(2);
+});
