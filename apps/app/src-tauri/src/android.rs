@@ -22,9 +22,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use jni::objects::{GlobalRef, JClass, JString, JValue};
+use jni::errors::LogErrorAndDefault;
+use jni::objects::{JClass, JString, JValue};
+use jni::refs::Global;
 use jni::sys::{jboolean, jint};
-use jni::{JNIEnv, JavaVM};
+use jni::{EnvUnowned, JavaVM, jni_sig, jni_str};
 use tauri::Manager;
 
 use crate::multicast::{self, Multicast};
@@ -60,8 +62,8 @@ pub fn check_dirs(app: &tauri::App) {
     }
 }
 
-fn string(env: &mut JNIEnv<'_>, from: &JString<'_>) -> Option<String> {
-    env.get_string(from).ok().map(String::from)
+fn string(env: &jni::Env<'_>, from: &JString<'_>) -> Option<String> {
+    from.try_to_string(env).ok()
 }
 
 /// Syncs once and says how it went (`Outcome::code`), blocking until it has.
@@ -69,23 +71,26 @@ fn string(env: &mut JNIEnv<'_>, from: &JString<'_>) -> Option<String> {
 /// metered network.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_syncOnce<'local>(
-    mut env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     data_dir: JString<'local>,
     identifier: JString<'local>,
     timeout_secs: jint,
     blobs: jboolean,
 ) -> jint {
-    let (Some(data_dir), Some(identifier)) =
-        (string(&mut env, &data_dir), string(&mut env, &identifier))
-    else {
+    let strings = env
+        .with_env_no_catch(|env| -> jni::errors::Result<_> {
+            Ok((string(env, &data_dir), string(env, &identifier)))
+        })
+        .resolve::<LogErrorAndDefault>();
+    let (Some(data_dir), Some(identifier)) = strings else {
         return background::FAILED;
     };
     let dir = background::android_dir(&PathBuf::from(data_dir), &identifier);
     let timeout = Duration::from_secs(u64::try_from(timeout_secs).unwrap_or(0));
     // A panic must not unwind into the JVM.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        tauri::async_runtime::block_on(background::sync_in(&dir, &dir, timeout, blobs != 0))
+        tauri::async_runtime::block_on(background::sync_in(&dir, &dir, timeout, blobs))
     }));
     match outcome {
         Ok(Ok(outcome)) => outcome.code(),
@@ -101,10 +106,10 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_syncOnce<'local>(
 /// (`background::outstanding`).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_outstanding<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> jboolean {
-    jboolean::from(catch_unwind(background::outstanding).unwrap_or(false))
+    catch_unwind(background::outstanding).unwrap_or(false)
 }
 
 /// The device's network may have changed (`process::network_changed`): the
@@ -113,7 +118,7 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_outstanding<'local
 /// it needs back, and the endpoint's rebinding is async.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_networkChanged<'local>(
-    _env: JNIEnv<'local>,
+    _env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) {
     // A panic must not unwind into the JVM.
@@ -122,25 +127,28 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_networkCha
     }));
 }
 
-/// The JVM and the plugin's `Native` class, kept so that the library can call
+/// The plugin's `Native` class, kept so that the library can call
 /// `Native.setMulticast` from its own threads: a thread the library made can't
 /// look a class up by name (it has no app class loader), so the class is kept
 /// from a call that Java made.
-static NATIVE: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+static NATIVE: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 
 /// The connectivity plugin has started and can be told when the endpoint is
 /// listening: tells it now, since the endpoint may be up already.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_attach<'local>(
-    env: JNIEnv<'local>,
+    mut env: EnvUnowned<'local>,
     class: JClass<'local>,
 ) {
     // A panic must not unwind into the JVM.
     drop(catch_unwind(AssertUnwindSafe(|| {
-        if let (Ok(vm), Ok(class)) = (env.get_java_vm(), env.new_global_ref(&class)) {
+        let global = env
+            .with_env_no_catch(|env| env.new_global_ref(&class))
+            .resolve::<LogErrorAndDefault>();
+        if !global.is_null() {
             // A second call (the process outlives the plugin only in tests)
-            // finds the first's, which is the same JVM and class.
-            drop(NATIVE.set((vm, class)));
+            // finds the first's, which is the same class.
+            drop(NATIVE.set(global));
         }
         multicast::replay();
     })));
@@ -157,18 +165,26 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_attach<'lo
     )
 )]
 pub fn set_multicast(state: Multicast) {
-    let Some((vm, class)) = NATIVE.get() else {
+    let Some(class) = NATIVE.get() else {
         return;
     };
-    let Ok(mut env) = vm.attach_current_thread() else {
+    let Ok(vm) = JavaVM::singleton() else {
         return;
     };
-    // SAFETY: the global reference is to a class, and outlives this borrow.
-    let class = unsafe { JClass::from_raw(class.as_obj().as_raw()) };
-    let held = JValue::Bool(jboolean::from(state == Multicast::Held));
-    if let Err(e) = env.call_static_method(&class, "setMulticast", "(Z)V", &[held]) {
-        // A Kotlin exception left pending would be thrown in the next JNI call.
-        drop(env.exception_clear());
+    let result = vm.attach_current_thread(|env| {
+        let result = env.call_static_method(
+            class,
+            jni_str!("setMulticast"),
+            jni_sig!((jboolean) -> void),
+            &[JValue::Bool(state == Multicast::Held)],
+        );
+        if result.is_err() {
+            // A Kotlin exception left pending would be thrown in the next JNI call.
+            env.exception_clear();
+        }
+        result.map(drop)
+    });
+    if let Err(e) = result {
         tracing::warn!(error = %e, "couldn't tell the plugin about the multicast lock");
     }
 }
