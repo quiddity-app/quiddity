@@ -245,7 +245,10 @@ function library(): GraphList | null {
 }
 
 function keepLibrary(graphs: GraphList) {
-  sessionStorage.setItem(LIBRARY_KEY, JSON.stringify(graphs));
+  // `sync` is worked out again from `?behind` each time, so it isn't kept:
+  // clearing `?behind` must clear it.
+  const { sync: _sync, ...kept } = graphs;
+  sessionStorage.setItem(LIBRARY_KEY, JSON.stringify(kept));
 }
 /** The most pages `?crowded` will make. */
 const MAX_CROWDED = 10_000;

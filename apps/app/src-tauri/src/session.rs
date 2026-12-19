@@ -254,6 +254,12 @@ impl Session {
         Ok(())
     }
 
+    /// Whether the graph keeps its binaries: a background run on a metered
+    /// network leaves that off, and a window needs it on.
+    pub fn keeps_blobs(&self) -> bool {
+        self.peer.blobs().is_some()
+    }
+
     fn blobs(&self) -> Result<quiddity_node::blobs::Blobs, Error> {
         self.peer.blobs().ok_or(Error::NoBlobs)
     }

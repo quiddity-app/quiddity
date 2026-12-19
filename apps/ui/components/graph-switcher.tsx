@@ -45,6 +45,14 @@ function worry(graphs: GraphList): SyncState | null {
   return worst;
 }
 
+/** How the graph called `name` stands, if it is running. Only the graph's own
+ * entries count: a name like `constructor` is on every object. */
+function standing(graphs: GraphList, name: string): SyncState | undefined {
+  return graphs.sync && Object.hasOwn(graphs.sync, name)
+    ? graphs.sync[name]
+    : undefined;
+}
+
 /** A graph's sync state as a dot with its meaning for those who can't see it. */
 function Standing({ state }: Readonly<{ state: SyncState | undefined }>) {
   if (!state) {
@@ -86,6 +94,7 @@ export function GraphSwitcher() {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const id = useId();
+  const latest = useRef(0);
 
   useEffect(() => {
     let current = true;
@@ -152,6 +161,8 @@ export function GraphSwitcher() {
     }
   };
 
+  const hidden = worry(graphs);
+
   return (
     <div className="relative">
       <button
@@ -160,16 +171,18 @@ export function GraphSwitcher() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${id}-menu` : undefined}
-        aria-label={`Graph: ${graphs.current}`}
+        aria-label={`Graph: ${graphs.current}${hidden ? `. Another graph: ${states[hidden].label}` : ''}`}
         className="flex max-w-full items-center gap-1 rounded px-2 py-1 hover:bg-surface-hover coarse:min-h-11"
         onClick={() => {
           setFailure(null);
           setOpen((o) => !o);
           // How the other graphs stand has moved on since the page started.
+          const request = ++latest.current;
           void backend
             .graphs?.()
             .then((found) => {
-              if (found) {
+              // An older answer must not replace a newer one.
+              if (found && request === latest.current) {
                 setGraphs(found);
               }
             })
@@ -179,10 +192,10 @@ export function GraphSwitcher() {
         }}
       >
         <span className="truncate">{graphs.current}</span>
-        {worry(graphs) && (
+        {hidden && (
           <span
             aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${states[worry(graphs) ?? 'synced'].dot}`}
+            className={`h-2 w-2 shrink-0 rounded-full ${states[hidden].dot}`}
           />
         )}
         <svg
@@ -220,7 +233,7 @@ export function GraphSwitcher() {
             >
               <span className="flex items-center gap-2">
                 <span className="truncate">{name}</span>
-                <Standing state={graphs.sync?.[name]} />
+                <Standing state={standing(graphs, name)} />
               </span>
             </button>
           ))}
