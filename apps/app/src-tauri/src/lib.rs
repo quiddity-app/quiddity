@@ -378,16 +378,25 @@ async fn list_graphs(state: Shared<'_>, library: State<'_, Library>) -> Result<G
     library.list(&dir)
 }
 
-/// Opens `session`'s graph in place of the open one, which is saved and
-/// stopped first. The UI starts over from the new graph, as it does after
-/// recovering. If the new graph can't be opened, nothing has changed.
+/// The graph to show in place of the open one.
+enum Next {
+    /// One just opened, which has still to be put on the network.
+    Open(Session),
+    /// One that was shown before and has been running since.
+    Resume(process::Live),
+}
+
+/// Shows `next` in place of the open graph, which goes on syncing in the
+/// background, so that every graph opened since the app started stays in step
+/// with the other devices. The UI starts over from the new graph, as it does
+/// after recovering. If the new graph can't be opened, nothing has changed.
 async fn replace_session(
     state: &Shared<'_>,
     running: &Running,
     library: &Library,
     mcp: &mcp_server::Config,
     name: &str,
-    session: Session,
+    next: Next,
 ) -> Result<(), Error> {
     // Held to the end, so that a settings change can't start the server on the
     // graph being left while this opens the next.
@@ -400,8 +409,17 @@ async fn replace_session(
     if let Err(e) = old.save() {
         warn!(error = %e, "couldn't save the graph being left");
     }
-    running.stop().await;
-    let session = begin(session, running, mcp).await;
+    process::shelve(process::Live {
+        session: old,
+        running: running.shelve(),
+    });
+    let session = match next {
+        Next::Open(session) => begin(session, running, mcp).await,
+        Next::Resume(live) => {
+            running.adopt(&live.running);
+            shown(live.session, running, mcp).await
+        }
+    };
     *state.lock().expect("session lock poisoned") = session;
     library.choose(name)
 }
@@ -506,9 +524,14 @@ async fn switch_graph(
     if dir == state.lock().expect("session lock poisoned").store().dir() {
         return Ok(());
     }
-    let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
-    let session = Session::open(&dir, keys)?;
-    replace_session(&state, &running, &library, &mcp, &name, session).await
+    // A graph shown before is still running, and has its file and its endpoint.
+    let next = if let Some(live) = process::unshelve(&dir) {
+        Next::Resume(live)
+    } else {
+        let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
+        Next::Open(Session::open(&dir, keys)?)
+    };
+    replace_session(&state, &running, &library, &mcp, &name, next).await
 }
 
 /// Makes a graph and opens it: empty and of its own, or (`sync`) blank, to be
@@ -526,7 +549,7 @@ async fn create_graph(
     let (name, dir) = library.fresh(&name)?;
     let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
     let session = Session::create(&dir, keys, sync)?;
-    replace_session(&state, &running, &library, &mcp, &name, session).await
+    replace_session(&state, &running, &library, &mcp, &name, Next::Open(session)).await
 }
 
 /// Puts the session on the network, and keeps it saved as other devices
@@ -632,6 +655,12 @@ async fn start(session: &Session, running: &Running, blobs: bool) {
 /// again in this process finds it (`process.rs`).
 async fn begin(session: Session, running: &Running, mcp: &mcp_server::Config) -> Session {
     start(&session, running, true).await;
+    shown(session, running, mcp).await
+}
+
+/// Makes `session`, already running, the one the window shows: the MCP server
+/// serves it, if the settings say so, and the process holds it.
+async fn shown(session: Session, running: &Running, mcp: &mcp_server::Config) -> Session {
     // A settings file that can't be read or made leaves the server off.
     if !mcp.retired() {
         match mcp.get() {
@@ -886,6 +915,12 @@ impl leaving::Departure for Desktop {
             let session = session.lock().expect("session lock poisoned").clone();
             if let Err(e) = session.save() {
                 error!(error = %e, "couldn't save the graph before leaving");
+            }
+        }
+        // The graphs kept running in the background are saved the same.
+        for live in process::everyone() {
+            if let Err(e) = live.session.save() {
+                error!(error = %e, "couldn't save a graph before leaving");
             }
         }
     }
