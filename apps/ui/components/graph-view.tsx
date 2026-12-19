@@ -160,6 +160,12 @@ interface Viewport {
  * every frame, never pays for a picture it won't use. */
 const STILL_PAINTS = 2;
 
+/** How far a pan can go, as a fraction of the canvas, before a picture of the
+ * links is made again where it has got to. Until then the picture is drawn
+ * where the pan has taken it, and only the strip it no longer covers is
+ * stroked. */
+const PAN_REUSE = 0.25;
+
 /** A node whose radius on screen is under this many pixels is drawn as a speck. */
 const SPECK_PX = 1.5;
 
@@ -374,6 +380,9 @@ export function draw(
     links: Link[];
     /** Where every node was, `x` then `y`, when it was made. */
     at: Float64Array;
+    /** Where the view's origin was, which a pan is measured from. */
+    x: number;
+    y: number;
     drawn: number;
   } | null = null;
   // A canvas that loses its context (the GPU process restarting, say) comes
@@ -414,15 +423,7 @@ export function draw(
   };
 
   const linkKey = () =>
-    [
-      canvas.width,
-      canvas.height,
-      ratio,
-      view.x,
-      view.y,
-      view.k,
-      colours.link,
-    ].join(',');
+    [canvas.width, canvas.height, ratio, view.k, colours.link].join(',');
   /** Notes where the nodes are, and says whether any has moved since the last
    * paint. They are compared exactly, node by node (a few thousand numbers,
    * against stroking as many lines), so that every way a node can move is
@@ -432,14 +433,19 @@ export function draw(
     if (moved) {
       seen = new Float64Array(2 * nodes.length);
     }
-    for (const [i, n] of nodes.entries()) {
+    // A counter rather than `entries()`, which makes an array of two for
+    // every node on every paint: the trace of a pan had a third of its script
+    // time in that iterator's `next`.
+    let at = 0;
+    for (const n of nodes) {
       const x = n.x ?? 0;
       const y = n.y ?? 0;
-      if (seen[2 * i] !== x || seen[2 * i + 1] !== y) {
+      if (seen[at] !== x || seen[at + 1] !== y) {
         moved = true;
-        seen[2 * i] = x;
-        seen[2 * i + 1] = y;
+        seen[at] = x;
+        seen[at + 1] = y;
       }
+      at += 2;
     }
     return moved;
   };
@@ -495,17 +501,89 @@ export function draw(
     return drawn;
   };
 
-  /** Draws the pictures of the links onto `ctx`, in screen space. */
-  const blitLinkLayers = (ctx: CanvasRenderingContext2D, dim: number) => {
+  /** How far the view has moved since the picture was made, in whole device
+   * pixels (a fraction would blur every line), or null if it has moved too far
+   * for the picture to be worth drawing there. */
+  const panned = (layer: { x: number; y: number }) => {
+    const dx = Math.round(ratio * (view.x - layer.x));
+    const dy = Math.round(ratio * (view.y - layer.y));
+    return Math.abs(dx) <= canvas.width * PAN_REUSE &&
+      Math.abs(dy) <= canvas.height * PAN_REUSE
+      ? { dx, dy }
+      : null;
+  };
+
+  /** Draws the pictures of the links onto `ctx`, in screen space, moved by
+   * `dx`, `dy` device pixels from where they were made. */
+  const blitLinkLayers = (
+    ctx: CanvasRenderingContext2D,
+    dim: number,
+    dx: number,
+    dy: number,
+  ) => {
     const { a, b, c, d, e, f } = ctx.getTransform();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = dim;
-    ctx.drawImage(layerCanvases.strong, 0, 0);
+    ctx.drawImage(layerCanvases.strong, dx, dy);
     if (loose.length > 0) {
       ctx.globalAlpha = dim * WEAK_ALPHA;
-      ctx.drawImage(layerCanvases.loose, 0, 0);
+      ctx.drawImage(layerCanvases.loose, dx, dy);
     }
     ctx.setTransform(a, b, c, d, e, f);
+  };
+
+  /** Strokes the strong links at `dim` of their strength and the weak ones
+   * fainter, and says how many it drew. */
+  const strokeBoth = (
+    ctx: CanvasRenderingContext2D,
+    dim: number,
+    port: Viewport,
+  ) =>
+    strokeLinks(ctx, strong, dim, port) +
+    strokeLinks(ctx, loose, dim * WEAK_ALPHA, port);
+
+  /** Strokes the links in what a picture moved by `dx`, `dy` device pixels
+   * leaves bare: a strip along one side, and one along the top or bottom
+   * between the ends of that. `ctx` has the view's transform. */
+  const strokeBare = (
+    ctx: CanvasRenderingContext2D,
+    dim: number,
+    dx: number,
+    dy: number,
+    port: Viewport,
+  ) => {
+    // In device pixels, then in the view's own coordinates.
+    const left = dx > 0 ? 0 : canvas.width + dx;
+    const wide = Math.abs(dx);
+    const top = dy > 0 ? 0 : canvas.height + dy;
+    const high = Math.abs(dy);
+    const strips = [
+      // The full height of the side.
+      { x: left, y: 0, w: wide, h: canvas.height },
+      // The rest of the top or bottom.
+      {
+        x: Math.max(dx, 0),
+        y: top,
+        w: canvas.width - wide,
+        h: high,
+      },
+    ];
+    for (const strip of strips) {
+      if (strip.w === 0 || strip.h === 0) {
+        continue;
+      }
+      const x0 = (strip.x / ratio - view.x) / view.k;
+      const y0 = (strip.y / ratio - view.y) / view.k;
+      const x1 = ((strip.x + strip.w) / ratio - view.x) / view.k;
+      const y1 = ((strip.y + strip.h) / ratio - view.y) / view.k;
+      const bare: Viewport = { ...port, x0, y0, x1, y1 };
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.clip();
+      strokeBoth(ctx, dim, bare);
+      ctx.restore();
+    }
   };
 
   /** Draws the links on `ctx` at `dim` of their strength, from the picture of
@@ -518,41 +596,55 @@ export function draw(
   ): number => {
     const key = linkKey();
     const moves = noteMoves();
+    // Where the view is counts for holding still, though not for whether a
+    // picture is true: it can be moved.
+    const place = `${key},${view.x},${view.y}`;
     still =
-      !moves && key === lastKey && shownLinks === lastLinks ? still + 1 : 0;
-    lastKey = key;
+      !moves && place === lastKey && shownLinks === lastLinks ? still + 1 : 0;
+    lastKey = place;
     lastLinks = shownLinks;
-    // The picture is the links as they were when it was made.
-    const holds =
+    // The picture is the links as they were when it was made, in a view that
+    // may have moved since but not zoomed.
+    const held =
       linkLayer?.key === key &&
       linkLayer.links === shownLinks &&
       linkLayer.at.length === seen.length &&
-      linkLayer.at.every((v, i) => v === seen[i]);
+      linkLayer.at.every((v, i) => v === seen[i])
+        ? linkLayer
+        : null;
+    const shift = held ? panned(held) : null;
     let how = 'direct';
     let drawn = 0;
-    if (linkLayer && holds) {
+    if (held?.x === view.x && held.y === view.y) {
       how = 'cached';
-      drawn = linkLayer.drawn;
-    } else if (still >= STILL_PAINTS) {
+    } else if (still >= STILL_PAINTS || (held && !shift)) {
+      // Held still somewhere new, or panned so far that the picture is mostly
+      // somewhere else: make it where the view is.
       linkLayer = null;
       const built = buildLinkLayer(ctx, port);
       if (built !== null) {
-        drawn = built;
         linkLayer = {
           key,
           links: shownLinks,
           at: Float64Array.from(seen),
-          drawn,
+          x: view.x,
+          y: view.y,
+          drawn: built,
         };
         how = 'built';
       }
+    } else if (held && shift) {
+      how = 'panned';
     }
-    if (linkLayer && (how === 'cached' || how === 'built')) {
-      blitLinkLayers(ctx, dim);
+    if (linkLayer && how === 'panned' && shift) {
+      drawn = linkLayer.drawn;
+      blitLinkLayers(ctx, dim, shift.dx, shift.dy);
+      strokeBare(ctx, dim, shift.dx, shift.dy, port);
+    } else if (linkLayer && (how === 'cached' || how === 'built')) {
+      drawn = linkLayer.drawn;
+      blitLinkLayers(ctx, dim, 0, 0);
     } else {
-      drawn =
-        strokeLinks(ctx, strong, dim, port) +
-        strokeLinks(ctx, loose, dim * WEAK_ALPHA, port);
+      drawn = strokeBoth(ctx, dim, port);
     }
     // For tests: whether the links were stroked, were stroked into a picture
     // for next time, or came from one.
