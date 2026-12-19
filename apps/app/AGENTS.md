@@ -36,7 +36,8 @@ holds its own replica and answers its own queries (see `apps/ui` and
   `device_id` and `allow_device` are for letting
   another device in (see `docs/App sync.md`); the Devices page calls them.
   `list_graphs`, `switch_graph` and `create_graph` are for the UI's graph picker
-  (below). `set_entity_open` says whether the UI has an entity open, for the macOS
+  (below); `list_graphs` also says how each running graph stands with the other
+  devices, which the picker shows. `set_entity_open` says whether the UI has an entity open, for the macOS
   menu (below). `flushed` is the UI's answer to the `flush` event the shell sends
   when the window or app is asked to close (`leaving.rs`): the shell holds the
   close until it arrives (three seconds at most), then saves and exits. `put_blob` takes a file as the request body and returns its hash, and

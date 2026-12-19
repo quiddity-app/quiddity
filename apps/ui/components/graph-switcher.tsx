@@ -11,8 +11,10 @@ import {
 import { createPortal } from 'react-dom';
 
 import { useMenu } from './use-menu';
+import { states } from './sync-indicator';
 import { Button, ErrorLine, Input } from './ui';
 
+import type { SyncState } from '@/lib/model';
 import type { GraphList } from '@/lib/recovery';
 
 import { chooseBackend, type Backend } from '@/lib/graph';
@@ -21,6 +23,43 @@ import { useGraph } from '@/lib/use-graph';
 
 const itemClass =
   'block w-full truncate rounded px-3 py-1.5 text-left text-sm font-normal hover:bg-surface-hover focus:bg-surface-hover coarse:py-3';
+
+/** How bad each state is for a graph that isn't shown, worst last. */
+const severity: SyncState[] = ['behind', 'refused'];
+
+/**
+ * The worst state among the graphs that aren't shown, if one needs a look: the
+ * other graphs keep syncing out of sight, so the corner says when one has
+ * fallen behind or been refused.
+ */
+function worry(graphs: GraphList): SyncState | null {
+  let worst: SyncState | null = null;
+  for (const [name, state] of Object.entries(graphs.sync ?? {})) {
+    if (
+      name !== graphs.current &&
+      severity.indexOf(state) > severity.indexOf(worst ?? 'alone')
+    ) {
+      worst = state;
+    }
+  }
+  return worst;
+}
+
+/** A graph's sync state as a dot with its meaning for those who can't see it. */
+function Standing({ state }: Readonly<{ state: SyncState | undefined }>) {
+  if (!state) {
+    return null;
+  }
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={`h-2 w-2 shrink-0 rounded-full ${states[state].dot}`}
+      />
+      <span className="sr-only">{states[state].label}</span>
+    </>
+  );
+}
 
 /** What a new graph starts as: its own, or empty to be filled by syncing. */
 interface Making {
@@ -126,9 +165,26 @@ export function GraphSwitcher() {
         onClick={() => {
           setFailure(null);
           setOpen((o) => !o);
+          // How the other graphs stand has moved on since the page started.
+          void backend
+            .graphs?.()
+            .then((found) => {
+              if (found) {
+                setGraphs(found);
+              }
+            })
+            .catch((error: unknown) => {
+              console.info("Couldn't list the graphs", error);
+            });
         }}
       >
         <span className="truncate">{graphs.current}</span>
+        {worry(graphs) && (
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${states[worry(graphs) ?? 'synced'].dot}`}
+          />
+        )}
         <svg
           aria-hidden="true"
           viewBox="0 0 24 24"
@@ -162,7 +218,10 @@ export function GraphSwitcher() {
                 choose(name);
               }}
             >
-              {name}
+              <span className="flex items-center gap-2">
+                <span className="truncate">{name}</span>
+                <Standing state={graphs.sync?.[name]} />
+              </span>
             </button>
           ))}
           <div role="separator" className="my-1 border-t border-border" />
