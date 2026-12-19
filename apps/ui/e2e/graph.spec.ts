@@ -13,6 +13,36 @@ const canvas = (page: Page) => graph(page).locator('canvas');
 const node = (page: Page, name: string) =>
   graph(page).getByRole('link', { name, exact: true });
 
+/** Resolves after two animation frames, so a paint asked for has been made. */
+const twoFrames = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            done();
+          });
+        });
+      }),
+  );
+
+/** Hovers a node and leaves it three times, painting with nothing moving,
+ * which is what makes a picture of the links. The highlight is not faded. */
+async function hoverAndLeave(
+  page: Page,
+  box: { x: number; y: number },
+  at: { x: number; y: number },
+) {
+  for (let i = 0; i < 3; i++) {
+    await page.mouse.move(box.x + at.x, box.y + at.y);
+    await expect(canvas(page)).toHaveAttribute('data-emphasis', '1.00');
+    await twoFrames(page);
+    await page.mouse.move(box.x + 2, box.y + 2);
+    await expect(canvas(page)).toHaveAttribute('data-emphasis', '0.00');
+    await twoFrames(page);
+  }
+}
+
 async function openGraph(page: Page) {
   await page
     .locator('nav')
@@ -420,17 +450,7 @@ test('a hover draws the links from a picture of them, which is the same picture'
     .toBeGreaterThan(0);
   await settled(page);
   const box = (await canvas(page).boundingBox())!;
-  const frames = () =>
-    page.evaluate(
-      () =>
-        new Promise<void>((done) => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              done();
-            });
-          });
-        }),
-    );
+  const frames = () => twoFrames(page);
   // A picture is rounded to eight bits when it is made and again when it is
   // drawn, where stroking rounds once, so a pixel may differ by a few levels,
   // and where two links cross by rather more. So the pictures are the same
@@ -564,6 +584,55 @@ test('a hover draws the links from a picture of them, which is the same picture'
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'direct');
 });
 
+test('a pan moves the picture of the links rather than stroking them again', async ({
+  page,
+}) => {
+  // Each hover is one paint, not a fade.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await openGraph(page);
+  await settled(page);
+  const box = (await canvas(page).boundingBox())!;
+  const frames = () => twoFrames(page);
+  // Hovering a node and leaving it paints with nothing moving, which is what
+  // makes a picture: it is made on the second paint and drawn after.
+  let at = await onScreen(page, 'iroh');
+  const rest = () => hoverAndLeave(page, box, at);
+  await rest();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
+
+  // Dragging the background pans, and the picture is drawn where the pan has
+  // taken it, not made again.
+  await page.mouse.down();
+  await page.mouse.move(box.x + 42, box.y + 22, { steps: 4 });
+  await frames();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', 'panned');
+  await page.mouse.up();
+  const shot = () =>
+    canvas(page).evaluate((c: HTMLCanvasElement) => [
+      ...c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data,
+    ]);
+  const panned = await shot();
+  at = await onScreen(page, 'iroh');
+
+  // Held still where it ended, a picture is made there, and is the same
+  // picture: nothing was left bare by the move.
+  await rest();
+  await expect(canvas(page)).toHaveAttribute('data-linklayer', /built|cached/);
+  const rebuilt = await shot();
+  const ROUNDING = 10;
+  const STRAYS = 10;
+  let apart = 0;
+  for (let i = 0; i < panned.length; i += 4) {
+    const alpha = panned[i + 3] ?? 0;
+    const was = rebuilt[i + 3] ?? 0;
+    if (Math.abs(alpha - was) > ROUNDING) {
+      apart++;
+    }
+  }
+  expect(apart).toBeLessThanOrEqual(STRAYS);
+});
+
 test('a picture of the links is not used once a node has moved', async ({
   page,
 }) => {
@@ -573,28 +642,11 @@ test('a picture of the links is not used once a node has moved', async ({
   await openGraph(page);
   await settled(page);
   const box = (await canvas(page).boundingBox())!;
-  const frames = () =>
-    page.evaluate(
-      () =>
-        new Promise<void>((done) => {
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              done();
-            });
-          });
-        }),
-    );
+  const frames = () => twoFrames(page);
   // The view is the same throughout, so only the nodes can say it is stale.
   const at = await onScreen(page, 'iroh');
   const there = [box.x + at.x, box.y + at.y] as const;
-  for (let i = 0; i < 3; i++) {
-    await page.mouse.move(...there);
-    await expect(canvas(page)).toHaveAttribute('data-emphasis', '1.00');
-    await frames();
-    await page.mouse.move(box.x + 2, box.y + 2);
-    await expect(canvas(page)).toHaveAttribute('data-emphasis', '0.00');
-    await frames();
-  }
+  await hoverAndLeave(page, box, at);
   await expect(canvas(page)).toHaveAttribute('data-linklayer', 'cached');
 
   await page.mouse.move(...there);
