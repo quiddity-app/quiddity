@@ -195,16 +195,21 @@ async function hashOf(bytes: Uint8Array): Promise<string> {
 }
 
 const LIBRARY_KEY = 'quiddity-test-graphs';
+const BEHIND_KEY = 'quiddity-test-graphs-behind';
 
 /**
  * A library of graphs, for trying the picker outside the app: `?graphs` starts
- * one with a single graph. It lives in `sessionStorage` because choosing a
+ * one with a single graph, and `?behind=<name>` says that graph is behind. It lives in `sessionStorage` because choosing a
  * graph reloads the page, as it does in the app; without `?graphs` there is
  * one graph and no picker.
  */
 function library(): GraphList | null {
   try {
-    if (new URLSearchParams(window.location.search).has('graphs')) {
+    const query = new URLSearchParams(window.location.search);
+    if (query.has('graphs')) {
+      // Kept with the library, because the page redirects from `/` and loses
+      // the query before the picker asks.
+      sessionStorage.setItem(BEHIND_KEY, query.get('behind') ?? '');
       sessionStorage.setItem(
         LIBRARY_KEY,
         sessionStorage.getItem(LIBRARY_KEY) ??
@@ -212,9 +217,28 @@ function library(): GraphList | null {
       );
     }
     const kept = sessionStorage.getItem(LIBRARY_KEY);
-    return kept
-      ? { ...(JSON.parse(kept) as GraphList), switchable: true }
-      : null;
+    if (!kept) {
+      return null;
+    }
+    const graphs = JSON.parse(kept) as GraphList;
+    // `?behind=<name>` has that graph out of date and the rest up to date,
+    // as the app reports graphs it keeps syncing out of sight.
+    const keptBehind = sessionStorage.getItem(BEHIND_KEY);
+    const behind = keptBehind === '' ? null : keptBehind;
+    return {
+      ...graphs,
+      switchable: true,
+      ...(behind === null
+        ? {}
+        : {
+            sync: Object.fromEntries(
+              graphs.all.map((name) => [
+                name,
+                name === behind ? 'behind' : 'synced',
+              ]),
+            ),
+          }),
+    };
   } catch {
     return null;
   }

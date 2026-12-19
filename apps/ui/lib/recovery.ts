@@ -1,3 +1,5 @@
+import type { SyncState } from './model';
+
 /**
  * Why the app couldn't open the graph on this device, and where it is. The
  * files are never deleted: whichever way the user goes on, the damaged ones
@@ -22,4 +24,10 @@ export interface GraphList {
   current: string;
   all: string[];
   switchable: boolean;
+  /**
+   * How each graph that is running stands with the other devices. The app
+   * keeps every graph it has opened syncing, though only one is shown; a graph
+   * that isn't running has no entry.
+   */
+  sync?: Record<string, SyncState>;
 }

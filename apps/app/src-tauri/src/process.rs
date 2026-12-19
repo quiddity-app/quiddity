@@ -15,7 +15,7 @@
 //!
 //! It knows nothing about Tauri, like `session.rs`, so it is tested on its own.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::running::Running;
@@ -141,6 +141,15 @@ pub fn everyone() -> Vec<Live> {
     let registry = registry();
     let others = registry.others.iter().map(|o| o.live.clone());
     registry.shown.iter().cloned().chain(others).collect()
+}
+
+/// Where each live graph is and how it stands with the other devices, for the
+/// graph picker.
+pub fn standing() -> Vec<(PathBuf, &'static str)> {
+    everyone()
+        .iter()
+        .map(|live| live.session.standing())
+        .collect()
 }
 
 /// The live session, if it is the graph in `dir`, for a window to take. A
@@ -286,6 +295,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(dirs(everyone()), [a.clone(), b.clone()]);
+        assert_eq!(
+            standing(),
+            [(a.clone(), "alone"), (b.clone(), "alone")],
+            "each says how it stands, for the picker"
+        );
         assert!(look_for(&b).is_some(), "a run syncs it where it is");
         assert!(unshelve(&c).is_none());
 

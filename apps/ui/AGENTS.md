@@ -120,7 +120,7 @@ otherwise contain `fixed`. `useMenu` (`components/use-menu.ts`) is the keyboard 
 More menu shares with it. The memory backend plays a library with `?graphs`,
 read when the graph loads (the picker asks later, and `/` has redirected and lost the query by then, which made `e2e/graphs.spec.ts` fail about one run in two hundred under load) and
 kept in `sessionStorage` over the reload, and records requests in
-`__quiddityRemote.graphRequests`, for `e2e/graphs.spec.ts`.
+`__quiddityRemote.graphRequests`, for `e2e/graphs.spec.ts`. **`GraphList.sync` is how each running graph stands**: the menu has a dot (`states` from `sync-indicator.tsx`) and screen-reader text for each, and the name at the head has one when a graph that isn't shown is behind or refused. The picker asks again each time the menu opens, since the others keep syncing. The memory backend has `?behind=<name>` (kept beside the library, like `?graphs`) say that graph is behind and the rest up to date.
 
 ## Devices
 

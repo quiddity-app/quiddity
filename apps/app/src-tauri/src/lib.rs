@@ -366,16 +366,13 @@ async fn commit_changes(
     Ok(peer.commit_changes(&key).await?)
 }
 
-/// Which graphs there are and which is open, for the UI's picker.
+/// Which graphs there are and which is open, for the UI's picker, with how
+/// each one that is running stands with the other devices: the others keep
+/// syncing while one is shown, and the picker says which are behind.
 #[tauri::command]
 async fn list_graphs(state: Shared<'_>, library: State<'_, Library>) -> Result<Graphs, Error> {
-    let dir = state
-        .lock()
-        .expect("session lock poisoned")
-        .store()
-        .dir()
-        .to_owned();
-    library.list(&dir)
+    let (dir, current) = state.lock().expect("session lock poisoned").standing();
+    library.list_running(&dir, current, process::standing())
 }
 
 /// The graph to show in place of the open one.
