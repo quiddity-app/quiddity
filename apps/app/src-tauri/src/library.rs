@@ -4,6 +4,7 @@
 //! It knows nothing about Tauri or about what is in a graph, only where they
 //! are and what they may be called, so it is tested on its own.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,10 @@ pub struct Graphs {
     /// Whether there is a choice: `QUIDDITY_GRAPH` names one graph and no
     /// others can be made or opened while it does.
     pub switchable: bool,
+    /// How each graph that is running stands with the other devices, by name,
+    /// as the UI names the states. A graph that isn't running (one that
+    /// wouldn't open, or isn't yet) has none.
+    pub sync: BTreeMap<String, &'static str>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +148,7 @@ impl Library {
                 all: vec![current.clone()],
                 current,
                 switchable: false,
+                sync: BTreeMap::new(),
             });
         }
         let mut all = self.names()?;
@@ -153,7 +159,25 @@ impl Library {
             current,
             all,
             switchable: true,
+            sync: BTreeMap::new(),
         })
+    }
+
+    /// [`Library::list`], with how each running graph stands: `shown`, the
+    /// graph that is open and its state, and `others`, the rest that are
+    /// running. The first word about a graph stands, so the open graph's own
+    /// is read from the window's session and not from the registry.
+    pub fn list_running(
+        &self,
+        current: &Path,
+        state: &'static str,
+        others: impl IntoIterator<Item = (PathBuf, &'static str)>,
+    ) -> Result<Graphs, Error> {
+        let mut graphs = self.list(current)?;
+        for (dir, state) in std::iter::once((current.to_owned(), state)).chain(others) {
+            graphs.sync.entry(Self::name_of(&dir)).or_insert(state);
+        }
+        Ok(graphs)
     }
 
     /// The directory of an existing graph, for opening it.
@@ -285,6 +309,24 @@ mod tests {
         assert_eq!(library.all().unwrap(), [library.dir(DEFAULT)]);
         let fixed = Library::new("/x".into(), Some("/somewhere/Notes".into()));
         assert_eq!(fixed.all().unwrap(), [PathBuf::from("/somewhere/Notes")]);
+    }
+
+    #[test]
+    fn running_graphs_say_how_they_stand_and_the_first_word_stands() {
+        let (_root, library) = library();
+        assert!(library.list(&library.dir("b")).unwrap().sync.is_empty());
+        let graphs = library
+            .list_running(
+                &library.dir("b"),
+                "behind",
+                [(library.dir("a"), "synced"), (library.dir("b"), "alone")],
+            )
+            .unwrap();
+        assert_eq!(
+            graphs.sync,
+            BTreeMap::from([("a".to_owned(), "synced"), ("b".to_owned(), "behind")])
+        );
+        assert_eq!(graphs.current, "b");
     }
 
     #[test]

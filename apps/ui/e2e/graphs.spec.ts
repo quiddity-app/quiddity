@@ -91,3 +91,38 @@ test('Escape closes the name dialog without making anything', async ({
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await requests(page)).toEqual([]);
 });
+
+test('the picker says which graphs, out of sight, are behind', async ({
+  page,
+}) => {
+  await page.goto('/?graphs');
+  await page.getByRole('button', { name: 'Graph: Quiddity' }).first().click();
+  await page.getByRole('menuitem', { name: 'New empty graph…' }).click();
+  await page.getByLabel('Name').fill('Work');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Graph: Work' }).first(),
+  ).toBeVisible();
+
+  // Work is shown and up to date; Quiddity is kept syncing and has fallen behind.
+  await page.goto('/?graphs&behind=Quiddity');
+  const corner = page.getByRole('button', { name: 'Graph: Work' }).first();
+  await expect(corner.locator('.bg-sync-behind')).toHaveCount(1);
+  await corner.click();
+  const menu = page.getByRole('menu', { name: 'Graphs' });
+  await expect(
+    menu.getByRole('menuitemradio', { name: /Quiddity/ }),
+  ).toContainText('Connected, but out of date');
+  await expect(menu.getByRole('menuitemradio', { name: /Work/ })).toContainText(
+    'Connected and up to date',
+  );
+});
+
+test('a graph that is only behind while it is shown does not worry the corner', async ({
+  page,
+}) => {
+  await page.goto('/?graphs&behind=Quiddity');
+  const corner = page.getByRole('button', { name: 'Graph: Quiddity' }).first();
+  await expect(corner).toBeVisible();
+  await expect(corner.locator('.bg-sync-behind')).toHaveCount(0);
+});

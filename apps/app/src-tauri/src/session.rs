@@ -8,7 +8,7 @@
 //! tested on its own; `lib.rs` exposes it as commands.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use quiddity_core::{Graph, Version};
@@ -155,6 +155,19 @@ pub struct Session {
     /// has pushed, and what has been sent it since. What the graph has beyond
     /// this is what the UI lacks.
     ui: Arc<Mutex<Version>>,
+}
+
+/// What the UI calls a sync state.
+pub fn state_name(state: SyncState) -> &'static str {
+    match state {
+        SyncState::Alone => "alone",
+        SyncState::Connecting => "connecting",
+        SyncState::Offline => "offline",
+        SyncState::Refused => "refused",
+        SyncState::Behind => "behind",
+        SyncState::Synced => "synced",
+        SyncState::Present => "present",
+    }
 }
 
 impl Session {
@@ -364,20 +377,21 @@ impl Session {
         self.peer.set_focus(blocks.iter().map(String::as_str));
     }
 
+    /// The graph's directory and how this device stands with the others, as
+    /// the UI names it: what the graph picker shows for it.
+    pub fn standing(&self) -> (PathBuf, &'static str) {
+        (
+            self.store().dir().to_owned(),
+            state_name(self.peer.sync_state()),
+        )
+    }
+
     /// How this device stands with the others, as the UI names it, and what
     /// that was worked out from.
     pub fn sync_details(&self) -> SyncDetails {
         let details = self.peer.sync_details();
         SyncDetails {
-            state: match details.state {
-                SyncState::Alone => "alone",
-                SyncState::Connecting => "connecting",
-                SyncState::Offline => "offline",
-                SyncState::Refused => "refused",
-                SyncState::Behind => "behind",
-                SyncState::Synced => "synced",
-                SyncState::Present => "present",
-            },
+            state: state_name(details.state),
             listed: details.listed,
             connected: details
                 .connected
