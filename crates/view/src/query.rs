@@ -641,8 +641,22 @@ impl View {
         }
         let none = BTreeSet::new();
         let tags_of = |id: &BlockId| tags.get(id).unwrap_or(&none);
+        // A duplicate that merged into another keeps its own ID in the records.
+        let mut commit_dates: BTreeMap<BlockId, (Timestamp, Timestamp)> = BTreeMap::new();
+        for (entity, (first, last)) in self.graph.commit_dates() {
+            let range = commit_dates
+                .entry(index.canonical(entity))
+                .or_insert((first, last));
+            range.0 = range.0.min(first);
+            range.1 = range.1.max(last);
+        }
         let mut summaries = Vec::new();
         for (id, e) in &rows {
+            // Dates given to an entity are the whole answer. Otherwise the
+            // commit records, which outlast compaction, widen what Loro
+            // still remembers of the changes.
+            let given = self.graph.modified_at(*id);
+            let kept = commit_dates.get(id).filter(|_| given.is_none());
             let rivals: Vec<_> = same_title[&e.title.to_lowercase()]
                 .iter()
                 .filter(|j| *j != id)
@@ -659,11 +673,22 @@ impl View {
                 tags: distinguishing(tags_of(id), &rivals),
                 words: words.get(id).copied().unwrap_or(0),
                 incoming,
-                created: self.graph.created_at(*id).map(Timestamp::as_second),
-                modified: self
+                created: self
                     .graph
-                    .modified_at(*id)
-                    .or_else(|| modified.get(id).copied())
+                    .created_at(*id)
+                    .into_iter()
+                    .chain(kept.map(|(first, _)| *first))
+                    .min()
+                    .map(Timestamp::as_second),
+                modified: given
+                    .or_else(|| {
+                        modified
+                            .get(id)
+                            .copied()
+                            .into_iter()
+                            .chain(kept.map(|(_, last)| *last))
+                            .max()
+                    })
                     .map(Timestamp::as_second),
                 journal: matches!(
                     index

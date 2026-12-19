@@ -3067,6 +3067,83 @@ mod summaries {
     }
 
     #[test]
+    fn commit_records_keep_the_dates_through_compaction() {
+        let g = Graph::new();
+        let a = g.create_entity("A", &[]).unwrap();
+        let text = note(&g, a, "one");
+        g.commit();
+        let began = Timestamp::now().as_second();
+        for commit in g
+            .cut_commits(
+                g.node_id(),
+                quiddity_core::Session::Begins,
+                Timestamp::UNIX_EPOCH,
+            )
+            .unwrap()
+        {
+            g.record_commit(&commit).unwrap();
+        }
+        g.commit();
+        let at = g.version();
+        g.splice_text(text, 0, 0, "x").unwrap();
+        g.commit();
+        for commit in g
+            .cut_commits(
+                g.node_id(),
+                quiddity_core::Session::Continues,
+                Timestamp::UNIX_EPOCH,
+            )
+            .unwrap()
+        {
+            g.record_commit(&commit).unwrap();
+        }
+        let snapshot = g.shallow_snapshot(&at).unwrap();
+
+        let v = View::new(Graph::from_snapshot(&snapshot).unwrap()).unwrap();
+        let kept = row(&v, "A");
+        // The same history compacted without the records has no created time.
+        assert!(kept.created.unwrap().abs_diff(began) <= 2, "{kept:?}");
+        assert!(kept.modified >= kept.created, "{kept:?}");
+    }
+
+    #[test]
+    fn a_duplicate_journals_commit_dates_count_for_the_one_shown() {
+        let day = "2026-10-26".parse().unwrap();
+        let g = Graph::new();
+        let kept = quiddity_core::create_journal(&g, day).unwrap();
+        let dup = quiddity_core::create_journal(&g, day).unwrap();
+        note(&g, kept, "kept");
+        let twin = note(&g, dup, "twin");
+        g.commit();
+        let cut = |session| {
+            g.cut_commits(g.node_id(), session, Timestamp::UNIX_EPOCH)
+                .unwrap()
+        };
+        // What was made so far names no entity: it is all structure.
+        for commit in cut(quiddity_core::Session::Begins) {
+            g.record_commit(&commit).unwrap();
+        }
+        g.splice_text(twin, 0, 0, "x").unwrap();
+        g.commit();
+        // Only the duplicate's edit has a record, so the dates can only come
+        // from it, whichever of the two the view shows.
+        for commit in cut(quiddity_core::Session::Continues) {
+            assert_eq!(commit.entity, Some(dup));
+            g.record_commit(&commit).unwrap();
+        }
+        let snapshot = g.shallow_snapshot(&g.version()).unwrap();
+
+        let v = View::new(Graph::from_snapshot(&snapshot).unwrap()).unwrap();
+        let shown = v
+            .summaries()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.journal)
+            .expect("the journal");
+        assert!(shown.created.is_some(), "{shown:?}");
+    }
+
+    #[test]
     fn identical_tags_cannot_be_told_apart_and_show_none() {
         let v = view_with(|g| {
             for _ in 0..2 {

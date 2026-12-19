@@ -199,3 +199,35 @@ fn compaction_goes_no_further_than_the_commits_without_content() {
         .unwrap();
     assert_eq!(graph.compaction_point_keeping_contents(&latest), latest);
 }
+
+#[test]
+fn commit_dates_span_each_entitys_commits_even_when_folded() {
+    let at = |s| jiff::Timestamp::from_second(s).unwrap();
+    let graph = Graph::new_as(NodeId::new(1));
+    let a = graph.create_block(None, None, "A").unwrap();
+    let b = graph.create_block(None, None, "B").unwrap();
+    let mut keys = Vec::new();
+    for (count, entity, wall) in [
+        (1, Some(a), 50),
+        (2, Some(a), 10),
+        (3, Some(b), 30),
+        (4, None, 5),
+    ] {
+        let mut commit = commit_of(&graph, 0);
+        commit.key.count = count;
+        commit.entity = entity;
+        commit.wall = at(wall);
+        graph.record_commit(&commit).unwrap();
+        keys.push(commit.key);
+    }
+    graph.fold_commits(&keys[1..2]).unwrap();
+
+    let dates = graph.commit_dates();
+    assert_eq!(
+        dates.get(&a),
+        Some(&(at(10), at(50))),
+        "a folded one counts"
+    );
+    assert_eq!(dates.get(&b), Some(&(at(30), at(30))));
+    assert_eq!(dates.len(), 2, "a commit naming no entity counts for none");
+}
