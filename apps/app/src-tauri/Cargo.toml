@@ -37,7 +37,7 @@ tauri-plugin-updater = "2"
 
 # The calls the Android plugins make (`src/android.rs`), and the plugins themselves.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 # Android keeps nothing a process writes to stderr: this is how tracing reaches
 # logcat, where `adb logcat -s Quiddity` reads it.
 tracing-android = "0.2"
@@ -46,7 +46,7 @@ tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 
 [dev-dependencies]
 # For `src/android.rs`, which the tests compile on any platform.
-jni = "=0.21.1"
+jni = "=0.22.5"
 tempfile = "=3.27.0"
 tokio = { version = "=1.54.2", features = ["macros", "rt", "time", "test-util"] }
 
