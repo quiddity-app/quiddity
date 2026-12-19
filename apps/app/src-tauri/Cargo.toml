@@ -16,7 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 getrandom = "0.4"
-iroh = "=1.5.0"
+iroh = "=1.7.0"
 quiddity-core = { path = "../../../crates/core" }
 quiddity-node = { path = "../../../crates/node" }
 serde = { version = "1", features = ["derive"] }
