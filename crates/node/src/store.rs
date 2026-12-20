@@ -137,12 +137,17 @@ const NODE_TABLE: (&str, &str) = (
 /// What a save has written since the snapshot of the same generation, one
 /// chunk of updates a row, in order. Loading is the snapshot and then each
 /// chunk, so a save that changed little writes little. A save that would make
-/// the log rival the snapshot writes a new snapshot instead (see
+/// the log rival the snapshot, or run to many chunks, writes a new snapshot instead (see
 /// [`Store::save`]), and the old generation's chunks go with its snapshot.
 const LOG_TABLE: (&str, &str) = (
     "update_log",
     "CREATE TABLE update_log (generation INTEGER NOT NULL CHECK (generation IN (1, 2)), seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (generation, seq)) STRICT",
 );
+
+/// How many chunks the log may hold before a save writes a snapshot afresh.
+/// Loading replays them, at a cost that depends on the graph's history more
+/// than on their size (see [`Store::save`]).
+const MAX_LOG_CHUNKS: i64 = 64;
 
 /// What earlier layouts held, which are converted when they are opened.
 const TABLES_V1: [(&str, &str); 2] = [SNAPSHOT_TABLE, ENDPOINT_KEY_TABLE];
@@ -675,13 +680,18 @@ impl Store {
             return Ok(None);
         }
         let updates = graph.updates_since(durable)?;
-        let log: i64 = db.query_row(
-            "SELECT COALESCE(SUM(length(data)), 0) FROM update_log WHERE generation = ?1",
+        let (log, chunks): (i64, i64) = db.query_row(
+            "SELECT COALESCE(SUM(length(data)), 0), COUNT(*) FROM update_log WHERE generation = ?1",
             [CURRENT],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let after = log.saturating_add(i64::try_from(updates.len()).unwrap_or(i64::MAX));
-        Ok((after.saturating_mul(2) <= base).then_some(updates))
+        // Many small chunks cost more to load than their size says: Loro
+        // rebuilds the history of every text block they change, and that
+        // grows with the whole history. A big graph's log could otherwise
+        // stay far under half the snapshot for thousands of saves.
+        let short = chunks < MAX_LOG_CHUNKS;
+        Ok((short && after.saturating_mul(2) <= base).then_some(updates))
     }
 
     /// The device's endpoint key for this graph, made on first use. Its public
@@ -1775,6 +1785,43 @@ mod tests {
         db.execute("UPDATE snapshot SET data = x'' WHERE id = 1", [])
             .unwrap();
         assert_eq!(store.load().unwrap().text(block).unwrap(), "third");
+    }
+
+    /// However small its chunks, a log that has grown long is folded, because
+    /// loading replays every chunk and that costs more than their size says.
+    #[test]
+    fn a_long_log_is_folded_however_small_its_chunks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        let graph = store.init(false).unwrap();
+        let block = graph.create_block(None, None, "first").unwrap();
+        for i in 0..200 {
+            graph
+                .create_block(None, None, &format!("block {i} ").repeat(400))
+                .unwrap();
+        }
+        graph.commit();
+        store.write(&graph, true).unwrap();
+        let db = store.connect().unwrap();
+        let chunks = || -> i64 {
+            db.query_row(
+                "SELECT count(*) FROM update_log WHERE generation = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        for i in 0..MAX_LOG_CHUNKS {
+            graph.set_text(block, &format!("edit {i}")).unwrap();
+            graph.commit();
+            store.save(&graph).unwrap();
+            assert_eq!(chunks(), i + 1, "appended");
+        }
+        graph.set_text(block, "one more").unwrap();
+        graph.commit();
+        store.save(&graph).unwrap();
+        assert_eq!(chunks(), 0, "folded");
+        assert_eq!(store.load().unwrap().text(block).unwrap(), "one more");
     }
 
     /// A chunk of the log that can't be applied is a bad generation, like a
