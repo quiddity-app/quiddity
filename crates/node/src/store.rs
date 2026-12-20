@@ -1282,9 +1282,7 @@ fn read_generation(db: &Connection, id: i64) -> Result<Option<Generation>, Store
 /// The graph a generation holds.
 fn assemble(held: &Generation) -> Result<Graph, quiddity_core::Error> {
     let graph = Graph::from_snapshot(&held.base)?;
-    for chunk in &held.log {
-        graph.import(chunk)?;
-    }
+    graph.import_all(&held.log)?;
     Ok(graph)
 }
 
