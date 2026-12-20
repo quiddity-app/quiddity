@@ -415,6 +415,41 @@ impl Graph {
         self.import_ending_at(bytes, &Self::version_of_updates(bytes)?)
     }
 
+    /// Applies a run of updates, as [`Graph::import`] would one at a time, but
+    /// as a single import. Loro rebuilds its picture of the text blocks'
+    /// history for every import it applies, which for a large graph costs
+    /// about as much as loading the snapshot did, so a log of many small
+    /// chunks applied one by one takes minutes. Applied together they cost
+    /// one rebuild.
+    ///
+    /// One difference from importing them one at a time: the twin check
+    /// (see [`Graph::import`]) compares every chunk with the replica as it was
+    /// before the batch, so successive chunks from a node this replica has
+    /// claimed are all accepted where the second would have been refused. A
+    /// replica that has claimed no node, as when a generation is loaded, can't
+    /// tell the difference.
+    pub fn import_all(&self, chunks: &[Vec<u8>]) -> Result<()> {
+        let ends = chunks
+            .iter()
+            .map(|chunk| Self::version_of_updates(chunk))
+            .collect::<Result<Vec<_>>>()?;
+        for end in &ends {
+            self.refuse_twins(end)?;
+        }
+        match self.doc.import_batch(chunks) {
+            Ok(_) => {}
+            Err(loro::LoroError::ImportUpdatesThatDependsOnOutdatedVersion) => {
+                return Err(Error::BeforeHistory);
+            }
+            Err(e) => return Err(e.into()),
+        }
+        let version = self.version();
+        if ends.iter().any(|end| !version.includes(end)) {
+            return Err(Error::NotApplied);
+        }
+        Ok(())
+    }
+
     /// [`Graph::import`], for a caller that has already read where `bytes`
     /// end. Reading it means decoding the blob's metadata, which for a large
     /// snapshot costs as much as applying it, so it is done once.
