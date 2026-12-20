@@ -53,9 +53,9 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@typescript-eslint/eslint-plugin": "8.73.0",
-    "@typescript-eslint/parser": "8.73.0",
-    "@typescript-eslint/utils": "8.73.0",
+    "@typescript-eslint/eslint-plugin": "8.76.0",
+    "@typescript-eslint/parser": "8.76.0",
+    "@typescript-eslint/utils": "8.76.0",
     "eslint": "9.39.5",
     "eslint-config-andrewaylett": "7.0.0",
     "eslint-config-prettier": "10.2.0",
@@ -72,6 +72,6 @@
     "serve": "14.2.8",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.73.0"
+    "typescript-eslint": "8.76.0"
   }
 }
