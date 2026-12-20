@@ -74,6 +74,20 @@
       "groupName": "wasm-bindgen"
     },
     {
+      "description": "The Tauri CLI (an npm package) and the tauri crates it builds must stay on the same minor version, and the preset's monorepo group only covers the npm side, so bump them together",
+      "matchManagers": [
+        "cargo",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "tauri",
+        "tauri-build",
+        "@tauri-apps/api",
+        "@tauri-apps/cli"
+      ],
+      "groupName": "tauri"
+    },
+    {
       "description": "The gungraun-runner that mise installs must match the gungraun crate that crates/bench uses",
       "matchDatasources": [
         "crate"
