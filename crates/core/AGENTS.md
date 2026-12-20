@@ -140,11 +140,11 @@ edit with nothing beneath it can't be applied by a compacted replica.
   `end_undo_group` make the commits between them a single step, which is how a
   burst of typing is one step; `quiddity-view` decides where bursts begin and
   end.
-- **Loro restores a deleted block as a new block.** Undoing a deletion, or
-  redoing a creation, brings back the text and position under a new ID, and
-  edits another device made concurrently to the old block are not carried
-  over. An ID held across an undo is dead; tests compare text, not IDs, for
-  this reason.
+- **Loro restores a deleted block under its old ID (since 1.21).** Undoing
+  a deletion brings back the text and position, and the block is found by
+  the ID held across the undo; before 1.21 it was a new block and that ID was
+  dead. Don't rely on either for redoing a creation without checking: the
+  tests compare text for that.
 - `undo` and `redo` commit first, so edits made but not yet committed are a
   step of their own rather than lost.
 

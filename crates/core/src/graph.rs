@@ -169,6 +169,7 @@ impl Graph {
 
     /// Creates a replica with no content at all, for a device that is about
     /// to receive an existing graph by syncing.
+    #[must_use]
     pub fn blank() -> Self {
         let doc = LoroDoc::new();
         doc.get_tree(BLOCKS).enable_fractional_index(0);
@@ -191,8 +192,9 @@ impl Graph {
         let graph = Self::blank();
         // A blank replica stays truly blank: a Loro document that has
         // imported anything, even nothing, ignores a compacted snapshot.
-        if Self::version_of_updates(bytes)? != Version::default() {
-            graph.import(bytes)?;
+        let end = Self::version_of_updates(bytes)?;
+        if end != Version::default() {
+            graph.import_ending_at(bytes, &end)?;
         }
         Ok(graph)
     }
@@ -410,7 +412,14 @@ impl Graph {
     /// same node, and Loro would take some of its edits and drop others, leaving
     /// the two replicas different and each believing they agree.
     pub fn import(&self, bytes: &[u8]) -> Result<()> {
-        self.refuse_twins(&Self::version_of_updates(bytes)?)?;
+        self.import_ending_at(bytes, &Self::version_of_updates(bytes)?)
+    }
+
+    /// [`Graph::import`], for a caller that has already read where `bytes`
+    /// end. Reading it means decoding the blob's metadata, which for a large
+    /// snapshot costs as much as applying it, so it is done once.
+    fn import_ending_at(&self, bytes: &[u8], end: &Version) -> Result<()> {
+        self.refuse_twins(end)?;
         match self.doc.import(bytes) {
             Ok(_) => {}
             Err(loro::LoroError::ImportUpdatesThatDependsOnOutdatedVersion) => {
@@ -418,7 +427,7 @@ impl Graph {
             }
             Err(e) => return Err(e.into()),
         }
-        if !self.version().includes(&Self::version_of_updates(bytes)?) {
+        if !self.version().includes(end) {
             return Err(Error::NotApplied);
         }
         Ok(())
@@ -895,11 +904,12 @@ mod tests {
         graph.commit();
         assert!(!graph.contains(block));
         assert!(graph.undo()?);
-        // Loro brings the block back, text and all, but as a new block: an id
-        // held across an undo of its deletion is dead.
+        // Loro brings the block back, text and all, under its old id (before
+        // 1.21 it was a new block, and an id held across the undo was dead).
         let page = graph.roots()[0];
         assert_eq!(texts(&graph, page)?, ["one!"]);
-        assert!(!graph.contains(block));
+        assert!(graph.contains(block));
+        assert_eq!(graph.text(block)?, "one!");
         Ok(())
     }
 

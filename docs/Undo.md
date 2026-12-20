@@ -7,7 +7,7 @@
 	- Every other edit calls `structural()` first, which ends the burst. A new edit that forgets would be merged into the typing before it.
 - UI: Ctrl/Cmd-Z and Ctrl/Cmd-Shift-Z work whichever block has the focus, or none. [[Editing]]
 - Things worth knowing
-	- Loro brings a deleted block back as a new block. An id held across an undo of its deletion is dead, so tests compare text and not ids, and the editor treats a dead id as the end of editing.
+	- Since Loro 1.21 a deleted block comes back under its old id when its deletion is undone (before, it was a new block and the old id was dead). The editor still treats a dead id as the end of editing, since another device can delete a block for good.
 	- What the app does itself, such as creating today's journal, is not on the stack.
 	- Deleting entities from [[All entities]] is a step of its own, however many go, and undoing it brings them back.
 	- Saving a block, which can make an entity for a new link, is a step of its own, apart from the typing. Undoing it removes the entity and leaves the link. [[Links to nowhere]]

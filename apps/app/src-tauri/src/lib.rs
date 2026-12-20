@@ -6,6 +6,10 @@
 //! and the edits back as updates, both as raw bytes. The shell's replica is
 //! the one on the network.
 
+// Loro 1.21 nests its handler types deeply enough that the compiler's
+// auto-trait check (`Send`) for the Android build overflows the default limit.
+#![recursion_limit = "256"]
+
 #[cfg(any(target_os = "android", test))]
 mod android;
 mod appearance;
