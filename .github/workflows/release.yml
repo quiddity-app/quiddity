@@ -174,9 +174,12 @@ jobs:
       run: |
         bundles=target/$TARGET/release/bundle
         # Installers and disk images, not the unpacked bundles beside them.
-        for ext in deb rpm AppImage dmg msi; do
+        for ext in deb rpm dmg msi; do
           find "$bundles" -type f -name "*.$ext" -exec cp {} dist/ \;
         done
+        # Only the app's own AppImage: Tauri also leaves the linuxdeploy tools
+        # it downloaded (themselves AppImages) in the bundle directory.
+        find "$bundles" -type f -name 'Quiddity_*.AppImage' -exec cp {} dist/ \;
         find "$bundles" -type f -name '*-setup.exe' -exec cp {} dist/ \;
         # What the updater downloads: the AppImage and the setup program are
         # installers too, so they are already collected. macOS updates from a
