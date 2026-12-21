@@ -8,7 +8,7 @@ use quiddity_core::syntax::{
     Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, natural_key, nfc,
     normalise_name,
 };
-use quiddity_core::{BlockId, Index};
+use quiddity_core::{BlockId, EntityInfo, Index, Resolution};
 use serde::Serialize;
 
 use crate::query::{EntityRef, link_key, link_qualifiers};
@@ -376,16 +376,49 @@ pub(crate) fn properties_of(index: &Index, id: BlockId) -> Vec<HitProperty> {
     out
 }
 
-/// Qualifiers that, written after the title, pick `id` out from every other
-/// entity a link to that title could reach (those with the same name or
-/// alias). Greedy: each is the one that rules out most of the entities still
-/// in the running, preferring `#key(value)` to a bare `#key`, which a rival
-/// may come to have. Empty if there are no rivals, or some can't be told apart.
-pub(crate) fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qualifier> {
+/// How many ways of narrowing a link the drop-down offers for one entity.
+pub(crate) const MAX_OPTIONS: usize = 3;
+
+/// What a link to the entity counts for, in ranking the keys that could pick it
+/// out, per time it has been qualified by a key: those with this entity count
+/// far more than those with any other.
+const OWN_USE: usize = 20;
+
+/// A way of narrowing a link to one entity, with what it is worth.
+struct Candidate {
+    qualifiers: Vec<Qualifier>,
+    /// How many of the entities sharing the name have each key it uses, summed:
+    /// the more that have it, the less likely a link is to break when one
+    /// of them is edited, so the more it is favoured.
+    present: usize,
+    /// How many different values those keys have among the entities, summed.
+    distinct: usize,
+    /// How much the keys are used to qualify links, this entity's weighing most.
+    used: usize,
+}
+
+/// Sets of qualifiers that, written after the title, each pick `id` out from
+/// every other entity a link to that title could reach (those with the same
+/// name or alias), best first and at most `limit`. There is one for each of
+/// the entity's keys that rules out any of the others, finished greedily (the
+/// qualifier that rules out most of those still in the running, preferring
+/// `#key(value)` to a bare `#key`, which a rival may come to have).
+///
+/// They are ordered by how few qualifiers they take, then by how well the keys
+/// serve: present on as many of the entities as possible, with different
+/// values, and then by how often links have been qualified by them, much
+/// more for this entity than for any. Empty if there are no rivals, or some
+/// can't be told apart.
+pub(crate) fn qualifier_options(
+    index: &Index,
+    id: BlockId,
+    title: &str,
+    limit: usize,
+) -> Vec<Vec<Qualifier>> {
     let Some(own) = index.entity(id) else {
         return Vec::new();
     };
-    let mut rivals: Vec<_> = index
+    let rivals: Vec<_> = index
         .named(title)
         .into_iter()
         .filter(|r| index.canonical(*r) != id)
@@ -394,8 +427,53 @@ pub(crate) fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qua
     if rivals.is_empty() {
         return Vec::new();
     }
-    // Every way of narrowing a link that this entity satisfies, by how it is
-    // written. A reference to a block can't be written into a link.
+    let candidates = narrowings(own);
+    // Each key is a way in.
+    let mut keys: Vec<String> = candidates
+        .values()
+        .map(|q| normalise_name(&q.key))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let mut options: Vec<Candidate> = Vec::new();
+    for key in keys {
+        let Some(chosen) = chain_from(&candidates, &rivals, &key) else {
+            continue;
+        };
+        // Qualifiers are worked out from what entities write, and a link also
+        // matches what they inherit, so check that the link reaches this
+        // entity and no other before it takes one of the places on offer.
+        let made = Link {
+            name: title.to_owned(),
+            qualifiers: chosen.clone(),
+        };
+        match index.resolve(&made) {
+            Resolution::Unique(found) if index.canonical(found) == id => {}
+            _ => continue,
+        }
+        if options
+            .iter()
+            .any(|o| written_sorted(&o.qualifiers) == written_sorted(&chosen))
+        {
+            continue;
+        }
+        options.push(weigh(index, id, own, &rivals, chosen));
+    }
+    options.sort_by(|a, b| {
+        a.qualifiers
+            .len()
+            .cmp(&b.qualifiers.len())
+            .then(b.present.cmp(&a.present))
+            .then(b.distinct.cmp(&a.distinct))
+            .then(b.used.cmp(&a.used))
+    });
+    options.truncate(limit);
+    options.into_iter().map(|o| o.qualifiers).collect()
+}
+
+/// Every way of narrowing a link that `own` satisfies, by how it is written.
+/// A reference to a block can't be written into a link.
+fn narrowings(own: &EntityInfo) -> BTreeMap<String, Qualifier> {
     let mut candidates: BTreeMap<String, Qualifier> = BTreeMap::new();
     for p in &own.properties {
         let mut add = |value: Option<Value>| {
@@ -424,23 +502,106 @@ pub(crate) fn qualifiers_for(index: &Index, id: BlockId, title: &str) -> Vec<Qua
             }));
         }
     }
+    candidates
+}
+
+/// The candidate that rules out most of the `rivals` still in the running,
+/// preferring a value to a bare key, and among equals the first as written.
+/// With `only`, among the candidates of that normalised key. `None` if none
+/// rules out any.
+fn best_narrowing(
+    candidates: &BTreeMap<String, Qualifier>,
+    rivals: &[&EntityInfo],
+    only: Option<&str>,
+) -> Option<Qualifier> {
+    candidates
+        .iter()
+        .filter(|(_, q)| only.is_none_or(|k| normalise_name(&q.key) == k))
+        .map(|(written, q)| {
+            let ruled_out = rivals.iter().filter(|r| !r.matches(q)).count();
+            (ruled_out, q.value.is_some(), Reverse(written), q)
+        })
+        .filter(|(n, ..)| *n > 0)
+        .max_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)))
+        .map(|(.., q)| q.clone())
+}
+
+/// Qualifiers that rule out every one of `rivals`, starting with the best of
+/// the key `first` and finishing greedily. `None` if the key rules out
+/// nothing, or the chain can't rule out them all.
+fn chain_from(
+    candidates: &BTreeMap<String, Qualifier>,
+    rivals: &[&EntityInfo],
+    first: &str,
+) -> Option<Vec<Qualifier>> {
+    let mut left = rivals.to_vec();
     let mut chosen = Vec::new();
-    while !rivals.is_empty() {
-        let best = candidates
-            .iter()
-            .map(|(written, q)| {
-                let ruled_out = rivals.iter().filter(|r| !r.matches(q)).count();
-                (ruled_out, q.value.is_some(), Reverse(written), q)
-            })
-            .filter(|(n, ..)| *n > 0)
-            .max_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-        let Some((.., q)) = best else {
-            return Vec::new();
+    let mut next = best_narrowing(candidates, &left, Some(first));
+    // Each step rules out at least one of the others, so there are at most
+    // as many steps as there are others.
+    for _ in 0..rivals.len() {
+        let Some(q) = next.take() else {
+            break;
         };
-        chosen.push(q.clone());
-        rivals.retain(|r| r.matches(q));
+        left.retain(|r| r.matches(&q));
+        chosen.push(q);
+        next = if left.is_empty() {
+            None
+        } else {
+            best_narrowing(candidates, &left, None)
+        };
     }
-    chosen
+    // Some key always rules out something, or no chain would have started,
+    // so what is left is only ever those it couldn't.
+    left.is_empty().then_some(chosen)
+}
+
+/// How the qualifiers are written, in a fixed order, to tell chains that say
+/// the same thing apart from ones that don't.
+fn written_sorted(qualifiers: &[Qualifier]) -> Vec<String> {
+    let mut written: Vec<_> = qualifiers
+        .iter()
+        .map(|q| format_qualifier(&q.key, q.value.as_ref()))
+        .collect();
+    written.sort();
+    written
+}
+
+/// What `qualifiers` are worth for picking `id` (`own`) out from `rivals`.
+fn weigh(
+    index: &Index,
+    id: BlockId,
+    own: &EntityInfo,
+    rivals: &[&EntityInfo],
+    qualifiers: Vec<Qualifier>,
+) -> Candidate {
+    let (mut present, mut distinct, mut used) = (0, 0, 0);
+    for q in &qualifiers {
+        let k = normalise_name(&q.key);
+        let mut values = Vec::new();
+        for e in std::iter::once(own).chain(rivals.iter().copied()) {
+            // A key with no value is still there.
+            let has = e.properties.iter().any(|p| normalise_name(&p.key) == k);
+            for v in e.values(&q.key) {
+                let v = quiddity_core::canonical_value(v);
+                if !values.contains(&v) {
+                    values.push(v);
+                }
+            }
+            present += usize::from(has);
+        }
+        distinct += values.len();
+        // Links to this entity are among all the links, so count them once
+        // at the higher weight and the rest at one.
+        let own_uses = index.qualifier_uses(id, &k);
+        used += OWN_USE * own_uses + index.key_qualifier_uses(&k) - own_uses;
+    }
+    Candidate {
+        qualifiers,
+        present,
+        distinct,
+        used,
+    }
 }
 
 impl View {
@@ -449,6 +610,12 @@ impl View {
     /// own, so an entity can be found by several names. An alias that is the
     /// title as names are compared, or one the entity repeats, is left out.
     /// Equal scores are in name order.
+    ///
+    /// `limit` counts names, not rows: a name that several pages share, or
+    /// that a page can be told apart from its namesakes by several keys, comes
+    /// back as one hit for each way of writing it (at most `MAX_OPTIONS` a
+    /// page). That keeps a larger limit an extension of a smaller one's
+    /// answer, and the choices for one name together.
     pub fn search_titles(&self, query: &str, limit: usize) -> Result<Vec<TitleHit>> {
         let index = self.index()?;
         // Real entities come with the ID the index holds them by, so nothing
@@ -502,21 +669,34 @@ impl View {
         hits.truncate(limit);
         Ok(hits
             .into_iter()
-            .map(|(entity, id, m, alias)| {
+            .flat_map(|(entity, id, m, alias)| {
                 let name = alias.as_ref().unwrap_or(&entity.title);
-                let link = Link {
-                    name: name.clone(),
-                    qualifiers: id.map_or_else(Vec::new, |id| qualifiers_for(&index, id, name)),
-                };
-                TitleHit {
-                    properties: id.map_or_else(Vec::new, |id| properties_of(&index, id)),
-                    qualifiers: link_qualifiers(&link),
-                    link: link_key(&link),
-                    entity,
-                    score: m.score,
-                    ranges: m.ranges,
-                    alias,
+                let properties = id.map_or_else(Vec::new, |id| properties_of(&index, id));
+                // One way of writing the link for each key that picks the
+                // entity out, or just the name where there are none.
+                let mut ways = id.map_or_else(Vec::new, |id| {
+                    qualifier_options(&index, id, name, MAX_OPTIONS)
+                });
+                if ways.is_empty() {
+                    ways.push(Vec::new());
                 }
+                ways.into_iter()
+                    .map(|qualifiers| {
+                        let link = Link {
+                            name: name.clone(),
+                            qualifiers,
+                        };
+                        TitleHit {
+                            properties: properties.clone(),
+                            qualifiers: link_qualifiers(&link),
+                            link: link_key(&link),
+                            entity: entity.clone(),
+                            score: m.score,
+                            ranges: m.ranges.clone(),
+                            alias: alias.clone(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect())
     }

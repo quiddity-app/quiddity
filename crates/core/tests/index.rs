@@ -263,6 +263,20 @@ proptest! {
             for &entity in ids.iter().chain([&page]) {
                 prop_assert_eq!(index.backlinks(entity), fresh.backlinks(entity), "backlinks of {}", entity);
             }
+            for key in KEYS {
+                prop_assert_eq!(
+                    index.key_qualifier_uses(key),
+                    fresh.key_qualifier_uses(key),
+                    "links qualified by {}", key
+                );
+                for &entity in ids.iter().chain([&page]) {
+                    prop_assert_eq!(
+                        index.qualifier_uses(entity, key),
+                        fresh.qualifier_uses(entity, key),
+                        "links to {} qualified by {}", entity, key
+                    );
+                }
+            }
             prop_assert_eq!(
                 index.mentions().collect::<Vec<_>>(),
                 fresh.mentions().collect::<Vec<_>>(),
@@ -660,4 +674,59 @@ fn text_edits_that_keep_entities() {
     ));
     // A block the index has never seen.
     assert!(!keeps(unseen, "new", "newer"));
+}
+
+/// Links qualified by a key are counted for each entity they reach and overall,
+/// and uncounted when the block that wrote them changes. A link that reaches
+/// nothing counts for nothing.
+#[test]
+fn qualifier_uses_follow_the_links_that_resolve() {
+    let graph = Graph::new();
+    let text = |s: &str| Some(Value::Text(s.into()));
+    let a = graph.create_entity("Jane", &[("kind", text("a"))]).unwrap();
+    let b = graph.create_entity("Jane", &[("kind", text("b"))]).unwrap();
+    // Two more that share a kind: a link by it is still ambiguous.
+    let c = graph.create_entity("Jane", &[("kind", text("c"))]).unwrap();
+    graph.create_entity("Jane", &[("kind", text("c"))]).unwrap();
+    let notes = graph.create_entity("Notes", &[]).unwrap();
+    graph
+        .create_block(Some(notes), None, "[[Jane #kind(c)]]")
+        .unwrap();
+    let one = graph
+        .create_block(Some(notes), None, "[[Jane #kind(a)]]")
+        .unwrap();
+    let two = graph
+        .create_block(Some(notes), None, "[[Jane #kind(a)]] [[Jane #kind(b)]]")
+        .unwrap();
+    graph
+        .create_block(Some(notes), None, "[[Nobody #kind(a)]]")
+        .unwrap();
+    graph.commit();
+    let mut index = Index::build(&graph).unwrap();
+    assert_eq!(index.qualifier_uses(a, "Kind"), 2);
+    assert_eq!(index.qualifier_uses(b, "kind"), 1);
+    assert_eq!(index.key_qualifier_uses("kind"), 3);
+    assert_eq!(index.key_qualifier_uses("other"), 0);
+    assert_eq!(index.qualifier_uses(c, "kind"), 0);
+
+    // An ambiguous link counts nothing, when added or taken away.
+    assert!(index.update_text(one, "[[Jane #kind(a)]]", "[[Jane #kind(c)]]"));
+    assert_eq!(index.qualifier_uses(c, "kind"), 0);
+    assert_eq!(index.qualifier_uses(a, "kind"), 1);
+    assert_eq!(index.key_qualifier_uses("kind"), 2);
+    assert!(index.update_text(one, "[[Jane #kind(c)]]", "[[Jane #kind(a)]]"));
+    assert_eq!(index.key_qualifier_uses("kind"), 3);
+
+    // Down to one, and then none: a count of one is dropped, not decremented.
+    assert!(index.update_text(
+        two,
+        "[[Jane #kind(a)]] [[Jane #kind(b)]]",
+        "[[Jane #kind(b)]]"
+    ));
+    assert_eq!(index.qualifier_uses(a, "kind"), 1);
+    assert_eq!(index.qualifier_uses(b, "kind"), 1);
+    assert_eq!(index.key_qualifier_uses("kind"), 2);
+    assert!(index.update_text(one, "[[Jane #kind(a)]]", "nothing"));
+    assert_eq!(index.qualifier_uses(a, "kind"), 0);
+    assert_eq!(index.key_qualifier_uses("kind"), 1);
 }

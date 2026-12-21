@@ -82,7 +82,12 @@ fn a_qualified_link_that_is_still_ambiguous_offers_only_what_it_reaches() {
             .unwrap();
     });
     let choices = v.link_choices("Mercury#type(planet)").unwrap();
-    assert_eq!(choices.len(), 2);
+    // Each planet is offered by its kind, or by its type and then its kind.
+    assert_eq!(choices.len(), 4);
+    let mut entities: Vec<_> = choices.iter().map(|c| c.entity.id.as_str()).collect();
+    entities.sort_unstable();
+    entities.dedup();
+    assert_eq!(entities.len(), 2, "the element is not offered");
     assert!(
         choices
             .iter()
@@ -130,7 +135,9 @@ fn an_alias_shared_with_another_entity_needs_qualifiers() {
         links(&choices),
         [
             ("Jane Doe", "Jane Doe"),
-            // Greedy: the alias itself already rules the band out.
+            // Both rule the band out. The type is on both entities, and the
+            // alias on only one, so the type comes first.
+            ("Jane Doe", "Jane#type(person)"),
             ("Jane Doe", "Jane#alias(Jane)")
         ]
     );
