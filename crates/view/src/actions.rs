@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::links::parse_link_key;
 use crate::query::{EntityRef, link_key, link_qualifiers};
-use crate::search::{HitProperty, plain, properties_of, qualifiers_for};
+use crate::search::{HitProperty, MAX_OPTIONS, plain, properties_of, qualifier_options};
 use crate::{Result, View};
 
 /// One way of writing a link to an entity a link reaches.
@@ -116,27 +116,36 @@ impl View {
                 // One line, as a link is: an alias may be written with a
                 // line break in it, which names the same entity as a space.
                 let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-                let made = Link {
-                    qualifiers: qualifiers_for(&index, id, &name),
-                    name: name.clone(),
-                };
-                // Qualifiers are worked out from what entities write, and a
-                // link also matches what they inherit, so check that the link
-                // reaches this entity and no other before offering it. None
-                // is offered where nothing tells the entities apart.
-                match index.resolve(&made) {
-                    Resolution::Unique(found) if index.canonical(found) == id => {}
-                    _ => continue,
+                // Each key that tells it apart is a choice, the likeliest
+                // first, and a name no other entity shares has the one.
+                let mut ways = qualifier_options(&index, id, &name, MAX_OPTIONS);
+                if ways.is_empty() {
+                    ways.push(Vec::new());
                 }
-                out.push(LinkChoice {
-                    entity: entity.clone(),
-                    alias,
-                    written: normal == own,
-                    qualifiers: link_qualifiers(&made),
-                    link: link_key(&made),
-                    properties: properties.clone(),
-                    name,
-                });
+                for qualifiers in ways {
+                    let made = Link {
+                        qualifiers,
+                        name: name.clone(),
+                    };
+                    // Qualifiers are worked out from what entities write, and
+                    // a link also matches what they inherit, so check that the
+                    // link reaches this entity and no other before offering
+                    // it. None is offered where nothing tells the entities
+                    // apart.
+                    match index.resolve(&made) {
+                        Resolution::Unique(found) if index.canonical(found) == id => {}
+                        _ => continue,
+                    }
+                    out.push(LinkChoice {
+                        entity: entity.clone(),
+                        alias,
+                        written: normal == own,
+                        qualifiers: link_qualifiers(&made),
+                        link: link_key(&made),
+                        properties: properties.clone(),
+                        name: name.clone(),
+                    });
+                }
             }
         }
         Ok(out)

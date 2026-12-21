@@ -336,7 +336,92 @@ fn the_fewest_qualifiers_that_rule_out_every_rival_are_chosen() {
     hit(&hits, "#born(1970)#type(person)");
     hit(&hits, "#born(1980)");
     hit(&hits, "#type(pet)");
-    assert_eq!(hits.len(), 3);
+    // Those that need two come after the one that needs one, for the same entity.
+    let position = |q: &str| hits.iter().position(|h| h.qualifiers == q).unwrap();
+    assert!(position("#born(1980)") < position("#type(person)#born(1980)"));
+}
+
+#[test]
+fn every_key_that_tells_an_entity_apart_is_offered_best_first() {
+    let v = view_with(|g| {
+        // `born` is on all three with different values; `colour` on two.
+        g.create_entity(
+            "Jane",
+            &[("colour", text_value("red")), ("born", text_value("1970"))],
+        )
+        .unwrap();
+        g.create_entity("Jane", &[("born", text_value("1980"))])
+            .unwrap();
+        g.create_entity(
+            "Jane",
+            &[("colour", text_value("blue")), ("born", text_value("1990"))],
+        )
+        .unwrap();
+    });
+    let hits = v.search_titles("jane", 10).unwrap();
+    let red: Vec<_> = hits
+        .iter()
+        .filter(|h| {
+            h.properties
+                .iter()
+                .any(|p| p.value.as_deref() == Some("red"))
+        })
+        .map(|h| h.qualifiers.as_str())
+        .collect();
+    assert_eq!(red, ["#born(1970)", "#colour(red)"]);
+}
+
+#[test]
+fn keys_that_links_are_qualified_by_come_first_and_those_to_the_entity_most() {
+    let build = |g: &quiddity_core::Graph, uses: &[(&str, &str)]| {
+        let jane = g
+            .create_entity(
+                "Jane",
+                &[("colour", text_value("red")), ("born", text_value("1970"))],
+            )
+            .unwrap();
+        g.create_entity(
+            "Jane",
+            &[("colour", text_value("blue")), ("born", text_value("1980"))],
+        )
+        .unwrap();
+        let notes = g.create_entity("Notes", &[]).unwrap();
+        for (key, value) in uses {
+            let link = format!("[[Jane #{key}({value})]]");
+            g.create_block(Some(notes), None, &link).unwrap();
+        }
+        jane
+    };
+    let red_options = |v: &View| -> Vec<String> {
+        v.search_titles("jane", 10)
+            .unwrap()
+            .into_iter()
+            .filter(|h| {
+                h.properties
+                    .iter()
+                    .any(|p| p.value.as_deref() == Some("red"))
+            })
+            .map(|h| h.qualifiers)
+            .collect()
+    };
+    // Equally good keys: alphabetical, with nothing to go by.
+    let v = view_with(|g| {
+        build(g, &[]);
+    });
+    assert_eq!(red_options(&v), ["#born(1970)", "#colour(red)"]);
+    // Links to the other Jane qualified by colour make colour popular overall...
+    let v = view_with(|g| {
+        build(g, &[("colour", "blue"), ("colour", "blue")]);
+    });
+    assert_eq!(red_options(&v), ["#colour(red)", "#born(1970)"]);
+    // ...but one link to this Jane by birth year counts for more than those.
+    let v = view_with(|g| {
+        build(
+            g,
+            &[("colour", "blue"), ("colour", "blue"), ("born", "1970")],
+        );
+    });
+    assert_eq!(red_options(&v), ["#born(1970)", "#colour(red)"]);
 }
 
 #[test]
@@ -547,4 +632,123 @@ fn each_matching_name_is_shown_with_its_own_ranges() {
     assert_eq!(find("Lorem Roo", Some("Loro")).ranges, vec![(0, 4)]);
     assert_eq!(find("Loro", None).ranges, vec![(0, 4)]);
     assert!(find("Loro", None).score > find("Loro", Some("Lorem Roo")).score);
+}
+
+/// The options for the entity with `key` equal to `value`.
+fn options_for(v: &View, key: &str, value: &str) -> Vec<String> {
+    v.search_titles("jane", 20)
+        .unwrap()
+        .into_iter()
+        .filter(|h| {
+            h.properties
+                .iter()
+                .any(|p| p.key == key && p.value.as_deref() == Some(value))
+        })
+        .map(|h| h.qualifiers)
+        .collect()
+}
+
+#[test]
+fn a_key_on_more_of_the_entities_comes_first() {
+    // `zz` is on all three, `aa` on two, each with two values among them.
+    let v = view_with(|g| {
+        g.create_entity("Jane", &[("zz", text_value("x")), ("aa", text_value("u"))])
+            .unwrap();
+        g.create_entity("Jane", &[("zz", text_value("y")), ("aa", text_value("v"))])
+            .unwrap();
+        g.create_entity("Jane", &[("zz", text_value("y"))]).unwrap();
+    });
+    assert_eq!(options_for(&v, "zz", "x"), ["#zz(x)", "#aa(u)"]);
+}
+
+#[test]
+fn a_key_with_more_different_values_comes_first() {
+    // Both are on all three; `zz` has three values and `aa` two.
+    let v = view_with(|g| {
+        g.create_entity("Jane", &[("aa", text_value("x")), ("zz", text_value("p"))])
+            .unwrap();
+        g.create_entity("Jane", &[("aa", text_value("y")), ("zz", text_value("q"))])
+            .unwrap();
+        g.create_entity("Jane", &[("aa", text_value("y")), ("zz", text_value("r"))])
+            .unwrap();
+    });
+    assert_eq!(options_for(&v, "aa", "x"), ["#zz(p)", "#aa(x)"]);
+}
+
+#[test]
+fn use_with_the_entity_outweighs_a_few_uses_with_others_but_not_many() {
+    let v = view_with(|g| {
+        g.create_entity(
+            "Jane",
+            &[
+                ("xx", text_value("1")),
+                ("yy", text_value("1")),
+                ("zz", text_value("1")),
+            ],
+        )
+        .unwrap();
+        g.create_entity(
+            "Jane",
+            &[
+                ("xx", text_value("2")),
+                ("yy", text_value("2")),
+                ("zz", text_value("2")),
+            ],
+        )
+        .unwrap();
+        let notes = g.create_entity("Notes", &[]).unwrap();
+        let link = |text: String| {
+            g.create_block(Some(notes), None, &text).unwrap();
+        };
+        // One link to this Jane by `zz`, and others to the other Jane.
+        link("[[Jane #zz(1)]]".into());
+        for _ in 0..15 {
+            link("[[Jane #yy(2)]]".into());
+        }
+        for _ in 0..5 {
+            link("[[Jane #xx(2)]]".into());
+        }
+    });
+    assert_eq!(options_for(&v, "zz", "1"), ["#zz(1)", "#yy(1)", "#xx(1)"]);
+}
+
+#[test]
+fn a_key_with_no_value_still_counts_as_present() {
+    let v = view_with(|g| {
+        g.create_entity(
+            "Jane",
+            &[("born", text_value("1970")), ("colour", text_value("red"))],
+        )
+        .unwrap();
+        g.create_entity("Jane", &[("born", text_value("1980")), ("colour", None)])
+            .unwrap();
+        g.create_entity("Jane", &[("colour", text_value("blue"))])
+            .unwrap();
+    });
+    // `colour` is on all three and `born` on two, so colour is first although
+    // one entity has it with no value.
+    assert_eq!(
+        options_for(&v, "born", "1970"),
+        ["#colour(red)", "#born(1970)"]
+    );
+}
+
+#[test]
+fn a_link_to_the_entity_weighs_twenty_and_not_twenty_one() {
+    let v = view_with(|g| {
+        g.create_entity("Jane", &[("yy", text_value("1")), ("zz", text_value("1"))])
+            .unwrap();
+        g.create_entity("Jane", &[("yy", text_value("2")), ("zz", text_value("2"))])
+            .unwrap();
+        let notes = g.create_entity("Notes", &[]).unwrap();
+        g.create_block(Some(notes), None, "[[Jane #zz(1)]]")
+            .unwrap();
+        for _ in 0..20 {
+            g.create_block(Some(notes), None, "[[Jane #yy(2)]]")
+                .unwrap();
+        }
+    });
+    // One link to this Jane is worth the same as twenty to the other, so it is
+    // a tie, which is in name order.
+    assert_eq!(options_for(&v, "yy", "1"), ["#yy(1)", "#zz(1)"]);
 }

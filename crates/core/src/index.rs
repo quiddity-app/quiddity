@@ -209,6 +209,28 @@ impl EntityInfo {
     }
 }
 
+/// Whether a link's qualifiers are being counted or uncounted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Count {
+    Add,
+    Remove,
+}
+
+/// Moves a count by one, dropping it from the map at zero.
+fn bump<K: std::hash::Hash + Eq>(entry: Entry<'_, K, usize>, how: Count) {
+    match (entry, how) {
+        (entry, Count::Add) => *entry.or_insert(0) += 1,
+        (Entry::Occupied(mut e), Count::Remove) => {
+            if *e.get() <= 1 {
+                e.remove();
+            } else {
+                *e.get_mut() -= 1;
+            }
+        }
+        (Entry::Vacant(_), Count::Remove) => {}
+    }
+}
+
 /// An identity that at most one entity should have. Entities that share one
 /// are duplicates, typically created concurrently on different devices.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -266,6 +288,12 @@ pub struct Index {
     /// whether or not it can be read.
     blob_lines: Vec<String>,
     backlinks: HashMap<BlockId, Vec<Backlink>>,
+    /// How many links that reach an entity are qualified by a key, by the
+    /// entity and the normalised key. It is what shows which properties
+    /// people use to tell that entity from others of its name.
+    qualifier_uses: HashMap<(BlockId, String), usize>,
+    /// How many links, to anything, are qualified by each normalised key.
+    key_qualifier_uses: HashMap<String, usize>,
     /// The blocks that are an entity's properties block. `update_text` declines
     /// them either side of an edit, so this never needs maintaining.
     properties_blocks: HashSet<BlockId>,
@@ -507,6 +535,9 @@ impl Index {
             let Some((targets, ambiguous)) = self.targets(&link) else {
                 continue;
             };
+            if !ambiguous {
+                self.count_qualifiers(&link, &targets, Count::Add);
+            }
             for target in targets {
                 self.backlinks
                     .entry(target)
@@ -684,6 +715,39 @@ impl Index {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Counts (or uncounts) the keys a link is qualified by, once for each
+    /// entity it reaches and once overall. Callers pass only links that reach
+    /// one entity: a qualifier that leaves a link ambiguous told nothing apart. A key written twice counts twice:
+    /// it was used twice.
+    fn count_qualifiers(&mut self, link: &Link, targets: &[BlockId], how: Count) {
+        for qualifier in &link.qualifiers {
+            let key = normalise_name(&qualifier.key);
+            let keys = targets.iter().map(|&t| (t, key.clone()));
+            for entry in keys {
+                bump(self.qualifier_uses.entry(entry), how);
+            }
+            if !targets.is_empty() {
+                bump(self.key_qualifier_uses.entry(key), how);
+            }
+        }
+    }
+
+    /// How many links to `entity` are qualified by the property `key`.
+    #[must_use]
+    pub fn qualifier_uses(&self, entity: BlockId, key: &str) -> usize {
+        let key = (self.canonical(entity), normalise_name(key));
+        self.qualifier_uses.get(&key).copied().unwrap_or(0)
+    }
+
+    /// How many links, to any entity, are qualified by the property `key`.
+    #[must_use]
+    pub fn key_qualifier_uses(&self, key: &str) -> usize {
+        self.key_qualifier_uses
+            .get(&normalise_name(key))
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// What a link refers to, and whether it is ambiguous. `None` if nothing.
     fn targets(&self, link: &Link) -> Option<(Vec<BlockId>, bool)> {
         match self.resolve(link) {
@@ -714,7 +778,11 @@ impl Index {
         // Where this block's backlinks go: after those of blocks before it.
         let at = self.position[&block];
         for link in &old.links {
-            for target in self.targets(link).map(|(t, _)| t).unwrap_or_default() {
+            let (targets, ambiguous) = self.targets(link).unwrap_or_default();
+            if !ambiguous {
+                self.count_qualifiers(link, &targets, Count::Remove);
+            }
+            for target in targets {
                 if let Some(links) = self.backlinks.get_mut(&target) {
                     links.retain(|b| b.source != block);
                 }
@@ -735,6 +803,9 @@ impl Index {
             let Some((targets, ambiguous)) = self.targets(link) else {
                 continue;
             };
+            if !ambiguous {
+                self.count_qualifiers(link, &targets, Count::Add);
+            }
             for target in targets {
                 let position = &self.position;
                 let links = self.backlinks.entry(target).or_default();
