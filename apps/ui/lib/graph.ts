@@ -104,6 +104,12 @@ export interface Backend {
   joining?(): Promise<boolean>;
 }
 
+/** A step undone or redone, and the entities it changed that are still there. */
+export interface Stepped {
+  kind: 'undo' | 'redo';
+  entities: EntityRef[];
+}
+
 /** Views catch up this long after typing stops; structure changes at once.
  * Typing that doesn't stop is caught up with every `NOTIFY_MAX_MS` instead. */
 const NOTIFY_MS = 120;
@@ -550,8 +556,14 @@ export class Graph {
   }
 
   /** Records an edit of the user's. */
-  private edited<T>(result: T, typing = false, entitiesKept = false): T {
+  private edited<T>(
+    result: T,
+    typing = false,
+    entitiesKept = false,
+    stepped: Stepped | null = null,
+  ): T {
     this.touched = true;
+    this.stepped = stepped;
     return this.changed(result, typing, entitiesKept);
   }
 
@@ -592,11 +604,36 @@ export class Graph {
 
   /** Undoes the latest step of the user's own edits. False if there is none. */
   undo() {
-    return this.edited(this.replica.undo());
+    return this.step('undo');
   }
 
   redo() {
-    return this.edited(this.replica.redo());
+    return this.step('redo');
+  }
+
+  private step(kind: Stepped['kind']) {
+    const before = this.replica.version();
+    const done = this.replica[kind]();
+    const stepped = done
+      ? {
+          kind,
+          entities: this.replica.changedSince(before) as EntityRef[],
+        }
+      : null;
+    return this.edited(done, false, false, stepped);
+  }
+
+  private stepped: Stepped | null = null;
+
+  /** What the latest undo or redo changed, until the next edit. */
+  lastStep() {
+    return this.stepped;
+  }
+
+  /** Lets go of what the latest undo or redo changed: it has been said. */
+  forgetStep() {
+    this.stepped = null;
+    this.notify();
   }
 
   createBlock(parent: string, index: number | undefined, text: string) {

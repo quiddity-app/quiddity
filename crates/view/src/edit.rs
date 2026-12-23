@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use quiddity_core::BlockId;
 use quiddity_core::outline::{Indent, Outline, OutlineBlock, format_outline, parse_outline};
 use quiddity_core::ref_id;
 use quiddity_core::syntax::{is_properties_block, parse_block};
+use quiddity_core::{BlockId, Version};
 use serde::Serialize;
 
-use crate::{Change, Error, Result, View};
+use crate::{Change, EntityRef, Error, Result, View};
 
 /// The outcome of merging a block into the one before it.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -109,6 +109,17 @@ impl View {
         self.end_typing();
         let redone = self.graph.redo();
         self.edited(redone.map_err(Error::from))
+    }
+
+    /// The entities there are now that something in has changed since
+    /// `before`, for saying what an undo did.
+    pub fn changed_since(&self, before: &Version) -> Result<Vec<EntityRef>> {
+        let changed = self.graph.entities_changed_since(before)?;
+        let index = self.index()?;
+        // What changed in a duplicate is seen on the page it is merged into.
+        let entities: BTreeSet<BlockId> =
+            changed.into_iter().map(|id| index.canonical(id)).collect();
+        entities.into_iter().map(|id| self.entity_ref(id)).collect()
     }
 
     /// A block's current text.

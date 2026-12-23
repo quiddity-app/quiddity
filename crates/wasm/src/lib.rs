@@ -306,6 +306,14 @@ impl Replica {
         Ok(self.view.redo()?)
     }
 
+    /// The entities something in has changed since `before` (a `version`), as
+    /// a list of `EntityRef`, leaving out those that have gone.
+    #[wasm_bindgen(js_name = changedSince)]
+    pub fn changed_since(&self, before: &[u8]) -> Result<JsValue, JsError> {
+        let before = Version::decode(before).map_err(Error::from)?;
+        js(&self.view.changed_since(&before)?)
+    }
+
     /// Forgets what could be undone: for edits that aren't the user's, such
     /// as creating today's journal when the app starts.
     #[wasm_bindgen(js_name = clearUndo)]
