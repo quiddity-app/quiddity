@@ -8,13 +8,14 @@ import { noteFollowed } from './home';
 import { useView } from './use-view';
 import { Button, Kbd, sectionHeading } from './ui';
 
-import { limited, type Facet, type Hit } from '@/lib/search/facet';
+import type { Facet, Hit } from '@/lib/search/facet';
+
 import { text } from '@/lib/search/text';
 import { titles } from '@/lib/search/titles';
 import { useSearch } from '@/lib/search/use-search';
 
 /** The sections of the panel, in order. New kinds of search are added here. */
-const facets: Facet[] = [limited(8, titles), limited(8, text)];
+const facets: Facet[] = [titles, text];
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -63,6 +64,12 @@ export function Search() {
   );
 }
 
+/** A line that can be chosen: a hit, or the offer of more of its facet's. */
+interface Row {
+  facet: Facet;
+  hit: Hit | null;
+}
+
 /** `label` with the runs in `ranges` marked. */
 function Highlighted({ hit }: Readonly<{ hit: Hit }>) {
   const parts: ReactNode[] = [];
@@ -88,14 +95,21 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const id = useId();
 
-  const sections = useSearch(facets, query);
-  const flat = sections.flatMap((s) =>
-    s.hits.map((hit) => ({ facet: s.facet, hit })),
-  );
+  const { sections, loadMore } = useSearch(facets, query);
+  const groups = sections
+    .filter((s) => s.hits.length > 0)
+    .map(({ facet, hits, more }) => {
+      const rows: Row[] = hits.map((hit) => ({ facet, hit }));
+      return { facet, rows: more ? [...rows, { facet, hit: null }] : rows };
+    });
+  const flat = groups.flatMap((g) => g.rows);
   const current = Math.min(active, flat.length - 1);
-  const optionId = (facet: Facet, hit: Hit) => `${id}-${facet.id}-${hit.key}`;
+  // A hit's has its key after a second dash, so no hit can have this one's.
+  const optionId = ({ facet, hit }: Row) =>
+    hit ? `${id}-${facet.id}-${hit.key}` : `${id}-${facet.id}`;
 
   // The panel takes the focus, and gives it back to where it came from.
   useEffect(() => {
@@ -108,7 +122,12 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
     };
   }, []);
 
-  const choose = (hit: Hit, side: boolean) => {
+  const choose = ({ facet, hit }: Row, side: boolean) => {
+    if (!hit) {
+      // The first of the new hits takes this row's place, and so the highlight.
+      loadMore(facet);
+      return;
+    }
     onClose();
     if (hit.target.kind === 'run') {
       hit.target.run();
@@ -129,13 +148,18 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
       e.preventDefault();
       const n = flat.length;
       if (n) {
-        setActive(
-          (Math.max(current, 0) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n,
-        );
+        const next =
+          (Math.max(current, 0) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        setActive(next);
+        // Only for the keys: under the pointer, scrolling would move another
+        // row beneath it, and that one would be highlighted and scrolled to.
+        list.current
+          ?.querySelectorAll('[role="option"]')
+          [next]?.scrollIntoView({ block: 'nearest' });
       }
     } else if (e.key === 'Enter' && flat[current]) {
       e.preventDefault();
-      choose(flat[current].hit, e.shiftKey);
+      choose(flat[current], e.shiftKey);
     }
   };
 
@@ -160,9 +184,7 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           aria-expanded
           aria-controls={`${id}-results`}
           aria-activedescendant={
-            flat[current]
-              ? optionId(flat[current].facet, flat[current].hit)
-              : undefined
+            flat[current] ? optionId(flat[current]) : undefined
           }
           aria-label="Search"
           placeholder="Search"
@@ -177,6 +199,7 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           className="w-full border-b border-border bg-transparent px-4 py-3 outline-none"
         />
         <div
+          ref={list}
           id={`${id}-results`}
           role="listbox"
           aria-label="Results"
@@ -189,49 +212,48 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           {query.trim() && flat.length === 0 && (
             <p className="px-4 py-3 text-sm text-ink-muted">Nothing found.</p>
           )}
-          {sections.map(({ facet, hits }) =>
-            hits.length === 0 ? null : (
-              <section
-                key={facet.id}
-                role="group"
-                aria-label={facet.title}
-                className="px-2 py-2"
-              >
-                <h2 className={`px-2 pb-1 ${sectionHeading}`}>{facet.title}</h2>
-                {hits.map((hit) => {
-                  const selected = flat[current]?.hit === hit;
-                  return (
-                    <div
-                      key={hit.key}
-                      id={optionId(facet, hit)}
-                      role="option"
-                      aria-selected={selected}
-                      // Keeps the focus in the field.
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                      }}
-                      onMouseMove={() => {
-                        setActive(flat.findIndex((f) => f.hit === hit));
-                      }}
-                      onClick={(e) => {
-                        choose(hit, e.shiftKey);
-                      }}
-                      className={`cursor-pointer truncate rounded px-2 py-1 text-sm coarse:py-3 ${
-                        selected ? 'bg-surface-hover' : ''
-                      }`}
-                    >
-                      <Highlighted hit={hit} />
-                      {hit.detail && (
-                        <div className="truncate text-xs text-ink-muted">
-                          {hit.detail}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </section>
-            ),
-          )}
+          {groups.map(({ facet, rows }) => (
+            <section
+              key={facet.id}
+              role="group"
+              aria-label={facet.title}
+              className="px-2 py-2"
+            >
+              <h2 className={`px-2 pb-1 ${sectionHeading}`}>{facet.title}</h2>
+              {rows.map((row) => {
+                const at = flat.indexOf(row);
+                const { hit } = row;
+                return (
+                  <div
+                    key={optionId(row)}
+                    id={optionId(row)}
+                    role="option"
+                    aria-selected={at === current}
+                    // Keeps the focus in the field.
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                    }}
+                    onMouseMove={() => {
+                      setActive(at);
+                    }}
+                    onClick={(e) => {
+                      choose(row, e.shiftKey);
+                    }}
+                    className={`cursor-pointer truncate rounded px-2 py-1 text-sm coarse:py-3 ${
+                      at === current ? 'bg-surface-hover' : ''
+                    } ${hit ? '' : 'text-ink-muted'}`}
+                  >
+                    {hit ? <Highlighted hit={hit} /> : 'Load more…'}
+                    {hit?.detail && (
+                      <div className="truncate text-xs text-ink-muted">
+                        {hit.detail}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          ))}
         </div>
         <p className="border-t border-border px-4 py-1.5 text-xs text-ink-muted">
           ↑↓ to move · Enter to open · Shift-Enter to open at the side · Esc to

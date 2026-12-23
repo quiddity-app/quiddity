@@ -29,23 +29,17 @@ export interface Hit {
  * Sections come in the order the facets are given; a facet returns its hits
  * best first.
  *
- * Build new facets from existing ones with the combinators below.
+ * Build new facets from existing ones with the combinator below.
  */
 export interface Facet {
   /** Unique among the facets in a panel. */
   id: string;
   /** The section's heading. */
   title: string;
-  /** `query` is trimmed and not empty. */
-  search(query: string, graph: Graph): Hit[] | Promise<Hit[]>;
-}
-
-/** At most `n` hits. */
-export function limited(n: number, facet: Facet): Facet {
-  return {
-    ...facet,
-    search: async (q, g) => (await facet.search(q, g)).slice(0, n),
-  };
+  /** The best hits, at most `limit` of them. `query` is trimmed and not empty.
+   * A larger limit must give the same hits and then more, since that is how the
+   * panel loads more of them. */
+  search(query: string, graph: Graph, limit: number): Hit[] | Promise<Hit[]>;
 }
 
 /** Searches only for queries that pass `applies`, which may also rewrite them
@@ -56,9 +50,9 @@ export function when(
 ): Facet {
   return {
     ...facet,
-    search: (q, g) => {
+    search: (q, g, limit) => {
       const rest = applies(q)?.trim();
-      return rest ? facet.search(rest, g) : [];
+      return rest ? facet.search(rest, g, limit) : [];
     },
   };
 }

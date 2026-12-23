@@ -114,3 +114,55 @@ test('a word that is nowhere finds nothing', async ({ page }) => {
   await page.getByRole('combobox').fill('loro zzzz');
   await expect(page.getByText('Nothing found.')).toBeVisible();
 });
+
+test('a section with more to show loads it on request, and a new query starts short again', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openSearch(page);
+  const box = page.getByRole('combobox');
+  const pages = page.getByRole('group', { name: 'Pages' });
+  const options = pages.getByRole('option');
+  const more = pages.getByRole('option', { name: 'Load more…' });
+  // The made-up graph has thirty journals, each named for its day.
+  await box.fill('20');
+  await expect(more).toBeVisible();
+  await expect(options).toHaveCount(9);
+  const before = await options.allTextContents();
+
+  // Up from the first row wraps to the last, so go down to it.
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect(more).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(options).toHaveCount(29);
+  // What was there stays put, and the first new hit takes the row's place.
+  const after = await options.allTextContents();
+  expect(after.slice(0, 8)).toEqual(before.slice(0, 8));
+  await expect(options.nth(8)).toHaveAttribute('aria-selected', 'true');
+
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(box).toBeFocused();
+  expect(await options.count()).toBeGreaterThanOrEqual(30);
+
+  await box.fill('202');
+  await expect(options).toHaveCount(9);
+});
+
+test('the arrow keys keep the highlighted result in view', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 400 });
+  await page.goto('/');
+  await openSearch(page);
+  await page.getByRole('combobox').fill('20');
+  const last = page
+    .getByRole('dialog', { name: 'Search' })
+    .getByRole('option')
+    .last();
+  await expect(last).toBeVisible();
+  await expect(last).not.toBeInViewport();
+  await page.keyboard.press('ArrowUp');
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await expect(last).toBeInViewport();
+});

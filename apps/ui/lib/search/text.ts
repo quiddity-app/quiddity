@@ -8,9 +8,9 @@ const LEAD = 30;
 export const text: Facet = {
   id: 'text',
   title: 'Text',
-  search: (query, graph) =>
+  search: (query, graph, limit) =>
     graph
-      .searchText(query, 50)
+      .searchText(query, limit)
       .map(({ entity, block, text, score, ranges }) => {
         // Show the first match, not the start of a long block. Whitespace
         // becomes a space one for one, so the ranges still fit.
