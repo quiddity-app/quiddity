@@ -398,6 +398,51 @@ async fn a_device_that_says_it_is_another_is_refused() {
     router.shutdown().await.unwrap();
 }
 
+/// Two copies of one replica that have both been edited can't sync, and both
+/// say why, whichever notices. A device that has refused, or been refused, is
+/// not dialled again until the longest wait is up.
+#[tokio::test]
+async fn copies_that_were_both_edited_refuse_each_other_and_are_left_alone() {
+    let original = Graph::new();
+    original.create_entity("Shared", &[]).unwrap();
+    let node = original.node_id();
+    let copy = Graph::from_snapshot(&original.snapshot().unwrap()).unwrap();
+    copy.set_node_id(node).unwrap();
+    let (one, one_router, _) = member(original).await;
+    let (two, two_router, two_addr) = member(copy).await;
+    edit(&one, "from the original");
+    edit(&two, "from the copy, which goes on for longer");
+    let (one_id, two_id) = (one_router.endpoint().id(), two_router.endpoint().id());
+    one.allow(&two_id.to_string()).unwrap();
+    two.trust(one_id);
+
+    one.set_redial(Duration::from_millis(20), Duration::from_hours(1));
+    let dialler = dialler(&one, &one_router, Arc::new(Mutex::new(vec![two_addr])));
+    for (peer, other) in [(&one, two_id), (&two, one_id)] {
+        eventually("both to know", || {
+            let refused = peer.sync_details().refused;
+            refused
+                .iter()
+                .any(|r| r.device == other.to_string() && r.reason == quiddity_node::Refusal::Twin)
+        })
+        .await;
+    }
+    let dials = || {
+        let events = one.events();
+        events.iter().filter(|e| e.message == "dialling").count()
+    };
+    // One dial may have been under way when the first ended.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = dials();
+    assert!(before <= 2, "{before} dials");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(dials(), before);
+
+    dialler.abort();
+    one_router.shutdown().await.unwrap();
+    two_router.shutdown().await.unwrap();
+}
+
 /// A device that is slower than the quiet that ends a sync is waited for,
 /// and what each side had has arrived by the time the sync is over.
 #[tokio::test]

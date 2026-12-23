@@ -100,6 +100,10 @@ const OTHER_GRAPH: u32 = 3;
 /// device other than the one its connection proves it to be.
 const OTHER_DEVICE: u32 = 4;
 
+/// The code a device closes a connection with when the peer edits as the same
+/// node, so that both know they are copies and not only the first to notice.
+const TWIN: u32 = 5;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -128,6 +132,12 @@ pub enum Error {
     Incompatible(Option<i64>),
     #[error("the peer holds another graph, and this device won't merge two")]
     OtherGraph,
+    /// The peer found it, and said so. This device finding it is
+    /// [`quiddity_core::Error::Twin`].
+    #[error(
+        "the peer says that it and this device are copies of one replica, and have both been edited since"
+    )]
+    Twin,
     #[error("the peer says it is {0}, which isn't the device at the other end")]
     OtherDevice(String),
     #[error("this device is behind the peer's history: it needs to start again from a snapshot")]
@@ -495,8 +505,19 @@ impl Peer {
         }
     }
 
+    /// Why `device` last wouldn't sync, if it has not connected since.
+    fn refusal(&self, device: &str) -> Option<Refusal> {
+        self.inner
+            .refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(device)
+            .copied()
+    }
+
     /// How long to wait before dialling a device again, at first and at
-    /// most.
+    /// most. One that has refused to sync, or been refused, is left for the
+    /// longest wait at once.
     pub fn set_redial(&self, min: Duration, max: Duration) {
         let mut dialling = self.dialling();
         dialling.min = min;
@@ -880,6 +901,12 @@ impl Peer {
                 if epoch() != seen {
                     seen = epoch();
                     delay = min;
+                }
+                // Trying again soon won't change its mind, only the person
+                // can. Still tried now and then, since what they do may be
+                // done on the other device.
+                if self.refusal(device).is_some() {
+                    delay = max;
                 }
                 let linked = self.presence().links.contains_key(device);
                 let deadline = (!linked).then(|| tokio::time::Instant::now() + delay);
@@ -1865,7 +1892,8 @@ impl Refusal {
             Error::Behind => Some(Self::Behind),
             Error::PeerBehind => Some(Self::PeerBehind),
             Error::OtherGraph => Some(Self::OtherGraph),
-            Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(_))) => {
+            Error::Twin
+            | Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(_))) => {
                 Some(Self::Twin)
             }
             _ => None,
@@ -2052,19 +2080,27 @@ async fn farewell(
 }
 
 fn close(connection: &Connection, result: &Result<(), Error>) {
+    let (code, reason) = close_code(result);
+    connection.close(code.into(), reason);
+}
+
+/// What a sync that ended with `result` closes its connection with: the code
+/// tells the peer why, as [`read_error`] reads it, and the text is for people.
+fn close_code(result: &Result<(), Error>) -> (u32, &'static [u8]) {
     match result {
-        Err(Error::PeerBehind) => connection.close(BEHIND.into(), b"behind this device's history"),
-        Err(Error::OtherGraph) => connection.close(OTHER_GRAPH.into(), b"another graph"),
-        Err(Error::OtherDevice(_)) => {
-            connection.close(OTHER_DEVICE.into(), b"not the device it says it is");
+        Err(Error::PeerBehind) => (BEHIND, b"behind this device's history"),
+        Err(Error::OtherGraph) => (OTHER_GRAPH, b"another graph"),
+        Err(Error::OtherDevice(_)) => (OTHER_DEVICE, b"not the device it says it is"),
+        Err(e) if Refusal::of(e) == Some(Refusal::Twin) => {
+            (TWIN, b"a copy that edits as the same node")
         }
-        _ => connection.close(0u32.into(), b"done"),
+        _ => (0, b"done"),
     }
 }
 
 /// A peer that found this device behind its history closes with
-/// [`BEHIND`], and one that holds another graph with [`OTHER_GRAPH`]: report
-/// that, not the lost connection.
+/// [`BEHIND`], one that holds another graph with [`OTHER_GRAPH`], and one that
+/// is a copy of it with [`TWIN`]: report that, not the lost connection.
 fn read_error(e: ReadError) -> Error {
     match e {
         ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close))
@@ -2076,6 +2112,11 @@ fn read_error(e: ReadError) -> Error {
             if close.error_code == BEHIND.into() =>
         {
             Error::Behind
+        }
+        ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close))
+            if close.error_code == TWIN.into() =>
+        {
+            Error::Twin
         }
         e => e.into(),
     }
@@ -2874,6 +2915,7 @@ mod tests {
             (Error::PeerBehind, Refusal::PeerBehind, "peer-behind"),
             (Error::OtherGraph, Refusal::OtherGraph, "other-graph"),
             (twin, Refusal::Twin, "twin"),
+            (Error::Twin, Refusal::Twin, "twin"),
         ] {
             assert_eq!(Refusal::of(&error), Some(refusal), "{error}");
             assert_eq!(refusal.as_str(), word);
@@ -2900,6 +2942,23 @@ mod tests {
 
         peer.connected("a");
         assert_eq!(peer.sync_details().refused, []);
+    }
+
+    /// The peer is told why only where there is a code for it: anything else
+    /// is an ordinary end, and in particular doesn't call the peer a copy.
+    #[test]
+    fn a_connection_closes_with_why_the_sync_ended() {
+        for (result, code) in [
+            (Ok(()), 0),
+            (Err(Error::TimedOut), 0),
+            (Err(Error::Behind), 0),
+            (Err(Error::PeerBehind), BEHIND),
+            (Err(Error::OtherGraph), OTHER_GRAPH),
+            (Err(Error::OtherDevice("a".to_owned())), OTHER_DEVICE),
+            (Err(Error::Twin), TWIN),
+        ] {
+            assert_eq!(close_code(&result).0, code, "{result:?}");
+        }
     }
 
     #[test]
