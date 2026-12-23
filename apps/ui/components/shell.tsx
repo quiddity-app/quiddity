@@ -1,6 +1,14 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { flushSync } from 'react-dom';
 
 import { iconButtonClass } from './ui';
 
@@ -50,6 +58,23 @@ function useDrawer() {
       }
     };
   }, [open]);
+  // A shortcut is for the page, and what it opens there (search, on Ctrl-K)
+  // couldn't take the focus while the page is inert. So the drawer has to be
+  // closed by the time the shortcut is acted on: a layout effect listens before
+  // any other component's effect does, and `flushSync` doesn't leave it to later.
+  useLayoutEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.length === 1) {
+        flushSync(() => {
+          setOpen(false);
+        });
+      }
+    };
+    window.addEventListener('keydown', onShortcut, true);
+    return () => {
+      window.removeEventListener('keydown', onShortcut, true);
+    };
+  }, []);
   return { open, setOpen, drawer, button };
 }
 
