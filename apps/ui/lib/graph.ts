@@ -4,7 +4,7 @@ import { Handed } from './share';
 import { trackBoot } from './boot-progress';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
-import { listenForFlush } from './leaving';
+import { stopEditing } from './leaving';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
 import type {
@@ -92,6 +92,9 @@ export interface Backend {
   /** Begins the graph on a device that has none, as the user chose. Rejects
    * with the reason if it couldn't. */
   beginGraph?(how: Begin): Promise<void>;
+  /** Calls `save` when the app is about to close, which waits a while for it
+   * to say that everything has been sent. Only the app can be held open. */
+  onClosing?(save: () => Promise<boolean>): void;
   /** Whether this device is waiting for a graph from another device: it
    * chose to join, and none has arrived. */
   joining?(): Promise<boolean>;
@@ -703,7 +706,7 @@ export class Graph {
     this.replica.clearUndo();
   }
 
-  /** Sends the shell everything, including what is typed while it is being
+  /** Sends the shell everything, including what is changed while it is being
    * sent, and says whether it has all been told. For the app closing, which
    * can't wait for the debounce. A few tries, since a failed push is retried
    * only after a delay that closing won't wait for. */
@@ -899,8 +902,12 @@ export function bootGraph(): Promise<Graph> {
     const sync = () => graph.setHidden(document.hidden);
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('pageshow', sync);
-    // The app closing: the shell holds it until this has been sent.
-    listenForFlush(() => graph.flushForClose());
+    // The app closing: the shell holds it until this has been sent. Editing
+    // stops first, so that nothing is typed after the last push.
+    backend.onClosing?.(() => {
+      stopEditing();
+      return graph.flushForClose();
+    });
     // The browser's word that connectivity came back or changed, which is
     // when a device that couldn't be reached may be reachable.
     window.addEventListener('online', () => graph.networkMayHaveChanged());

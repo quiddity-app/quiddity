@@ -169,6 +169,9 @@ interface Remote {
   pushFailure: string | null;
   /** How many times the page said the network may have changed. */
   networkChanges: number;
+  /** Plays the app closing: what the page saves with, and whether all of it
+   * was sent. */
+  close(): Promise<boolean>;
   /** The devices the page asked to let in. */
   allowed: string[];
   /** How the page asked to go on from a graph that wouldn't open. */
@@ -409,6 +412,9 @@ export const memoryBackend: Backend = {
     };
     remote().setStatus('alone');
   },
+  onClosing(save) {
+    remote().close = save;
+  },
   async putBlob(bytes) {
     const hash = await hashOf(bytes);
     files.set(hash, bytes);
@@ -480,6 +486,7 @@ function remote(): Remote {
     typed: [],
     pushFailure: null,
     networkChanges: 0,
+    close: () => Promise.resolve(false),
     allowed: [],
     recovered: [],
     graphRequests: [],
