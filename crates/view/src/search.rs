@@ -12,6 +12,7 @@ use quiddity_core::{BlockId, EntityInfo, Index, Resolution};
 use serde::Serialize;
 
 use crate::query::{EntityRef, link_key, link_qualifiers};
+use crate::rank;
 use crate::{Result, View};
 
 /// What a matched character is worth, before bonuses.
@@ -459,15 +460,14 @@ pub(crate) fn qualifier_options(
         }
         options.push(weigh(index, id, own, &rivals, chosen));
     }
-    options.sort_by(|a, b| {
-        a.qualifiers
-            .len()
-            .cmp(&b.qualifiers.len())
-            .then(b.present.cmp(&a.present))
-            .then(b.distinct.cmp(&a.distinct))
-            .then(b.used.cmp(&a.used))
+    let options = rank::best(options, limit, |o| {
+        (
+            o.qualifiers.len(),
+            Reverse(o.present),
+            Reverse(o.distinct),
+            Reverse(o.used),
+        )
     });
-    options.truncate(limit);
     options.into_iter().map(|o| o.qualifiers).collect()
 }
 
@@ -653,20 +653,18 @@ impl View {
             };
             consider(entity_ref, None, Vec::new());
         }
-        // Best first, then in title order, as `entities` lists them. Only the
-        // `limit` best are wanted, so the rest are set aside before anything
-        // is sorted: the score of the last one wanted says which can be.
-        if let Some(last) = limit.checked_sub(1).filter(|&last| last < hits.len()) {
-            let (_, nth, _) =
-                hits.select_nth_unstable_by_key(last, |(_, _, m, _)| Reverse(m.score));
-            let cutoff = nth.2.score;
-            hits.retain(|(_, _, m, _)| m.score >= cutoff);
-        }
-        hits.sort_by_cached_key(|(e, _, m, alias)| {
-            let name = natural_key(alias.as_ref().unwrap_or(&e.title));
-            (Reverse(m.score), name, e.id.clone())
-        });
-        hits.truncate(limit);
+        // Best first, then in title order, as `entities` lists them. Ordering
+        // titles is dear, so only those that score as well as the last one
+        // wanted are put in order.
+        let hits = rank::best_pruned(
+            hits,
+            limit,
+            |(_, _, m, _)| Reverse(m.score),
+            |(e, _, m, alias)| {
+                let name = natural_key(alias.as_ref().unwrap_or(&e.title));
+                (Reverse(m.score), name, e.id.clone())
+            },
+        );
         Ok(hits
             .into_iter()
             .flat_map(|(entity, id, m, alias)| {

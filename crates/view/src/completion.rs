@@ -5,12 +5,14 @@
 //! habits are what get completed. They are read from the index, which is
 //! the same on every device.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use quiddity_core::schema::ValueType;
-use quiddity_core::syntax::{PropertyStyle, format_value, natural_cmp, normalise_name};
+use quiddity_core::syntax::{PropertyStyle, format_value, natural_key, normalise_name};
 use serde::Serialize;
 
+use crate::rank;
 use crate::search::fuzzy_match;
 use crate::{Result, View};
 
@@ -68,7 +70,7 @@ impl View {
                     .or_insert_with(|| (entity.name.clone(), 0));
             }
         }
-        let mut hits: Vec<(i32, KeyHit)> = keys
+        let hits: Vec<(i32, KeyHit)> = keys
             .into_values()
             .filter_map(|(key, uses)| {
                 // A capital in a query must start a word, which suits titles
@@ -81,12 +83,12 @@ impl View {
                 Some((score, KeyHit { key, uses }))
             })
             .collect();
-        hits.sort_by(|(a, x), (b, y)| {
-            b.cmp(a)
-                .then(y.uses.cmp(&x.uses))
-                .then_with(|| natural_cmp(&x.key, &y.key))
-        });
-        hits.truncate(limit);
+        let hits = rank::best_pruned(
+            hits,
+            limit,
+            |(score, hit)| (Reverse(*score), Reverse(hit.uses)),
+            |(score, hit)| (Reverse(*score), Reverse(hit.uses), natural_key(&hit.key)),
+        );
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
 
@@ -130,16 +132,15 @@ impl View {
                 }
             }
         }
-        let mut hits: Vec<ValueHit> = counts
+        let hits: Vec<ValueHit> = counts
             .into_iter()
             .map(|(value, uses)| ValueHit { value, uses })
             .collect();
-        hits.sort_by(|a, b| {
-            b.uses
-                .cmp(&a.uses)
-                .then_with(|| natural_cmp(&a.value, &b.value))
-        });
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(rank::best_pruned(
+            hits,
+            limit,
+            |hit| Reverse(hit.uses),
+            |hit| (Reverse(hit.uses), natural_key(&hit.value)),
+        ))
     }
 }

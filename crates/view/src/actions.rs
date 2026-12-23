@@ -5,10 +5,11 @@
 //! Like completion, these come from what the graph holds, so they follow its
 //! habits, and are read from the index.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use quiddity_core::syntax::{
-    Link, PropertyStyle, format_property_line, natural_cmp, normalise_name, parse_properties_block,
+    Link, PropertyStyle, format_property_line, natural_key, normalise_name, parse_properties_block,
     parse_property_line,
 };
 use quiddity_core::{Resolution, canonical_value};
@@ -16,6 +17,7 @@ use serde::Serialize;
 
 use crate::links::parse_link_key;
 use crate::query::{EntityRef, link_key, link_qualifiers};
+use crate::rank;
 use crate::search::{HitProperty, MAX_OPTIONS, plain, properties_of, qualifier_options};
 use crate::{Result, View};
 
@@ -318,7 +320,7 @@ impl View {
                 slot.2 += weight;
             }
         }
-        let mut hits: Vec<(usize, KeySuggestion)> = keys
+        let hits: Vec<(usize, KeySuggestion)> = keys
             .into_values()
             .filter_map(|(key, uses, weight)| {
                 // The editor would split a key with a line break into lines.
@@ -332,12 +334,12 @@ impl View {
                 (read == key).then_some((weight, KeySuggestion { key, uses, line }))
             })
             .collect();
-        hits.sort_by(|(a, x), (b, y)| {
-            b.cmp(a)
-                .then(y.uses.cmp(&x.uses))
-                .then_with(|| natural_cmp(&x.key, &y.key))
-        });
-        hits.truncate(limit);
+        let hits = rank::best_pruned(
+            hits,
+            limit,
+            |(weight, hit)| (Reverse(*weight), Reverse(hit.uses)),
+            |(weight, hit)| (Reverse(*weight), Reverse(hit.uses), natural_key(&hit.key)),
+        );
         Ok(hits.into_iter().map(|(_, hit)| hit).collect())
     }
 }
