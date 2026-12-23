@@ -504,6 +504,15 @@ jobs:
       run: |
         export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
         pnpm tauri android init --ci
+    # Gradle runs cargo again, beside the rest of its tasks. This keeps it from
+    # doing so while it writes into the `tauri` crate, which mbx fails the
+    # build for; the script says how. Gradle reads what is in this directory
+    # before every build.
+    - name: Keep cargo and Tauri's Android library apart
+      run: |
+        init="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+        mkdir -p "$init"
+        cp apps/app/plugins/tauri-android.init.gradle.kts "$init"
     - name: Build it
       working-directory: apps/app
       run: |
