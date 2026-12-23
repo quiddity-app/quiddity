@@ -631,6 +631,47 @@ mod edits {
     }
 
     #[test]
+    fn splitting_leaves_the_id_with_the_text_before() {
+        // Where it is split, and what each half then says.
+        for (text, at, head, tail) in [
+            ("foo bar\n##id(x)", 3, "foo\n##id(x)", " bar"),
+            ("foo\n##id(x)", 3, "foo\n##id(x)", ""),
+            ("foo\n##id(x)", 4, "foo\n##id(x)", ""),
+            ("foo\n##id(x)", 11, "foo\n##id(x)", ""),
+            ("foo\n##id(x)\nbar", 3, "foo\n##id(x)", "\nbar"),
+            ("foo\n##id(x)\nbar", 13, "foo\n##id(x)\nb", "ar"),
+            ("a b\n##id\n##id(x)", 1, "a\n##id(x)", " b\n##id"),
+            ("a b\nid:: x", 1, "a", " b\nid:: x"),
+        ] {
+            let (v, page, ids) = page(&[text]);
+            let new = v.split(&ids[0], at).unwrap();
+            assert_eq!(top_level(&v, &page), [head, tail], "{text:?} at {at}");
+            assert_eq!(v.entity(&page).unwrap().blocks[1].id, new);
+        }
+    }
+
+    #[test]
+    fn blocks_that_share_an_id_are_both_flagged() {
+        let (v, page, _) = page(&[
+            "a\n##id(x)",
+            "b\n##id(x)",
+            "c\n##id(y)",
+            "d\n##id(y)\n##id(x)",
+        ]);
+        let blocks = v.entity(&page).unwrap().blocks;
+        let flags: Vec<Vec<usize>> = blocks
+            .iter()
+            .map(|b| b.properties.iter().map(|p| p.flags.len()).collect())
+            .collect();
+        // The last line of `d` isn't its ID, so it clashes with nothing.
+        assert_eq!(flags, [vec![1], vec![1], vec![1], vec![1, 0]]);
+        assert_eq!(
+            blocks[0].properties[0].flags,
+            ["Another block has this ID, and ((x)) means the first"]
+        );
+    }
+
+    #[test]
     fn splitting_must_land_between_characters() {
         let (v, page, ids) = page(&["a😀b"]);
         assert!(matches!(v.split(&ids[0], 2), Err(Error::BadOffset(2))));

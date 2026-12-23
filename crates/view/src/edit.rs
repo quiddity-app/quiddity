@@ -306,12 +306,14 @@ impl View {
     /// of an empty block. The exception is an entity's properties block, which
     /// must stay first or the entity stops being what its properties say it
     /// is: there the empty block goes after it.
+    ///
+    /// A block's `##id` line stays with it wherever the split is, since
+    /// `((id))` was written to mean the block the text before it is in.
     pub fn split(&self, id: &str, at: usize) -> Result<String> {
         self.structural();
         let block = self.block_id(id)?;
         let text = self.graph.text(block)?;
         let byte = byte_offset(&text, at).ok_or(Error::BadOffset(at))?;
-        let tail = &text[byte..];
         let tail_len = self.graph.text_len_utf16(block)? - at;
         let parent = self
             .graph
@@ -326,13 +328,14 @@ impl View {
                     .graph
                     .create_block(Some(parent), Some(here + after), "");
             }
-            self.graph.splice_text(block, at, tail_len, "")?;
+            let (kept, tail) = keep_id(&text, byte);
+            self.graph.splice_text(block, at, tail_len, &kept)?;
             if self.graph.children(block).is_empty() {
                 let siblings = self.graph.children(parent);
                 let here = siblings.iter().position(|&s| s == block).unwrap_or(0);
-                self.graph.create_block(Some(parent), Some(here + 1), tail)
+                self.graph.create_block(Some(parent), Some(here + 1), &tail)
             } else {
-                self.graph.create_block(Some(block), Some(0), tail)
+                self.graph.create_block(Some(block), Some(0), &tail)
             }
         })();
         self.edited(created.map(|b| b.to_string()).map_err(Error::from))
@@ -771,6 +774,30 @@ impl View {
             self.reading_order(child, out);
         }
     }
+}
+
+/// How a block's `text` divides at `byte`: what follows it in the block, which
+/// is nothing but its `##id` line if that comes after, and what moves to the
+/// new block.
+fn keep_id(text: &str, byte: usize) -> (String, String) {
+    let (head, tail) = text.split_at(byte);
+    let meta = parse_block(text).meta;
+    let line = meta
+        .iter()
+        .find(|m| ref_id::is_id(m) && m.parameter.is_some())
+        .map(|m| m.span.clone())
+        .filter(|span| span.start >= byte);
+    let Some(line) = line else {
+        return (String::new(), tail.to_owned());
+    };
+    let separator = if head.ends_with('\n') { "" } else { "\n" };
+    // One of the line's own breaks goes with it.
+    let (before, after) = (&text[byte..line.start], &text[line.end..]);
+    let moved = match after.strip_prefix('\n') {
+        Some(after) => format!("{before}{after}"),
+        None => before.strip_suffix('\n').unwrap_or(before).to_owned(),
+    };
+    (format!("{separator}{}", &text[line]), moved)
 }
 
 /// Whether a block's text has an `##id` line.

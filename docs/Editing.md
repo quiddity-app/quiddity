@@ -6,7 +6,7 @@
 	- The editor reconciles against the graph's text, never against props, which can be a keystroke behind.
 - The platform's spell checker is on in an open block, so misspellings are underlined and corrected as in any text field. CodeMirror turns it off unless asked.
 - Keys
-	- Enter splits the block at the caret. The tail becomes the next sibling, or the first child if there are children.
+	- Enter splits the block at the caret. The tail becomes the next sibling, or the first child if there are children. The block keeps its `##id` line, even if that was in the tail. [[id]]
 	- Enter at the very start of a block with text adds an empty block before it instead, so the text, its children and the caret stay where they are.
 	- Enter in an empty block outdents it instead, unless it is already at the top level, where it splits as usual.
 	- Shift-Enter inserts a newline.

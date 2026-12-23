@@ -1178,15 +1178,22 @@ impl View {
                 chip
             })
             .collect();
-        drop(index);
         if !parsed.meta.is_empty() {
             properties.extend(parsed.meta.iter().map(|m| {
                 let mut chip = meta_property(&text, m);
                 // `##id` and `##blob` belong to the block they are in, so they
                 // go anywhere, and a blob's line goes first.
                 if quiddity_core::ref_id::is_id(m) {
-                    if m.parameter.is_none() {
-                        chip.flags.push("Needs an ID: ##id(abc)".into());
+                    match &m.parameter {
+                        None => chip.flags.push("Needs an ID: ##id(abc)".into()),
+                        Some(own) => {
+                            let same = index.blocks_with_ref_id(own);
+                            if same.len() > 1 && same.contains(&id) {
+                                chip.flags.push(format!(
+                                    "Another block has this ID, and (({own})) means the first"
+                                ));
+                            }
+                        }
                     }
                 } else if normalise_name(&m.key) == quiddity_core::BLOB_KEY {
                     if text[..m.span.start].contains('\n') {
@@ -1203,6 +1210,7 @@ impl View {
             }));
             properties.sort_by_key(|p| p.start);
         }
+        drop(index);
         let (partial, wanted) = match shown {
             Shown::Path { found, ways } if ways.contains(&id) => (true, Some((found, ways))),
             Shown::Path { .. } | Shown::Whole => (false, None),
