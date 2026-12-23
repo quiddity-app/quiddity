@@ -281,6 +281,7 @@ fn history(v: &View, counts: &[(&str, f64)]) -> Picked {
                 Some((e.id, *count))
             })
             .collect(),
+        ..Picked::default()
     }
 }
 
@@ -336,6 +337,7 @@ fn picks_of_a_merged_duplicate_count_for_the_entity_it_is_merged_into() {
     // pick of the first day, and either alone comes to less.
     v.set_picked(Picked {
         entities: ids.into_iter().zip([1.0, 0.7, 0.7]).collect(),
+        ..Picked::default()
     });
     assert_eq!(found(&v, "2026"), ["2026-10-26", "2026-10-25"]);
 }
@@ -492,6 +494,94 @@ fn keys_that_links_are_qualified_by_come_first_and_those_to_the_entity_most() {
         );
     });
     assert_eq!(red_options(&v), ["#born(1970)", "#colour(red)"]);
+}
+
+/// Someone who tells people apart by class is offered that first, though more
+/// of them have an alias.
+#[test]
+fn keys_picked_before_come_first_among_the_fewest_qualifiers() {
+    let v = view_with(|g| {
+        for (alias, class) in [("JD", Some("Persons")), ("Janey", None), ("J", None)] {
+            let mut properties = vec![("alias", text_value(alias))];
+            properties.extend(class.map(|class| ("Class", text_value(class))));
+            g.create_entity("Jane", &properties).unwrap();
+        }
+    });
+    let offered = || -> Vec<String> {
+        let hits = v.search_titles("jane", 10).unwrap().into_iter();
+        hits.filter(|h| h.properties.len() == 2)
+            .map(|h| h.qualifiers)
+            .collect()
+    };
+    let picks = |qualifiers: &[(&str, f64)]| {
+        v.set_picked(Picked {
+            qualifiers: qualifiers
+                .iter()
+                .map(|&(key, count)| (key.to_owned(), count))
+                .collect(),
+            ..Picked::default()
+        });
+    };
+    assert_eq!(offered(), ["#alias(JD)", "#Class(Persons)"]);
+    picks(&[("class", 3.0), ("alias", 1.0)]);
+    assert_eq!(offered(), ["#Class(Persons)", "#alias(JD)"]);
+    let choices = v.link_choices("Jane#class(Persons)").unwrap();
+    assert_eq!(choices[0].qualifiers, "#Class(Persons)");
+    picks(&[("class", 1.0), ("alias", 3.0)]);
+    assert_eq!(offered(), ["#alias(JD)", "#Class(Persons)"]);
+}
+
+/// However often the keys of a longer way have been picked, the shorter comes
+/// first.
+#[test]
+fn a_habit_does_not_make_a_link_longer() {
+    let v = view_with(|g| {
+        for (kind, born) in [("person", "1970"), ("person", "1980"), ("ship", "1990")] {
+            let properties = [("type", text_value(kind)), ("born", text_value(born))];
+            g.create_entity("Jane", &properties).unwrap();
+        }
+    });
+    v.set_picked(Picked {
+        qualifiers: [("type".to_owned(), 8.0)].into(),
+        ..Picked::default()
+    });
+    let hits = v.search_titles("jane", 10).unwrap();
+    let of_1970: Vec<_> = hits
+        .iter()
+        .filter(|h| h.properties[1].value.as_deref() == Some("1970"))
+        .map(|h| h.qualifiers.as_str())
+        .collect();
+    assert_eq!(of_1970, ["#born(1970)", "#type(person)#born(1970)"]);
+}
+
+/// A way that needs two values of one key isn't twice as habitual for it.
+#[test]
+fn a_key_picked_before_counts_once_however_many_values_of_it_a_link_takes() {
+    let v = view_with(|g| {
+        let class = |name| ("class", text_value(name));
+        let (born, colour) = (("born", text_value("1970")), ("colour", text_value("red")));
+        let own = [class("a"), class("b"), born.clone(), colour.clone()];
+        g.create_entity("Jane", &own).unwrap();
+        g.create_entity("Jane", &[class("a"), born]).unwrap();
+        g.create_entity("Jane", &[class("b"), colour]).unwrap();
+    });
+    v.set_picked(Picked {
+        qualifiers: [("class".to_owned(), 3.0), ("born".to_owned(), 1.0)].into(),
+        ..Picked::default()
+    });
+    let hits = v.search_titles("jane", 10).unwrap().into_iter();
+    let of_both: Vec<_> = hits
+        .filter(|h| h.properties.len() == 4)
+        .map(|h| h.qualifiers)
+        .collect();
+    assert_eq!(
+        of_both,
+        [
+            "#born(1970)#class(b)",
+            "#class(a)#class(b)",
+            "#colour(red)#born(1970)"
+        ]
+    );
 }
 
 #[test]
