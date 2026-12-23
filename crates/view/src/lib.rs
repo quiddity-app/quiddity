@@ -14,6 +14,7 @@ mod fts;
 mod links;
 mod meta;
 mod query;
+mod rank;
 mod search;
 mod stats;
 mod title_order;

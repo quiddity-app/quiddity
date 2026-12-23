@@ -1,0 +1,15 @@
+- How the lists Quiddity offers are put in order: titles as you type a link, property keys and values, the keys a block probably lacks, and the ways to write a link so that it reaches one page. [[Title matching]]
+	- What the user sees
+		- Better candidates come first, and only the few best are shown. Asking for more later gives the same ones followed by the next, never a reshuffle.
+		- Candidates that are equally good come out in [[Natural order]] of name, then by ID, so two devices list one graph the same way. The exception is the ways to qualify a link, which are equal only if they weigh the same on every tier, and then stay in the order of their normalised keys, not natural order: `key10` before `key2`.
+	- How it works
+		- Each list gives a candidate a key made of tiers, most important first, where a smaller key is a better candidate. A tier where more is better is wrapped in `Reverse`. The last tiers are usually a name and an ID, so the order is total; the ways to qualify a link have neither.
+		- `rank::best` takes the best `limit` by that key. `rank::best_pruned` is for a key that is dear to make, such as a collation key: it is given a cheap `coarse` key that the full key starts with, and sets aside every candidate whose coarse key is worse than the cutoff before making any full key. Candidates tied with the cutoff are kept, and get a full key, even if only some of them fit.
+		- The limit counts candidates, before a title is expanded into the several ways of qualifying a link that [[Title matching]] describes.
+		- Tested as properties in `quiddity-view`: the best are the head of everything sorted, with or without pruning, and a larger limit extends a smaller one. [[quiddity-view]]
+	- What each list weighs
+		- Titles: the score of `fuzzy_match`, then natural order of the name.
+		- Property keys: the match of what was typed, then how many entities use the key.
+		- Property values: how many entities have the value.
+		- Keys a block lacks: how much the entities resembling the block use it (a shared key counts for more, a shared value for more again), then how many use it.
+		- Ways to qualify a link: fewest qualifiers, then keys the most of the same-named pages have, then the most distinct values, then how often links are qualified by the key, a link to this page counting twenty times a link to any other.

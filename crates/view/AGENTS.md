@@ -267,6 +267,20 @@ gains one makes the entity.
   children before any of theirs, and each node counts the children it
   leaves out (`hidden`). An entity isn't repeated beneath itself.
 
+## Ranking
+
+Every list that picks the best few of many candidates (titles, property keys and
+values, the keys a block lacks, the ways to qualify a link) goes through
+`rank::best` or `rank::best_pruned`. A candidate's key is a tuple of tiers that
+compares smaller the better it is (`Reverse` around a tier where more is better),
+ending in a name and an ID so the order is total (except the ways to qualify a
+link, whose ties stay in normalised-key order, which isn't natural order). A larger limit then gives a
+smaller one's answer and more after it, which the UI's "load more" relies on, and
+the limit counts candidates, before a title is expanded into its several ways of
+qualifying a link. Use `best_pruned` when the key is dear (a collation key): its
+`coarse` key, which the full key must refine, sets most candidates aside first.
+Don't sort and truncate by hand.
+
 ## Completion
 
 `completion.rs` answers what the properties block offers while typing: `property_keys`
