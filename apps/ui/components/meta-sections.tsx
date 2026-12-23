@@ -2,7 +2,7 @@
 
 import { EntityLink } from './entity-link';
 import { Value } from './property-chip';
-import { linkClass, sectionHeading } from './ui';
+import { linkClass, sectionHeading, textLinkClass } from './ui';
 
 import type { Entity, EntityId, InverseNode } from '@/lib/model';
 
@@ -45,7 +45,7 @@ function InheritedValues({ entity }: Readonly<{ entity: Entity }>) {
             )}
             <span className="text-ink-muted">
               from{' '}
-              <EntityLink id={item.from.id} className={linkClass}>
+              <EntityLink id={item.from.id} className={textLinkClass}>
                 {item.from.title}
               </EntityLink>
             </span>

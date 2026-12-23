@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 
 import { EntityLink } from './entity-link';
 import { useView } from './use-view';
-import { linkClass } from './ui';
+import { textLinkClass } from './ui';
 
 import type { Property, PropertyValue, ResolvedLink } from '@/lib/model';
 
@@ -41,7 +41,7 @@ export function LinkOrNot({
     return (
       <EntityLink
         id={target.id}
-        className={linkClass}
+        className={textLinkClass}
         title={qualifiers || undefined}
       >
         {name}
@@ -122,7 +122,7 @@ function NewEntityLink({
   return (
     <a
       href="#"
-      className={linkClass}
+      className={textLinkClass}
       title={qualifiers || undefined}
       {...hint}
       onClick={(e) => {
@@ -194,7 +194,7 @@ export function BlockRefLink({
       className={
         missing
           ? 'text-ink-secondary cursor-help underline decoration-dashed underline-offset-2'
-          : linkClass
+          : textLinkClass
       }
       title={
         missing ? 'No block has this id' : 'Opens the page holding the block'
@@ -350,7 +350,7 @@ export function PropertyChip({
         title={flagged ? property.flags.join('\n') : undefined}
         data-flagged={flagged || undefined}
       >
-        <PropertyKey property={property} className={linkClass}>
+        <PropertyKey property={property} className={textLinkClass}>
           #{property.key}
         </PropertyKey>
       </span>

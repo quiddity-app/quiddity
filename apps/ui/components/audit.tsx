@@ -8,6 +8,7 @@ import {
   Button,
   ErrorLine,
   linkClass,
+  textLinkClass,
   Page,
   pageTitle,
   sectionTitle,
@@ -261,7 +262,7 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
                     {event.entities.map((entity, i) => (
                       <span key={entity.id}>
                         {i > 0 ? ', ' : null}
-                        <EntityLink id={entity.id} className={linkClass}>
+                        <EntityLink id={entity.id} className={textLinkClass}>
                           {entity.title}
                         </EntityLink>
                       </span>
@@ -434,7 +435,7 @@ function Commits({ log }: Readonly<{ log: AuditLog }>) {
                   names.get(commit.node) ??
                   commit.node}{' '}
                 {commit.entity ? (
-                  <EntityLink id={commit.entity.id} className={linkClass}>
+                  <EntityLink id={commit.entity.id} className={textLinkClass}>
                     {commit.entity.title}
                   </EntityLink>
                 ) : (

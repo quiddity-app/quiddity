@@ -13,7 +13,7 @@ import {
   PropertyChip,
   PropertyLine,
 } from './property-chip';
-import { linkClass } from './ui';
+import { textLinkClass } from './ui';
 
 import type { Block, Property, ResolvedLink } from '@/lib/model';
 
@@ -54,7 +54,7 @@ function ExternalLink({
     <a
       href={href}
       rel="noopener noreferrer"
-      className={linkClass}
+      className={textLinkClass}
       {...hint}
       onClick={(e) => {
         e.preventDefault();
@@ -73,7 +73,7 @@ function AppLink({
 }: Readonly<{ page: string; children?: ReactNode }>) {
   const hint = useLinkHint(() => appPageTitle(page) ?? page);
   return (
-    <Link href={page} className={linkClass} {...hint}>
+    <Link href={page} className={textLinkClass} {...hint}>
       {children}
     </Link>
   );
