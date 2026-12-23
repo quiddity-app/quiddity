@@ -38,8 +38,9 @@ impl Item {
 /// What makes two values of a property the same: see [`Item::identity`].
 type Identity = (Option<BlockId>, Option<String>);
 
-/// Properties never inherited: what identifies an entity.
-const NOT_INHERITED: &[&str] = &["title", "alias"];
+/// Properties never inherited: what identifies an entity, and whether it is a
+/// favourite, which is said of that one entity and not of its kind.
+const NOT_INHERITED: &[&str] = &["title", "alias", "favourite"];
 
 /// An entity's effective properties, by normalised key.
 pub(crate) type Effective = BTreeMap<String, Vec<Item>>;

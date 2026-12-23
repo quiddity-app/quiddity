@@ -108,9 +108,17 @@ impl Cardinality {
         max: Some(1),
     };
 
+    /// The count that breaks it, if either does. Too many is judged by how
+    /// many values an entity has `written`, since those are what there is to
+    /// take out; too few by how many it `has`, those it gets from another
+    /// entity included, as a query would find them.
     #[must_use]
-    pub fn allows(self, count: usize) -> bool {
-        count >= self.min && self.max.is_none_or(|max| count <= max)
+    pub fn broken_by(self, written: usize, has: usize) -> Option<usize> {
+        if self.max.is_some_and(|max| written > max) {
+            Some(written)
+        } else {
+            (has < self.min).then_some(has)
+        }
     }
 
     /// Reads `*`, `2`, `0..1`, `1..*` or `2..5`.
@@ -711,10 +719,12 @@ mod tests {
             max: Some(2),
         };
         assert_eq!(
-            (0..4).map(|n| c.allows(n)).collect::<Vec<_>>(),
-            [false, true, true, false]
+            (0..4).map(|n| c.broken_by(n, n)).collect::<Vec<_>>(),
+            [Some(0), None, None, Some(3)]
         );
-        assert!(Cardinality::ANY.allows(usize::MAX));
+        assert_eq!(c.broken_by(0, 5), None, "what it is given is enough");
+        assert_eq!(c.broken_by(3, 5), Some(3), "what it writes is too many");
+        assert_eq!(Cardinality::ANY.broken_by(usize::MAX, usize::MAX), None);
     }
 
     use proptest::prelude::*;

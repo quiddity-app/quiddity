@@ -265,7 +265,8 @@ checks it. A property entity may be: the alias keeps its key.
   written on rather than the one it came through, which would depend on
   the order it was found in.
 - **Only own properties identify an entity**, and only own properties are
-  checked (`check.rs`); queries see effective ones, inverse labels included.
+  checked (`check.rs`), except that the minimum of a cardinality counts
+  effective values; queries see effective ones, inverse labels included.
 - A reference refers to an entity only if it resolves uniquely. Bare text
   refers only in a `ref` property.
   **It is a link in every way**: `Index::from_scan` reads schemas before the
