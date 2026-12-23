@@ -344,9 +344,11 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   assistant's mistake in a synced graph is on every device. Reading tools carry
   `read_only_hint`, and a test pins which. Writes refuse a blank replica (as
   `import` does) and a name more than one entity has. `Mcp::new` takes an
-  `Access` and removes the edit tools' routes from the router in add-only mode,
-  so they are not listed and cannot be called; `EDIT_TOOLS` must name them all
-  (a test lists both sets). Edits address blocks by ID, never a page's root.
+  `Access` and builds the router from the blocks of tools it allows (`reading`,
+  `adding`, `editing`), so the others are not listed and cannot be called. **A
+  tool's access is the `impl` block it is written in**: a new one goes in
+  `editing` unless it is safe to offer more widely (a test lists each set).
+  Edits address blocks by ID, never a page's root.
 - **A journal's default day is UTC**: there is no time zone database here.
 
 ## Recording history

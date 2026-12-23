@@ -20,6 +20,7 @@ alias:: [MCP, quiddity-node mcp]
 - The tools
 	- Reading: `search` (text, in names and blocks, pages named for it first), `get_page` (a page as Markdown, and the pages that link to it), `get_journal` (a day's journal), `query` (a [[Queries]] expression, such as `#type(person)`) and `list_pages` ([[Natural order]], a page at a time).
 	- Adding: `append_to_journal` (a block at the end of a day's [[Journal]], made if there is none), `append_to_page` (a block at the end of an existing page) and `create_page` (a new page, with an outline if given).
+	- A tool's group says who is offered it: reading, adding and editing are each a block of the source, and what is offered is made up of whole blocks. There is no separate list of names, so a new tool can't be offered more widely by being left off one.
 	- `quiddity-node mcp` has no read-only mode on its command line; the library's `Access::ReadOnly` (which the app's mode uses) leaves out the adding tools too.
 	- By default nothing changes or deletes what is there, and nothing renames. An assistant's mistake in a synced graph is a mistake on every device, so what it can do is only what is easy to see and to undo by hand. A page that more than one entity shares a name with, a name that is already taken and an empty graph that hasn't synced yet are refused with a message the assistant can act on.
 	- The tools are read-only or additive and are annotated so: `readOnlyHint` on the five that read.

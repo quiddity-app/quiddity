@@ -184,19 +184,6 @@ pub enum Access {
     Editable,
 }
 
-/// The tools that add, which [`Access::ReadOnly`] leaves out.
-const ADD_TOOLS: [&str; 3] = ["append_to_journal", "append_to_page", "create_page"];
-
-/// The tools only [`Access::Editable`] offers.
-const EDIT_TOOLS: [&str; 6] = [
-    "list_blocks",
-    "edit_block",
-    "append_to_block",
-    "delete_block",
-    "rename_page",
-    "delete_page",
-];
-
 /// The tools an assistant is given, over one peer's graph.
 #[derive(Debug, Clone)]
 pub struct Mcp {
@@ -207,17 +194,11 @@ pub struct Mcp {
 impl Mcp {
     #[must_use]
     pub fn new(peer: Peer, access: Access) -> Self {
-        let mut tool_router = Self::tool_router();
-        if access != Access::Editable {
-            for name in EDIT_TOOLS {
-                tool_router.remove_route(name);
-            }
-        }
-        if access == Access::ReadOnly {
-            for name in ADD_TOOLS {
-                tool_router.remove_route(name);
-            }
-        }
+        let tool_router = match access {
+            Access::ReadOnly => Self::reading(),
+            Access::AddOnly => Self::reading() + Self::adding(),
+            Access::Editable => Self::reading() + Self::adding() + Self::editing(),
+        };
         Self { peer, tool_router }
     }
 
@@ -328,7 +309,9 @@ fn show(graph: &Graph, index: &Index, entity: BlockId) -> Result<String, Failure
     Ok(out)
 }
 
-#[tool_router]
+/// The tools that read, which every [`Access`] offers. A tool belongs to the
+/// block it is written in, so there is no list to leave one out of.
+#[tool_router(router = reading)]
 impl Mcp {
     #[tool(
         description = "Find pages by text: the pages whose name, or whose blocks, contain it, \
@@ -435,7 +418,11 @@ impl Mcp {
             .collect();
         Ok(names(&index, &shown, all.len(), "pages"))
     }
+}
 
+/// The tools that add, which [`Access::ReadOnly`] leaves out.
+#[tool_router(router = adding)]
+impl Mcp {
     #[tool(
         description = "Add a block at the end of a day's journal, making the journal if \
                        there is none. The place for notes and things to remember. Today (UTC) \
@@ -497,7 +484,12 @@ impl Mcp {
         self.wrote();
         Ok(format!("Made the page {name}."))
     }
+}
 
+/// The tools only [`Access::Editable`] offers: those that change or delete,
+/// and those that are only of use with them.
+#[tool_router(router = editing)]
+impl Mcp {
     #[tool(
         description = "Editable only. A page's blocks as an outline, each with the ID that \
                        edit_block, append_to_block and delete_block take.",
