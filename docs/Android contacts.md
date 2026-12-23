@@ -1,11 +1,13 @@
 alias:: Android contact provider
 
 - Android has one contacts provider, and the system owns it, so an app can't be a contacts provider. What it can be is an account: an app that has contacts of its own makes an account and keeps its contacts in the system's under that account. Every contacts app then shows them, with the account named, and edits them like any other. This is how [[Contacts]] reach a phone. [[Tauri]]
-- What the user will see, once the app reconciles the two, which it **doesn't do yet**
-	- Contacts are turned on in the app, which asks for the permission to use them and makes an account called Quiddity. Its contacts are the graph's: an entity with a value for a property that `##contact` maps. [[Contacts]]
-	- Edit one in any contacts app and the graph changes to match, a moment later, if Quiddity is running. Make one in the Quiddity account and an entity is made. Delete one and its contact values go, and the page stays.
+- What the user sees
+	- Contacts are turned on in the app, which asks for the permission to use them and makes an account called Quiddity. Its contacts are those of the graph you turned them on from: an entity with a value for a property that `##contact` maps. [[Contacts]]
+	- Edit one in any contacts app and the graph changes to match, a moment later, if Quiddity is running and showing that graph. Make one in the Quiddity account and an entity is made. Delete one and its contact values go, and the page stays.
 	- Removing the account in the system's settings turns contacts off, and the contacts go with it. The graph is untouched.
 	- **Only while Quiddity runs.** The graph is in the app's own process, and nothing else can read it, so a change made in the contacts app waits until the app is next open. The system's own sync, which would wake the app, is wired up and does nothing.
+	- **One graph has the phone's contacts**, and it is a setting of the device, so your phone can have one graph's contacts and your tablet another's. Showing another graph leaves them as they are: they stop changing, and an edit made on the phone waits, until you go back to the graph they belong to. [[Several graphs]]
+	- While it runs and shows that graph the shell reconciles when the graph changes (after two quiet seconds, so typing isn't one a keystroke, or five if it doesn't go quiet), when contacts are turned on, and every five seconds to look for an edit made in the contacts app, which only asks which rows are dirty. One that fails is tried again in full at the next look. [[The shell]]
 - How it works
 	- A tauri plugin (`apps/app/plugins/contacts`, `tauri-plugin-quiddity-contacts`) has a Rust side, which is the `Store` that [[quiddity-contacts]] keeps in step, and an Android library, which does the work in the system's contacts. [[Tauri]]
 	- A contact is a *raw contact* of the Quiddity account. Its source ID is the entity's ID, and `SYNC1` holds the contact as it was last handed over, as JSON. That is what turns a phone's edit into a three-way merge: the contacts app only says what the contact is now. [[Contacts]]
@@ -15,9 +17,12 @@ alias:: Android contact provider
 	- An account type needs an authenticator and a sync adapter to be listed by the contacts app and have its contacts editable. Both are declared and neither does anything, which is why the library's manifest has them.
 	- Labels are text in the graph and kinds on the phone: `home`, `work` and `mobile` are kinds, `other` is no label, and any other is the phone's custom label. A label has to come back as it went, or the graph would see the phone as having edited it.
 	- A company and a job title are one row on the phone. The nth company is paired with the nth job title.
+	- The phone doesn't know which graph a contact is from. So before the contacts become another graph's, the graph they were takes in what was edited on the phone, which it can do without being shown, since every graph is running. If it isn't running (it wouldn't open, say) and there are edits, the shell refuses, and says to turn contacts off first, which loses them. An edit made in the instant between the two is taken into the second graph.
+	- The setting is `contacts-graph` in the device's settings. Whether contacts are on is that and the account together, so removing the account turns them off whatever the setting says. [[The shell]]
 - Not built
-	- The app's side: it has the plugin, but nothing in it turns contacts on or reconciles them.
 	- Photos, groups and the rest of a contact's fields. A contact's structured name (given and family) is read as the name it makes.
 	- A sync that runs when the app doesn't.
-	- A switch in the app's UI.
+	- A switch in the app's UI: the shell has the commands (`contacts_status`, `contacts_enable` and `contacts_disable`), and nothing calls them yet.
+	- **Contacts for more than one graph at a time.** There is one Quiddity account on the phone, for the one graph.
+	- Keeping a graph's contacts in step while another is shown, though it goes on syncing with your other devices. [[Several graphs]]
 	- **Nothing has run it on a device.** The library's tests run on [[Robolectric]], against a stand-in for the system's contacts that knows only the rules the library relies on, so what a real phone's contacts do beyond those is untested. [[Testing]]

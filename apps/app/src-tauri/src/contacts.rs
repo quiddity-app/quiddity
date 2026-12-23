@@ -1,0 +1,921 @@
+//! Keeping the phone's contacts in step with a graph, while the app runs.
+//!
+//! The phone has one account for all its contacts and the device can have
+//! several graphs, so one graph has the phone: the one this device's settings
+//! name ([`Phone::graph`]), whichever is shown. [`Contacts`] is a companion
+//! (`companions.rs`), so that graph's are kept in step while it is the one
+//! shown, and what is edited on the phone meanwhile waits there for it.
+//!
+//! The graph is in this process and nowhere else, so the contacts can only be
+//! reconciled while the app is running: when the graph changes, when the user
+//! has turned contacts on, and now and then to look for an edit made in the
+//! contacts app. `quiddity-contacts` does the reconciling; this decides when,
+//! and knows nothing of Tauri's or Android's workings, so that it can be tested
+//! on its own (`phone.rs` is the real phone).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use quiddity_contacts::{Report, Store};
+use serde::Serialize;
+use tauri_plugin_quiddity_contacts::Status;
+use tokio::sync::oneshot;
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+use tracing::{debug, warn};
+
+use crate::companions::{Change, Companion, Doing};
+use crate::library::Library;
+use crate::session::{Error, Session};
+
+/// How often the contacts app is looked at for an edit, when nothing else has
+/// woken the loop. It is a cheap question: which rows are dirty.
+const POLL: Duration = Duration::from_secs(5);
+
+/// How long the graph is left alone after a change before the contacts are
+/// reconciled, so that typing is one reconcile and not one a keystroke.
+const QUIET: Duration = Duration::from_secs(2);
+
+/// The phone's contacts, and which graph this device has them be. Every call
+/// may block.
+pub trait Phone: Send + Sync + 'static {
+    type Rows<'a>: Store;
+
+    /// The contacts kept under Quiddity's account.
+    fn rows(&self) -> Self::Rows<'_>;
+    fn status(&self) -> Result<Status, Error>;
+    /// Makes the account, asking for the permission if it hasn't been given.
+    fn enable(&self) -> Result<Status, Error>;
+    /// Removes the account, and its contacts with it.
+    fn disable(&self) -> Result<Status, Error>;
+    /// The name of the graph whose contacts these are, if one's are.
+    fn graph(&self) -> Option<String>;
+    fn set_graph(&self, name: Option<&str>) -> Result<(), Error>;
+}
+
+/// Where contacts stand, for the page.
+#[derive(Debug, Serialize)]
+pub struct View {
+    /// `enabled` is whether they are on: there is an account, and a graph that
+    /// has it.
+    #[serde(flatten)]
+    status: Status,
+    /// The graph whose contacts are the phone's, which needn't be the one
+    /// shown.
+    graph: Option<String>,
+    /// The graph shown.
+    current: String,
+}
+
+/// The companion that keeps the phone's contacts in step, and what turns that
+/// on and off.
+pub struct Contacts<P> {
+    phone: Arc<P>,
+    library: Library,
+    /// The graph in a directory, if it is running, shown or not.
+    find: fn(&Path) -> Option<Session>,
+    looping: Mutex<Option<Looping>>,
+}
+
+/// The user's leave to keep the contacts of the graph in a directory. Another
+/// may be shown by the time they give it, and it isn't for that one.
+pub struct Asked(PathBuf);
+
+/// The loop that is running, and how to stop it.
+struct Looping {
+    stop: oneshot::Sender<()>,
+    ended: JoinHandle<()>,
+}
+
+impl<P: Phone> Contacts<P> {
+    pub fn new(phone: P, library: Library, find: fn(&Path) -> Option<Session>) -> Self {
+        Self {
+            phone: Arc::new(phone),
+            library,
+            find,
+            looping: Mutex::new(None),
+        }
+    }
+
+    fn name(&self, session: &Session) -> String {
+        self.library.listed_as(session.store().dir())
+    }
+
+    /// Calls the phone off the async threads.
+    async fn call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(&P) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let phone = Arc::clone(&self.phone);
+        spawn_blocking(move || call(&phone))
+            .await
+            .map_err(|e| Error::Contacts(e.to_string()))?
+    }
+
+    /// Where they stand, while `session` is the graph shown.
+    pub async fn view(&self, session: &Session) -> Result<View, Error> {
+        let mut status = self.call(P::status).await?;
+        let graph = self.phone.graph();
+        status.enabled &= graph.is_some();
+        Ok(View {
+            status,
+            graph,
+            current: self.name(session),
+        })
+    }
+
+    /// Asks the user for what keeping the contacts of the graph in `dir` needs,
+    /// which can take as long as they like. [`Contacts::keep`] is what then turns
+    /// them on.
+    pub async fn ask(&self, dir: PathBuf) -> Result<Asked, Error> {
+        if self.call(P::enable).await?.enabled {
+            Ok(Asked(dir))
+        } else {
+            Err(Error::Contacts(
+                "the phone made no account for contacts".to_owned(),
+            ))
+        }
+    }
+
+    /// Makes the phone's contacts those of `session`, the graph shown, if it is
+    /// the one `asked` for. The graph they were of is first given what has been
+    /// edited on the phone, as nothing there says which graph a contact is from.
+    pub async fn keep(
+        &self,
+        change: &Change<'_>,
+        asked: Asked,
+        session: &Session,
+    ) -> Result<View, Error> {
+        if asked.0 != session.store().dir() {
+            return Err(Error::Contacts(
+                "another graph has been opened since contacts were asked for".to_owned(),
+            ));
+        }
+        self.stop().await;
+        let kept = self.hand_over(self.name(session)).await;
+        change.restart(self, Some(session)).await;
+        kept?;
+        self.view(session).await
+    }
+
+    async fn hand_over(&self, to: String) -> Result<(), Error> {
+        let from = self.phone.graph().filter(|from| *from != to);
+        let session = from.as_ref().and_then(|name| self.running(name));
+        self.call(move |phone| {
+            if let Some(from) = from {
+                match session {
+                    Some(session) => drop(step(&session, phone, Look::Edits)?),
+                    None if !edited(phone)? => {}
+                    None => {
+                        return Err(Error::Contacts(format!(
+                            "contacts have been edited on this phone for the graph {from}, which \
+                             isn't open to take the edits: turn contacts off first to lose them"
+                        )));
+                    }
+                }
+            }
+            phone.set_graph(Some(&to))
+        })
+        .await
+    }
+
+    /// Turns contacts off, whichever graph they are of. Edits made on the phone
+    /// are taken into it first if they can be: they go with the account.
+    pub async fn turn_off(&self, change: &Change<'_>, session: &Session) -> Result<View, Error> {
+        self.stop().await;
+        let of = self.phone.graph().and_then(|name| self.running(&name));
+        let off = self
+            .call(move |phone| {
+                if let Some(Err(e)) = of.map(|of| step(&of, phone, Look::Edits)) {
+                    warn!(error = %e, "edits on the phone are lost with its contacts");
+                }
+                if phone.disable()?.enabled {
+                    return Err(Error::Contacts(
+                        "the phone kept the account and its contacts".to_owned(),
+                    ));
+                }
+                phone.set_graph(None)
+            })
+            .await;
+        change.restart(self, Some(session)).await;
+        off?;
+        self.view(session).await
+    }
+
+    fn running(&self, name: &str) -> Option<Session> {
+        (self.find)(&self.library.dir_listed(name))
+    }
+
+    fn looping(&self) -> Option<Looping> {
+        self.looping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl<P: Phone> Companion for Contacts<P> {
+    fn start<'a>(&'a self, session: &'a Session) -> Doing<'a> {
+        Box::pin(async move {
+            if self.phone.graph().as_deref() != Some(&*self.name(session)) {
+                return;
+            }
+            let (stop, stopped) = oneshot::channel();
+            let (phone, shared) = (Arc::clone(&self.phone), session.clone());
+            let go = move |look| step(&shared, &*phone, look);
+            let ended = tokio::spawn(run(session.clone(), stopped, POLL, QUIET, go));
+            *self.looping.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Looping { stop, ended });
+        })
+    }
+
+    fn stop(&self) -> Doing<'_> {
+        Box::pin(async move {
+            if let Some(Looping { stop, ended }) = self.looping() {
+                // Either fails only if the loop has gone already.
+                let _ = stop.send(());
+                drop(ended.await);
+            }
+        })
+    }
+}
+
+/// What a go at it looks at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    /// The whole phone: the graph changed, or contacts were just turned on.
+    Everything,
+    /// Only whether the phone has an edit, and nothing more if it hasn't: a
+    /// poll. One it gave before that couldn't be saved is as good as one it has.
+    Edits,
+}
+
+fn edited<P: Phone>(phone: &P) -> Result<bool, Error> {
+    let edited = phone.rows().edited();
+    Ok(!edited
+        .map_err(|e| Error::Contacts(e.to_string()))?
+        .is_empty())
+}
+
+/// One go at it. Nothing if contacts are off, as they are when the user has
+/// removed the account in the system's settings.
+fn step<P: Phone>(session: &Session, phone: &P, look: Look) -> Result<Option<Report>, Error> {
+    if !phone.status()?.enabled {
+        return Ok(None);
+    }
+    if look == Look::Edits && !session.unsaved() && !edited(phone)? {
+        return Ok(None);
+    }
+    session.reconcile_contacts(&mut phone.rows()).map(Some)
+}
+
+/// Runs `go` (a step, told what to look at) at once, and then each time the
+/// graph changes or `poll` has passed. It ends when it is `stopped`, once the go
+/// it is in the middle of is done, or when the session's peer does.
+async fn run<F>(
+    session: Session,
+    mut stopped: oneshot::Receiver<()>,
+    poll: Duration,
+    quiet: Duration,
+    go: F,
+) where
+    F: Fn(Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
+{
+    let go = Arc::new(go);
+    let mut changes = session.peer().subscribe();
+    // There may be contacts the phone lacks.
+    let mut look = Look::Everything;
+    loop {
+        // What changed before now is dealt with by what follows. A change
+        // during it, including the step's own, is not: it makes another.
+        changes.borrow_and_update();
+        let attempt = {
+            let go = Arc::clone(&go);
+            spawn_blocking(move || go(look)).await
+        };
+        // What the phone lacks after a failure isn't an edit, which is all that
+        // a poll would look for.
+        let mut poll_for = Look::Everything;
+        match attempt {
+            Ok(Ok(report)) => {
+                poll_for = Look::Edits;
+                if let Some(report) = report {
+                    debug!(?report, "reconciled the contacts");
+                }
+            }
+            Ok(Err(e)) => warn!(error = %e, "couldn't reconcile the contacts"),
+            Err(e) => warn!(error = %e, "reconciling the contacts stopped"),
+        }
+        let deadline = Instant::now() + poll;
+        let next = async {
+            tokio::select! {
+                changed = changes.changed() => {
+                    changed.ok()?;
+                    // Let a burst of changes finish, but one that goes on can't
+                    // keep the phone's edits waiting.
+                    let burst = async {
+                        while let Ok(changed) = timeout(quiet, changes.changed()).await {
+                            changed.ok()?;
+                        }
+                        Some(())
+                    };
+                    if let Ok(None) = timeout_at(deadline, burst).await {
+                        return None;
+                    }
+                    Some(Look::Everything)
+                }
+                () = sleep_until(deadline) => Some(poll_for),
+            }
+        };
+        look = tokio::select! {
+            _ = &mut stopped => return,
+            next = next => match next {
+                Some(look) => look,
+                None => return,
+            },
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    use quiddity_contacts::{Contact, Edited, Entry, Held};
+    use quiddity_core::contact::ContactField;
+    use quiddity_core::syntax::Value;
+    use quiddity_core::{Graph, Index};
+    use quiddity_node::keyring::Keyring;
+
+    use super::*;
+    use crate::companions::Companions;
+
+    fn open(dir: &Path) -> Session {
+        Session::open(dir, Keyring::new(dir.join("keys"))).unwrap()
+    }
+
+    /// A session whose graph has a `mobile` property that fills a phone
+    /// number, and someone called `who` with one.
+    fn with(dir: &Path, who: &str) -> Session {
+        let session = open(dir);
+        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let before = ui.version();
+        let mobile = ui.create_block(None, None, "mobile").unwrap();
+        ui.create_block(Some(mobile), None, "##contact(phone:mobile)")
+            .unwrap();
+        ui.create_entity(who, &[("mobile", Some(Value::Text("111".into())))])
+            .unwrap();
+        ui.commit();
+        session
+            .apply(&ui.updates_since(&before).unwrap(), &[])
+            .unwrap();
+        session
+    }
+
+    /// The contacts of the graph in `session`: each one's name, and how many
+    /// values it has.
+    fn contacts_in(session: &Session) -> Vec<(String, usize)> {
+        let graph = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        quiddity_contacts::contacts(&Index::build(&graph).unwrap())
+            .into_iter()
+            .map(|c| (c.name, c.entries.len()))
+            .collect()
+    }
+
+    /// What is on the pretend phone, and what has been asked of it.
+    #[derive(Default)]
+    struct On {
+        account: bool,
+        graph: Option<String>,
+        /// Row by row, as handed over.
+        rows: Vec<Contact>,
+        edited: Vec<Edited>,
+        asked: usize,
+        /// It leaves the account as it is, whatever it is told.
+        stuck: bool,
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake(Arc<Mutex<On>>);
+
+    impl Fake {
+        fn on(&self) -> std::sync::MutexGuard<'_, On> {
+            self.0.lock().unwrap()
+        }
+
+        /// The user gives the contact called `name` another number.
+        fn edit(&self, name: &str) {
+            let mut on = self.on();
+            let base = on.rows.iter().find(|c| c.name == name).unwrap().clone();
+            let mut contact = base.clone();
+            contact.entries.push(Entry {
+                field: ContactField::Phone,
+                label: Some("mobile".into()),
+                value: "222".into(),
+            });
+            on.edited = vec![Edited {
+                row: base.id.clone(),
+                id: Some(base.id.clone()),
+                base: Some(base),
+                contact,
+                deleted: false,
+            }];
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.on().rows.iter().map(|c| c.name.clone()).collect()
+        }
+    }
+
+    impl Store for Fake {
+        type Error = Infallible;
+
+        fn edited(&mut self) -> Result<Vec<Edited>, Infallible> {
+            let mut on = self.on();
+            on.asked += 1;
+            // Rows stay dirty until they are put.
+            Ok(on.edited.clone())
+        }
+
+        fn held(&mut self) -> Result<Vec<Held>, Infallible> {
+            let mut on = self.on();
+            on.asked += 1;
+            Ok(on
+                .rows
+                .iter()
+                .map(|c| Held {
+                    row: c.id.clone(),
+                    contact: c.clone(),
+                })
+                .collect())
+        }
+
+        fn put(&mut self, _: Option<&str>, contact: &Contact) -> Result<(), Infallible> {
+            let mut on = self.on();
+            on.edited.retain(|e| e.row != contact.id);
+            on.rows.retain(|c| c.id != contact.id);
+            on.rows.push(contact.clone());
+            Ok(())
+        }
+
+        fn remove(&mut self, row: &str) -> Result<(), Infallible> {
+            self.on().rows.retain(|c| c.id != row);
+            Ok(())
+        }
+    }
+
+    impl Phone for Fake {
+        type Rows<'a> = Self;
+
+        fn rows(&self) -> Self {
+            self.clone()
+        }
+
+        fn status(&self) -> Result<Status, Error> {
+            Ok(Status {
+                available: true,
+                permission: "granted".into(),
+                enabled: self.on().account,
+            })
+        }
+
+        fn enable(&self) -> Result<Status, Error> {
+            let mut on = self.on();
+            on.account |= !on.stuck;
+            drop(on);
+            self.status()
+        }
+
+        fn disable(&self) -> Result<Status, Error> {
+            let mut on = self.on();
+            if !on.stuck {
+                on.account = false;
+                on.rows.clear();
+                on.edited.clear();
+            }
+            drop(on);
+            self.status()
+        }
+
+        fn graph(&self) -> Option<String> {
+            self.on().graph.clone()
+        }
+
+        fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
+            self.on().graph = name.map(str::to_owned);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn nothing_happens_while_contacts_are_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        assert!(step(&session, &phone, Look::Everything).unwrap().is_none());
+        assert_eq!(phone.on().asked, 0);
+        assert!(phone.names().is_empty());
+    }
+
+    #[test]
+    fn a_poll_looks_only_for_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().account = true;
+        assert!(step(&session, &phone, Look::Edits).unwrap().is_none());
+        assert_eq!(phone.on().asked, 1, "it asked which rows are dirty");
+        assert!(phone.names().is_empty(), "and nothing more");
+
+        let full = step(&session, &phone, Look::Everything).unwrap().unwrap();
+        assert_eq!(full.put, 1);
+        assert_eq!(phone.names(), ["Jane"]);
+    }
+
+    #[test]
+    fn an_edit_on_the_phone_is_kept_and_sent_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().account = true;
+        step(&session, &phone, Look::Everything).unwrap();
+        // The UI has all there is.
+        session.snapshot().unwrap();
+        assert!(session.ui_updates().unwrap().is_none());
+
+        phone.edit("Jane");
+        let report = step(&session, &phone, Look::Edits).unwrap().unwrap();
+
+        assert!(report.changed);
+        assert!(
+            session.ui_updates().unwrap().is_some(),
+            "the UI is told, as of an edit from another device"
+        );
+        drop(session);
+        let reopened = open(dir.path());
+        assert_eq!(contacts_in(&reopened), [("Jane".to_owned(), 2)], "saved");
+    }
+
+    /// The phone's flag went when it gave the edit, so only a poll that finds
+    /// nothing to take is left to save it.
+    #[test]
+    fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().account = true;
+        step(&session, &phone, Look::Everything).unwrap();
+        phone.edit("Jane");
+        let file = dir.path().join("graph.quiddity");
+        let kept = dir.path().join("kept");
+        std::fs::rename(&file, &kept).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(step(&session, &phone, Look::Edits).is_err());
+        assert!(phone.on().edited.is_empty(), "the graph has it");
+
+        // While it can't be, trying again isn't news, or each would wake the next.
+        let changes = session.peer().subscribe();
+        assert!(step(&session, &phone, Look::Edits).is_err());
+        assert!(!changes.has_changed().unwrap());
+
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&kept, &file).unwrap();
+        step(&session, &phone, Look::Edits).unwrap();
+        assert!(!session.unsaved());
+        drop((changes, session));
+        assert_eq!(contacts_in(&open(dir.path())), [("Jane".to_owned(), 2)]);
+    }
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..2000 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}");
+    }
+
+    #[tokio::test]
+    async fn the_loop_goes_at_once_on_a_change_and_on_a_poll_until_it_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let (full, polled) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (f, p) = (Arc::clone(&full), Arc::clone(&polled));
+        let (stop, stopped) = oneshot::channel();
+        let looping = tokio::spawn(run(
+            session.clone(),
+            stopped,
+            Duration::from_millis(40),
+            Duration::from_millis(5),
+            move |look| {
+                let counter = if look == Look::Everything { &f } else { &p };
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            },
+        ));
+        let full = || full.load(Ordering::SeqCst);
+        until("it starts with a full go", || full() == 1).await;
+        until("it polls", || polled.load(Ordering::SeqCst) >= 2).await;
+        assert_eq!(full(), 1, "a poll isn't a full go");
+        session.peer().changed();
+        until("a change is a full go", || full() == 2).await;
+
+        stop.send(()).unwrap();
+        assert!(timeout(Duration::from_secs(5), looping).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_that_keep_coming_are_one_go_once_they_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let goes = Arc::new(AtomicUsize::new(0));
+        let g = Arc::clone(&goes);
+        let (_stop, stopped) = oneshot::channel();
+        let hour = Duration::from_hours(1);
+        let quiet = Duration::from_secs(2);
+        tokio::spawn(run(session.clone(), stopped, hour, quiet, move |_| {
+            g.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }));
+        let goes = || goes.load(Ordering::SeqCst);
+        until("it starts", || goes() == 1).await;
+        for _ in 0..5 {
+            session.peer().changed();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(goes(), 1, "it went before they stopped");
+        until("they stopped", || goes() == 2).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_that_dont_stop_dont_keep_the_phone_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let goes = Arc::new(AtomicUsize::new(0));
+        let g = Arc::clone(&goes);
+        let (_stop, stopped) = oneshot::channel();
+        tokio::spawn(run(session.clone(), stopped, POLL, QUIET, move |_| {
+            g.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }));
+        for _ in 0..30 {
+            session.peer().changed();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let goes = goes.load(Ordering::SeqCst);
+        assert!((4..=8).contains(&goes), "{goes} goes in thirty seconds");
+    }
+
+    /// The phone still lacks what it was to be given, and no poll for edits
+    /// would find that.
+    #[tokio::test(start_paused = true)]
+    async fn a_go_that_failed_is_had_again_in_full() {
+        let dir = tempfile::tempdir().unwrap();
+        let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
+        let l = Arc::clone(&looks);
+        let (_stop, stopped) = oneshot::channel();
+        tokio::spawn(run(open(dir.path()), stopped, POLL, QUIET, move |look| {
+            let mut looks = l.lock().unwrap();
+            looks.push(look);
+            if looks.len() == 1 {
+                Err(Error::Contacts("the phone didn't answer".to_owned()))
+            } else {
+                Ok(None)
+            }
+        }));
+        until("it polls", || looks.lock().unwrap().len() >= 3).await;
+        assert_eq!(
+            looks.lock().unwrap()[..3],
+            [Look::Everything, Look::Everything, Look::Edits]
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_waits_for_the_go_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let started = Arc::new(AtomicUsize::new(0));
+        let s = Arc::clone(&started);
+        // The go waits to be let finish.
+        let (finish, held) = mpsc::channel();
+        let held = Mutex::new(held);
+        let (stop, stopped) = oneshot::channel();
+        let long = Duration::from_mins(1);
+        let mut looping = tokio::spawn(run(session, stopped, long, long, move |_| {
+            s.fetch_add(1, Ordering::SeqCst);
+            held.lock().unwrap().recv().unwrap();
+            Ok(None)
+        }));
+        until("it starts", || started.load(Ordering::SeqCst) == 1).await;
+        stop.send(()).unwrap();
+        let early = timeout(Duration::from_millis(100), &mut looping).await;
+        assert!(early.is_err(), "it ended with a go in progress");
+        finish.send(()).unwrap();
+        looping.await.unwrap();
+    }
+
+    /// `QUIDDITY_GRAPH` names a graph that isn't among the library's.
+    #[tokio::test]
+    async fn a_graph_outside_the_library_takes_its_edits_too() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("elsewhere/Family");
+        let family = with(&outside, "Jane");
+        RUNNING.with(|all| *all.lock().unwrap() = vec![family.clone()]);
+        let phone = Fake::default();
+        let library = Library::new(root.path().to_owned(), Some(outside));
+        let contacts = Contacts::new(phone.clone(), library, find);
+        let companions = Companions::new(vec![]);
+        let change = companions.change().await;
+        phone.on().account = true;
+        phone.set_graph(Some("Family")).unwrap();
+        step(&family, &phone, Look::Everything).unwrap();
+        phone.edit("Jane");
+
+        contacts.turn_off(&change, &family).await.unwrap();
+        assert_eq!(contacts_in(&family), [("Jane".to_owned(), 2)]);
+    }
+
+    /// Two graphs on one phone, both running, and the contacts companion.
+    struct Two {
+        home: Session,
+        work: Session,
+        phone: Fake,
+        contacts: Arc<Contacts<Fake>>,
+        companions: Companions,
+        _root: tempfile::TempDir,
+    }
+
+    thread_local! {
+        /// The graphs that are running, for `find`.
+        static RUNNING: Mutex<Vec<Session>> = const { Mutex::new(Vec::new()) };
+    }
+
+    fn find(dir: &Path) -> Option<Session> {
+        RUNNING.with(|all| {
+            let all = all.lock().unwrap();
+            all.iter().find(|s| s.store().dir() == dir).cloned()
+        })
+    }
+
+    impl Two {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let library = Library::new(root.path().to_owned(), None);
+            let dir = |name: &str| -> PathBuf { library.dir(name) };
+            let home = with(&dir("Home"), "Jane");
+            let work = with(&dir("Work.v2"), "Bob");
+            RUNNING.with(|all| *all.lock().unwrap() = vec![home.clone(), work.clone()]);
+            let phone = Fake::default();
+            let contacts = Arc::new(Contacts::new(phone.clone(), library, find));
+            let companion: Arc<dyn Companion> = Arc::<Contacts<Fake>>::clone(&contacts);
+            Self {
+                home,
+                work,
+                phone,
+                contacts,
+                companions: Companions::new(vec![companion]),
+                _root: root,
+            }
+        }
+
+        async fn keep(&self, session: &Session) -> Result<View, Error> {
+            let asked = self.contacts.ask(session.store().dir().to_owned()).await?;
+            let change = self.companions.change().await;
+            self.contacts.keep(&change, asked, session).await
+        }
+
+        /// Shows `session`, as switching to it does.
+        async fn show(&self, session: &Session) {
+            let change = self.companions.change().await;
+            change.stop().await;
+            change.start(session).await;
+        }
+
+        async fn phone_has(&self, name: &str) {
+            until(&format!("the phone has {name} alone"), || {
+                self.phone.names() == [name]
+            })
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_graph_the_setting_names_has_the_phone() {
+        let two = Two::new();
+        two.show(&two.home).await;
+        let off = two.contacts.view(&two.home).await.unwrap();
+        assert!(!off.status.enabled && off.graph.is_none());
+
+        let on = two.keep(&two.home).await.unwrap();
+        assert!(on.status.enabled);
+        assert_eq!((on.graph.as_deref(), &*on.current), (Some("Home"), "Home"));
+        two.phone_has("Jane").await;
+
+        // Another graph is shown: the phone's contacts stay as they were, and
+        // so does an edit made there, for the graph it belongs to.
+        two.show(&two.work).await;
+        two.phone.edit("Jane");
+        assert!(two.contacts.looping().is_none(), "nothing runs for it");
+        let elsewhere = two.contacts.view(&two.work).await.unwrap();
+        assert!(elsewhere.status.enabled);
+        assert_eq!(
+            (elsewhere.graph.as_deref(), &*elsewhere.current),
+            (Some("Home"), "Work.v2")
+        );
+        two.show(&two.home).await;
+        until("the edit is taken in", || two.phone.on().edited.is_empty()).await;
+        two.companions.change().await.stop().await;
+        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
+    }
+
+    /// The user was asked about the graph they were looking at.
+    #[tokio::test]
+    async fn leave_given_for_one_graph_isnt_for_the_next_one_shown() {
+        let two = Two::new();
+        let asked = two.contacts.ask(two.home.store().dir().to_owned());
+        let asked = asked.await.unwrap();
+        let change = two.companions.change().await;
+
+        assert!(two.contacts.keep(&change, asked, &two.work).await.is_err());
+        assert_eq!(two.phone.graph(), None);
+    }
+
+    /// Android can decline without an error.
+    #[tokio::test]
+    async fn a_phone_that_doesnt_do_as_asked_isnt_taken_to_have() {
+        let two = Two::new();
+        two.phone.on().stuck = true;
+        assert!(two.keep(&two.home).await.is_err());
+        assert_eq!(two.phone.graph(), None, "there is no account");
+
+        two.phone.on().stuck = false;
+        two.keep(&two.home).await.unwrap();
+        two.phone.on().stuck = true;
+        let change = two.companions.change().await;
+        assert!(two.contacts.turn_off(&change, &two.home).await.is_err());
+        assert_eq!(
+            two.phone.graph().as_deref(),
+            Some("Home"),
+            "its contacts are still there"
+        );
+    }
+
+    #[tokio::test]
+    async fn moving_the_phone_to_another_graph_gives_the_first_its_edits() {
+        let two = Two::new();
+        two.keep(&two.home).await.unwrap();
+        two.phone_has("Jane").await;
+        two.show(&two.work).await;
+        two.phone.edit("Jane");
+
+        let moved = two.keep(&two.work).await.unwrap();
+        assert_eq!(moved.graph.as_deref(), Some("Work.v2"));
+        two.phone_has("Bob").await;
+        two.companions.change().await.stop().await;
+        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
+    }
+
+    #[tokio::test]
+    async fn the_phone_isnt_moved_from_a_graph_that_cant_take_its_edits() {
+        let two = Two::new();
+        two.keep(&two.home).await.unwrap();
+        two.phone_has("Jane").await;
+        two.show(&two.work).await;
+        two.phone.edit("Jane");
+        RUNNING.with(|all| all.lock().unwrap().clear());
+
+        let refused = two.keep(&two.work).await.unwrap_err();
+        assert!(refused.to_string().contains("Home"), "{refused}");
+        assert_eq!(two.phone.graph().as_deref(), Some("Home"));
+        assert_eq!(two.phone.on().edited.len(), 1, "the edit is still there");
+
+        // With nothing to lose, it is.
+        two.phone.on().edited.clear();
+        two.keep(&two.work).await.unwrap();
+        two.phone_has("Bob").await;
+    }
+
+    #[tokio::test]
+    async fn turning_contacts_off_keeps_the_edits_and_clears_the_phone() {
+        let two = Two::new();
+        two.keep(&two.home).await.unwrap();
+        two.phone_has("Jane").await;
+        // From the other graph's window, which is where they may be noticed.
+        two.show(&two.work).await;
+        two.phone.edit("Jane");
+
+        let change = two.companions.change().await;
+        let off = two.contacts.turn_off(&change, &two.work).await.unwrap();
+        assert!(!off.status.enabled && off.graph.is_none());
+        assert!(two.phone.names().is_empty());
+        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        change.start(&two.home).await;
+        assert!(two.contacts.looping().is_none(), "no graph has the phone");
+    }
+}

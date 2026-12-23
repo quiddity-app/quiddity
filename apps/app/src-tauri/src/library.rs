@@ -66,12 +66,23 @@ impl Library {
 
     /// The name `dir` is listed under: its whole name where it is one of the
     /// library's own (`Work.v2` is not `Work`), else [`Library::name_of`].
-    fn listed_as(&self, dir: &Path) -> String {
+    #[must_use]
+    pub fn listed_as(&self, dir: &Path) -> String {
         match dir.file_name() {
             Some(name) if dir.parent() == Some(self.graphs().as_path()) => {
                 name.to_string_lossy().into_owned()
             }
             _ => Self::name_of(dir),
+        }
+    }
+
+    /// The directory of the graph listed as `name` ([`Library::listed_as`]),
+    /// which is outside the library if it was named from outside.
+    #[must_use]
+    pub fn dir_listed(&self, name: &str) -> PathBuf {
+        match &self.fixed {
+            Some(dir) if self.listed_as(dir) == name => dir.clone(),
+            _ => self.dir(name),
         }
     }
 

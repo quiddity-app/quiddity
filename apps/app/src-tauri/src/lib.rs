@@ -16,6 +16,8 @@ mod appearance;
 pub mod background;
 mod capabilities;
 mod companions;
+mod contacts;
+mod device_settings;
 // The handshake is only begun on desktop, where a window can be closed.
 #[cfg_attr(
     not(desktop),
@@ -30,6 +32,8 @@ mod mcp_server;
 mod menu;
 mod multicast;
 mod pages;
+mod phone;
+mod private_file;
 mod process;
 mod running;
 mod session;
@@ -46,6 +50,7 @@ use quiddity_node::keyring::Keyring;
 use serde::Serialize;
 
 use companions::{Change, Companions};
+use device_settings::DeviceSettings;
 use leaving::Leaving;
 use library::{Graphs, Library};
 use pages::Pages;
@@ -55,6 +60,7 @@ use session::{Error, Recovery, Session, Start};
 use tauri::Emitter as _;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{Manager, State};
+use tauri_plugin_store::Builder as StorePlugin;
 use tokio::sync::oneshot;
 use tracing::{error, warn};
 
@@ -371,6 +377,53 @@ async fn get_blob(state: Shared<'_>, hash: String) -> Result<Response, Error> {
     Ok(Response::new(session.blob(&hash).await?))
 }
 
+/// The phone's contacts, as the commands and the companions share them.
+type PhoneContacts = contacts::Contacts<phone::ThisPhone>;
+
+/// Where contacts stand: whether this system has any, whether the app may
+/// use them, whether they are on and which graph's they are.
+#[tauri::command]
+async fn contacts_status(
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+) -> Result<contacts::View, Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    contacts.view(&session).await
+}
+
+/// Makes the phone's contacts those of the graph being shown, turning them on
+/// if they are off, which asks for the permission if it hasn't been given.
+#[tauri::command]
+async fn contacts_enable(
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+    companions: State<'_, Companions>,
+) -> Result<contacts::View, Error> {
+    // The user can take as long as they like to answer, so neither the companions
+    // nor the graph is held for it: the graph shown may be another afterwards.
+    let dir = {
+        let session = state.lock().expect("session lock poisoned");
+        session.store().dir().to_owned()
+    };
+    let asked = contacts.ask(dir).await?;
+    let change = companions.change().await;
+    let session = state.lock().expect("session lock poisoned").clone();
+    contacts.keep(&change, asked, &session).await
+}
+
+/// Turns contacts off, which removes the account and its contacts from the
+/// phone. The graph is untouched.
+#[tauri::command]
+async fn contacts_disable(
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+    companions: State<'_, Companions>,
+) -> Result<contacts::View, Error> {
+    let change = companions.change().await;
+    let session = state.lock().expect("session lock poisoned").clone();
+    contacts.turn_off(&change, &session).await
+}
+
 /// What a commit changed, block by block, read from the blobs kept for it
 /// and the commit before it, for the audit log. It works once compaction has
 /// dropped the changes themselves.
@@ -679,7 +732,14 @@ fn companions(app: &tauri::AppHandle) -> Result<Companions, Box<dyn std::error::
         &config_dir(app)?,
     )));
     app.manage(Arc::clone(&mcp));
-    let companions = Companions::new(vec![mcp]);
+    let settings = DeviceSettings::open(app, &config_dir(app)?)?;
+    let contacts = Arc::new(PhoneContacts::new(
+        phone::ThisPhone::new(app.clone(), settings),
+        app.state::<Library>().inner().clone(),
+        |dir| process::look_for(dir).map(|live| live.session),
+    ));
+    app.manage(Arc::clone(&contacts));
+    let companions = Companions::new(vec![mcp, contacts]);
     if let Some(old) = process::accompany(companions.clone()) {
         tauri::async_runtime::block_on(async { old.change().await.retire().await });
     }
@@ -742,6 +802,9 @@ pub fn run() {
     let builder = tauri::Builder::default()
         // Opens links from the text of a block in the system's browser.
         .plugin(tauri_plugin_opener::init())
+        // This device's settings (`device_settings.rs`). Only the shell uses
+        // it: the page isn't granted the plugin's own commands.
+        .plugin(StorePlugin::new().build())
         .plugin(tauri_plugin_quiddity_contacts::init());
     // Updates replace the running binary, which a phone doesn't allow.
     #[cfg(desktop)]
@@ -848,6 +911,9 @@ pub fn run() {
             get_blob,
             commit_changes,
             set_entity_open,
+            contacts_status,
+            contacts_enable,
+            contacts_disable,
             flushed,
             updates::check_for_update,
             updates::install_update,

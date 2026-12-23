@@ -22,7 +22,8 @@ contacts in the system's. See `docs/Android contacts.md` for the design.
 - **A row's name has the version that was read in it**, and a write asserts it in
   its own batch: contacts apps don't stop for a reconcile, and an edit made since
   the read would be written over and its dirty flag cleared. `held` fails if a
-  row is dirty for the same reason. The next reconcile takes the edit in.
+  row is dirty for the same reason, or deleted, since a row left out would be
+  made again. The next reconcile takes the edit in.
 - **No cursor is a failure, not an empty answer** (`query`): read as empty, it
   would be the user having deleted everything.
 - **The library has never run on a device.** Its tests run on Robolectric, in

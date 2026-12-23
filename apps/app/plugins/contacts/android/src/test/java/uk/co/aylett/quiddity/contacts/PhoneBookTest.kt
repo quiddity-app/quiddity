@@ -209,7 +209,6 @@ class PhoneBookTest {
         assertEquals("jane", gone.getString("id"))
         assertEquals(plain(jane), plain(gone.get("base")))
         assertEquals(plain(contact("jane", "")), plain(gone.get("contact")))
-        assertEquals(0, book.held().length())
 
         book.remove(gone.getString("row"))
         assertEquals(emptyList<JSONObject>(), edited())
@@ -261,6 +260,19 @@ class PhoneBookTest {
         changeNumber("07700 900123", "07700 900456")
 
         assertThrows(IllegalStateException::class.java) { book.held() }
+    }
+
+    /** Left out, it would be missing from the phone, and so made again. */
+    @Test
+    fun aContactDeletedSinceTheEditsWereReadIsNotJustMissing() {
+        val row = put(jane)
+        put(contact("john", "John Roe"))
+        assertEquals(emptyList<JSONObject>(), edited())
+        delete(row)
+
+        assertThrows(IllegalStateException::class.java) { book.held() }
+        book.remove(edited().single().getString("row"))
+        assertEquals(1, book.held().length())
     }
 
     /** Empty would be the user having deleted everything. */

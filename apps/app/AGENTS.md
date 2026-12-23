@@ -41,7 +41,8 @@ holds its own replica and answers its own queries (see `apps/ui` and
   `list_graphs`, `switch_graph` and `create_graph` are for the UI's graph picker
   (below); `list_graphs` also says how each running graph stands with the other
   devices, which the picker shows. `set_entity_open` says whether the UI has an entity open, for the macOS
-  menu (below). `flushed` is the UI's answer to the `flush` event the shell sends
+  menu (below). `contacts_status`, `contacts_enable` and `contacts_disable` are
+  for the phone's contacts (below). `flushed` is the UI's answer to the `flush` event the shell sends
   when the window or app is asked to close (`leaving.rs`): the shell holds the
   close until it arrives (three seconds at most), then saves and exits. `put_blob` takes a file as the request body and returns its hash, and
   `get_blob` returns the bytes for a hash: the shell only keeps bytes, and the
@@ -51,7 +52,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   read from the blobs `write_contents` kept (`Peer::commit_changes`), for
   the audit log's Show changes: it rejects if the content isn't on this device.
 - **What runs beside the graph shown, and only that one, is a `Companion`**
-  (`companions.rs`): the MCP server is the only one so far. What opens, switches
+  (`companions.rs`): the MCP server and the phone's contacts. What opens, switches
   and leaves graphs starts and stops them all without naming any; a new one is
   implemented on its own, reads its own settings in `start`, and is added to the
   list in `companions` in `lib.rs`. **Starting and stopping are methods of
@@ -62,6 +63,29 @@ holds its own replica and answers its own queries (see `apps/ui` and
   it. **They are stopped before a graph is saved to be left**, so nothing is
   written after the save; the app leaving `retire`s them, so nothing starts
   again. The network isn't one, as it goes on for a graph no longer shown.
+- **What is chosen for this device, and isn't a graph's, is in
+  `device_settings.rs`**: `device-settings.json` beside the device's key, kept
+  through `tauri-plugin-store`, with a method for each setting. Only the shell
+  uses the plugin: the page isn't granted its commands, and asks with one of the
+  shell's own. The MCP server's settings are not there, as they hold a key and
+  need a file only the user can read.
+- **On Android one graph's contacts are kept in the phone's** (`contacts.rs`, a
+  companion; `phone.rs` is the real phone, over `plugins/contacts`). The phone
+  has one account, so **the device setting `contacts-graph` names the graph that
+  has it**, and `start` does nothing for any other: an edit made on the phone
+  waits for its own graph to be shown. `run` is a loop that reconciles
+  (`quiddity_contacts::reconcile`) at once, when the graph changes (after a quiet
+  moment), and on a poll that only looks for an edit; `step` is one go. `stop`
+  waits for a go in progress. **Nothing on the phone says which graph a contact
+  is from**, so `keep`, which gives the phone to the graph shown, first has the
+  graph that had it take in the edits (`process::look_for` finds it running),
+  and refuses if there are edits and that graph isn't open. `turn_off` takes them
+  in if it can. The user's answer to the permission is waited for in `ask`,
+  outside `Companions::change`. `Session::reconcile_contacts` saves and announces
+  what reconciling changed, even when the phone failed part-way, since an edit
+  already made to the graph is in it. It is all tested natively against a fake
+  phone; off Android the plugin says there are no contacts, so nothing turns them
+  on.
 - **The MCP server is `mcp_server.rs`**: `quiddity_node::mcp::serve_http` over the open session's peer, in the app because only one process may edit a graph (`docs/MCP server.md`). It is off by default, binds `127.0.0.1` only, and answers `401` without `Authorization: Bearer KEY` (`Auth::Key`, compared in constant time). `Config` is `mcp-server.json` in the config directory (mode 0600, written aside and renamed), not in the graph; **a file that exists but can't be read or parsed is left as it is** (`Error::Damaged`: the server stays off and every settings command refuses until the user fixes or deletes it), never overwritten with defaults. It is a companion (above), so a background sync never serves. **`Settings::decide` says whether to serve and how (`Serve`)**, and what serves is given only that, so it never sees "off". `Server` holds the config, the task and the status. **The server saves for itself** (`save_on_change`, and a save when it stops), since the network's saver isn't there with `QUIDDITY_NO_SYNC`. **Known gap:** rmcp runs each request in a task of its own, so a tool call from a client that hung up just as the server stopped could still land after the save. What Settings asks of it is `Server::look` and `Server::change`, which the commands only pass on to. A change restarts it, which is how a new key takes hold (the key is captured when it starts). A port that is taken is a `Failed` status for Settings, not an error. Desktop only (`SUPPORTED`). The three commands are in `build.rs` and the capabilities file as any are.
 - **A device with no graph is not given one** (`docs/First run.md`).
   `setup` uses `Session::find`, which says there is none instead of making one,
@@ -265,8 +289,9 @@ holds its own replica and answers its own queries (see `apps/ui` and
   Tauri made from the master with it, so don't copy the `.icns` from a bare
   `tauri icon` run.
 - **`plugins/contacts` is the phone's contacts** (a Tauri plugin with an Android
-  library: see its `AGENTS.md`). It is a workspace member like the app, and is
-  all `Unavailable` off Android.
+  library: see its `AGENTS.md`). It is a workspace member like the app. Off
+  Android `status` says contacts aren't available, and every other call fails
+  with `Unavailable`.
 - **Don't run `cargo generate-lockfile`** here: it re-resolves everything.
   Let cargo add only what a new dependency needs.
 
