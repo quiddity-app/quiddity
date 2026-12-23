@@ -3,7 +3,9 @@
 //! The UI asks [`check_for_update`] and, if the user says yes, calls
 //! [`install_update`], which downloads the update the check found, verifies
 //! its signature against the public key in `tauri.conf.json`, installs it and
-//! restarts. Nothing is installed without that call.
+//! restarts. Nothing is installed without that call. The app stays usable
+//! until it is installed, and is then left as closing it does (`leaving.rs`),
+//! so that what was typed meanwhile is saved before it goes.
 //!
 //! Neither mobile platform lets an app replace itself, so there the commands
 //! say there is nothing to install.
@@ -42,6 +44,10 @@ pub enum Error {
     #[cfg(desktop)]
     #[error("{0}")]
     Updater(#[from] tauri_plugin_updater::Error),
+    /// Installing it panicked, or was cancelled.
+    #[cfg(desktop)]
+    #[error("{0}")]
+    Install(#[from] tauri::Error),
     // Only `install_update` on the desktop makes it, so elsewhere it would be
     // dead code, which the Android build (with `-D warnings`) refuses.
     #[cfg(desktop)]
@@ -82,7 +88,13 @@ pub async fn check_for_update(
 ) -> Result<Option<Available>, Error> {
     use tauri_plugin_updater::UpdaterExt;
 
-    let mut updater = app.updater_builder();
+    // Windows can't replace a running program, so there the installer is
+    // started and the plugin ends the process, calling this just before. It is
+    // called from `install_update`'s blocking thread, so it may block.
+    let leaving = app.clone();
+    let mut updater = app.updater_builder().on_before_exit(move || {
+        tauri::async_runtime::block_on(crate::depart(&leaving, crate::Then::Return));
+    });
     match channel {
         Channel::Stable => {}
         Channel::Unstable => {
@@ -111,15 +123,29 @@ pub async fn install_update(
     app: tauri::AppHandle,
     pending: tauri::State<'_, Pending>,
 ) -> Result<(), Error> {
-    // Taken out, so the lock isn't held across the download.
+    use tauri::Manager;
+
+    // Copied out, so the lock isn't held across the download, and left there
+    // so that the user can try again if this fails.
     let update = pending
         .0
         .lock()
         .expect("update lock poisoned")
-        .take()
+        .clone()
         .ok_or(Error::NothingFound)?;
-    update.download_and_install(|_, _| {}, || {}).await?;
-    app.restart()
+    let bytes = update.download(|_, _| {}, || {}).await?;
+    let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await?;
+    if let Err(e) = installed {
+        // Windows' installer couldn't be started, or was refused, after the app
+        // had been left. All is saved and the page has stopped, so begin again.
+        if app.state::<crate::Leaving>().done() {
+            tracing::error!(error = %e, "couldn't start the installer");
+            app.request_restart();
+        }
+        return Err(e.into());
+    }
+    crate::depart(&app, crate::Then::Restart).await;
+    Ok(())
 }
 
 #[cfg(mobile)]

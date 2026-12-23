@@ -879,7 +879,7 @@ fn hold_for_flush(app: &tauri::AppHandle, event: &tauri::RunEvent) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             app.state::<Leaving>()
-                .leave(leaving::GRACE, &Desktop(app.clone()))
+                .leave(leaving::GRACE, &Desktop::new(&app, Then::Exit))
                 .await;
         });
     };
@@ -898,34 +898,64 @@ fn hold_for_flush(app: &tauri::AppHandle, event: &tauri::RunEvent) {
     }
 }
 
+/// Leaves the app for an update, as closing it does: asks the page for what it
+/// has and saves. If it is being closed already, that is waited for.
+#[cfg(desktop)]
+async fn depart(app: &tauri::AppHandle, then: Then) {
+    app.state::<Leaving>()
+        .depart(leaving::GRACE, &Desktop::new(app, then))
+        .await;
+}
+
+/// What happens once everything is saved.
+#[cfg(desktop)]
+#[derive(Debug, Clone, Copy)]
+enum Then {
+    Exit,
+    Restart,
+    /// Nothing: whoever is leaving ends the process.
+    Return,
+}
+
 /// What leaving does in the running app.
 #[cfg(desktop)]
-struct Desktop(tauri::AppHandle);
+struct Desktop {
+    app: tauri::AppHandle,
+    then: Then,
+}
+
+#[cfg(desktop)]
+impl Desktop {
+    fn new(app: &tauri::AppHandle, then: Then) -> Self {
+        let app = app.clone();
+        Self { app, then }
+    }
+}
 
 #[cfg(desktop)]
 impl leaving::Departure for Desktop {
     type Error = tauri::Error;
 
     fn ask(&self) -> Result<(), tauri::Error> {
-        self.0.emit("flush", ())
+        self.app.emit("flush", ())
     }
 
     async fn stop_writers(&self) {
         // Waits for a change under way, and retires the config so that none
         // after it starts a server before the final save.
-        let Some(config) = self.0.try_state::<mcp_server::Config>() else {
+        let Some(config) = self.app.try_state::<mcp_server::Config>() else {
             return;
         };
         let _transition = config.transition().await;
         config.retire();
-        if let Some(running) = self.0.try_state::<Running>() {
+        if let Some(running) = self.app.try_state::<Running>() {
             running.stop_mcp().await;
         }
     }
 
     fn save(&self) {
         // There is no session when the graph didn't open or hasn't been chosen.
-        if let Some(session) = self.0.try_state::<Mutex<Session>>() {
+        if let Some(session) = self.app.try_state::<Mutex<Session>>() {
             let session = session.lock().expect("session lock poisoned").clone();
             if let Err(e) = session.save() {
                 error!(error = %e, "couldn't save the graph before leaving");
@@ -940,7 +970,11 @@ impl leaving::Departure for Desktop {
     }
 
     fn exit(&self) {
-        self.0.exit(0);
+        match self.then {
+            Then::Exit => self.app.exit(0),
+            Then::Restart => self.app.request_restart(),
+            Then::Return => {}
+        }
     }
 }
 
