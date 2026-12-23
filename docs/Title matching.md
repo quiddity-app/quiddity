@@ -10,6 +10,7 @@
 - Of the ways to line the query up, the best scoring wins.
 	- Letters typed together beat the same letters spread out, a word start beats the middle of a word, and the start of the title beats the middle.
 	- Shorter titles beat longer ones that match the same way, so an exact match comes first.
+	- An entity that has been picked before scores a little more. [[Ranking]] [[Habits]]
 	- `QD` against `Quiddity Design` picks the `D` that begins a word, not the one inside `Quiddity`.
 	- It is a small dynamic programme over query and title, so a query costs in proportion to the number of titles.
 - The answer says where it matched, as runs in UTF-16 units of the name as written, because that is what JavaScript counts in, for highlighting. A name that isn't NFC (from before text was stored composed) is composed a letter and its marks at a time, so a highlight covers whatever was written. [[quiddity-view]]
