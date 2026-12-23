@@ -7,6 +7,7 @@
 	- Which devices may connect is the [[Device list]].
 - The protocol
 	- On connecting, each side sends a hello: its graph's schema version (none, for a blank replica), the graph's ID (none, for a blank replica or a graph from before graphs had them), its device ID, where its history starts, and its Loro version vector.
+	- A side whose peer says it is a device other than the one its connection proves it to be stops there. [[Device list]]
 	- A side that can't read the other's schema stops there, so a device that is behind never imports data it doesn't understand. [[Versioning]]
 	- So does a side whose graph has an ID that differs from the other's. Nothing is exchanged and no device is vouched for, since merging two graphs would also merge their device lists, and make each one's devices trusted by the other. A side that has no ID is not refused: a blank replica is joining, and a graph from before graphs had IDs may be the one that has since been given one. [[Identity]]
 	- So does a side that is behind where the other's history starts. [[Compaction]]

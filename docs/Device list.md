@@ -1,6 +1,7 @@
 - The graph's device list says which devices may connect. It is the list devices already keep so that history can be compacted, doing a second job. [[Compaction]]
 - A device that is listed may connect to any device that has the graph.
 	- It is checked on each connection, against the connecting device's copy of the graph.
+	- A device's ID is the one its connection proves. A device whose hello says it is another is refused, or it could list any device it liked, or be shown as one that is somewhere else.
 	- It decides who may connect, not whose edits are kept. Nothing filters ops: updates are merged whoever made them.
 - Authorising a device is a graph edit.
 	- `quiddity-node allow <id>`, or `Peer::allow`, lists the device. The entry syncs like any edit.
@@ -9,6 +10,7 @@
 	- A blank replica cannot authorise anyone, because an edit with nothing beneath it could not be applied by a compacted device. It has to join first, and the UI makes nothing in one (not even today's journal) until a graph has arrived.
 - The first device is let in some other way.
 	- `serve --allow <id>` admits a device that nothing lists yet. A device that connects is listed, so one flag is enough to start.
+	- `serve --allow-any` admits every device that connects, and each is listed too, so it may go on connecting after `serve` is run without the flag. That is what the flag means, and it isn't a way to let a device in once: a device with a copy of the graph can edit it, the list included. Remove it from the Devices page when it is gone.
 	- `serve` needs no `--allow` once the graph lists a device other than this one.
 - A device nothing lists yet can still be let in for now. `Peer::trust` lets one connect until the peer stops, without recording it in the graph.
 	- It is how a blank replica lets in the device it will join through: a blank replica has no history to list anyone in. The dialler keeps a connection up to a trusted device as well as to the listed ones, so a blank replica doesn't have to wait to be dialled. [[First run]]

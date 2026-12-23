@@ -261,6 +261,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   graph** is the same: `Error::OtherGraph`, close code `OTHER_GRAPH`. Without
   the code the side that didn't notice first reads only "done", and a test that
   looks for the error is flaky. **Change the hello and you change `ALPN`.**
+- **The hello's device ID must be the connection's** (`Error::OtherDevice`,
+  close code `OTHER_DEVICE`): the session vouches for it and presence is keyed
+  by it. So a `Peer` in a test that connects to another needs its endpoint's
+  ID, not a made-up name (`id` in `tests/iroh.rs`).
 - **A one-off sync (`Peer::connect` with `idle`) ends well only when nothing is
   owed.** Quiet for `idle` is the end once this device has all the peer is known
   to have (`finished`). Until then it waits for `STALLED`, and then says what is
