@@ -9,7 +9,9 @@ use jiff::civil::Date;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use quiddity_core::files::export_dir;
-use quiddity_core::{Graph, Identity, Index, ensure_journal, merge_duplicates};
+use quiddity_core::{
+    Graph, Identity, Index, NodeId, ensure_journal, join_properties_blocks, merge_duplicates,
+};
 
 const REPLICAS: usize = 3;
 
@@ -449,4 +451,165 @@ fn a_duplicate_with_blocks_under_its_properties_is_not_spent() {
     sync(&a, &b).unwrap();
     merge_all(&a, &b);
     assert!(exported(&a).contains("nested note"), "{}", exported(&a));
+}
+
+/// An entity on two replicas, each of which has given it a first block that
+/// the other hasn't seen, and then both have both. Returns the replica that
+/// made the block that comes first, the other, and the entity.
+fn apart(one: &str, two: &str) -> (Graph, Graph, quiddity_core::BlockId) {
+    let (a, b) = (Graph::new(), Graph::blank());
+    let page = a.create_entity("Page", &[]).unwrap();
+    a.create_block(Some(page), None, "a note").unwrap();
+    sync(&a, &b).unwrap();
+    let made = a.create_block(Some(page), Some(0), one).unwrap();
+    b.create_block(Some(page), Some(0), two).unwrap();
+    sync(&a, &b).unwrap();
+    if a.children(page)[0] == made {
+        (a, b, page)
+    } else {
+        // Loro chose the other: say it the other way about.
+        a.set_text(made, two).unwrap();
+        b.set_text(b.children(page)[0], one).unwrap();
+        sync(&a, &b).unwrap();
+        (b, a, page)
+    }
+}
+
+fn join(graph: &Graph) -> usize {
+    join_properties_blocks(graph, &graph.scan().unwrap(), &[], |_| false).unwrap()
+}
+
+fn texts(graph: &Graph, page: quiddity_core::BlockId) -> Vec<String> {
+    let children = graph.children(page).into_iter();
+    children.map(|b| graph.text(b).unwrap()).collect()
+}
+
+#[test]
+fn properties_blocks_made_apart_are_joined_by_one_replica() {
+    let (first, second, page) = apart("born:: 1970\nshared:: x", "#person\nshared::  x\n##id(b)");
+    assert_eq!(join(&second), 0, "the other's to do");
+    assert_eq!(join(&first), 2);
+    sync(&first, &second).unwrap();
+    for graph in [&first, &second] {
+        assert_eq!(
+            texts(graph, page),
+            ["born:: 1970\nshared:: x\n#person", "##id(b)", "a note"]
+        );
+        assert_eq!(join(graph), 0, "and only once");
+    }
+    // The device that made the second goes on writing in it.
+    let theirs = second.children(page)[1];
+    second.set_text(theirs, "").unwrap();
+    second.splice_text(theirs, 0, 0, "died:: 2020").unwrap();
+    sync(&first, &second).unwrap();
+    assert_eq!(join(&first), 1);
+    let properties = first.entity_properties(page).unwrap();
+    let keys: Vec<_> = properties.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["born", "shared", "person", "died"]);
+}
+
+/// Three devices at once: what the first join empties doesn't hide the third.
+#[test]
+fn an_emptied_block_does_not_hide_the_next() {
+    let replicas = [Graph::new(), Graph::blank(), Graph::blank()];
+    // Blocks made at once in one place are in order of who made them.
+    for (graph, node) in replicas.iter().zip(1..) {
+        graph.set_node_id(NodeId::new(node)).unwrap();
+    }
+    let page = replicas[0].create_entity("Page", &[]).unwrap();
+    sync_all(&replicas).unwrap();
+    for (graph, text) in replicas.iter().zip(["a:: 1", "b:: 2", "c:: 3"]) {
+        graph.create_block(Some(page), Some(0), text).unwrap();
+    }
+    sync_all(&replicas[..2]).unwrap();
+    assert_eq!(join(&replicas[0]) + join(&replicas[1]), 1);
+    sync_all(&replicas).unwrap();
+    assert_eq!(texts(&replicas[0], page)[1..], ["", "c:: 3"]);
+    for _ in 0..2 {
+        for graph in &replicas {
+            join(graph);
+        }
+        sync_all(&replicas).unwrap();
+    }
+    for graph in &replicas {
+        assert_eq!(graph.entity_properties(page).unwrap().len(), 3);
+        assert_eq!(
+            texts(graph, page).iter().filter(|t| t.is_empty()).count(),
+            2
+        );
+    }
+}
+
+/// What the replica that wrote them could see, or prose, is left alone.
+#[test]
+fn a_block_written_as_text_is_not_joined() {
+    let graph = Graph::new();
+    let page = graph.create_entity("Page", &[]).unwrap();
+    for text in ["born:: 1970", "#todo #work"] {
+        graph.create_block(Some(page), None, text).unwrap();
+    }
+    assert_eq!(join(&graph), 0);
+
+    for (one, two) in [
+        ("born:: 1970", "met #jane"),
+        // Its own properties are the block's, and not the entity's.
+        ("born:: 1970", "met someone\nwhere:: Leith"),
+        ("a note", "#person"),
+    ] {
+        let (first, second, page) = apart(one, two);
+        let before = texts(&first, page);
+        assert_eq!(join(&first) + join(&second), 0, "{one:?} and {two:?}");
+        assert_eq!(texts(&first, page), before);
+    }
+
+    // Written under a note on the device that made it, so as text there too.
+    let (first, second) = (Graph::new(), Graph::blank());
+    first.set_node_id(NodeId::new(1)).unwrap();
+    second.set_node_id(NodeId::new(2)).unwrap();
+    let page = first.create_entity("Page", &[]).unwrap();
+    sync(&first, &second).unwrap();
+    first.create_block(Some(page), None, "born:: 1970").unwrap();
+    for text in ["a note of theirs", "#todo"] {
+        second.create_block(Some(page), None, text).unwrap();
+    }
+    sync(&first, &second).unwrap();
+    let all = ["born:: 1970", "a note of theirs", "#todo"];
+    assert_eq!(texts(&first, page), all);
+    assert_eq!(join(&first) + join(&second), 0);
+
+    // Lines that would be swallowed by a fence stay where they are.
+    let (first, _, page) = apart("born:: 1970\n```", "#person");
+    assert_eq!(join(&first), 0);
+    assert_eq!(texts(&first, page)[1], "#person");
+}
+
+/// Once history doesn't say whether they were made apart, nothing is moved.
+#[test]
+fn blocks_older_than_the_history_are_left() {
+    let (first, _, page) = apart("born:: 1970", "#person");
+    let maker = first.node_id();
+    // Compacting keeps whatever is still concurrent, so something has to have
+    // been written with both blocks known, and written on.
+    for text in ["both are here", "and time has passed"] {
+        first.create_block(Some(page), None, text).unwrap();
+        first.commit();
+    }
+    let compacted =
+        Graph::from_snapshot(&first.shallow_snapshot(&first.version()).unwrap()).unwrap();
+    let scan = compacted.scan().unwrap();
+    let joined = join_properties_blocks(&compacted, &scan, &[maker], |_| false).unwrap();
+    assert_eq!(joined, 0);
+    assert_eq!(texts(&compacted, page)[1], "#person");
+}
+
+/// A block someone is in isn't edited under them.
+#[test]
+fn an_open_block_is_left_until_it_is_closed() {
+    let (graph, _, page) = apart("born:: 1970", "#person");
+    for open in &graph.children(page)[..2] {
+        let scan = graph.scan().unwrap();
+        let joined = join_properties_blocks(&graph, &scan, &[], |b| b == *open).unwrap();
+        assert_eq!(joined, 0);
+    }
+    assert_eq!(join(&graph), 1);
 }

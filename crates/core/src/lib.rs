@@ -27,6 +27,7 @@ mod graph_id;
 mod history;
 mod horizon;
 mod index;
+mod join;
 pub mod journal;
 mod merge;
 mod node_id;
@@ -56,6 +57,7 @@ pub use index::{
     Backlink, EntityInfo, Identity, Index, KeyUse, Mention, ReadCache, Reading, Resolution,
     canonical_value,
 };
+pub use join::join_properties_blocks;
 pub use journal::{create_journal, ensure_journal};
 pub use merge::merge_duplicates;
 pub use publish::{PublishError, page_names};

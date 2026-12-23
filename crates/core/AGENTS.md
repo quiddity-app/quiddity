@@ -258,6 +258,12 @@ checks it. A property entity may be: the alias keeps its key.
   different replicas. `is_spent_duplicate` compares every line, `##` and stray
   ones included, apart from `##journal`; `##id` stays put but a copy with one the kept copy lacks isn't spent.
 
+- **Two properties blocks made apart are joined** (`join.rs`), under the same
+  rule: one replica writes, lines move by splice, and the emptied block stays.
+  `Graph::made_apart` asks history whether either was made knowing of the
+  other, which is what tells them from a line of tags someone wrote as text.
+  It asks Loro for the version at an op, so check `history_start` first.
+
 ## Schemas and effective properties
 
 - **A property entity is the only entity with a name or alias**

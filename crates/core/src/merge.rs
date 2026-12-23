@@ -23,8 +23,7 @@ pub fn merge_duplicates(graph: &Graph, index: &Index, writes_as: &[NodeId]) -> R
         let (&keep, dups) = group
             .split_first()
             .expect("duplicate groups have two or more members");
-        let maker = NodeId::new(keep.parts().0);
-        let writes = maker == graph.node_id() || writes_as.contains(&maker);
+        let writes = writes(graph, keep, writes_as);
         for &dup in dups {
             let props = graph.properties_block(dup)?;
             for child in graph.children(dup) {
@@ -40,6 +39,30 @@ pub fn merge_duplicates(graph: &Graph, index: &Index, writes_as: &[NodeId]) -> R
     }
     graph.commit();
     Ok(moved)
+}
+
+/// Whether this replica speaks for the node that made `block`: its own, or one
+/// of `writes_as`.
+pub(crate) fn writes(graph: &Graph, block: BlockId, writes_as: &[NodeId]) -> bool {
+    let maker = NodeId::new(block.parts().0);
+    maker == graph.node_id() || writes_as.contains(&maker)
+}
+
+/// Adds `lines` to the end of the properties block `block`, unless they would
+/// be read as prose there: an unclosed fence in it would swallow them. Says
+/// whether it did.
+///
+/// They go at the end as it is now, not written back as the whole text, which
+/// would take out what an import put there since it was read.
+pub(crate) fn append_lines(graph: &Graph, block: BlockId, lines: &[&str]) -> Result<bool> {
+    let now = graph.text(block)?;
+    let sep = if now.ends_with('\n') { "" } else { "\n" };
+    let added = format!("{sep}{}", lines.join("\n"));
+    if active(&format!("{now}{added}")).len() != active(&now).len() + lines.len() {
+        return Ok(false);
+    }
+    graph.splice_text(block, graph.text_len_utf16(block)?, 0, &added)?;
+    Ok(true)
 }
 
 /// Moves the lines of the properties block `from` that the entity `keep`
@@ -80,27 +103,13 @@ fn move_lines(graph: &Graph, from: BlockId, keep: BlockId) -> Result<usize> {
     }
     match target {
         Some(block) => {
-            // Added at the end as it is now, not written back as the whole
-            // text, which would take out what an import put there since it
-            // was read. What is checked is that text too.
-            let now = graph.text(block)?;
             // Still the journal of the day it was when the group was made.
-            if identity_of(&now) != identity_of(&text) {
+            // So it isn't empty either: it has the journal's marker.
+            if identity_of(&graph.text(block)?) != identity_of(&text)
+                || !append_lines(graph, block, &added)?
+            {
                 return Ok(0);
             }
-            // `now` isn't empty: it has the journal's marker, checked above.
-            let sep = if now.ends_with('\n') { "" } else { "\n" };
-            // An unclosed fence in the kept block would swallow what is added.
-            let grown = format!("{now}{sep}{}", added.join("\n"));
-            if active(&grown).len() != active(&now).len() + added.len() {
-                return Ok(0);
-            }
-            graph.splice_text(
-                block,
-                graph.text_len_utf16(block)?,
-                0,
-                &format!("{sep}{}", added.join("\n")),
-            )?;
         }
         None => {
             graph.create_block(Some(keep), Some(0), &added.join("\n"))?;
@@ -118,7 +127,7 @@ fn move_lines(graph: &Graph, from: BlockId, keep: BlockId) -> Result<usize> {
 /// text as it is now, one range at a time rather than by writing the text
 /// back, so that what was added to the block since it was read stays. A line
 /// that isn't what it was is left.
-fn remove_lines(graph: &Graph, block: BlockId, lines: &[(usize, &str)]) -> Result<()> {
+pub(crate) fn remove_lines(graph: &Graph, block: BlockId, lines: &[(usize, &str)]) -> Result<()> {
     let text = graph.text(block)?;
     let mut ranges = Vec::new();
     let mut at = 0;
@@ -178,7 +187,7 @@ pub(crate) fn is_spent_duplicate(graph: &Graph, index: &Index, id: BlockId) -> R
 /// The lines of a properties block that the parser reads as properties, tags
 /// or `##` lines, with their line numbers: not blank, not prose, and not in a
 /// code fence.
-fn active(text: &str) -> Vec<(usize, &str)> {
+pub(crate) fn active(text: &str) -> Vec<(usize, &str)> {
     let stray = quiddity_syntax::parse_properties_block(text)
         .map(|p| p.stray)
         .unwrap_or_default();
@@ -196,7 +205,7 @@ fn active(text: &str) -> Vec<(usize, &str)> {
 
 /// A line with its spacing made uniform, so that lines are compared by what
 /// they say.
-fn squash(line: &str) -> String {
+pub(crate) fn squash(line: &str) -> String {
     // A quoted value keeps its spacing, so a line with a quote is compared as
     // it is, apart from the ends.
     if line.contains('"') {
@@ -223,7 +232,7 @@ fn is_identity(line: &str) -> bool {
 /// where it is, since a block has one, and a copy that has one the kept copy
 /// lacks isn't spent: an export without it would leave the reference with no
 /// target.
-fn is_id(line: &str) -> bool {
+pub(crate) fn is_id(line: &str) -> bool {
     quiddity_syntax::parse_block(line)
         .meta
         .iter()
