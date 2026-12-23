@@ -391,10 +391,10 @@ function PhoneContacts() {
         Quiddity, and take edits made there back into the graph. Which
         properties are which fields is set by{' '}
         <code className="font-mono text-sm">##contact</code>. A phone has one
-        graph’s contacts, and they are kept in step while Quiddity is open and
-        showing that graph. Turning them off, or using another graph’s, removes
-        them from the phone. Their graph takes in what was edited there first,
-        but anything it has no property for is lost.
+        graph’s contacts, and they are kept in step while Quiddity is open,
+        whichever graph it is showing. Turning them off, or using another
+        graph’s, removes them from the phone. Their graph takes in what was
+        edited there first, but anything it has no property for is lost.
       </p>
       <p className="mb-2 flex flex-wrap items-center gap-3">
         {enabled && !elsewhere ? null : (
