@@ -115,10 +115,20 @@ pub fn replace(slot: &mut Option<JoinHandle<()>>, task: JoinHandle<()>) {
     }
 }
 
+/// Stops `task`, and waits until it has stopped.
+pub async fn stop(task: Option<JoinHandle<()>>) {
+    if let Some(task) = task {
+        task.abort();
+        // Cancelled, as it was asked to be, or it had ended.
+        drop(task.await);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use tokio::sync::oneshot::error::TryRecvError;
     use tokio::time::timeout;
 
     use super::*;
@@ -199,5 +209,15 @@ mod tests {
         );
         assert!(new_dropped.try_recv().is_err(), "the new one was stopped");
         assert!(slot.is_some());
+    }
+
+    /// It has ended by the time stopping it returns, not merely been told to.
+    #[tokio::test]
+    async fn a_stopped_task_has_ended() {
+        let (task, mut dropped) = forever();
+        assert_eq!(dropped.try_recv(), Err(TryRecvError::Empty));
+        stop(Some(task)).await;
+        assert_eq!(dropped.try_recv(), Err(TryRecvError::Closed));
+        stop(None).await;
     }
 }

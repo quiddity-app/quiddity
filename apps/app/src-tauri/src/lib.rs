@@ -242,14 +242,21 @@ async fn set_focus(state: Shared<'_>, blocks: Vec<String>) -> Result<(), Error> 
 }
 
 /// Sends the UI what other devices change, as raw bytes on `channel`, for
-/// as long as the UI listens. The UI imports them into its replica.
+/// as long as the UI listens. The UI imports them into its replica. `have` is
+/// the version it is at: what is sent is taken as received, so a UI that
+/// couldn't use something asks again, and is sent what it lacks.
 #[tauri::command]
 async fn subscribe_updates(
     state: Shared<'_>,
     running: State<'_, Running>,
     channel: Channel<InvokeResponseBody>,
+    have: Vec<u8>,
 ) -> Result<(), Error> {
     let session = state.lock().expect("session lock poisoned").clone();
+    // Waited for, so that it can't count anything more as sent.
+    let old = running.tasks().updates.take();
+    running::stop(old).await;
+    session.ui_is_at(&have)?;
     let task = tauri::async_runtime::spawn(async move {
         let mut changes = session.peer().subscribe();
         loop {

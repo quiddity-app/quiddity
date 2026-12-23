@@ -141,10 +141,15 @@ function crowded(count: number): Replica {
 /** What the page was started from, which another device would have too. */
 let started: Uint8Array | undefined;
 
+/** The other device's replica, once the page listens to it. */
+let otherDevice: Replica | undefined;
+
 /** For tests: what another device could do, reaching the page the way the
  * shell's updates do. */
 interface Remote {
   createEntity(name: string): void;
+  /** Another device makes an entity, and the page never hears of it. */
+  createUnsent(name: string): void;
   /** Another device deletes the block with this text from a page. */
   deleteBlock(page: string, text: string): void;
   /** A file another device has added to a page, whose bytes this one doesn't have. */
@@ -422,13 +427,22 @@ export const memoryBackend: Backend = {
     }
     return bytes;
   },
-  async subscribe(onUpdates) {
+  async subscribe(onUpdates, have) {
+    if (otherDevice) {
+      // Asked again: the page is sent what it says it lacks.
+      onUpdates(otherDevice.exportUpdates(have));
+    }
     // A blank page's other device is the one with the graph, which it sends
     // whole with the first thing it makes.
     const blank = Replica.blank().snapshot().length === started!.length;
-    const other = blank ? seeded() : new Replica(started!);
+    otherDevice ??= blank ? seeded() : new Replica(started!);
+    const other = otherDevice;
     let before = blank ? undefined : other.version();
     Object.assign(remote(), {
+      createUnsent(name: string) {
+        other.createEntity(name);
+        before = other.version();
+      },
       createEntity(name: string) {
         other.createEntity(name);
         onUpdates(before ? other.exportUpdates(before) : other.snapshot());
@@ -472,6 +486,7 @@ function remote(): Remote {
   const w = window as unknown as { __quiddityRemote?: Remote };
   w.__quiddityRemote ??= {
     createEntity() {},
+    createUnsent() {},
     deleteBlock() {},
     createBlob() {},
     listDevice() {},

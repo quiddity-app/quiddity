@@ -303,6 +303,13 @@ impl Session {
         Ok(snapshot)
     }
 
+    /// The UI says what it has, as an encoded version: what it is sent next
+    /// starts from there, whatever it was sent before.
+    pub fn ui_is_at(&self, version: &[u8]) -> Result<(), Error> {
+        *self.ui() = Version::decode(version)?;
+        Ok(())
+    }
+
     /// What the graph has changed to that the UI has not been told of: edits
     /// from other devices, and the shell's own (merging duplicates, say).
     /// None if there is nothing. What it returns, the UI is taken to have.
@@ -904,6 +911,25 @@ mod tests {
         assert_eq!(ui.entity_name(page).unwrap(), "From another device");
         assert_eq!(ui.version(), session.peer().graph().version());
         assert_eq!(session.ui_updates().unwrap(), None, "and only once");
+    }
+
+    /// What was sent is only taken to have arrived until the UI says otherwise.
+    #[test]
+    fn a_ui_that_missed_something_is_sent_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = open(dir.path()).unwrap();
+        let ui = ui_replica(&session);
+        let missed = from_elsewhere(&session, "Missed");
+        session.ui_updates().unwrap().expect("lost on the way");
+        from_elsewhere(&session, "Later");
+        let later = session.ui_updates().unwrap().unwrap();
+        assert!(ui.import(&later).is_err(), "it rests on what was missed");
+
+        session.ui_is_at(&ui.version().encode()).unwrap();
+        ui.import(&session.ui_updates().unwrap().unwrap()).unwrap();
+        assert_eq!(ui.entity_name(missed).unwrap(), "Missed");
+        assert_eq!(ui.version(), session.peer().graph().version());
+        assert!(session.ui_is_at(b"not a version").is_err());
     }
 
     /// A device that joins a compacted graph holds it from a snapshot, which

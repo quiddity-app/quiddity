@@ -78,11 +78,11 @@ export const tauriBackend: Backend = {
     return await invoke<CommitChanges>('commit_changes', { key });
   },
   /** What other devices change arrives on a channel, as raw bytes. */
-  async subscribe(onUpdates) {
+  async subscribe(onUpdates, have) {
     const channel = new Channel<ArrayBuffer>();
     channel.onmessage = (bytes) => {
       onUpdates(new Uint8Array(bytes));
     };
-    await invoke('subscribe_updates', { channel });
+    await invoke('subscribe_updates', { channel, have: [...have] });
   },
 };
