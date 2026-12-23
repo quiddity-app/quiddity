@@ -261,6 +261,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   graph** is the same: `Error::OtherGraph`, close code `OTHER_GRAPH`. Without
   the code the side that didn't notice first reads only "done", and a test that
   looks for the error is flaky. **Change the hello and you change `ALPN`.**
+- **A one-off sync (`Peer::connect` with `idle`) ends well only when nothing is
+  owed.** Quiet for `idle` is the end once this device has all the peer is known
+  to have (`finished`). Until then it waits for `STALLED`, and then says what is
+  missing. It closes its stream and waits for the peer to close too
+  (`farewell`), since closing the connection drops whatever the peer hasn't
+  read. A peer closes when it reads the end of the stream, so this needs no
+  message of its own.
 - **Presence rides the sync connection** (`Peer::set_focus`, `watched`,
   `present`). A connection becomes a presence link once the peer's hello has
   arrived, and is withdrawn when its task ends, however it ends (`Link`

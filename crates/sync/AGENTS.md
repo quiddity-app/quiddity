@@ -50,8 +50,10 @@ The sync protocol, independent of transport: a `Session` per connection,
   device ID from the hello that presence is keyed by.
 - **Unknown message types are ignored** by the caller (`quiddity-node`), so
   newer peers can add messages. `decode` reports them as `UnknownType`.
-- **Frames are capped at `MAX_FRAME`** (256 MiB), checked before buffering.
-  A first sync sends a whole graph's history in one frame.
+- **Frames are capped at `MAX_FRAME`** (256 MiB), checked before buffering
+  and before writing, so that the sender says which message is too long rather
+  than the receiver refusing it at every redial. A first sync sends a whole
+  graph's history in one frame.
 - The simulation test (`tests/simulation.rs`) runs sessions over a network
   that connects and disconnects, delivers messages one at a time, and
   flushes in batches. Settling checks that each connected group agrees,

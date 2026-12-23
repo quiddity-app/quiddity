@@ -83,7 +83,7 @@ proptest! {
     fn frames_survive_any_split(payloads in vec(vec(any::<u8>(), 0..40), 0..6), cuts in vec(any::<prop::sample::Index>(), 0..8)) {
         let mut stream = Vec::new();
         for p in &payloads {
-            write_frame(&mut stream, p);
+            write_frame(&mut stream, p).unwrap();
         }
         let mut cuts: Vec<usize> = cuts.iter().map(|c| c.index(stream.len() + 1)).collect();
         cuts.push(0);

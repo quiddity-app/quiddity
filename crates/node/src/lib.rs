@@ -76,6 +76,11 @@ const REDIAL_MAX: Duration = Duration::from_hours(24);
 /// dialler, trying again. Waiting out a dead address takes much longer.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
+/// How long a one-off sync waits for a device that has gone quiet while it
+/// still owes something. It may be putting a large graph's history together,
+/// so this is generous.
+const STALLED: Duration = Duration::from_mins(1);
+
 /// How long to wait before looking again for blobs that no connected device
 /// has given us.
 const BLOB_RETRY: Duration = Duration::from_secs(30);
@@ -109,6 +114,12 @@ pub enum Error {
     Sync(#[from] quiddity_sync::Error),
     #[error("timed out making the connection")]
     TimedOut,
+    #[error("the peer never said what it has, so nothing was synced")]
+    Silent,
+    #[error("the peer stopped sending before this device had all its changes")]
+    Unfinished,
+    #[error("the peer never confirmed that it has this device's changes")]
+    Unconfirmed,
     #[error("the peer's graph uses schema {0:?}, which this build can't sync with")]
     Incompatible(Option<i64>),
     #[error("the peer holds another graph, and this device won't merge two")]
@@ -278,12 +289,14 @@ struct Tiering {
 }
 
 /// How a peer dials: how long it waits between attempts, at first and at
-/// most, and how long it waits for one to connect.
+/// most, how long it waits for one to connect, and how long for one that owes
+/// it something and has gone quiet.
 #[derive(Debug, Clone, Copy)]
 struct Dialling {
     min: Duration,
     max: Duration,
     handshake: Duration,
+    stalled: Duration,
 }
 
 #[derive(Debug)]
@@ -349,6 +362,7 @@ impl Peer {
                     min: REDIAL_MIN,
                     max: REDIAL_MAX,
                     handshake: HANDSHAKE,
+                    stalled: STALLED,
                 }),
                 tiering: Mutex::new(Tiering::default()),
                 tiering_changes: watch::Sender::new(0),
@@ -481,6 +495,12 @@ impl Peer {
     /// How long to wait for a connection to be made.
     pub fn set_handshake_timeout(&self, timeout: Duration) {
         self.dialling().handshake = timeout;
+    }
+
+    /// How long [`Peer::connect`] with an `idle` time waits for a device that
+    /// has gone quiet with something still to send or confirm.
+    pub fn set_stalled_timeout(&self, timeout: Duration) {
+        self.dialling().stalled = timeout;
     }
 
     /// Starts the waits between dialling attempts again: every listed device
@@ -1533,6 +1553,10 @@ impl Peer {
 
     /// Connects to another device and syncs until either side closes the
     /// connection or, with `idle`, until nothing has arrived for that long.
+    ///
+    /// With `idle` the sync is done only when each side has what the other
+    /// had: a device that is slow to send a large graph is waited for, and one
+    /// that stays quiet (see [`Peer::set_stalled_timeout`]) is an error.
     pub async fn connect(
         &self,
         endpoint: &Endpoint,
@@ -1583,6 +1607,7 @@ impl Peer {
             id: self.inner.next_link.fetch_add(1, Ordering::Relaxed),
             device: None,
         };
+        let stalled = self.dialling().stalled;
         let mut reader = FrameReader::new();
         let mut buf = vec![0u8; 64 * 1024];
         write(&mut send, &session.hello(graph)).await?;
@@ -1598,14 +1623,29 @@ impl Peer {
             };
             let read = async {
                 match idle {
-                    Some(d) => tokio::time::timeout(d, recv.read(&mut buf)).await.ok(),
+                    Some(idle) => {
+                        // Quiet means finished only if nothing is owed.
+                        let wait = match finished(&session, graph) {
+                            Ok(()) => idle,
+                            Err(_) => idle.max(stalled),
+                        };
+                        tokio::time::timeout(wait, recv.read(&mut buf)).await.ok()
+                    }
                     None => Some(recv.read(&mut buf).await),
                 }
             };
             tokio::select! {
                 read = read => {
-                    let Some(read) = read else { return Ok(()) };
-                    let Some(n) = read.map_err(read_error)? else { return Ok(()) };
+                    let Some(read) = read else {
+                        finished(&session, graph)?;
+                        return farewell(send, recv, stalled).await;
+                    };
+                    let Some(n) = read.map_err(read_error)? else {
+                        return match idle {
+                            Some(_) => finished(&session, graph),
+                            None => Ok(()),
+                        };
+                    };
                     reader.push(&buf[..n]);
                     while let Some(frame) = reader.next_frame()? {
                         let message = match Message::decode(&frame) {
@@ -1913,9 +1953,52 @@ fn bump(counter: &watch::Sender<u64>) {
 
 async fn write(send: &mut SendStream, message: &Message) -> Result<(), Error> {
     let mut framed = Vec::new();
-    write_frame(&mut framed, &message.encode());
+    write_frame(&mut framed, &message.encode())?;
     send.write_all(&framed).await?;
     Ok(())
+}
+
+/// Whether this device has everything the peer is known to, and if not, why
+/// not.
+fn finished(session: &Session, graph: &Graph) -> Result<(), Error> {
+    if *session.state() != State::Syncing {
+        return Err(Error::Silent);
+    }
+    if !graph.version().includes(session.theirs()) {
+        return Err(Error::Unfinished);
+    }
+    Ok(())
+}
+
+/// Ends a sync from this side, and waits for the peer to have read all it was
+/// sent: it closes its own side when it has. Closing the connection without
+/// waiting would throw away whatever it hadn't read yet.
+async fn farewell(
+    mut send: SendStream,
+    mut recv: RecvStream,
+    patience: Duration,
+) -> Result<(), Error> {
+    // Fails only if the stream is closed already, and reading says why.
+    let _ = send.finish();
+    let closed = async {
+        let mut rest = [0u8; 1024];
+        loop {
+            match recv.read(&mut rest).await {
+                // Said since we were done: the next sync brings it.
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(()),
+                Err(ReadError::ConnectionLost(ConnectionError::ApplicationClosed(closed)))
+                    if closed.error_code == 0u32.into() =>
+                {
+                    return Ok(());
+                }
+                Err(e) => return Err(read_error(e)),
+            }
+        }
+    };
+    tokio::time::timeout(patience, closed)
+        .await
+        .unwrap_or(Err(Error::Unconfirmed))
 }
 
 fn close(connection: &Connection, result: &Result<(), Error>) {
