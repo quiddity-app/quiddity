@@ -12,4 +12,4 @@
 		- Property keys: the match of what was typed, then how many entities use the key.
 		- Property values: how many entities have the value.
 		- Keys a block lacks: how much the entities resembling the block use it (a shared key counts for more, a shared value for more again), then how many use it.
-		- Ways to qualify a link: fewest qualifiers, then keys the most of the same-named pages have, then the most distinct values, then how often links are qualified by the key, a link to this page counting twenty times a link to any other.
+		- Ways to qualify a link: fewest qualifiers, then the keys picked most before, in the same points as titles and each key once, then keys the most of the same-named pages have, then the most distinct values, then how often links are qualified by the key, a link to this page counting twenty times a link to any other.

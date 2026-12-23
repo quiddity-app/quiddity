@@ -84,6 +84,7 @@ impl View {
     pub fn link_choices(&self, key: &str) -> Result<Vec<LinkChoice>> {
         let link = parse_link_key(key)?;
         let index = self.index()?;
+        let picked = self.picked.borrow();
         let ids = match index.resolve(&link) {
             Resolution::Unique(id) => vec![id],
             Resolution::Ambiguous(ids) => ids,
@@ -120,7 +121,7 @@ impl View {
                 let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
                 // Each key that tells it apart is a choice, the likeliest
                 // first, and a name no other entity shares has the one.
-                let mut ways = qualifier_options(&index, id, &name, MAX_OPTIONS);
+                let mut ways = qualifier_options(&index, &picked, id, &name, MAX_OPTIONS);
                 if ways.is_empty() {
                     ways.push(Vec::new());
                 }

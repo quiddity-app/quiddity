@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity_core::syntax::{
     Link, Qualifier, Value, fold, format_qualifier, is_mark, is_word_char, natural_key, nfc,
@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::query::{EntityRef, link_key, link_qualifiers};
 use crate::rank;
-use crate::{Result, View};
+use crate::{Picked, Result, View};
 
 /// What a matched character is worth, before bonuses.
 const MATCH: i32 = 10;
@@ -388,6 +388,9 @@ const OWN_USE: usize = 20;
 /// A way of narrowing a link to one entity, with what it is worth.
 struct Candidate {
     qualifiers: Vec<Qualifier>,
+    /// How much the keys have been picked to qualify links before, in points,
+    /// summed.
+    picked: i32,
     /// How many of the entities sharing the name have each key it uses, summed:
     /// the more that have it, the less likely a link is to break when one
     /// of them is edited, so the more it is favoured.
@@ -405,13 +408,15 @@ struct Candidate {
 /// qualifier that rules out most of those still in the running, preferring
 /// `#key(value)` to a bare `#key`, which a rival may come to have).
 ///
-/// They are ordered by how few qualifiers they take, then by how well the keys
-/// serve: present on as many of the entities as possible, with different
+/// They are ordered by how few qualifiers they take, then by how often their
+/// keys have been picked before (see [`View::set_picked`]), then by how well the
+/// keys serve: present on as many of the entities as possible, with different
 /// values, and then by how often links have been qualified by them, much
 /// more for this entity than for any. Empty if there are no rivals, or some
 /// can't be told apart.
 pub(crate) fn qualifier_options(
     index: &Index,
+    picked: &Picked,
     id: BlockId,
     title: &str,
     limit: usize,
@@ -458,11 +463,12 @@ pub(crate) fn qualifier_options(
         {
             continue;
         }
-        options.push(weigh(index, id, own, &rivals, chosen));
+        options.push(weigh(index, picked, id, own, &rivals, chosen));
     }
     let options = rank::best(options, limit, |o| {
         (
             o.qualifiers.len(),
+            Reverse(o.picked),
             Reverse(o.present),
             Reverse(o.distinct),
             Reverse(o.used),
@@ -570,11 +576,16 @@ fn written_sorted(qualifiers: &[Qualifier]) -> Vec<String> {
 /// What `qualifiers` are worth for picking `id` (`own`) out from `rivals`.
 fn weigh(
     index: &Index,
+    picked: &Picked,
     id: BlockId,
     own: &EntityInfo,
     rivals: &[&EntityInfo],
     qualifiers: Vec<Qualifier>,
 ) -> Candidate {
+    // Picks are counted by key, so a key that is there with two values is
+    // still one habit.
+    let keys: BTreeSet<_> = qualifiers.iter().map(|q| normalise_name(&q.key)).collect();
+    let points = keys.iter().map(|k| picked.qualifier_points(k)).sum();
     let (mut present, mut distinct, mut used) = (0, 0, 0);
     for q in &qualifiers {
         let k = normalise_name(&q.key);
@@ -598,6 +609,7 @@ fn weigh(
     }
     Candidate {
         qualifiers,
+        picked: points,
         present,
         distinct,
         used,
@@ -619,7 +631,8 @@ impl View {
     /// answer, and the choices for one name together.
     pub fn search_titles(&self, query: &str, limit: usize) -> Result<Vec<TitleHit>> {
         let index = self.index()?;
-        let points = self.picked.borrow().entity_points(&index);
+        let picked = self.picked.borrow();
+        let points = picked.entity_points(&index);
         // Real entities come with the ID the index holds them by, so nothing
         // is asked of the graph for each one; a name nobody has made has no
         // ID, no aliases, no properties and no rivals to tell apart.
@@ -682,7 +695,7 @@ impl View {
                 // One way of writing the link for each key that picks the
                 // entity out, or just the name where there are none.
                 let mut ways = id.map_or_else(Vec::new, |id| {
-                    qualifier_options(&index, id, name, MAX_OPTIONS)
+                    qualifier_options(&index, &picked, id, name, MAX_OPTIONS)
                 });
                 if ways.is_empty() {
                     ways.push(Vec::new());

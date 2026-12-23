@@ -14,6 +14,8 @@ use crate::search::WORD_START;
 pub struct Picked {
     /// By entity ID. One the graph doesn't have counts for nothing.
     pub entities: HashMap<String, f64>,
+    /// By the property key a link was qualified with, as names are compared.
+    pub qualifiers: HashMap<String, f64>,
 }
 
 impl Picked {
@@ -30,6 +32,12 @@ impl Picked {
             .into_iter()
             .map(|(id, count)| (id, points(count)))
             .collect()
+    }
+
+    /// What qualifying a link by `key`, as names are compared, is worth in
+    /// points.
+    pub(crate) fn qualifier_points(&self, key: &str) -> i32 {
+        self.qualifiers.get(key).copied().map_or(0, points)
     }
 }
 
