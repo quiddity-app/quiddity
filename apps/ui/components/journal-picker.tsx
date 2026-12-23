@@ -281,7 +281,9 @@ function Calendar({
                       pick(day);
                     }}
                     className={`rounded px-2 py-1 tabular-nums hover:bg-surface-hover coarse:p-3 ${
-                      has ? 'text-ink' : 'text-ink-muted'
+                      has
+                        ? 'text-ink'
+                        : 'text-ink-muted hover:text-ink-secondary aria-[current=date]:text-ink-secondary'
                     } ${isSelected ? 'bg-surface-hover font-semibold ring-1 ring-control' : ''} ${
                       isToday ? 'underline underline-offset-4' : ''
                     }`}

@@ -31,7 +31,7 @@ function Section({
 function Items({ items }: Readonly<{ items: EntityRef[] }>) {
   const { main } = useView();
   if (items.length === 0) {
-    return <p className="px-2 text-sm text-ink-muted">Nothing yet.</p>;
+    return <p className="px-2 text-sm text-ink-secondary">Nothing yet.</p>;
   }
   return (
     <ul>
@@ -108,7 +108,7 @@ function Recents() {
 
 export function LeftSidebar() {
   const failed = () => (
-    <p className="px-2 text-sm text-ink-muted">Couldn't load.</p>
+    <p className="px-2 text-sm text-ink-secondary">Couldn't load.</p>
   );
   return (
     <nav aria-label="Navigation" className="overflow-y-auto">

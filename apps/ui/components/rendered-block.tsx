@@ -80,7 +80,8 @@ function AppLink({
 }
 
 const code = 'rounded bg-surface-hover px-1 py-0.5 font-mono text-[0.9em]';
-const muted = 'text-ink-muted';
+// Not `ink-muted`: a block of properties has a ground of its own.
+const muted = 'text-ink-secondary';
 
 /** An element of this tag with these classes, for the renderer to use. */
 const styled = (tag: string, className: string) =>

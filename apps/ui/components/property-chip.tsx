@@ -91,7 +91,7 @@ function AmbiguousLink({
         open: view.open,
         link: linkKey,
       })}
-      className={`text-ink-muted ${unresolved}`}
+      className={`text-ink-secondary ${unresolved}`}
       title={
         qualifiers
           ? `Several entities match ${qualifiers}`
@@ -153,7 +153,7 @@ export function Value({
       );
     }
     case 'ref': {
-      return <span className="text-ink-muted">(({value.id}))</span>;
+      return <span className="text-ink-secondary">(({value.id}))</span>;
     }
     case 'parts': {
       return (
@@ -193,7 +193,7 @@ export function BlockRefLink({
       type="button"
       className={
         missing
-          ? 'text-ink-muted cursor-help underline decoration-dashed underline-offset-2'
+          ? 'text-ink-secondary cursor-help underline decoration-dashed underline-offset-2'
           : linkClass
       }
       title={
@@ -280,7 +280,7 @@ export function PropertyLine({
     >
       {property.meta ? (
         <>
-          <span className="text-ink-muted">##{property.key}</span>
+          <span className="text-ink-secondary">##{property.key}</span>
           {property.value?.kind === 'text' && (
             <>
               {' '}
@@ -319,7 +319,7 @@ function Body({
   }
   return (
     <>
-      <PropertyKey property={property} className="text-ink-muted">
+      <PropertyKey property={property} className="text-ink-secondary">
         {property.key}
       </PropertyKey>
       <span>
@@ -364,7 +364,7 @@ export function PropertyChip({
     >
       {property.meta ? (
         <>
-          <span className="text-ink-muted">##{property.key}</span>
+          <span className="text-ink-secondary">##{property.key}</span>
           {property.value?.kind === 'text' && (
             <code>{property.value.text}</code>
           )}
