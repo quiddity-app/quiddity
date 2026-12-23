@@ -3,6 +3,12 @@
 	- The shortcut is captured before the page sees it, so it works while a block is being edited.
 - Each section starts with its eight best results. **Load more…** at its end, shown when there are more, adds twenty at a time.
 	- It is chosen as a result is, with a click or Enter, and the first of the new results is then highlighted. A new query starts short again.
+- **Create entity** is the last line whatever was found, and makes an [[Entity]] called what was typed, then opens it (Shift-Enter at the side).
+	- It is for an entity distinct from those found. Names aren't unique, so it is offered, with a note, when one already has the name. Links written as the bare name then match both, and following one asks which. [[Disambiguation]]
+	- What tells namesakes apart is their properties, so give the new one some. The results show, under a name that several entities share, the qualifiers that pick each one out. [[Links]]
+	- It is never highlighted until you move to it, so Enter pressed before the results arrive, or when nothing is found, makes nothing.
+	- It isn't offered for a day such as `2026-12-25`, whose page is its [[Journal]].
+	- Undo takes the new entity away again. [[Undo]]
 - A panel is a list of facets, one section each.
 	- A facet is a function from the query to hits, best first. It may be asynchronous. Pages and Text are the two so far.
 	- Each facet runs on its own and its section fills in when it finishes, so a slow one (embeddings, say) never holds up a fast one. An old answer stays on screen until its replacement arrives, so sections don't flicker.

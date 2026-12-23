@@ -166,3 +166,70 @@ test('the arrow keys keep the highlighted result in view', async ({ page }) => {
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await expect(last).toBeInViewport();
 });
+
+test('an entity can be created with a name that others already have', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const panel = page.getByRole('dialog', { name: 'Search' });
+  const pages = panel.getByRole('group', { name: 'Pages' });
+  const create = panel.getByRole('option', { name: 'Create entity “iroh”' });
+  await openSearch(page);
+  await page.getByRole('combobox').fill('iroh');
+  await expect(pages.getByRole('option')).toHaveCount(1);
+  await expect(pages.getByRole('option')).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(create).toContainText('Separate from the one');
+  await page.keyboard.press('ArrowUp');
+  await expect(create).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+
+  // The new one, not the one with something written in it.
+  await expect(
+    page.getByRole('heading', { name: 'iroh', level: 1 }),
+  ).toBeVisible();
+  await expect(page.locator('main article > ul > li')).toHaveCount(1);
+  await expect(page.getByText('QUIC with hole punching')).toHaveCount(0);
+
+  // A property tells the new one apart, in the results too.
+  await page.locator('main article > ul [data-block-text]').click();
+  await page.keyboard.type('type:: person');
+  await page.keyboard.press('Escape');
+  await openSearch(page);
+  await page.getByRole('combobox').fill('iroh');
+  await expect(pages.getByRole('option')).toHaveCount(2);
+  await expect(pages.getByRole('option', { name: 'type' })).toHaveCount(1);
+});
+
+test('Enter creates nothing unless creating was chosen', async ({ page }) => {
+  await page.goto('/');
+  await openSearch(page);
+  const panel = page.getByRole('dialog', { name: 'Search' });
+  const box = page.getByRole('combobox');
+  await box.fill('Zanzibar');
+  await expect(page.getByText('Nothing found.')).toBeVisible();
+  const create = panel.getByRole('option', { name: /^Create entity/ });
+  await expect(create).toHaveText('Create entity “Zanzibar”');
+  await expect(create).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Enter');
+  await expect(panel).toBeVisible();
+
+  // Nor is it left chosen for the next query.
+  await page.keyboard.press('ArrowDown');
+  await expect(create).toHaveAttribute('aria-selected', 'true');
+  await box.fill('Zanzibars');
+  await expect(create).toHaveAttribute('aria-selected', 'false');
+
+  // A day's page is its journal, and it has only one.
+  await box.fill('2020-01-01');
+  await expect(create).toHaveCount(0);
+
+  await box.fill('Zanzibar');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+Enter');
+  await expect(
+    page.locator('aside article').getByRole('heading', { name: 'Zanzibar' }),
+  ).toBeVisible();
+});
