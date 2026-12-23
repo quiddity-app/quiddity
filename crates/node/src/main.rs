@@ -364,7 +364,7 @@ async fn export_files(
     if Index::build(graph)?.assets().next().is_none() {
         return Ok(None);
     }
-    let blobs = Blobs::open(store.dir()).await?;
+    let blobs = Blobs::open(store.dir())?;
     let files = export_assets_if_any(&blobs, graph, dir).await;
     blobs.shutdown().await?;
     files
@@ -434,10 +434,10 @@ fn allowed(devices: Vec<EndpointId>, any: bool) -> Allowed {
 }
 
 /// The graph as a peer that serves its files too, as an always-on node.
-async fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
+fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
     let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
     // `serve` holds the blob store, so the export reuses this handle.
-    let blobs = Blobs::open(store.dir()).await?;
+    let blobs = Blobs::open(store.dir())?;
     peer.set_blobs(blobs.clone());
     // A node is the reason to run this: always on.
     peer.set_tier(AvailabilityTier::Always);
@@ -676,7 +676,7 @@ async fn import(
         .await
         .is_ok_and(|m| m.is_dir())
     {
-        let blobs = Blobs::open(store.dir()).await?;
+        let blobs = Blobs::open(store.dir())?;
         let files = blobs.import_assets(dir).await?;
         blobs.shutdown().await?;
         println!("imported {} files", files.stored);
@@ -887,7 +887,7 @@ async fn serve(
                 "no device is allowed to connect to {name}: use `allow`, or --allow or --allow-any"
             );
         }
-        let (peer, blobs) = open_node(store, allowed.clone()).await?;
+        let (peer, blobs) = open_node(store, allowed.clone())?;
         let export = export_for(export, &name, stores.len());
         nodes.push(Node {
             name,
@@ -987,7 +987,7 @@ async fn mcp_node(
         // Unlike `serve`, a node with nobody to talk to is still of use
         // to the assistant, so no device being allowed is not an error.
         // The peer holds the blob store, and serves it.
-        let (peer, _) = open_node(store, allowed.clone()).await?;
+        let (peer, _) = open_node(store, allowed.clone())?;
         let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
         info!(graph = %name, id = %server.endpoint().id(), "serving");
         quiddity_node::save_on_change(peer.clone(), store.clone());

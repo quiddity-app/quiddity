@@ -36,11 +36,6 @@ use crate::store::{ACTIVE, Store, evict_beyond};
 /// long as a device may be silent before it stops holding back compaction.
 pub const GRACE: SignedDuration = ACTIVE;
 
-/// Where the ledger was kept, before it was kept in the graph's file: a text
-/// file in the graph's directory, read once and set aside. (Not in `blobs/`,
-/// which belonged to the store.)
-const LEDGER: &str = "unreferenced-blobs.txt";
-
 #[derive(Debug, thiserror::Error)]
 pub enum CollectError {
     #[error(transparent)]
@@ -113,38 +108,12 @@ impl Ledger {
         self.seen.is_empty()
     }
 
-    /// Reads the text ledger that was kept before the file held it: one file a
-    /// line, its hash, when it was first seen unreferenced (in seconds since
-    /// 1970) and the graph's version then (in hex). A line it cannot read is
-    /// left out, which only starts that file's clock again: waiting longer is
-    /// the safe mistake.
-    #[must_use]
-    pub fn from_text(text: &str) -> Self {
-        let seen = text
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split(' ');
-                let hash = parts.next()?.parse::<Hash>().ok()?;
-                let at = Timestamp::from_second(parts.next()?.parse().ok()?).ok()?;
-                let version = Version::decode(&from_hex(parts.next()?)?).ok()?;
-                parts
-                    .next()
-                    .is_none()
-                    .then_some((hash, Seen { at, version }))
-            })
-            .collect();
-        Self { seen }
-    }
-
-    /// The ledger in the graph's file. A text ledger left from before is
-    /// taken in first, and set aside.
+    /// The ledger in the graph's file. A row that can't be read is left out,
+    /// which only starts that file's clock again: waiting longer is the safe
+    /// mistake.
     pub fn load(graph_dir: &Path) -> Result<Self, CollectError> {
         let store = Store::file_only(graph_dir);
         let db = store.connection()?;
-        // Only a graph in a directory can have had the text file beside it.
-        if let Some(dir) = store.legacy_dir() {
-            take_in_text_ledger(&db, dir)?;
-        }
         let rows: Vec<(Vec<u8>, i64, Vec<u8>)> = db
             .prepare("SELECT hash, seen, version FROM unreferenced")
             .and_then(|mut rows| {
@@ -152,7 +121,6 @@ impl Ledger {
                     .collect()
             })
             .map_err(crate::StoreError::from)?;
-        // A row it cannot read is left out, as a line of the text was.
         let seen = rows
             .into_iter()
             .filter_map(|(hash, at, version)| {
@@ -186,41 +154,6 @@ impl Ledger {
         })();
         Ok(saved.map_err(crate::StoreError::from)?)
     }
-}
-
-/// Takes in the text ledger kept before the file held it, if there is one, and
-/// sets it aside. Sightings already in the file stand: they are the later ones.
-fn take_in_text_ledger(db: &rusqlite::Connection, dir: &Path) -> Result<(), CollectError> {
-    let legacy = dir.join(LEDGER);
-    match std::fs::read_to_string(&legacy) {
-        Ok(text) => {
-            for (hash, seen) in Ledger::from_text(&text).seen {
-                db.execute(
-                    "INSERT OR IGNORE INTO unreferenced (hash, seen, version) VALUES (?1, ?2, ?3)",
-                    params![
-                        hash.as_bytes().as_slice(),
-                        seen.at.as_second(),
-                        seen.version.encode()
-                    ],
-                )
-                .map_err(crate::StoreError::from)?;
-            }
-            std::fs::rename(&legacy, dir.join(format!("{LEDGER}.migrated")))?;
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    Ok(())
-}
-
-fn from_hex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
-        .collect()
 }
 
 /// What a collection found.
@@ -303,7 +236,7 @@ pub async fn collect(
     grace: SignedDuration,
     dry_run: bool,
 ) -> Result<Collected, CollectError> {
-    let blobs = Blobs::open(graph_dir).await?;
+    let blobs = Blobs::open(graph_dir)?;
     let stored = blobs.stored().await?;
     let mut referenced = referenced(&Index::build(graph)?);
     let previous = Store::file_only(graph_dir).previous()?;

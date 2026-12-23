@@ -44,12 +44,12 @@ use quiddity_identity::{Salt, SealedNodeId};
 
 /// The graph, inside the graph's directory.
 const FILE: &str = "graph.quiddity";
-/// What a directory held before the graph was one file: the snapshot, and the
-/// device's secret key. Read once, to make [`FILE`], and set aside.
-const LEGACY_SNAPSHOT: &str = "graph.loro";
-const LEGACY_KEY: &str = "device.key";
-const LEGACY_BACKUP: &str = "graph.loro.bak";
-const SET_ASIDE: &str = "migrated";
+/// Where a graph was before it was one file. 0.1.0 was the last to read it.
+const OLD_SNAPSHOT: &str = "graph.loro";
+/// The device's secret key, in such a graph.
+const OLD_KEY: &str = "device.key";
+/// What such a graph kept beside its snapshot.
+const OLD_REST: [&str; 3] = ["graph.loro.bak", OLD_KEY, "blobs"];
 
 /// Makes the names a file is built under unique within the process; the
 /// process ID covers other processes sharing a directory.
@@ -353,13 +353,6 @@ impl Store {
         }
     }
 
-    /// The directory of an older layout, if the path names a directory:
-    /// `graph.loro`, `device.key` and `blobs/` are in it. A graph named by its
-    /// file has none, and its neighbours' files are not its own to take.
-    pub(crate) fn legacy_dir(&self) -> Option<&Path> {
-        (!self.names_the_file()).then_some(self.dir.as_path())
-    }
-
     /// Creates the directory with an empty graph (or, with `blank`, an empty
     /// replica for a device that will sync an existing graph). A file that
     /// holds only the device's key, because something asked for the key first
@@ -394,12 +387,6 @@ impl Store {
     /// Whether there is a graph here, readable or not: a file that can't be
     /// opened is somebody's graph, and not for `init` to replace.
     fn holds_graph(&self) -> bool {
-        if self
-            .legacy_dir()
-            .is_some_and(|dir| dir.join(LEGACY_SNAPSHOT).exists())
-        {
-            return true;
-        }
         if !self.file().exists() {
             return false;
         }
@@ -936,9 +923,28 @@ impl Store {
         }
         let mut durable = self.durable();
         let mut moved = Vec::new();
-        if self.file().exists() {
-            let kept = self.salvage();
+        let old = self.is_old();
+        if old || self.file().exists() {
+            let mut kept = self.salvage();
             let stamp = Timestamp::now().as_millisecond();
+            // One from before there was one file can't be read, but would
+            // still stop a new one being made. All of it goes, so that 0.1.0
+            // can read it if the names are put back.
+            if old {
+                kept.key = kept
+                    .key
+                    .or_else(|| fs::read(self.dir.join(OLD_KEY)).ok()?.try_into().ok());
+                // The snapshot goes last: it is what says the rest are here,
+                // if this is interrupted and tried again.
+                for name in OLD_REST.into_iter().chain([OLD_SNAPSHOT]) {
+                    let from = self.dir.join(name);
+                    if from.exists() {
+                        let to = with_suffix(&from, &format!(".damaged-{stamp}"));
+                        fs::rename(from, &to)?;
+                        moved.push(to);
+                    }
+                }
+            }
             // SQLite pairs a journal with its file by name, so one left beside
             // the new file would be rolled back into it: they go together.
             for suffix in ["", "-journal", "-wal", "-shm"] {
@@ -1015,24 +1021,30 @@ impl Store {
     /// Makes the file, with its schema and nothing in it, if there is none.
     /// It is built under another name and linked into place, so that it is
     /// never seen half made, and so that two making it at once agree: the
-    /// first to link wins, and the other's is dropped. A directory of the old
-    /// layout is converted instead.
+    /// first to link wins, and the other's is dropped. None is made where a
+    /// graph from before there was one file is, which would hide it.
     fn ensure(&self) -> Result<(), StoreError> {
         if self.file().exists() {
             return Ok(());
         }
-        if self.legacy_present() {
-            return self.migrate();
-        }
+        self.check_not_old()?;
         fs::create_dir_all(self.folder())?;
         let staged = self.build()?;
         self.link(&staged)
     }
 
-    /// Whether a directory of the old layout is here, to be converted.
-    fn legacy_present(&self) -> bool {
-        self.legacy_dir()
-            .is_some_and(|dir| dir.join(LEGACY_SNAPSHOT).exists() || dir.join(LEGACY_KEY).exists())
+    /// Whether the directory holds a graph from before it was one file. A
+    /// graph named by its file is not in one, whatever is beside it.
+    fn is_old(&self) -> bool {
+        !self.names_the_file() && self.dir.join(OLD_SNAPSHOT).exists()
+    }
+
+    /// Refuses a directory that holds a graph from before it was one file.
+    fn check_not_old(&self) -> Result<(), StoreError> {
+        if self.is_old() {
+            return Err(StoreError::OldLayout(self.dir.clone()));
+        }
+        Ok(())
     }
 
     /// Makes a file with the schema, under a name of its own. It is made
@@ -1089,14 +1101,11 @@ impl Store {
         self.open()
     }
 
-    /// Opens the file, checking that it is ours. A directory laid out as it
-    /// was before the graph was one file is converted first.
+    /// Opens the file, checking that it is ours.
     fn open(&self) -> Result<Connection, StoreError> {
         if !self.file().exists() {
-            if !self.legacy_present() {
-                return Err(StoreError::Missing(self.dir.clone()));
-            }
-            self.migrate()?;
+            self.check_not_old()?;
+            return Err(StoreError::Missing(self.dir.clone()));
         }
         let mut db = self.connect()?;
         let id: i32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
@@ -1223,64 +1232,6 @@ impl Store {
 
     fn not_ours(&self, why: String) -> StoreError {
         StoreError::Unreadable(self.file(), why)
-    }
-
-    /// Makes the file from a directory of the old layout, then sets those
-    /// files aside rather than deleting them, so that nothing is lost if this
-    /// build is the one that is wrong.
-    fn migrate(&self) -> Result<(), StoreError> {
-        info!(dir = %self.dir.display(), "converting the graph to a single file");
-        let read = |name: &str| match fs::read(self.dir.join(name)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        };
-        // The snapshot is absent from a directory that only ever had its key
-        // made, by asking for the device's ID before the graph was.
-        let snapshot = read(LEGACY_SNAPSHOT)?;
-        let previous = read(LEGACY_BACKUP)?;
-        let key = match read(LEGACY_KEY)? {
-            Some(bytes) => Some(
-                <[u8; 32]>::try_from(bytes)
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad device key"))?,
-            ),
-            None => None,
-        };
-        // Built under another name and linked into place, so that a crash
-        // leaves no graph.quiddity that is half made.
-        let staged = self.build()?;
-        let filled = (|| {
-            let mut db = Self::connect_at(&staged)?;
-            let tx = db.transaction()?;
-            for (id, bytes) in [(CURRENT, &snapshot), (PREVIOUS, &previous)] {
-                if let Some(bytes) = bytes {
-                    tx.execute(
-                        "INSERT INTO snapshot (id, data) VALUES (?1, ?2)",
-                        params![id, bytes],
-                    )?;
-                }
-            }
-            if let Some(key) = key {
-                tx.execute(
-                    "INSERT INTO endpoint_key (id, secret) VALUES (1, ?1)",
-                    params![key.as_slice()],
-                )?;
-            }
-            tx.commit()?;
-            Ok::<(), StoreError>(())
-        })();
-        if let Err(e) = filled {
-            drop(fs::remove_file(&staged));
-            return Err(e);
-        }
-        self.link(&staged)?;
-        for name in [LEGACY_SNAPSHOT, LEGACY_BACKUP, LEGACY_KEY] {
-            let from = self.dir.join(name);
-            if from.exists() {
-                fs::rename(&from, self.dir.join(format!("{name}.{SET_ASIDE}")))?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -1545,7 +1496,7 @@ mod tests {
             );
             assert_ne!(loaded.history_start(), Version::default(), "{contents:?}");
 
-            let blobs = crate::blobs::Blobs::open(tmp.path()).await.unwrap();
+            let blobs = crate::blobs::Blobs::open(tmp.path()).unwrap();
             for commit in &cut {
                 let content = graph.content_at(&commit.version).unwrap();
                 graph.record_content(commit.key, content.hash()).unwrap();
@@ -2102,29 +2053,6 @@ mod tests {
         store.load().unwrap();
     }
 
-    /// The old layout's backup comes with it, as the previous generation.
-    #[test]
-    fn the_old_layouts_backup_is_the_previous_generation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let graph = Graph::new();
-        let block = graph.create_block(None, None, "before").unwrap();
-        graph.commit();
-        fs::write(tmp.path().join(LEGACY_BACKUP), graph.snapshot().unwrap()).unwrap();
-        graph.set_text(block, "now").unwrap();
-        graph.commit();
-        fs::write(tmp.path().join(LEGACY_SNAPSHOT), graph.snapshot().unwrap()).unwrap();
-
-        let store = store_at(tmp.path());
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "now");
-        store
-            .connect()
-            .unwrap()
-            .execute("UPDATE snapshot SET data = x'' WHERE id = 1", [])
-            .unwrap();
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "before");
-        assert!(!tmp.path().join(LEGACY_BACKUP).exists());
-    }
-
     /// A blank replica saves as it is, and doesn't record itself: that
     /// would be an edit made before it has joined.
     #[test]
@@ -2243,47 +2171,6 @@ mod tests {
         assert!(store_at(tmp.path()).load().is_err());
     }
 
-    /// A directory from before the graph was one file is converted: its
-    /// snapshot and its key come with it, and the old files are set aside.
-    #[test]
-    fn the_old_layout_is_converted() {
-        let tmp = tempfile::tempdir().unwrap();
-        let graph = Graph::new();
-        let block = graph.create_block(None, None, "kept").unwrap();
-        graph.commit();
-        let key = SecretKey::generate();
-        fs::write(tmp.path().join(LEGACY_SNAPSHOT), graph.snapshot().unwrap()).unwrap();
-        fs::write(tmp.path().join(LEGACY_KEY), key.to_bytes()).unwrap();
-
-        let store = store_at(tmp.path());
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "kept");
-        assert_eq!(store.key().unwrap().public(), key.public());
-        assert!(tmp.path().join(FILE).exists());
-        assert!(!tmp.path().join(LEGACY_SNAPSHOT).exists());
-        assert!(
-            tmp.path()
-                .join(format!("{LEGACY_SNAPSHOT}.{SET_ASIDE}"))
-                .exists()
-        );
-        // And it is not done twice.
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "kept");
-    }
-
-    /// A graph that was never given a key (a snapshot only) is converted,
-    /// and gets one when asked.
-    #[test]
-    fn the_old_layout_without_a_key_is_converted() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::write(
-            tmp.path().join(LEGACY_SNAPSHOT),
-            Graph::new().snapshot().unwrap(),
-        )
-        .unwrap();
-        let store = store_at(tmp.path());
-        store.load().unwrap();
-        assert_eq!(store.key().unwrap().public(), store.key().unwrap().public());
-    }
-
     /// Setting a graph aside keeps every byte, and leaves nothing to load,
     /// and the device keeps its identity.
     #[test]
@@ -2369,18 +2256,6 @@ mod tests {
             });
             assert!(keys.windows(2).all(|pair| pair[0] == pair[1]));
         }
-    }
-
-    /// A directory of the old layout that only ever had its key, made by
-    /// asking for the device's ID, keeps that ID.
-    #[test]
-    fn an_old_directory_with_only_a_key_keeps_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let key = SecretKey::generate();
-        fs::write(tmp.path().join(LEGACY_KEY), key.to_bytes()).unwrap();
-        let store = store_at(tmp.path());
-        assert_eq!(store.key().unwrap().public(), key.public());
-        assert!(matches!(store.load().unwrap_err(), StoreError::Missing(_)));
     }
 
     /// A file of an earlier layout, which lacked the tables added since, is
@@ -2474,29 +2349,50 @@ mod tests {
         assert_eq!(Store::file_only("g.quiddity").folder(), PathBuf::from("."));
     }
 
-    /// A graph named by its file has no directory of an older layout: what is
-    /// in the folder beside it is somebody else's and is left as it is.
+    /// A graph from before there was one file isn't read, or passed over as if
+    /// there were none, or hidden by a new one. A graph named by its file is
+    /// not in a directory of that layout, whatever is beside it.
     #[test]
-    fn a_graph_named_by_its_file_leaves_its_neighbours_alone() {
+    fn a_graph_of_the_old_layout_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        let keys = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join(LEGACY_SNAPSHOT), b"another graph").unwrap();
-        fs::write(tmp.path().join(LEGACY_KEY), [7u8; 32]).unwrap();
-        let store = store_named(tmp.path().join("mine.quiddity"), keys.path());
+        let old = tmp.path().join(OLD_SNAPSHOT);
+        fs::write(&old, b"a graph").unwrap();
+        let store = store_at(tmp.path());
+        assert!(matches!(store.load(), Err(StoreError::OldLayout(_))));
+        assert!(matches!(store.init(false), Err(StoreError::OldLayout(_))));
+        assert!(!store.file().exists());
 
-        assert!(matches!(store.load(), Err(StoreError::Missing(_))));
+        let keys = tempfile::tempdir().unwrap();
+        let beside = store_named(tmp.path().join("mine.quiddity"), keys.path());
+        assert!(matches!(beside.load(), Err(StoreError::Missing(_))));
+        beside.init(false).unwrap();
+        assert_eq!(fs::read(&old).unwrap(), b"a graph");
+        beside.set_aside().unwrap();
+        assert!(old.exists());
+    }
+
+    /// Someone who chooses to start again where such a graph is can, as the
+    /// same device, and the old files are all kept.
+    #[test]
+    fn a_graph_of_the_old_layout_is_set_aside_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = SecretKey::generate();
+        fs::write(tmp.path().join(OLD_SNAPSHOT), b"a graph").unwrap();
+        fs::write(tmp.path().join(OLD_KEY), key.to_bytes()).unwrap();
+        fs::create_dir(tmp.path().join("blobs")).unwrap();
+        let store = store_at(tmp.path());
+
+        let moved = store.set_aside().unwrap();
+        let names: Vec<_> = moved
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .map(|name| name.split_once(".damaged-").unwrap().0)
+            .collect();
+        assert_eq!(names, [OLD_KEY, "blobs", OLD_SNAPSHOT]);
+        assert_eq!(fs::read(&moved[2]).unwrap(), b"a graph");
+
         store.init(false).unwrap();
-        assert_eq!(
-            fs::read(tmp.path().join(LEGACY_SNAPSHOT)).unwrap(),
-            b"another graph"
-        );
-        assert!(tmp.path().join(LEGACY_KEY).exists());
-        assert!(
-            !tmp.path()
-                .join(format!("{LEGACY_SNAPSHOT}.{SET_ASIDE}"))
-                .exists()
-        );
-        assert_ne!(store.key().unwrap().to_bytes(), [7u8; 32]);
+        assert_eq!(store.key().unwrap().public(), key.public());
     }
 
     /// Setting a graph aside names what it moves for the file, beside it.
@@ -2514,19 +2410,13 @@ mod tests {
         store.init(false).unwrap();
     }
 
-    /// Making a graph where one is already refuses, in either layout.
+    /// Making a graph where one is already refuses.
     #[test]
     fn init_does_not_replace_a_graph() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
         store.init(false).unwrap();
         assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
-        let old = tempfile::tempdir().unwrap();
-        fs::write(old.path().join(LEGACY_SNAPSHOT), b"x").unwrap();
-        assert!(matches!(
-            store_at(old.path()).init(false),
-            Err(StoreError::Exists(_))
-        ));
     }
 
     /// What each way of getting a key gives: the derived key is exactly what

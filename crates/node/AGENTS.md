@@ -101,14 +101,6 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
     being transactions on one file; `BUSY` bounds the wait.
   - **The test data must not repeat**: a short period made a read at the wrong
     offset return the right bytes, and a mutant survived because of it.
-- **`legacy_blobs::adopt` moves an old `blobs/` directory into the file.** It
-  reads the iroh-blobs filesystem store there (so `fs-store` stays a feature
-  of `iroh-blobs` until this is dropped), keeps every blob, and only then
-  renames the directory `blobs.migrated/`: a failure leaves it as it was, and a
-  second try passes over what is already kept. It acts only on a directory that
-  has `blobs.db` in it, so another `blobs/` is left alone, and a graph with no
-  old store never has one made for it. `Blobs::open` calls it, so a graph's
-  files come across the first time anything opens them.
 - **The device's key is in a `Keyring`, not in any graph** (`keyring.rs`: one
   `device.key` of `qdk_` text in the configuration directory, made by a staged
   file and a hard link so that processes starting together agree on it, and
@@ -151,15 +143,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file if it ends in `.quiddity` and a directory if not, so every path that has
   named a directory still does. Pass `store.dir()`, the path as named, to
   whatever else opens the graph (`Blobs::open`, `gc::collect`): they make their
-  own `Store::file_only`, which never asks for the device's key. **Anything that looks for files of an older layout (`graph.loro`,
-  `device.key`, `blobs/`, the text ledger) must ask `legacy_dir()`**, which is
-  `None` for a graph named by its file: its neighbours' files are not its own.
+  own `Store::file_only`, which never asks for the device's key.
 - **Never publish or copy a graph's file as a snapshot**: a graph made before the
   device's key was kept apart holds its endpoint key. `quiddity-node snapshot` writes the Loro snapshot of the content, without sync metadata, for the
   static build, and a test checks the key isn't in it.
-- **A directory of the old layout (`graph.loro`, `device.key`) is converted on
-  first open** and the old files renamed `*.migrated`, not deleted. It is built
-  in a staging file and renamed, so a crash leaves no half-made graph.
+- **A directory with `graph.loro` and no `graph.quiddity` is refused**
+  (`StoreError::OldLayout`), not `Missing`: the app and `init` make a graph
+  where one is missing, which would hide the old one. 0.1.0 converts it.
 - **A claim is only ever about what is already durable.** `Store` keeps the
   version the file is known to hold (`durable`, set by `load` and after each
   successful write), and a save records *that* (`record_stored_at`), not the
@@ -300,8 +290,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **`Blobs` is the bytes of the graph's binaries**, kept in the graph's file by
   `blob_store`. Hashes are BLAKE3. `get` checks `has` first so that an absent
   blob is `Missing`, not a store error. `Blobs::open` makes the file if there is
-  none (so it may be opened before the graph is), and moves in an old `blobs/`
-  directory. It opens the file through a `Store` whose
+  none (so it may be opened before the graph is). It opens the file through a `Store` whose
   keyring is never asked: the blobs don't need the device's key, so it takes none. Anything `put` is tagged in name only: no tags are kept.
 - **Export and import of files are `Blobs::export_assets` and `import_assets`**,
   called by the CLI after the Markdown's. Core does the Markdown and knows
@@ -319,9 +308,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   what a serving node saved since. The old store's lock stopped that by
   accident, and nothing does now. The empty file is built in: `has` is always
   true for it and `stored` never lists it. **The ledger is the `unreferenced`
-  table**, saved whole in one transaction, and a text `unreferenced-blobs.txt`
-  from before is taken in on the first load (existing rows win, being the later
-  sighting) and set aside; a row or a line that can't be read only starts that
+  table**, saved whole in one transaction; a row that can't be read only starts that
   file's clock again. A file goes
   only when unreferenced now, unreferenced for the grace, *and* first seen
   unreferenced at a version `compaction_point` includes; no compaction point,

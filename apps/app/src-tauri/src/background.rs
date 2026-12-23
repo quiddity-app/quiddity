@@ -98,7 +98,7 @@ pub async fn sync_in(
     blobs: bool,
 ) -> Result<Outcome, Error> {
     sync_in_with(data_dir, config_dir, timeout, async |session, running| {
-        crate::start(session, running, blobs).await;
+        crate::start(session, running, blobs);
     })
     .await
 }
@@ -242,7 +242,7 @@ pub async fn sync_once(
     blobs: bool,
 ) -> Result<Outcome, Error> {
     sync_with(dir, keys, timeout, async |session, running| {
-        crate::start(session, running, blobs).await;
+        crate::start(session, running, blobs);
     })
     .await
 }
@@ -520,7 +520,7 @@ mod tests {
         // B is lent by a run that keeps binaries; C by one that doesn't (a
         // metered network), which a window couldn't use for files.
         let b = Session::open(&graphs.join("B"), Keyring::new(&config)).unwrap();
-        b.keep_blobs().await.unwrap();
+        b.keep_blobs().unwrap();
         let c = Session::open(&graphs.join("C"), Keyring::new(&config)).unwrap();
         for session in [b, c] {
             process::lend(Live {

@@ -247,8 +247,8 @@ impl Session {
     /// keep them: it gives them to the devices that may connect, and fetches
     /// those the graph names that it lacks, once it is on the network. Call it
     /// before putting the peer on the network.
-    pub async fn keep_blobs(&self) -> Result<(), Error> {
-        let blobs = quiddity_node::blobs::Blobs::open(self.store.dir()).await?;
+    pub fn keep_blobs(&self) -> Result<(), Error> {
+        let blobs = quiddity_node::blobs::Blobs::open(self.store.dir())?;
         self.peer.set_blobs(blobs);
         Ok(())
     }
@@ -1042,7 +1042,7 @@ mod tests {
     async fn a_file_is_kept_by_its_hash() {
         let dir = tempfile::tempdir().unwrap();
         let session = open(dir.path()).unwrap();
-        session.keep_blobs().await.unwrap();
+        session.keep_blobs().unwrap();
         let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
 
         let hash = session.put_blob(bytes.clone()).await.unwrap();
@@ -1079,7 +1079,7 @@ mod tests {
 
         let (home_dir, guest_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let home = open(home_dir.path()).unwrap();
-        home.keep_blobs().await.unwrap();
+        home.keep_blobs().unwrap();
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 249) as u8).collect();
         let hash = home.put_blob(bytes.clone()).await.unwrap();
 
@@ -1107,7 +1107,7 @@ mod tests {
             Allowed::Only(HashSet::new()),
             key.public().to_string(),
         );
-        let guest_blobs = Blobs::open(guest_dir.path()).await.unwrap();
+        let guest_blobs = Blobs::open(guest_dir.path()).unwrap();
         guest.set_blobs(guest_blobs.clone());
         let guest_server = quiddity_node::serve(&guest, key, local()).await.unwrap();
 

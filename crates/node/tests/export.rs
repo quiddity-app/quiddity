@@ -38,7 +38,7 @@ fn listing(dir: &Path) -> Vec<String> {
 #[tokio::test]
 async fn export_writes_each_file_once_and_counts_what_is_missing() {
     let (store, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let blobs = Blobs::open(store.path()).await.unwrap();
+    let blobs = Blobs::open(store.path()).unwrap();
     let graph = Graph::new();
     let cat = describe(&graph, "cat.png", b"cat bytes");
     // The same bytes under another name make another entity, one file.
@@ -73,7 +73,7 @@ async fn export_writes_each_file_once_and_counts_what_is_missing() {
 #[tokio::test]
 async fn export_makes_no_directory_when_there_is_nothing_to_put_in_it() {
     let (store, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let blobs = Blobs::open(store.path()).await.unwrap();
+    let blobs = Blobs::open(store.path()).unwrap();
     let graph = Graph::new();
     assert_eq!(
         blobs.export_assets(&graph, out.path()).await.unwrap(),
@@ -113,7 +113,7 @@ async fn import_keeps_only_files_named_for_their_own_hash() {
     )
     .unwrap();
 
-    let blobs = Blobs::open(store.path()).await.unwrap();
+    let blobs = Blobs::open(store.path()).unwrap();
     let done = blobs.import_assets(from.path()).await.unwrap();
     let mut skipped = vec![
         format!("{damaged}.png"),
@@ -170,7 +170,7 @@ async fn files_survive_an_export_and_an_import_with_the_command_line() {
 
     let store = common::store(&a);
     let graph = store.init(false).unwrap();
-    let blobs = Blobs::open(&a).await.unwrap();
+    let blobs = Blobs::open(&a).unwrap();
     let asset = describe(&graph, "data.bin", &bytes);
     describe(&graph, "elsewhere.txt", b"on another device");
     blobs.put(bytes.clone()).await.unwrap();
@@ -201,7 +201,7 @@ async fn files_survive_an_export_and_an_import_with_the_command_line() {
     assert_eq!(assets.len(), 2);
     assert_eq!(assets[0], asset);
 
-    let blobs = Blobs::open(&b).await.unwrap();
+    let blobs = Blobs::open(&b).unwrap();
     assert_eq!(blobs.get(Hash::new(&bytes)).await.unwrap().to_vec(), bytes);
     assert!(!blobs.has(Hash::new(b"on another device")).await.unwrap());
     blobs.shutdown().await.unwrap();
@@ -214,17 +214,25 @@ fn fail(command: &mut Command) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// A graph that has a file in it and a blob store that can't be opened, so
-/// that exporting it writes the entities and then fails on the file. The old
-/// `blobs/` directory beside the graph is read when the blobs are opened, and
-/// one whose database is not a database stops that.
+/// A graph that has a file in it whose bytes have rotted, so that exporting it
+/// writes the entities and then fails on the file, which no longer matches its
+/// hash.
 fn graph_whose_files_cannot_be_read(dir: &Path) {
     let store = common::store(dir);
     let graph = store.init(false).unwrap();
-    describe(&graph, "data.bin", b"some bytes");
+    let bytes = b"some bytes";
+    describe(&graph, "data.bin", bytes);
     store.save(&graph).unwrap();
-    fs::create_dir(dir.join("blobs")).unwrap();
-    fs::write(dir.join("blobs/blobs.db"), "not a database").unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let blobs = Blobs::open(dir).unwrap();
+        blobs.put(bytes.to_vec()).await.unwrap();
+        blobs.shutdown().await.unwrap();
+    });
+    let db = rusqlite::Connection::open(dir.join("graph.quiddity")).unwrap();
+    let rotted = db
+        .execute("UPDATE blob SET data = zeroblob(size)", [])
+        .unwrap();
+    assert_eq!(rotted, 1);
 }
 
 /// An export that can't write the files of its binaries is not left behind,
@@ -288,7 +296,7 @@ async fn a_running_node_exports_its_files_over_an_earlier_export() {
     let bytes = b"the file".to_vec();
     let store = common::store(&graph_dir);
     let graph = store.init(false).unwrap();
-    let blobs = Blobs::open(&graph_dir).await.unwrap();
+    let blobs = Blobs::open(&graph_dir).unwrap();
     let asset = describe(&graph, "data.bin", &bytes);
     blobs.put(bytes.clone()).await.unwrap();
     store.save(&graph).unwrap();

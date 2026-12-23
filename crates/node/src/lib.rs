@@ -19,7 +19,6 @@ pub mod events;
 pub mod gc;
 pub mod history_blobs;
 pub mod keyring;
-pub mod legacy_blobs;
 mod link_new;
 pub mod mcp;
 pub mod places;
@@ -144,6 +143,11 @@ pub enum StoreError {
     /// There is no graph to load: `init` makes one.
     #[error("{} holds no graph: create one with `init`", .0.display())]
     Missing(PathBuf),
+    /// A graph from before it was one file, which 0.1.0 was the last to read.
+    #[error(
+        "{} holds a graph from before 0.1.0, as graph.loro, which this build can't read: open it once with 0.1.0, which converts it", .0.display()
+    )]
+    OldLayout(PathBuf),
     /// A file is there, but it isn't a graph this build can read.
     #[error("{} is not a graph this build can read: {}", .0.display(), .1)]
     Unreadable(PathBuf, String),
@@ -2602,7 +2606,7 @@ mod tests {
             .unwrap();
         let peer = Peer::new(graph, Allowed::Any, "me");
         let dir = tempfile::tempdir().unwrap();
-        peer.set_blobs(blobs::Blobs::open(dir.path()).await.unwrap());
+        peer.set_blobs(blobs::Blobs::open(dir.path()).unwrap());
         let day = Duration::from_hours(24);
 
         // Nothing is old enough yet, and the first sight starts the clock.
@@ -2647,7 +2651,7 @@ mod tests {
             .unwrap();
         let peer = Peer::new(graph, Allowed::Any, "me");
         let dir = tempfile::tempdir().unwrap();
-        peer.set_blobs(blobs::Blobs::open(dir.path()).await.unwrap());
+        peer.set_blobs(blobs::Blobs::open(dir.path()).unwrap());
         let writer = tokio::spawn(write_on_change(peer.clone()));
         let written = |peer: &Peer| peer.graph().commits().iter().all(|c| c.content.is_some());
         let before = peer.graph().commits().len();

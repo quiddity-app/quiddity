@@ -3,9 +3,7 @@
 //! The graph names a binary by hash and describes it in text; the bytes live
 //! here, in the graph's own file, in iroh-blobs' storage protocol served from
 //! `SQLite` ([`crate::blob_store`]), so that devices can exchange them on
-//! iroh-blobs' own protocol. Every device keeps every blob for now. A graph
-//! from before the file held them has its `blobs/` directory moved in when the
-//! store is first opened ([`crate::legacy_blobs`]).
+//! iroh-blobs' own protocol. Every device keeps every blob for now.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -20,7 +18,6 @@ use iroh_blobs::provider::events::{
 use quiddity_core::{Graph, Index};
 
 use crate::blob_store::{self, SqliteBlobs};
-use crate::legacy_blobs;
 use crate::store::Store;
 
 pub use iroh_blobs::Hash;
@@ -73,16 +70,12 @@ pub struct Blobs {
 }
 
 impl Blobs {
-    /// Opens the blob store in a graph's file, creating the file if need be,
-    /// and moves in the blobs of an old `blobs/` directory beside it. The graph
-    /// is named as [`Store::new`] takes it: a directory, or the file.
-    pub async fn open(graph_dir: &Path) -> Result<Self, BlobError> {
+    /// Opens the blob store in a graph's file, creating the file if need be.
+    /// The graph is named as [`Store::new`] takes it: a directory, or the file.
+    /// It starts a task, so it panics outside a Tokio runtime.
+    pub fn open(graph_dir: &Path) -> Result<Self, BlobError> {
         let graph = Store::file_only(graph_dir);
         let store = blob_store::open(&graph).map_err(BlobError::store)?;
-        // A graph named by its file has no directory of an older layout.
-        if let Some(dir) = graph.legacy_dir() {
-            legacy_blobs::adopt(dir, &store).await?;
-        }
         Ok(Self { store })
     }
 
@@ -267,14 +260,14 @@ mod tests {
     #[tokio::test]
     async fn bytes_are_kept_by_their_hash() {
         let tmp = tempfile::tempdir().unwrap();
-        let blobs = Blobs::open(tmp.path()).await.unwrap();
+        let blobs = Blobs::open(tmp.path()).unwrap();
         let hash = blobs.put(&b"hello"[..]).await.unwrap();
         assert_eq!(hash, Hash::new(b"hello"));
         assert_eq!(blobs.put(&b"hello"[..]).await.unwrap(), hash);
         assert_eq!(&blobs.get(hash).await.unwrap()[..], b"hello");
         blobs.shutdown().await.unwrap();
 
-        let again = Blobs::open(tmp.path()).await.unwrap();
+        let again = Blobs::open(tmp.path()).unwrap();
         assert!(again.has(hash).await.unwrap());
         assert_eq!(&again.get(hash).await.unwrap()[..], b"hello");
     }
@@ -292,7 +285,7 @@ mod tests {
         let hash = Hash::new(b"hello");
         std::fs::write(outside.join(hash.to_string()), b"hello").unwrap();
         symlink(&outside, from.join("assets")).unwrap();
-        let blobs = Blobs::open(&tmp.path().join("store")).await.unwrap();
+        let blobs = Blobs::open(&tmp.path().join("store")).unwrap();
         let done = blobs.import_assets(&from).await.unwrap();
         assert_eq!(done, Imported::default());
         assert!(!blobs.has(hash).await.unwrap());
@@ -304,7 +297,7 @@ mod tests {
     #[tokio::test]
     async fn empty_and_large_blobs_round_trip() {
         let tmp = tempfile::tempdir().unwrap();
-        let blobs = Blobs::open(tmp.path()).await.unwrap();
+        let blobs = Blobs::open(tmp.path()).unwrap();
         for len in [0usize, 1, 16 * 1024, 5 * 1024 * 1024 + 3] {
             let data: Vec<u8> = (0..len)
                 .map(|i| u8::try_from(i * 31 % 251).unwrap())
@@ -318,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn a_missing_blob_is_reported_as_missing() {
         let tmp = tempfile::tempdir().unwrap();
-        let blobs = Blobs::open(tmp.path()).await.unwrap();
+        let blobs = Blobs::open(tmp.path()).unwrap();
         let hash = Hash::new(b"absent");
         assert!(!blobs.has(hash).await.unwrap());
         assert!(matches!(blobs.get(hash).await, Err(BlobError::Missing(h)) if h == hash));
