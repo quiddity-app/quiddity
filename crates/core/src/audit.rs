@@ -224,28 +224,26 @@ impl Graph {
                     None => audit.untimed += 1,
                 }
                 if structure || !entities.is_empty() {
-                    events.push(Event {
+                    let event = Event {
                         node,
                         counter,
                         ops,
                         at,
                         entities,
                         structure,
-                    });
+                    };
+                    events.push((change.lamport, event));
                 }
                 counter = until;
             }
             nodes.push(audit);
         }
-        // Newest first, the untimed last, ties in a fixed order.
-        events.sort_by(|a, b| {
-            (b.at.is_some(), b.at, b.node, b.counter).cmp(&(
-                a.at.is_some(),
-                a.at,
-                a.node,
-                a.counter,
-            ))
-        });
+        // Newest first, the untimed last. Times are to the second, so within
+        // one the Lamport clock says which came after which: a change made on
+        // top of another has the higher. The node only fixes the order of
+        // changes that knew nothing of each other.
+        events.sort_by_key(|(lamport, e)| std::cmp::Reverse((e.at, *lamport, e.node)));
+        let events: Vec<Event> = events.into_iter().map(|(_, event)| event).collect();
 
         let mut by_entity: BTreeMap<BlockId, EntityAudit> = BTreeMap::new();
         let fresh = |entity| EntityAudit {
@@ -505,6 +503,32 @@ mod tests {
 
     /// A commit that touched one entity is counted for it while it is kept,
     /// and not once tidying has folded it.
+    #[test]
+    fn a_change_made_on_top_of_another_in_the_same_second_is_the_newer() {
+        // Whichever of the two nodes sorts first.
+        for (first, second) in [(1, 2), (2, 1)] {
+            let graph = Graph::new_as(NodeId::new(first));
+            let a = graph.create_block(None, None, "A").unwrap();
+            graph.doc().set_next_commit_timestamp(1_000_000_000);
+            graph.commit();
+            let other = Graph::new_as(NodeId::new(second));
+            other
+                .import(&graph.updates_since(&Version::default()).unwrap())
+                .unwrap();
+            other.commit();
+            other.set_text(a, "A edited").unwrap();
+            other.doc().set_next_commit_timestamp(1_000_000_000);
+            other.commit();
+
+            let events = other.audit().events;
+            assert_eq!(events[0].at, events[1].at, "the times say nothing");
+            assert_eq!(
+                events.iter().map(|e| e.node.get()).collect::<Vec<_>>(),
+                [second, first]
+            );
+        }
+    }
+
     #[test]
     fn a_kept_commit_counts_for_its_entity() {
         let main = Graph::new_as(NodeId::new(1));
