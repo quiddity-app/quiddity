@@ -8,6 +8,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **`Peer::tidy` merges duplicates and tells connected devices.** `serve`
   calls it, then saves, shortly after every change (debounced 500 ms).
   Devices don't have to merge for themselves to get the result.
+  **It only says the order**: `merge_arrivals`, `record_history`, then
+  `fold_history`, each of which does one of them and knows nothing of the rest.
 - **`serve` saves as changes arrive**, not only on Ctrl-C. The CLI test
   kills the server outright to check that.
 - **`serve --export DIR` exports on SIGUSR1** (unix), from the live graph in

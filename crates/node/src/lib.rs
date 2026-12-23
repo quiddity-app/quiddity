@@ -1469,12 +1469,24 @@ impl Peer {
         self.presence_changed();
     }
 
+    /// Puts the graph in order after a change: merges duplicates, records this
+    /// device's commits, then folds away old ones. Returns whether a merge
+    /// moved anything.
+    ///
+    /// The order matters: a merge is a change of this device's, so it is
+    /// recorded with the rest, and what has just been recorded is there for
+    /// folding to weigh up.
+    pub fn tidy(&self) -> Result<bool, quiddity_core::Error> {
+        let moved = self.merge_arrivals()?;
+        self.record_history(&[])?;
+        self.fold_history()?;
+        Ok(moved)
+    }
+
     /// Merges duplicate entities that arrived from different devices, and
     /// sends the merge on to connected devices. Returns whether anything
-    /// moved. It also records this device's commits and folds away those that
-    /// are old enough and that every active device has stored (the folds are
-    /// sent with whatever is published next, like the commits).
-    pub fn tidy(&self) -> Result<bool, quiddity_core::Error> {
+    /// moved.
+    fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
         let moved = {
             let _merging = self
@@ -1488,13 +1500,19 @@ impl Peer {
             debug!("merged duplicates");
             self.changed();
         }
-        self.record_history(&[])?;
-        let folded = self.inner.tidier.tidy(graph, self.device())?;
+        Ok(moved)
+    }
+
+    /// Folds away the commits that are old enough and that every active device
+    /// has stored, and has the graph saved if there were any. The folds are
+    /// sent with whatever is published next, like the commits.
+    fn fold_history(&self) -> Result<(), quiddity_core::Error> {
+        let folded = self.inner.tidier.tidy(self.graph(), self.device())?;
         if folded > 0 {
             debug!(folded, "folded old commits");
             bump(&self.inner.changes);
         }
-        Ok(moved)
+        Ok(())
     }
 
     /// Cuts and records the commits of this device's changes that none has
@@ -2324,6 +2342,45 @@ mod tests {
         assert!(!peer.tidy().unwrap());
         assert_eq!(*peer.subscribe().borrow(), seen);
         assert_eq!(peer.graph().commits().len(), 1);
+    }
+
+    /// Tidying folds what the rules allow, once it is old enough by this
+    /// device's clock, and has the graph saved when it does.
+    #[tokio::test(start_paused = true)]
+    async fn tidying_folds_old_commits_and_saves() {
+        use quiddity_core::Session;
+        let graph = Graph::new_as(NodeId::new(1));
+        let block = graph.create_block(None, None, "one").unwrap();
+        for text in ["two", "three"] {
+            graph.commit();
+            for commit in graph
+                .cut_commits(graph.node_id(), Session::Continues, Timestamp::now())
+                .unwrap()
+            {
+                graph.record_commit(&commit).unwrap();
+            }
+            graph.set_text(block, text).unwrap();
+        }
+        graph.commit();
+        graph
+            .vouch_for("them", &graph.version(), Timestamp::now())
+            .unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        // The first go records what is left, and starts the commits' clocks.
+        peer.tidy().unwrap();
+        let before = peer.graph().commits().len();
+        let changes = peer.subscribe();
+        peer.tidy().unwrap();
+        assert_eq!(peer.graph().commits().len(), before, "too new to fold");
+        assert!(!changes.has_changed().unwrap());
+
+        peer.graph()
+            .vouch_for("them", &peer.graph().version(), Timestamp::now())
+            .unwrap();
+        tokio::time::advance(Duration::from_hours(48)).await;
+        peer.tidy().unwrap();
+        assert!(peer.graph().commits().len() < before);
+        assert!(changes.has_changed().unwrap());
     }
 
     /// A horizon is recorded for a connected device, and again only once it
