@@ -176,7 +176,7 @@ one place the menu leads for the app itself**: it links the entrypoints with
 `in: "settings"` (Devices) and About under The app, with `in: "stats"` (Graph
 counts, Virtual entities, Audit log) under Stats and `in: "debugging"` (Sync, Consistency
 check) under Debugging, so a new page of that kind goes in `nav.ts` (the Go menu
-in `menu.rs` too: a test holds them together) and gets a line in `purposes`, not
+in `menu.rs` too: a test holds them together) with its `purpose`, not
 a menu item. **Check for Updates is a button on Settings**, drawn once the shell has
 said it can update. It needs no
 graph and is drawn at export time, as About is. About is a plain link to `/about/`
@@ -184,18 +184,24 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
 `scripts/licenses.mjs` writes into `public/` (`dev` and `build` run it through
 `pnpm ui notices`) and which is not committed (`docs/Licences.md`).
 
+- **`panes` in `lib/nav.ts` is the list of what the right pane shows about the
+  main entity**, with the address's parameter for each and the menu's words. A
+  new one is a line there and its component in `drawn` (`right-pane.tsx`), which
+  won't compile without it. A page or pane may say what `Capability` it `needs`, and
+  then `useOffered` leaves it out where there is none. **Its address is still
+  recognised**, so a link written elsewhere goes to the page, not home.
 - **Delete asks first**, inline as in All entities, with Cancel focused.
   **Confirming navigates away first and deletes once `main` has left the
   entity** (`leaving`): deleting under the main pane would have `graph.entity` fail
   and the page flashes its error boundary.
-- **Show Page Graph** toggles `View.pageGraph` (`pagegraph=1` in the URL), which
+- **Show Page Graph** toggles the `page-graph` pane (`View.panes`, `pagegraph=1` in the URL), which
   `RightPane` draws above the open cards as `PageGraph` for `main`. **It draws
   with the graph view's `draw` and `persist: false`**, so it neither restores nor
   overwrites the whole graph's remembered layout; `highlight(id)` picks out the
   entity (`--graph-current`, and `aria-current` on its link). The entities
   are `pageGraph` in `lib/page-graph.ts` (`docs/Page graph.md`). The sr-only links
   have no size, so a test focuses one and presses Enter.
-- **Show Entity History** toggles `View.entityHistory` (`history=1`), which
+- **Show Entity History** toggles the `entity-history` pane (`history=1`), which
   `RightPane` draws below the page graph as `EntityHistory`, from
   `entityAudit(id)` (`Graph::entity_audit`): all of that entity's retained
   changes, not capped at `EVENT_LIMIT`. It scans the whole op log, as the page

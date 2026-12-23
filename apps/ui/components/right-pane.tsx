@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 
 import Link from 'next/link';
 
@@ -12,6 +12,9 @@ import { useView } from './use-view';
 import { ErrorLine, iconButtonClass, paneHeading } from './ui';
 
 import type { EntityId } from '@/lib/model';
+
+import { useOffered } from '@/lib/capabilities';
+import { panes, type Pane } from '@/lib/nav';
 
 /**
  * The header is outside the region that suspends, so a card can always be
@@ -71,17 +74,27 @@ function Secondary({ id }: Readonly<{ id: EntityId }>) {
   );
 }
 
+/** What draws each pane, given the main entity. */
+const drawn: Record<Pane, ComponentType<{ id: EntityId }>> = {
+  'page-graph': PageGraph,
+  'entity-history': EntityHistory,
+};
+
 export function RightPane() {
-  const { main, open, pageGraph, entityHistory, toAllClosed } = useView();
-  const graph = main !== null && pageGraph === true;
-  const history = main !== null && entityHistory === true;
-  if (open.length === 0 && !graph && !history) {
+  const { main, open, panes: asked, toAllClosed } = useView();
+  const offered = useOffered(panes);
+  const shown =
+    main === null ? [] : offered.filter(({ pane }) => asked.includes(pane));
+  if (open.length === 0 && shown.length === 0) {
     return null;
   }
   return (
     <>
-      {graph && <PageGraph id={main} />}
-      {history && <EntityHistory id={main} />}
+      {main !== null &&
+        shown.map(({ pane }) => {
+          const Shown = drawn[pane];
+          return <Shown key={pane} id={main} />;
+        })}
       {open.length > 0 && (
         <>
           <div className="flex items-center justify-between px-3 py-2">

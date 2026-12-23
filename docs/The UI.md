@@ -5,6 +5,7 @@
 	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, [[All entities]], and the [[Graph view]]. The More menu's Settings page leads to the rest, such as Devices, where another device is added. [[Settings page]] [[Add a device]] [[Menus]] The action strip also holds a cloud with a coloured dot, which says how this device stands with the others. [[Sync status]]
 	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side.
 	- Open secondaries on the right, each its own card.
+	- The app's own pages, and what the right pane can show about the current entity, are two lists in `lib/nav.ts` (`pages` and `panes`), which the sidebar, the More menu, Settings and the right pane are drawn from. A page or pane can name a capability it needs, and isn't listed where there is none, though its address still works. None does yet. [[The shell]]
 - Back and forward
 	- Alt-Left and Alt-Right, or Cmd/Ctrl-`[` and Cmd/Ctrl-`]`, step back and forward through what the main pane has shown. They work wherever the focus is except in an editor or text field, where Alt-Left and Alt-Right move by word and Cmd/Ctrl-`[` and `]` indent.
 	- Only the main pane moves. The side panel stays as it is, and opening, closing or reordering its cards is never a step.

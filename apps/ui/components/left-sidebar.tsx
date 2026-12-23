@@ -12,6 +12,7 @@ import { paneHeading } from './ui';
 
 import type { EntityRef } from '@/lib/model';
 
+import { useOffered } from '@/lib/capabilities';
 import { entrypoints } from '@/lib/nav';
 import { useRecents } from '@/lib/recents';
 import { useDeferredRead, useRead } from '@/lib/use-graph';
@@ -62,28 +63,29 @@ function Favourites() {
   return <Items items={useDeferredRead((g) => g.favourites(), [])} />;
 }
 
-const sidebarEntrypoints = entrypoints.filter((e) => e.in === 'sidebar');
-
 function Entrypoints() {
   const pathname = usePathname();
   const { main } = useView();
+  const offered = useOffered(entrypoints);
   return (
     <ul>
-      {sidebarEntrypoints.map(({ title, href }) => {
-        const here = !main && pathname.startsWith(href.slice(0, -1));
-        return (
-          <li key={href}>
-            <Link
-              href={href}
-              className={`block truncate rounded px-2 py-1 text-sm coarse:py-3 hover:bg-surface-hover ${
-                here ? 'bg-surface-hover font-medium' : ''
-              }`}
-            >
-              {title}
-            </Link>
-          </li>
-        );
-      })}
+      {offered
+        .filter((e) => e.in === 'sidebar')
+        .map(({ title, href }) => {
+          const here = !main && pathname.startsWith(href.slice(0, -1));
+          return (
+            <li key={href}>
+              <Link
+                href={href}
+                className={`block truncate rounded px-2 py-1 text-sm coarse:py-3 hover:bg-surface-hover ${
+                  here ? 'bg-surface-hover font-medium' : ''
+                }`}
+              >
+                {title}
+              </Link>
+            </li>
+          );
+        })}
     </ul>
   );
 }

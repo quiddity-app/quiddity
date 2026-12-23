@@ -51,7 +51,7 @@ function History({ id }: Readonly<{ id: EntityId }>) {
 }
 
 /**
- * The right pane's audit log of the main entity (`View.entityHistory`): the
+ * The right pane's audit log of the main entity (`View.panes`): the
  * history of it that the graph retains (`Graph::entity_audit`). The header sits outside the region that
  * suspends so it can always be closed.
  */
@@ -65,7 +65,7 @@ export function EntityHistory({ id }: Readonly<{ id: EntityId }>) {
       <header className="flex items-center gap-1 px-3 py-0.5">
         <h2 className={`${paneHeading} min-w-0 flex-1`}>Entity history</h2>
         <Link
-          href={view.toggleEntityHistory()}
+          href={view.togglePane('entity-history')}
           className={iconButtonClass}
           aria-label="Close entity history"
         >

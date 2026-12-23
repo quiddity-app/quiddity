@@ -13,11 +13,10 @@ import { Button, iconButtonClass } from './ui';
 import type { EntityId } from '@/lib/model';
 
 import { listenToMenu, setEntityOpen } from '@/lib/menu';
-import { entrypoints } from '@/lib/nav';
+import { useOffered } from '@/lib/capabilities';
+import { entrypoints, panes } from '@/lib/nav';
 import { checkForUpdateNow } from '@/lib/updates';
 import { useGraph, useRead } from '@/lib/use-graph';
-
-const menuEntrypoints = entrypoints.filter((e) => e.in === 'menu');
 
 const itemClass =
   'block w-full truncate rounded px-3 py-1.5 text-left text-sm hover:bg-surface-hover focus:bg-surface-hover disabled:text-ink-muted disabled:hover:bg-transparent coarse:py-3';
@@ -33,6 +32,8 @@ export function MoreMenu() {
   const router = useRouter();
   const graph = useGraph();
   const view = useView();
+  const pages = useOffered(entrypoints).filter((e) => e.in === 'menu');
+  const offeredPanes = useOffered(panes);
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<EntityId | null>(null);
   // An entity that has been confirmed, and is deleted once the page has left it.
@@ -126,7 +127,7 @@ export function MoreMenu() {
           aria-label="More"
           className="absolute right-0 top-full z-(--z-overlay) mt-1 min-w-48 rounded-lg border border-border bg-surface p-1 shadow-overlay"
         >
-          {menuEntrypoints.map(({ title, href }) => (
+          {pages.map(({ title, href }) => (
             <Link
               key={href}
               href={href}
@@ -139,30 +140,21 @@ export function MoreMenu() {
               {title}
             </Link>
           ))}
-          <button
-            type="button"
-            role="menuitem"
-            disabled={main === null}
-            className={itemClass}
-            onClick={() => {
-              setOpen(false);
-              router.push(view.togglePageGraph());
-            }}
-          >
-            {view.pageGraph ? 'Hide Page Graph' : 'Show Page Graph'}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={main === null}
-            className={itemClass}
-            onClick={() => {
-              setOpen(false);
-              router.push(view.toggleEntityHistory());
-            }}
-          >
-            {view.entityHistory ? 'Hide Entity History' : 'Show Entity History'}
-          </button>
+          {offeredPanes.map(({ pane, title }) => (
+            <button
+              key={pane}
+              type="button"
+              role="menuitem"
+              disabled={main === null}
+              className={itemClass}
+              onClick={() => {
+                setOpen(false);
+                router.push(view.togglePane(pane));
+              }}
+            >
+              {view.panes.includes(pane) ? `Hide ${title}` : `Show ${title}`}
+            </button>
+          ))}
           <button
             type="button"
             role="menuitem"

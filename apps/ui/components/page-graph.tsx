@@ -86,7 +86,7 @@ export function PageGraph({ id }: Readonly<{ id: EntityId }>) {
       <header className="flex items-center gap-1 px-3 py-0.5">
         <h2 className={`${paneHeading} min-w-0 flex-1`}>Page graph</h2>
         <Link
-          href={view.togglePageGraph()}
+          href={view.togglePane('page-graph')}
           className={iconButtonClass}
           aria-label="Close page graph"
         >

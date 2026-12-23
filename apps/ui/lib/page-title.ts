@@ -1,17 +1,11 @@
-import { ABOUT_PATH, entrypoints } from './nav';
+import { pages } from './nav';
 
 const APP_NAME = 'Quiddity';
 
 /** Where the title of the page shown comes from, when it isn't an entity's. */
 export function appPageName(pathname: string): string | undefined {
   const path = pathname.endsWith('/') ? pathname : `${pathname}/`;
-  if (path === ABOUT_PATH) {
-    return 'About';
-  }
-  if (path === '/disambiguate/') {
-    return 'Disambiguation';
-  }
-  return entrypoints.find((e) => e.href === path)?.title;
+  return pages.find((e) => e.href === path)?.title;
 }
 
 /**
