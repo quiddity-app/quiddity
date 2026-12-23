@@ -43,7 +43,7 @@ struct Pipe {
 impl Pipe {
     fn send(&mut self, message: &Message) {
         let mut framed = Vec::new();
-        write_frame(&mut framed, &message.encode());
+        write_frame(&mut framed, &message.encode()).unwrap();
         self.frames.push_back(framed);
     }
 }

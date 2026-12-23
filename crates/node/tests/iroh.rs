@@ -14,6 +14,7 @@ use iroh::{Endpoint, EndpointAddr, RelayMode};
 use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, ensure_journal};
 use quiddity_node::events::Level;
 use quiddity_node::{ALPN, Allowed, ConnectedDevice, Peer, SyncState};
+use quiddity_sync::{Message, Session, write_frame};
 
 /// A peer listening on localhost only: no relays, no address lookup.
 async fn listen(peer: &Peer) -> (Router, EndpointAddr) {
@@ -263,6 +264,110 @@ async fn a_device_holding_another_graph_is_refused() {
 
     one_router.shutdown().await.unwrap();
     two_router.shutdown().await.unwrap();
+}
+
+/// A device that says each of these, in order, and then nothing more.
+#[derive(Debug, Clone)]
+struct Says(Vec<Message>);
+
+impl ProtocolHandler for Says {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let (mut send, _recv) = connection.accept_bi().await?;
+        for message in &self.0 {
+            let mut framed = Vec::new();
+            write_frame(&mut framed, &message.encode()).unwrap();
+            send.write_all(&framed).await.unwrap();
+        }
+        connection.closed().await;
+        Ok(())
+    }
+}
+
+/// A device that takes its time over every connection.
+#[derive(Debug, Clone)]
+struct Slow(Peer);
+
+impl ProtocolHandler for Slow {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        self.0.accept(connection).await
+    }
+}
+
+/// How a one-off sync with `handler` ends for `peer`, which counts a moment's
+/// quiet as the end if nothing is owed.
+async fn sync_once(
+    peer: &Peer,
+    handler: impl ProtocolHandler,
+    stalled: Duration,
+) -> Result<(), quiddity_node::Error> {
+    let bind = || {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .unwrap()
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+    };
+    let (ours, theirs) = (bind().await.unwrap(), bind().await.unwrap());
+    let addr = EndpointAddr::new(theirs.id()).with_ip_addr(theirs.bound_sockets()[0]);
+    let router = Router::builder(theirs).accept(ALPN, handler).spawn();
+    peer.set_stalled_timeout(stalled);
+    let result = peer
+        .connect(&ours, addr, Some(Duration::from_millis(1)))
+        .await;
+    router.shutdown().await.unwrap();
+    result
+}
+
+/// A device that goes quiet while it owes something hasn't synced, and the
+/// error says what is missing.
+#[tokio::test]
+async fn a_quiet_device_is_not_a_synced_one() {
+    let theirs = Graph::new();
+    theirs.create_block(None, None, "never sent").unwrap();
+    theirs.commit();
+    let hello = |graph: &Graph| Session::new("them").hello(graph);
+    let stalled = Duration::from_millis(300);
+    let device = || Peer::new(Graph::blank(), Allowed::Any, "us");
+
+    let nothing = sync_once(&device(), Says(Vec::new()), stalled).await;
+    assert!(
+        matches!(nothing, Err(quiddity_node::Error::Silent)),
+        "{nothing:?}"
+    );
+    let promised = sync_once(&device(), Says(vec![hello(&theirs)]), stalled).await;
+    assert!(
+        matches!(promised, Err(quiddity_node::Error::Unfinished)),
+        "{promised:?}"
+    );
+    // It has nothing we lack, but never says that it has read what it was sent.
+    let unread = sync_once(&device(), Says(vec![hello(&Graph::blank())]), stalled).await;
+    assert!(
+        matches!(unread, Err(quiddity_node::Error::Unconfirmed)),
+        "{unread:?}"
+    );
+}
+
+/// A device that is slower than the quiet that ends a sync is waited for,
+/// and what each side had has arrived by the time the sync is over.
+#[tokio::test]
+async fn a_slow_device_is_waited_for() {
+    let node = Peer::new(Graph::new(), Allowed::Any, "node");
+    edit(&node, "from the node");
+    let device = Peer::new(
+        Graph::from_snapshot(&node.graph().snapshot().unwrap()).unwrap(),
+        Allowed::Any,
+        "device",
+    );
+    edit(&node, "the node's news");
+    edit(&device, &"a long page from the device ".repeat(20_000));
+
+    sync_once(&device, Slow(node.clone()), Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(layout(device.graph()).len(), 3);
+    assert_eq!(layout(device.graph()), layout(node.graph()));
 }
 
 #[tokio::test]
