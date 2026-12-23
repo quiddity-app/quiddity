@@ -17,10 +17,33 @@ import { recordVisit } from '@/lib/recents';
 
 function Visit({ id }: Readonly<{ id: EntityId }>) {
   const { id: canonical, title } = useRead((g) => g.entity(id));
+  const graph = useRead((g) => g.graphId());
   useEffect(() => {
-    recordVisit({ id: canonical, title });
-  }, [canonical, title]);
+    recordVisit(graph, { id: canonical, title });
+  }, [graph, canonical, title]);
   return null;
+}
+
+/** In place of an entity that can't be shown. Mostly it has been deleted: a
+ * link kept elsewhere, or another device's doing while it was open. */
+function Missing({ error }: Readonly<{ error: Error }>) {
+  const gone = error.message.endsWith('is not an entity');
+  return (
+    <div role="alert">
+      <h1 className="text-2xl font-semibold">
+        {gone ? 'This isn’t here' : 'Couldn’t open this'}
+      </h1>
+      {gone ? (
+        <p className="mt-2">
+          It may have been deleted, on this device or another, or be in a
+          different graph. If you have only just deleted it, undo brings it
+          back.
+        </p>
+      ) : (
+        <p className="mt-2 text-danger">{error.message}</p>
+      )}
+    </div>
+  );
 }
 
 export function MainEntity({ id }: Readonly<{ id: EntityId }>) {
@@ -38,12 +61,7 @@ export function MainEntity({ id }: Readonly<{ id: EntityId }>) {
             <Skeleton className="h-4 w-2/3" />
           </div>
         }
-        failed={(error) => (
-          <div role="alert">
-            <h1 className="text-2xl font-semibold">Couldn't open this</h1>
-            <p className="mt-2 text-danger">{error.message}</p>
-          </div>
-        )}
+        failed={(error) => <Missing error={error} />}
       >
         <Visit id={id} />
         <h1 className={pageTitle}>

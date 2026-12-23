@@ -124,7 +124,9 @@ test.describe('an unknown entity', () => {
 
   test('is reported in its own place, not the whole page', async ({ page }) => {
     await page.goto('/entity/?id=nonsense&open=also-nonsense');
-    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByRole('alert').first()).toContainText(
+      'It may have been deleted',
+    );
     await expect(page.getByRole('navigation')).toBeVisible();
   });
 });
@@ -139,6 +141,34 @@ test('recents forget what no longer exists', async ({ page }) => {
   await page.goto('/');
   await expect(recents.getByText('Nothing yet.')).toBeVisible();
   await expect(recents.getByRole('link')).toHaveCount(0);
+});
+
+test('recents are of the graph that is open', async ({ page }) => {
+  const kept = () =>
+    page.evaluate(
+      () =>
+        JSON.parse(localStorage.getItem('quiddity:recents') ?? '[]') as [
+          string,
+          { title: string }[],
+        ][],
+    );
+  // From before they were kept by graph: of nobody knows which.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('quiddity:recents')) {
+      const old = [{ id: '1@1', title: 'From before' }];
+      localStorage.setItem('quiddity:recents', JSON.stringify(old));
+    }
+  });
+  await openEntity(page, 'Reading list');
+  await expect.poll(async () => (await kept()).length).toBe(1);
+  // A reload makes a new graph, with a list of its own.
+  await openEntity(page, 'Quiddity');
+  await expect
+    .poll(async () => (await kept()).map(([, r]) => r.map((e) => e.title)))
+    .toEqual([['Quiddity'], ['Reading list']]);
+  const [first, second] = await kept();
+  expect(first![0]).toMatch(/^qgi_/);
+  expect(second![0]).not.toBe(first![0]);
 });
 
 test('all entities is a table of words and incoming links', async ({

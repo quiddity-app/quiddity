@@ -74,6 +74,14 @@ impl Replica {
         self.view.is_blank()
     }
 
+    /// Which graph this is, as text (`qgi_…`), for what is kept about one graph
+    /// outside it. Undefined in a graph from before graphs had IDs, and in a
+    /// replica that has joined none.
+    #[wasm_bindgen(js_name = graphId)]
+    pub fn graph_id(&self) -> Option<String> {
+        self.view.graph().graph_id().map(|id| id.to_string())
+    }
+
     /// The whole graph, to start another replica from.
     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> {
         Ok(self.view.graph().snapshot().map_err(Error::from)?)

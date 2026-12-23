@@ -14,7 +14,7 @@ import type { EntityRef } from '@/lib/model';
 
 import { entrypoints } from '@/lib/nav';
 import { useRecents } from '@/lib/recents';
-import { useDeferredRead } from '@/lib/use-graph';
+import { useDeferredRead, useRead } from '@/lib/use-graph';
 
 function Section({
   title,
@@ -89,10 +89,10 @@ function Entrypoints() {
 }
 
 /** Recents are kept on this device, so they can outlive what they point at
- * (a different graph, an undone creation): only those still there are shown,
+ * (an entity deleted, or whose creation was undone): only those still there are shown,
  * under their current names. */
 function Recents() {
-  const recents = useRecents();
+  const recents = useRecents(useRead((g) => g.graphId()));
   // Every entity's title, to look up a few: not what an edit waits for.
   const entities = useDeferredRead((g) => g.entities(), []);
   const names = useMemo(
