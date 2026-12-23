@@ -11,22 +11,40 @@ import { useGraph } from '../use-graph';
 
 import type { Facet, Hit } from './facet';
 
-export interface Section {
-  facet: Facet;
+/** How many hits a section starts with, and how many more each time it is asked. */
+const FIRST = 8;
+const MORE = 20;
+
+/** What a facet found. */
+interface Answer {
   hits: Hit[];
+  /** Whether there are hits beyond these. */
+  more: boolean;
 }
 
-/** One facet's hits, or none if it fails: one broken facet mustn't blank the rest. */
+export interface Section extends Answer {
+  facet: Facet;
+}
+
+const NOTHING: Answer = { hits: [], more: false };
+
+/**
+ * One facet's best `limit` hits, or none if it fails: one broken facet mustn't
+ * blank the rest. It is asked for one more than is shown, which says whether
+ * there are more.
+ */
 async function searchFacet(
   facet: Facet,
   query: string,
   graph: ReturnType<typeof useGraph>,
-): Promise<Hit[]> {
+  limit: number,
+): Promise<Answer> {
   try {
-    return await facet.search(query, graph);
+    const hits = await facet.search(query, graph, limit + 1);
+    return { hits: hits.slice(0, limit), more: hits.length > limit };
   } catch (error: unknown) {
     console.error(`Search of ${facet.id} failed`, error);
-    return [];
+    return NOTHING;
   }
 }
 
@@ -35,6 +53,7 @@ async function searchFacet(
  * panel fills in as facets finish and an old answer stays up (rather than
  * flickering empty) until its replacement arrives. Searches again when the
  * graph changes. Empty sections are kept; the panel decides what to show.
+ * `loadMore` lengthens one facet's section, until the query changes.
  *
  * What is typed goes into the box at once: the searching is for the deferred
  * query, which React gets to once the keystroke has been drawn and drops for
@@ -43,16 +62,26 @@ async function searchFacet(
  * has been replaced by then never starts the slow ones at all. Searching is
  * the replica's, in this thread, so what it saves is the work not done.
  */
-export function useSearch(facets: Facet[], query: string): Section[] {
+export function useSearch(
+  facets: Facet[],
+  query: string,
+): { sections: Section[]; loadMore: (facet: Facet) => void } {
   const graph = useGraph();
   const revision = useSyncExternalStore(
     graph.subscribe,
     graph.getRevision,
     graph.getRevision,
   );
-  const [answers, setAnswers] = useState<Record<string, Hit[]>>({});
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const trimmed = query.trim();
   const deferred = useDeferredValue(trimmed);
+  // How long each section has been made, for the query it was made so for: a
+  // new query starts short again without anything having to reset it.
+  const [asked, setAsked] = useState<{
+    query: string;
+    limits: Record<string, number>;
+  }>({ query: '', limits: {} });
+  const limits = asked.query === deferred ? asked.limits : undefined;
 
   useEffect(() => {
     if (!deferred) {
@@ -64,9 +93,10 @@ export function useSearch(facets: Facet[], query: string): Section[] {
     let stale = false;
     const timers = facets.map((facet) =>
       setTimeout(() => {
-        void searchFacet(facet, deferred, graph).then((hits) => {
+        const limit = limits?.[facet.id] ?? FIRST;
+        void searchFacet(facet, deferred, graph, limit).then((answer) => {
           if (!stale) {
-            setAnswers((old) => ({ ...old, [facet.id]: hits }));
+            setAnswers((old) => ({ ...old, [facet.id]: answer }));
           }
         });
       }, 0),
@@ -77,10 +107,22 @@ export function useSearch(facets: Facet[], query: string): Section[] {
         clearTimeout(timer);
       }
     };
-  }, [facets, deferred, graph, revision]);
+  }, [facets, deferred, graph, revision, limits]);
 
-  return facets.map((facet) => ({
-    facet,
-    hits: trimmed ? (answers[facet.id] ?? []) : [],
-  }));
+  const loadMore = (facet: Facet) => {
+    // From what is shown, so asking twice before the answer asks for no more.
+    const shown = answers[facet.id]?.hits.length ?? 0;
+    setAsked({
+      query: deferred,
+      limits: { ...limits, [facet.id]: shown + MORE },
+    });
+  };
+
+  return {
+    sections: facets.map((facet) => ({
+      facet,
+      ...(trimmed ? (answers[facet.id] ?? NOTHING) : NOTHING),
+    })),
+    loadMore,
+  };
 }

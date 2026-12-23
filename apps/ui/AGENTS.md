@@ -726,7 +726,12 @@ The action strip above the main pane holds the search button; **Cmd/Ctrl-K**
   deferred query** (`useDeferredValue`), each facet in a task of its own that
   a newer query cancels before it starts: the replica is in this thread, so
   the saving is the work never begun.
-- **Make new facets by composing**: `limited(n, facet)`, `when(applies, facet)`
+- **A section starts at 8 hits and Load more… adds 20** (`use-search.ts`). A
+  facet's `search` takes the limit and is asked for one more than is shown,
+  which is how the panel knows there are more, so **a larger limit must give the
+  same hits and then more**: ties need a fixed order. Load more… is a row like any
+  other to the arrow keys, and the first new hit takes its place.
+- **Make new facets by composing**: `when(applies, facet)`
   (a prefix such as `>` that selects actions, say). A hit's `target` is data
   (`entity`, or `run`), not a callback, so hits can be ranked and logged later.
 - **Matching lives in Rust** (`quiddity-view`'s `search.rs`, where it is
@@ -811,3 +816,11 @@ if the page logs an error. Pitfalls:
 - Typing `\n` presses Enter, which splits the block; use Shift-Enter for a
   newline. Press `Control+Shift+Z`, not `Control+Shift+z`: Playwright otherwise
   sends a lowercase `z` that no keyboard does.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
