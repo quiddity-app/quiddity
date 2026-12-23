@@ -20,6 +20,8 @@ export interface View {
   link?: string | null;
   /** What the right pane shows about the main entity, above what is open. */
   panes?: readonly Pane[];
+  /** What the search in the right pane is for, which may be nothing yet. Null when there is no search there. */
+  search?: string | null;
 }
 
 /** Something the right pane can show about the main entity. */
@@ -90,6 +92,7 @@ export function parseView(
     panes: panes
       .filter(({ param }) => params.get(param) === '1')
       .map(({ pane }) => pane),
+    search: params.get('search'),
   };
 }
 
@@ -109,7 +112,7 @@ function setOpen(
 }
 
 export function viewHref(
-  { path, main, open, link, panes: shown = [] }: View,
+  { path, main, open, link, panes: shown = [], search }: View,
   names?: Names | null,
 ): string {
   const params = new URLSearchParams();
@@ -126,6 +129,9 @@ export function viewHref(
     params.set('id', main);
   }
   setOpen(params, open, names);
+  if (search !== null && search !== undefined) {
+    params.set('search', search);
+  }
   const query = params.size > 0 ? `?${params}` : '';
   if (mainName) {
     return `/page/${encodeURIComponent(mainName)}/${query}`;

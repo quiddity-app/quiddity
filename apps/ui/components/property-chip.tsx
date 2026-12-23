@@ -89,6 +89,7 @@ function AmbiguousLink({
         path: '/disambiguate/',
         main: null,
         open: view.open,
+        search: view.search,
         link: linkKey,
       })}
       className={`text-ink-secondary ${unresolved}`}

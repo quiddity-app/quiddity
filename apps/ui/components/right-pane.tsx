@@ -8,6 +8,7 @@ import { Region, Skeleton } from './boundary';
 import { EntityBody, EntityTitle } from './entity-view';
 import { EntityHistory } from './entity-history';
 import { PageGraph } from './page-graph';
+import { SideSearch } from './side-search';
 import { useView } from './use-view';
 import { ErrorLine, iconButtonClass, paneHeading } from './ui';
 
@@ -81,15 +82,17 @@ const drawn: Record<Pane, ComponentType<{ id: EntityId }>> = {
 };
 
 export function RightPane() {
-  const { main, open, panes: asked, toAllClosed } = useView();
+  const { main, open, panes: asked, search, toAllClosed } = useView();
   const offered = useOffered(panes);
   const shown =
     main === null ? [] : offered.filter(({ pane }) => asked.includes(pane));
-  if (open.length === 0 && shown.length === 0) {
+  const searching = search !== null && search !== undefined;
+  if (open.length === 0 && shown.length === 0 && !searching) {
     return null;
   }
   return (
     <>
+      {searching && <SideSearch search={search} />}
       {main !== null &&
         shown.map(({ pane }) => {
           const Shown = drawn[pane];

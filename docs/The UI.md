@@ -3,7 +3,7 @@
 	- Above the main pane is an action strip, with the Search button (Cmd/Ctrl-K) and, to its right, the More menu. On the journals and on a journal it also has a calendar button, unless the calendar is already in the margin. [[Search]] [[Menus]] [[Journal]]
 - What shows where
 	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, [[All entities]], and the [[Graph view]]. The More menu's Settings page leads to the rest, such as Devices, where another device is added. [[Settings page]] [[Add a device]] [[Menus]] The action strip also holds a cloud with a coloured dot, which says how this device stands with the others. [[Sync status]]
-	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side.
+	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side. A search can be kept at the side too. [[Search]]
 	- Open secondaries on the right, each its own card.
 	- The app's own pages, and what the right pane can show about the current entity, are two lists in `lib/nav.ts` (`pages` and `panes`), which the sidebar, the More menu, Settings and the right pane are drawn from. A page or pane can name a capability it needs, and isn't listed where there is none, though its address still works. None does yet. [[The shell]]
 - Back and forward

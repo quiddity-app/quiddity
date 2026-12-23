@@ -88,11 +88,11 @@ export function Home() {
   const [loaded] = useState(first);
   // `/` has no view of its own to keep but the side pane, which is read the
   // same way as anywhere else.
-  const { open, href: toHref } = useView();
+  const { open, search, href: toHref } = useView();
   const href =
     start.kind === 'entity'
-      ? toHref({ path: '/', main: start.id, open })
-      : toHref({ path: paths[start.kind], main: null, open });
+      ? toHref({ path: '/', main: start.id, open, search })
+      : toHref({ path: paths[start.kind], main: null, open, search });
 
   useEffect(() => {
     const raced = first && followed;

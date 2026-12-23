@@ -376,6 +376,7 @@ export function BlockEditor({
                       path: '/disambiguate/',
                       main: null,
                       open: nav.open,
+                      search: nav.search,
                       link: key,
                     }),
                   );

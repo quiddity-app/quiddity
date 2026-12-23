@@ -12,6 +12,9 @@
 - The panel remembers what was searched for, and **▾** at the end of the box drops the list down, newest first, to be searched for again. Alt-Down opens it too, as does Down while the box is empty.
 	- A search is remembered when the panel closes, however it closes, so choosing a result doesn't lose it. The last twenty different ones are kept, and **Clear previous searches** at the foot of the list forgets them.
 	- They are kept on the device, as Recents are, and not in the [[Graph]], so they aren't synced. Unlike Recents, they are one list that every graph on the device shares, as the words mean the same in any of them.
+- A search can be opened at the side: **⇥** at the end of the box, or Cmd/Ctrl-Enter. It stays there in the right pane while its results are opened one after another. [[The UI]]
+	- It is the same search, with the same keys: a click or Enter opens a result in the main pane, with Shift at the side, and it can be edited there. ✕ closes it.
+	- There is one at a time, so opening another takes its place. It is part of the address, like the entities open at the side.
 - A panel is a list of facets, one section each.
 	- A facet is a function from the query to hits, best first. It may be asynchronous. Pages and Text are the two so far.
 	- Each facet runs on its own and its section fills in when it finishes, so a slow one (embeddings, say) never holds up a fast one. An old answer stays on screen until its replacement arrives, so sections don't flicker.

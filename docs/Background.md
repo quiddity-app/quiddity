@@ -9,7 +9,7 @@
 	- It does so only in the app, whose entities keep their IDs from one load to the next. A browser's in-memory graph is made afresh, so an address from before names nothing there.
 	- A place is gone back to for six hours, and then home is where a new start goes. A place whose entity has since gone (deleted on another device while the app was away) is not gone back to.
 	- Changing graph forgets the place and keeps none on the way out, since the new graph has none of the old one's entities. [[Several graphs]]
-	- Not kept: an entity being edited, the caret, an open menu or the search, and the back and forward history, which are in the page's memory and start again.
+	- Not kept: an entity being edited, the caret, an open menu or the search panel (a [[Search]] at the side is kept, being part of the address), and the back and forward history, which are in the page's memory and start again.
 - Looking for the other devices when it is back
 	- The page tells the shell when it is shown again, and when the browser says the device is online (a phone moving from wifi to mobile data with the app open, which never hides the page) (`network_changed`), and the shell tells the endpoint to look at its network again, since on Android nothing else tells it that the phone has moved from wifi to mobile data or been asleep, and then starts the dialler's waits again (`Peer::retry_now`). A device that was out of reach is dialled now and not when its delay, which grows to a day, is over. [[App sync]] [[Device list]]
 	- The [[Network log]] on the debug page shows the devices being dialled straight after the app comes back, which is how to see whether it works.
