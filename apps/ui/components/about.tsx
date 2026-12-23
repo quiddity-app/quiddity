@@ -6,6 +6,7 @@ import {
   ErrorLine,
   Input,
   linkClass,
+  textLinkClass,
   Page,
   pageTitle,
   sectionTitle,
@@ -180,7 +181,7 @@ function External({
   return (
     <a
       href={href}
-      className={linkClass}
+      className={textLinkClass}
       onClick={(e) => {
         e.preventDefault();
         void openExternal(href);

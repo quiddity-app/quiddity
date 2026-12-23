@@ -12,8 +12,18 @@ import type {
  * classes again, so they can't drift apart.
  */
 
-/** A link: the link colour, underlined on hover. */
+/**
+ * A link that stands by itself, in a list, a table or a menu: the link colour,
+ * underlined on hover.
+ */
 export const linkClass = 'text-link underline-offset-2 hover:underline';
+
+/**
+ * A link among other words. The colour alone is too close to the text's to
+ * tell it by, so it is always underlined, and more heavily on hover.
+ */
+export const textLinkClass =
+  'text-link underline underline-offset-2 hover:decoration-2';
 
 /*
  * Titles are in `em`, so they follow the text size `Page` sets: a title is

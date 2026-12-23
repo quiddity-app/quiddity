@@ -205,3 +205,24 @@ test("muted text is only on the page's own ground", async ({ page }) => {
   await expect(page.getByText('##transitive').first()).toBeVisible();
   expect(await mutedOffSurface(page)).toEqual([]);
 });
+
+test('a link among words is underlined, and one in a list only on hover', async ({
+  page,
+}) => {
+  await page.goto('/all/');
+  const listed = page
+    .locator('main')
+    .getByRole('link', { name: 'Quiddity', exact: true })
+    .first();
+  await expect(listed).toHaveCSS('text-decoration-line', 'none');
+  await listed.hover();
+  await expect(listed).toHaveCSS('text-decoration-line', 'underline');
+
+  await openEntity(page, 'Quiddity');
+  const inText = page.locator('main article > ul [data-block-text] p a');
+  await expect(inText.first()).toBeVisible();
+  const lines = await inText.evaluateAll((links) =>
+    links.map((a) => getComputedStyle(a).textDecorationLine),
+  );
+  expect(new Set(lines)).toEqual(new Set(['underline']));
+});
