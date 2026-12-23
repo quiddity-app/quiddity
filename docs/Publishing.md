@@ -1,6 +1,7 @@
 - This site is built by CI from the Markdown in `docs/`.
 	- `quiddity-node` creates a graph and imports `docs/` into it. `docs/quiddity.toml` makes the site open on [[Quiddity]] rather than the journals. [[Graph settings]]
 	- The UI is built with `QUIDDITY_STATIC_GRAPH` pointing at that graph, which makes it load the graph's snapshot instead of talking to the Tauri shell. [[Static build]] has the details.
+	- A reader can edit it, but only in their own page: nothing is sent or kept. The page says that changes aren't saved from the first one, and the browser asks before the page is left.
 	- `quiddity-node names` writes the entities' names, and stops the build if two share one. Each page is then also at `/page/<name>/`, which survives a rebuild. [[Page names]]
 	- `QUIDDITY_BASE_PATH` is where the site is served from.
 - Each page is dated from the git history of its file, so the site's Created and Last modified columns say when the page was written and last touched rather than when the site was built.

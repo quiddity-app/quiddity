@@ -275,6 +275,7 @@ let firstRun: string | false | undefined;
 let damaged: string | false | undefined;
 
 export const memoryBackend: Backend = {
+  keeps: 'nothing',
   async load() {
     // `?graphs` is read now, while the page still has it: the picker asks
     // later, and by then `/` may have redirected and lost the query.

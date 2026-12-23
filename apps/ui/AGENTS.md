@@ -67,7 +67,8 @@ the current entity in the middle, open secondaries on the right.
   Outside the app the graph is a made-up one in memory, built through the same
   replica, and reset on reload. **Its IDs differ on every load**, so tests
   can't keep an ID across a reload, and anything remembered by ID (Recents)
-  must cope with it no longer existing.
+  must cope with it no longer existing. A backend that keeps nothing says so
+  (`Backend.keeps`), and `UnsavedNotice` tells the user once they have edited.
 - **A published build** (`QUIDDITY_STATIC_GRAPH=<snapshot file>`, written by
   `quiddity-node snapshot`, read by `next.config.ts`) copies it into `public/`
   as `graph.loro` and
