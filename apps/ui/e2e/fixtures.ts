@@ -40,6 +40,14 @@ declare global {
       createUnsent(name: string): void;
       /** Another device deletes the block with this text from a page. */
       deleteBlock(page: string, text: string): void;
+      /** Another device types `typed` before the first `before` in the block
+       * with this text, as it has it. */
+      typeBefore(
+        page: string,
+        text: string,
+        before: string,
+        typed: string,
+      ): void;
       /** A file another device has added to a page, whose bytes this one doesn't have. */
       createBlob(
         page: string,

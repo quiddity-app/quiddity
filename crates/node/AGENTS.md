@@ -249,6 +249,11 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   be dialled where it is told; with any known address the listed devices are
   dialled even in local mode. The app's `QUIDDITY_PEERS` feeds it. It is how
   two instances on one machine find each other.
+- **`Picks` (`picks.rs`) is what has been picked, in `graph.quiddity.picks`**, not
+  a table in the graph's file: a table is a new layout, which older builds refuse
+  to open, and the file would say what its owner looks at. It is disposable, so
+  nothing about it is an error: a file that can't be read is started again, and
+  one that can't be written is a warning.
 - **A device behind its peer's history** gets `Error::Behind`. The side
   that finds its peer behind closes with code `BEHIND`, so the other can say
   why even if the close arrives before the peer's hello is read. **Another

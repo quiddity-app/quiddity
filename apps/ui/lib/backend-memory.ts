@@ -1,7 +1,7 @@
 import { Replica } from './wasm/quiddity_wasm';
 import { wasmReady } from './wasm-ready';
 
-import type { SyncDetails, SyncState } from './model';
+import type { Picked, SyncDetails, SyncState } from './model';
 import type { Begin, GraphList, Recovery } from './recovery';
 import type { Capability } from './capabilities';
 import type { Backend } from './graph';
@@ -139,6 +139,24 @@ function crowded(count: number): Replica {
   return replica;
 }
 
+/** The block of `page` with this text. */
+function blockWith(replica: Replica, page: string, text: string): string {
+  const entities = replica.entities() as { id: string; title: string }[];
+  const id = entities.find((e) => e.title === page)?.id;
+  interface Found {
+    id: string;
+    text: string;
+    children: Found[];
+  }
+  const withChildren = (block: Found): Found[] => [
+    block,
+    ...block.children.flatMap((child) => withChildren(child)),
+  ];
+  const { blocks } = replica.entity(id!) as { blocks: Found[] };
+  return blocks.flatMap((b) => withChildren(b)).find((b) => b.text === text)!
+    .id;
+}
+
 /** What the page was started from, which another device would have too. */
 let started: Uint8Array | undefined;
 
@@ -153,6 +171,9 @@ interface Remote {
   createUnsent(name: string): void;
   /** Another device deletes the block with this text from a page. */
   deleteBlock(page: string, text: string): void;
+  /** Another device types `typed` before the first `before` in the block with
+   * this text, as it has it. */
+  typeBefore(page: string, text: string, before: string, typed: string): void;
   /** A file another device has added to a page, whose bytes this one doesn't have. */
   createBlob(
     page: string,
@@ -282,6 +303,16 @@ let firstRun: string | false | undefined;
 
 /** What `?damaged` said, once the page has been asked. */
 let damaged: string | false | undefined;
+
+/** No counts yet, and no `constructor` either: a key can have any name. */
+function counts() {
+  return Object.create(null) as Record<string, number>;
+}
+
+/** What has been picked in this page, which doesn't fade in its lifetime, and
+ * who to tell. */
+const picked: Picked = { entities: counts(), qualifiers: counts() };
+let tellPicked: ((picked: Picked) => void) | undefined;
 
 export const memoryBackend: Backend = {
   keeps: 'nothing',
@@ -426,6 +457,18 @@ export const memoryBackend: Backend = {
   onClosing(save) {
     remote().close = save;
   },
+  async pick({ entity, qualifiers }) {
+    if (entity !== null) {
+      picked.entities[entity] = (picked.entities[entity] ?? 0) + 1;
+    }
+    for (const key of qualifiers) {
+      picked.qualifiers[key] = (picked.qualifiers[key] ?? 0) + 1;
+    }
+    tellPicked?.(structuredClone(picked));
+  },
+  async subscribePicked(onPicked) {
+    tellPicked = onPicked;
+  },
   async putBlob(bytes) {
     const hash = await hashOf(bytes);
     files.set(hash, bytes);
@@ -462,13 +505,14 @@ export const memoryBackend: Backend = {
       },
       deleteBlock(page: string, text: string) {
         const before = other.version();
-        const entities = other.entities() as { id: string; title: string }[];
-        const id = entities.find((e) => e.title === page)?.id;
-        const { blocks } = other.entity(id!) as {
-          blocks: { id: string; text: string }[];
-        };
-        other.deleteBlocks([blocks.find((b) => b.text === text)!.id]);
+        other.deleteBlocks([blockWith(other, page, text)]);
         onUpdates(other.exportUpdates(before));
+      },
+      typeBefore(page: string, text: string, before: string, typed: string) {
+        const version = other.version();
+        const block = blockWith(other, page, text);
+        other.spliceText(block, text.indexOf(before), 0, typed);
+        onUpdates(other.exportUpdates(version));
       },
       createBlob(
         page: string,
@@ -500,6 +544,7 @@ function remote(): Remote {
     createEntity() {},
     createUnsent() {},
     deleteBlock() {},
+    typeBefore() {},
     createBlob() {},
     listDevice() {},
     kept: [],

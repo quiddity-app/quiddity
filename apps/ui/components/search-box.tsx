@@ -229,6 +229,9 @@ export function SearchBox({
     if (hit.target.kind === 'run') {
       hit.target.run();
     } else {
+      if (facet === titles) {
+        graph.pick({ entity: hit.target.id, qualifiers: [] });
+      }
       onOpen(hit.target.id, side);
     }
   };

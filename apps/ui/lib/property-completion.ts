@@ -39,6 +39,7 @@ function entry(insert: string, label: string, note: string | undefined): Entry {
     target: null,
     note: note ?? '',
     detail: '',
+    pick: null,
   };
 }
 

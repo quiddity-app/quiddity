@@ -26,6 +26,8 @@ import type {
   EntityRef,
   Merged,
   PastedText,
+  Pick,
+  Picked,
   KeyHit,
   KeySuggestion,
   LinkChoice,
@@ -68,6 +70,12 @@ export interface Backend {
   /** Calls `onStatus` with how this device stands with the others, now and
    * each time that changes. Backends with nothing to sync with don't have it. */
   subscribeStatus?(onStatus: (details: SyncDetails) => void): Promise<void>;
+  /** Counts what was picked from a list, for ranking the next one. Backends
+   * that remember nothing don't have it. */
+  pick?(pick: Pick): Promise<void>;
+  /** Calls `onPicked` with what has been picked, now and each time that
+   * changes, for as long as the page lives. */
+  subscribePicked?(onPicked: (picked: Picked) => void): Promise<void>;
   /** This device's ID, for letting it in from another device (`pairing`). */
   deviceId?(): Promise<string>;
   /** Lets another device in, given the ID it shows (`pairing`). Rejects with
@@ -203,6 +211,10 @@ export class Graph {
     NOTIFY_MAX_MS,
   );
   private typingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What has been picked, if the replica has yet to be told. */
+  private picked: Picked | undefined;
+  /** The last thing titles were searched for, until something is picked. */
+  private searched: string | undefined;
 
   constructor(
     private replica: Replica,
@@ -344,7 +356,10 @@ export class Graph {
 
   /** Every way of writing the link `key` so that it reaches an entity it
    * reaches now. Not cached: asked for when the actions menu opens. */
-  linkChoices = (key: string) => this.replica.linkChoices(key) as LinkChoice[];
+  linkChoices = (key: string) => {
+    this.takePicked();
+    return this.replica.linkChoices(key) as LinkChoice[];
+  };
 
   /** The keys the properties block `block` probably lacks, likeliest first. */
   suggestProperties = (block: string, limit: number) =>
@@ -358,8 +373,43 @@ export class Graph {
   /** The names an entity answers to besides its title. Not cached. */
   aliasNames = (entity: string) => this.replica.aliasNames(entity) as string[];
 
-  searchTitles = (query: string, limit: number) =>
-    this.replica.searchTitles(query, limit) as TitleHit[];
+  /** What has been picked is taken account of from the next query on. Another
+   * device's picks can arrive while a list is up, and asking for more of it must
+   * give the same hits and then more. */
+  searchTitles = (query: string, limit: number) => {
+    if (query !== this.searched) {
+      this.takePicked();
+      this.searched = query;
+    }
+    return this.replica.searchTitles(query, limit) as TitleHit[];
+  };
+
+  private takePicked() {
+    if (this.picked) {
+      this.replica.setPicked(this.picked);
+      this.picked = undefined;
+    }
+  }
+
+  /** What has been picked before, from the backend. */
+  setPicked(picked: Picked) {
+    this.picked = picked;
+  }
+
+  /** Counts something picked from a list. A name that is only linked to
+   * (`~name`) isn't an entity to count. */
+  pick({ entity, qualifiers }: Pick) {
+    // The list is done with, and the same search is a new one.
+    this.searched = undefined;
+    const real = entity?.startsWith('~') ? null : entity;
+    if (real === null && qualifiers.length === 0) {
+      return;
+    }
+    // Nothing is lost but a place in a list, so nobody is told.
+    this.backend
+      .pick?.({ entity: real, qualifiers })
+      .catch((error: unknown) => console.warn('Could not count a pick', error));
+  }
 
   /** Blocks whose text matches `query`, best first. Not kept, as above. */
   searchText = (query: string, limit: number) =>
@@ -977,6 +1027,11 @@ export function bootGraph(): Promise<Graph> {
       .subscribeStatus?.((status) => graph.setStatus(status))
       .catch((error) =>
         console.error("Couldn't listen for the sync status", error),
+      );
+    backend
+      .subscribePicked?.((picked) => graph.setPicked(picked))
+      .catch((error) =>
+        console.error("Couldn't hear what has been picked", error),
       );
     graph.begin();
     // Leaving the page saves what was typed and lets go of the block being

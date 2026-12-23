@@ -198,7 +198,7 @@ pub fn evict_beyond(graph: &Graph) -> u64 {
 
 /// `path` with `suffix` after its whole name: `graph.quiddity` and `-journal`
 /// make `graph.quiddity-journal`, which `Path::with_extension` can't say.
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -329,7 +329,7 @@ impl Store {
     /// be renamed), and a path that is not there yet is a file if it ends in
     /// `.quiddity` and a directory if not, so that a path that has always named
     /// a directory still does.
-    fn file(&self) -> PathBuf {
+    pub(crate) fn file(&self) -> PathBuf {
         if self.names_the_file() {
             self.dir.clone()
         } else {

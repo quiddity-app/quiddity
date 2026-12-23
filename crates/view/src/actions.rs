@@ -18,7 +18,9 @@ use serde::Serialize;
 use crate::links::parse_link_key;
 use crate::query::{EntityRef, link_key, link_qualifiers};
 use crate::rank;
-use crate::search::{HitProperty, MAX_OPTIONS, plain, properties_of, qualifier_options};
+use crate::search::{
+    HitProperty, MAX_OPTIONS, picked_keys, plain, properties_of, qualifier_options,
+};
 use crate::{Result, View};
 
 /// One way of writing a link to an entity a link reaches.
@@ -38,6 +40,10 @@ pub struct LinkChoice {
     pub qualifiers: String,
     /// What to write between the brackets: `name`, escaped, and `qualifiers`.
     pub link: String,
+    /// What picking this says of how the person tells pages apart: the keys of
+    /// its qualifiers, as names are compared, or none where this is the only
+    /// way to qualify the name.
+    pub keys: Vec<String>,
     /// The entity's properties, which tell it from others of the same name.
     pub properties: Vec<HitProperty>,
 }
@@ -125,7 +131,9 @@ impl View {
                 if ways.is_empty() {
                     ways.push(Vec::new());
                 }
+                let count = ways.len();
                 for qualifiers in ways {
+                    let keys = picked_keys(&qualifiers, count);
                     let made = Link {
                         qualifiers,
                         name: name.clone(),
@@ -145,6 +153,7 @@ impl View {
                         written: normal == own,
                         qualifiers: link_qualifiers(&made),
                         link: link_key(&made),
+                        keys,
                         properties: properties.clone(),
                         name: name.clone(),
                     });

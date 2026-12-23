@@ -7,16 +7,19 @@
 //! `lib.rs` puts on the network. It knows nothing about Tauri, so it can be
 //! tested on its own; `lib.rs` exposes it as commands.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
 use quiddity_core::{Graph, Version};
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
+use quiddity_node::picks::{Choice, Picks};
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, Peer, SyncState};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use tracing::error;
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
@@ -75,6 +78,23 @@ pub struct Connected {
     pub device: String,
     /// Whether it is known to have something this device lacks.
     pub ahead: bool,
+}
+
+/// Something the person picked from a list, as the UI says it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Pick {
+    /// The entity picked, by its ID.
+    pub entity: Option<String>,
+    /// The keys it was told apart by, if there were others to pick.
+    pub qualifiers: Vec<String>,
+}
+
+/// How much each thing has been picked, for the UI to rank by: `Picked` in
+/// `quiddity_view`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Picked {
+    pub entities: BTreeMap<String, f64>,
+    pub qualifiers: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -160,6 +180,7 @@ pub struct Session {
     /// has pushed, and what has been sent it since. What the graph has beyond
     /// this is what the UI lacks.
     ui: Arc<Mutex<Version>>,
+    picks: Arc<Picks>,
 }
 
 /// What the UI calls a sync state.
@@ -194,8 +215,10 @@ impl Session {
     /// The session for `graph`, which `store` holds.
     fn from_graph(store: Store, graph: Graph) -> Result<Self, Error> {
         let device = store.key()?.public().to_string();
+        let picks = Arc::new(Picks::open(&store, device.as_str()));
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), device);
         Ok(Self {
+            picks,
             store: store.with_contents(quiddity_node::store::Contents::Kept),
             peer,
             ui: Arc::default(),
@@ -394,6 +417,40 @@ impl Session {
         self.peer.set_focus(blocks.iter().map(String::as_str));
     }
 
+    /// Counts what the person picked, for ranking what they are offered next.
+    pub fn pick(&self, pick: Pick) -> Result<(), Error> {
+        let entity = pick.entity.map(|id| id.parse()).transpose()?;
+        let keys = pick.qualifiers.iter().map(|key| Choice::qualifier(key));
+        self.picks.pick(
+            entity.map(Choice::Entity).into_iter().chain(keys),
+            Timestamp::now(),
+        );
+        Ok(())
+    }
+
+    /// What has been picked, for the UI to rank by.
+    pub fn picked(&self) -> Picked {
+        let mut picked = Picked::default();
+        for (choice, count) in self.picks.totals(Timestamp::now()) {
+            match choice {
+                Choice::Entity(id) => {
+                    picked.entities.insert(id.to_string(), count);
+                }
+                Choice::Qualifier(key) => {
+                    picked.qualifiers.insert(key, count);
+                }
+                // A kind this app doesn't rank by.
+                _ => {}
+            }
+        }
+        picked
+    }
+
+    /// Fires whenever [`Session::picked`] changes.
+    pub fn subscribe_picked(&self) -> watch::Receiver<()> {
+        self.picks.subscribe()
+    }
+
     /// The graph's directory and how this device stands with the others, as
     /// the UI names it: what the graph picker shows for it.
     pub fn standing(&self) -> (PathBuf, &'static str) {
@@ -566,6 +623,36 @@ mod tests {
         let session = open(&path).unwrap();
         assert!(path.join("graph.quiddity").exists());
         Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+    }
+
+    /// What is picked is counted for the entity and the keys, survives a
+    /// restart, and says so to whoever is listening.
+    #[test]
+    fn picks_are_counted_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = open(dir.path()).unwrap();
+        assert_eq!(session.picked(), Picked::default());
+        let heard = session.subscribe_picked();
+        let pick = |entity: Option<&str>| Pick {
+            entity: entity.map(str::to_owned),
+            qualifiers: vec!["Class".to_owned()],
+        };
+        session.pick(pick(Some("3@7"))).unwrap();
+        session.pick(pick(None)).unwrap();
+        assert!(heard.has_changed().unwrap());
+        assert!(session.pick(pick(Some("~nobody"))).is_err());
+        drop(session);
+
+        let picked = open(dir.path()).unwrap().picked();
+        let rounded = |counts: &BTreeMap<String, f64>| -> Vec<(String, String)> {
+            let counts = counts.iter();
+            counts
+                .map(|(k, n)| (k.clone(), format!("{n:.2}")))
+                .collect()
+        };
+        let one = |k: &str, n: &str| [(k.to_owned(), n.to_owned())];
+        assert_eq!(rounded(&picked.entities), one("3@7", "1.00"));
+        assert_eq!(rounded(&picked.qualifiers), one("class", "2.00"));
     }
 
     /// The UI's side of it: start from the snapshot, edit, send the updates.

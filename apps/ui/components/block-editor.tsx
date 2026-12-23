@@ -342,7 +342,10 @@ export function BlockEditor({
           // from the providers: another kind of action is another entry here.
           Prec.highest(
             actionsMenu([
-              linkActions({ choices: (key) => graph.linkChoices(key) }),
+              linkActions({
+                choices: (key) => graph.linkChoices(key),
+                pick: (pick) => graph.pick(pick),
+              }),
               aliasActions({
                 active: () => isProperties.current,
                 choices: (pos) => graph.aliasChoices(id, pos),
@@ -361,6 +364,7 @@ export function BlockEditor({
           Prec.highest(
             completion({
               search: (query, limit) => graph.searchTitles(query, limit),
+              pick: (pick) => graph.pick(pick),
               follow: (key) => {
                 let target: string;
                 try {

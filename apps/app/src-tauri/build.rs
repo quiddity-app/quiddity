@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "set_focus",
     "subscribe_updates",
     "subscribe_status",
+    "subscribe_picked",
+    "pick",
     "network_changed",
     "device_id",
     "allow_device",

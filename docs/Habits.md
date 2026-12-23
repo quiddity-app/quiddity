@@ -1,14 +1,22 @@
 alias:: past picks
 
-- What has been picked from the lists Quiddity offers, on each of a [[Graph]]'s devices, so that a list can put first what is usually wanted. So far it is only the counting, `Habits` in [[quiddity-sync]], and the [[Ranking]] of titles and qualifiers by it in [[quiddity-view]]: nothing records a pick yet, so nothing is ranked by one.
+- What has been picked from the lists Quiddity offers, so that a list can put first what is usually wanted.
+- What you see
+	- A page you often pick comes higher in link completion and in the Pages section of [[Search]]. It can pass one with a shorter title, not one that matches clearly better. [[Ranking]]
+	- Where pages share a name, the way of telling them apart that you usually choose comes first: `#class(Persons)` above `#alias(JD)`, say. [[Disambiguation]]
+	- A list never changes order while it is up. What you pick counts from the next search.
+	- It is for each [[Graph]] and each device. The app remembers; the published site and the made-up graph outside the app keep nothing.
 - What is counted
-	- Two sorts of thing: an [[Entity]], by whichever of its names it was picked, and a property key, picked as the way to qualify a link. [[Disambiguation]]
+	- Two sorts of thing: an [[Entity]], by whichever of its names it was picked, and a property key, picked as the way to qualify a link where there was more than one way.
+	- A pick is choosing from link completion, from the Pages section of search, or from the ways to write a link in the [[Actions menu]]. An entry only moved past, or taken back with Escape, isn't one, and nor is following a link.
 	- Not what was typed, or what was passed over.
 	- A count halves every 30 days. One device can count for at most 8 for any one thing, so that an old favourite can be overtaken. A single pick is forgotten after 100 days, and a device keeps its strongest 1,000.
 - How it works
-	- A count is kept as one time: when it will have faded to one. That stays the same as the count fades, so nothing is rewritten as time goes by, and it only moves later as more is picked.
+	- A count is kept as one time: when it will have faded to one. That stays the same as the count fades, so nothing is rewritten as time goes by, and it only moves later as more is picked. `Habits` in [[quiddity-sync]].
 	- Only a device adds to its own counts, so of two copies of one the later time is the newer. Copies merge in any order, and any number of times, without counting a pick twice. What a thing counts for is the sum over the devices.
 	- A time too far ahead to be honest came from a clock that was wrong. It is dropped, or it would be a favourite that never faded.
-	- They are not in the graph's document, where every pick would be history for ever. [[Compaction]]
-- Planned, not built: recording picks in [[The UI]], and passing them between devices as [[Presence]] is.
+	- They are not in the graph's document, where every pick would be history for ever ([[Compaction]]), but in a file of their own beside the graph's. [[Storage]]
+	- [[The shell]] keeps the file (`Picks` in [[quiddity-node]]) and sends the counts to [[The UI]], which ranks in its own replica (`View::set_picked` in [[quiddity-view]]) and tells the shell of each pick.
+	- The UI gives its replica new counts only when it searches for something else, so that asking for more of a list gives the same hits and then more.
+- Planned, not built: passing them between devices as [[Presence]] is.
 - Tested as properties: however copies pass between devices, they come to agree, and every pick is counted once, by its age. [[Testing]]

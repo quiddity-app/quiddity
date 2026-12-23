@@ -350,6 +350,10 @@ pub struct TitleHit {
     /// What to write between the brackets to link here: the title or alias,
     /// escaped as needed, then the qualifiers.
     pub link: String,
+    /// What picking this says of how the person tells pages apart: the keys of
+    /// its qualifiers, as names are compared, or none where this is the only
+    /// way to qualify the name.
+    pub keys: Vec<String>,
 }
 
 /// A value as plain text.
@@ -562,6 +566,23 @@ fn chain_from(
     left.is_empty().then_some(chosen)
 }
 
+/// The keys of a way of qualifying a link, as names are compared.
+fn distinct_keys(way: &[Qualifier]) -> BTreeSet<String> {
+    way.iter().map(|q| normalise_name(&q.key)).collect()
+}
+
+/// The keys, as names are compared, that picking a way of qualifying a link says
+/// are preferred, of those there were to pick from: each once, however many
+/// values of it the way takes. None where there was only one way: taking it is
+/// no choice.
+pub(crate) fn picked_keys(way: &[Qualifier], ways: usize) -> Vec<String> {
+    if ways > 1 {
+        distinct_keys(way).into_iter().collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// How the qualifiers are written, in a fixed order, to tell chains that say
 /// the same thing apart from ones that don't.
 fn written_sorted(qualifiers: &[Qualifier]) -> Vec<String> {
@@ -584,8 +605,10 @@ fn weigh(
 ) -> Candidate {
     // Picks are counted by key, so a key that is there with two values is
     // still one habit.
-    let keys: BTreeSet<_> = qualifiers.iter().map(|q| normalise_name(&q.key)).collect();
-    let points = keys.iter().map(|k| picked.qualifier_points(k)).sum();
+    let points = distinct_keys(&qualifiers)
+        .iter()
+        .map(|k| picked.qualifier_points(k))
+        .sum();
     let (mut present, mut distinct, mut used) = (0, 0, 0);
     for q in &qualifiers {
         let k = normalise_name(&q.key);
@@ -700,8 +723,10 @@ impl View {
                 if ways.is_empty() {
                     ways.push(Vec::new());
                 }
+                let count = ways.len();
                 ways.into_iter()
                     .map(|qualifiers| {
+                        let keys = picked_keys(&qualifiers, count);
                         let link = Link {
                             name: name.clone(),
                             qualifiers,
@@ -714,6 +739,7 @@ impl View {
                             score: m.score,
                             ranges: m.ranges.clone(),
                             alias: alias.clone(),
+                            keys,
                         }
                     })
                     .collect::<Vec<_>>()

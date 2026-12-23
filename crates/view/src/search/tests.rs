@@ -361,7 +361,8 @@ fn same_titled_entities_are_told_apart_by_a_property_value() {
     });
     let hits = v.search_titles("mercury", 10).unwrap();
     assert_eq!(hits.len(), 2);
-    hit(&hits, "#type(planet)");
+    // There is no other way to write it, so picking it says nothing.
+    assert!(hit(&hits, "#type(planet)").keys.is_empty());
     hit(&hits, "#type(element)");
 }
 
@@ -527,6 +528,7 @@ fn keys_picked_before_come_first_among_the_fewest_qualifiers() {
     assert_eq!(offered(), ["#Class(Persons)", "#alias(JD)"]);
     let choices = v.link_choices("Jane#class(Persons)").unwrap();
     assert_eq!(choices[0].qualifiers, "#Class(Persons)");
+    assert_eq!(choices[0].keys, ["class"]);
     picks(&[("class", 1.0), ("alias", 3.0)]);
     assert_eq!(offered(), ["#alias(JD)", "#Class(Persons)"]);
 }
@@ -551,10 +553,15 @@ fn a_habit_does_not_make_a_link_longer() {
         .filter(|h| h.properties[1].value.as_deref() == Some("1970"))
         .map(|h| h.qualifiers.as_str())
         .collect();
+    assert_eq!(
+        hit(&hits, "#type(person)#born(1970)").keys,
+        ["born", "type"]
+    );
     assert_eq!(of_1970, ["#born(1970)", "#type(person)#born(1970)"]);
 }
 
-/// A way that needs two values of one key isn't twice as habitual for it.
+/// A way that needs two values of one key isn't twice as habitual for it, and
+/// picking it is one pick of the key.
 #[test]
 fn a_key_picked_before_counts_once_however_many_values_of_it_a_link_takes() {
     let v = view_with(|g| {
@@ -572,14 +579,15 @@ fn a_key_picked_before_counts_once_however_many_values_of_it_a_link_takes() {
     let hits = v.search_titles("jane", 10).unwrap().into_iter();
     let of_both: Vec<_> = hits
         .filter(|h| h.properties.len() == 4)
-        .map(|h| h.qualifiers)
+        .map(|h| (h.qualifiers, h.keys.join(" ")))
         .collect();
+    let way = |qualifiers: &str, keys: &str| (qualifiers.to_owned(), keys.to_owned());
     assert_eq!(
         of_both,
         [
-            "#born(1970)#class(b)",
-            "#class(a)#class(b)",
-            "#colour(red)#born(1970)"
+            way("#born(1970)#class(b)", "born class"),
+            way("#class(a)#class(b)", "class"),
+            way("#colour(red)#born(1970)", "born colour"),
         ]
     );
 }

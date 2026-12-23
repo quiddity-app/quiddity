@@ -332,6 +332,34 @@ async fn subscribe_status(
     Ok(())
 }
 
+/// Counts what the person picked from a list, for ranking what they are
+/// offered next.
+#[tauri::command]
+async fn pick(state: Shared<'_>, pick: session::Pick) -> Result<(), Error> {
+    state.lock().expect("session lock poisoned").pick(pick)
+}
+
+/// Tells the UI what has been picked before, now and each time that changes.
+#[tauri::command]
+async fn subscribe_picked(
+    state: Shared<'_>,
+    running: State<'_, Running>,
+    channel: Channel<session::Picked>,
+) -> Result<(), Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let mut changes = session.subscribe_picked();
+        // The UI has gone, such as when it reloaded: stop.
+        while channel.send(session.picked()).is_ok() {
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+    running::replace(&mut running.tasks().picked, task);
+    Ok(())
+}
+
 /// This device's ID, for letting it in from another device.
 #[tauri::command]
 async fn device_id(state: Shared<'_>) -> Result<String, Error> {
@@ -904,6 +932,8 @@ pub fn run() {
             set_focus,
             subscribe_updates,
             subscribe_status,
+            subscribe_picked,
+            pick,
             network_changed,
             device_id,
             allow_device,

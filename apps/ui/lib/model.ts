@@ -354,6 +354,25 @@ export interface TitleHit {
   qualifiers: string;
   /** What to write between a link's brackets to reach this entity. */
   link: string;
+  /** The keys of the qualifiers, as names are compared, or none where there is
+   * no other way to qualify the name: what picking this says of how the person
+   * tells pages apart. */
+  keys: string[];
+}
+
+/** Something picked from a list, for ranking what is offered next. */
+export interface Pick {
+  entity: EntityId | null;
+  /** The keys it was told apart by: a hit's `keys`. */
+  qualifiers: string[];
+}
+
+/** How much each thing has been picked before, as counts that fade. */
+export interface Picked {
+  /** By entity ID. */
+  entities: Record<string, number>;
+  /** By property key, as names are compared. */
+  qualifiers: Record<string, number>;
 }
 
 /** One way of writing a link so that it reaches an entity it reaches now. */
@@ -369,6 +388,8 @@ export interface LinkChoice {
   qualifiers: string;
   /** What to write between the brackets. */
   link: string;
+  /** As a hit's. */
+  keys: string[];
   /** The entity's properties, each once, in the order written. */
   properties: { key: string; value: string | null }[];
 }
