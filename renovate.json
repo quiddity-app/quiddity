@@ -63,11 +63,11 @@
       ]
     },
     {
-      "description": "The wasm-bindgen crate and CLI must match exactly, so bump every pin together",
+      "description": "The wasm-bindgen crate and CLI must match exactly, so bump every pin together: the mise entry's depName is `cargo:wasm-bindgen-cli`, so only the package name matches it",
       "matchDatasources": [
         "crate"
       ],
-      "matchDepNames": [
+      "matchPackageNames": [
         "wasm-bindgen",
         "wasm-bindgen-cli"
       ],
@@ -88,15 +88,39 @@
       "groupName": "tauri"
     },
     {
-      "description": "The gungraun-runner that mise installs must match the gungraun crate that crates/bench uses",
+      "description": "The gungraun-runner that mise installs must match the gungraun crate that crates/bench uses: the mise entry's depName is `cargo:gungraun-runner`, so only the package name matches it",
       "matchDatasources": [
         "crate"
       ],
-      "matchDepNames": [
+      "matchPackageNames": [
         "gungraun",
         "gungraun-runner"
       ],
       "groupName": "gungraun"
+    },
+    {
+      "description": "Next.js and its ESLint plugin are released in step, and the plugin is pinned exactly to the version of next",
+      "matchPackageNames": [
+        "next",
+        "@next/eslint-plugin-next"
+      ],
+      "groupName": "next"
+    },
+    {
+      "description": "tailwindcss and its PostCSS plugin are released in step, and both are pinned to the same version",
+      "matchPackageNames": [
+        "tailwindcss",
+        "@tailwindcss/postcss"
+      ],
+      "groupName": "tailwindcss"
+    },
+    {
+      "description": "@eslint/js holds the recommended rules for the matching eslint release, and both are pinned to the same version",
+      "matchPackageNames": [
+        "eslint",
+        "@eslint/js"
+      ],
+      "groupName": "eslint"
     },
     {
       "description": "The nightly toolchain only needs to move now and then, and each move rebuilds the fuzz jobs' cache",
