@@ -227,7 +227,7 @@ impl View {
                     &Index::from_scan_with(
                         &self.corpus()?,
                         &mut ReadCache::default(),
-                        &self.journal_aliases.borrow(),
+                        &self.reading.borrow(),
                     ),
                 ),
             ),
