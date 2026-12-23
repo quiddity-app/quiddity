@@ -1,6 +1,7 @@
 use proptest::prelude::*;
 
 use super::*;
+use crate::Picked;
 use crate::tests::view_with;
 use quiddity_core::Resolution;
 use quiddity_core::syntax::{Link, Value, parse_block};
@@ -268,6 +269,75 @@ fn a_hit_lists_its_properties_once_each() {
             ("draft", None)
         ]
     );
+}
+
+/// What has been picked, by the entities' titles.
+fn history(v: &View, counts: &[(&str, f64)]) -> Picked {
+    let entities = v.entities().unwrap().into_iter();
+    Picked {
+        entities: entities
+            .filter_map(|e| {
+                let (_, count) = counts.iter().find(|(title, _)| *title == e.title)?;
+                Some((e.id, *count))
+            })
+            .collect(),
+    }
+}
+
+fn found(v: &View, query: &str) -> Vec<String> {
+    let hits = v.search_titles(query, 10).unwrap();
+    hits.into_iter().map(|h| h.entity.title).collect()
+}
+
+#[test]
+fn an_entity_picked_before_outranks_a_shorter_title_but_not_a_better_match() {
+    let v = view_with(|g| {
+        for title in ["Queries", "Quiddity Design", "Unique"] {
+            g.create_entity(title, &[]).unwrap();
+        }
+    });
+    assert_eq!(found(&v, "qu"), ["Queries", "Quiddity Design", "Unique"]);
+    v.set_picked(history(&v, &[("Quiddity Design", 3.0)]));
+    assert_eq!(found(&v, "qu"), ["Quiddity Design", "Queries", "Unique"]);
+    // The start of a word, and of the title, beats any number of picks.
+    v.set_picked(history(&v, &[("Unique", 100.0)]));
+    assert_eq!(found(&v, "qu"), ["Queries", "Quiddity Design", "Unique"]);
+    // What it is told replaces what it knew.
+    v.set_picked(Picked::default());
+    assert_eq!(found(&v, "qu"), ["Queries", "Quiddity Design", "Unique"]);
+}
+
+#[test]
+fn a_pick_lifts_every_name_of_the_entity_and_adds_none() {
+    let v = view_with(|g| {
+        g.create_entity("Zed", &[("alias", text_value("Alphabet"))])
+            .unwrap();
+        g.create_entity("Alpha", &[]).unwrap();
+    });
+    assert_eq!(found(&v, "alpha"), ["Alpha", "Zed"]);
+    let mut picks = history(&v, &[("Zed", 7.0)]);
+    picks.entities.insert("not an ID".to_owned(), 7.0);
+    v.set_picked(picks);
+    assert_eq!(found(&v, "alpha"), ["Zed", "Alpha"]);
+    assert_eq!(found(&v, "alphabeta"), Vec::<String>::new());
+}
+
+#[test]
+fn picks_of_a_merged_duplicate_count_for_the_entity_it_is_merged_into() {
+    let mut ids = Vec::new();
+    let v = view_with(|g| {
+        for date in ["2026-10-25", "2026-10-26", "2026-10-26"] {
+            let day = date.parse().unwrap();
+            ids.push(quiddity_core::create_journal(g, day).unwrap().to_string());
+        }
+    });
+    assert_eq!(found(&v, "2026"), ["2026-10-25", "2026-10-26"]);
+    // One of these is the duplicate: together they come to more than the one
+    // pick of the first day, and either alone comes to less.
+    v.set_picked(Picked {
+        entities: ids.into_iter().zip([1.0, 0.7, 0.7]).collect(),
+    });
+    assert_eq!(found(&v, "2026"), ["2026-10-26", "2026-10-25"]);
 }
 
 #[test]

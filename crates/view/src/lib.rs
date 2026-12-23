@@ -13,6 +13,7 @@ mod edit;
 mod fts;
 mod links;
 mod meta;
+mod picked;
 mod query;
 mod rank;
 mod search;
@@ -33,6 +34,7 @@ pub use completion::{KeyHit, ValueHit};
 pub use edit::{Merged, PastedText, classify_paste};
 pub use fts::BlockHit;
 pub use meta::{INVERSE_LIMIT, Inherited, Inverse, InverseNode};
+pub use picked::Picked;
 pub use query::{
     BlobInfo, Block, Connections, DeviceInfo, Edge, Entity, EntityRef, LinkTarget, Node, Property,
     PropertyValue, Reference, ResolvedLink, Start, Summary,
@@ -86,6 +88,8 @@ pub struct View {
     facts: RefCell<Facts>,
     /// What sorting titles remembers between calls.
     title_keys: RefCell<title_order::TitleKeys>,
+    /// What has been picked before, for ranking.
+    picked: RefCell<Picked>,
 }
 
 /// How much of the expensive work a view has done, for finding out whether an
@@ -193,6 +197,7 @@ impl View {
             reads: RefCell::default(),
             facts: RefCell::default(),
             title_keys: RefCell::default(),
+            picked: RefCell::default(),
         };
         // Built now, not on first use, so that a graph that can't be read is
         // refused here.
@@ -211,6 +216,12 @@ impl View {
     /// [`View::changed`].
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    /// Takes what has been picked from lists before, in place of what it had
+    /// been told, for ranking what it offers from now on.
+    pub fn set_picked(&self, picked: Picked) {
+        *self.picked.borrow_mut() = picked;
     }
 
     /// Reads the history there is to read since last time.

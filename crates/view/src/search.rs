@@ -18,7 +18,7 @@ use crate::{Result, View};
 /// What a matched character is worth, before bonuses.
 const MATCH: i32 = 10;
 /// For matching the first character of a word.
-const WORD_START: i32 = 15;
+pub(crate) const WORD_START: i32 = 15;
 /// For matching straight after the previous character, so that a run typed
 /// together beats the same letters scattered.
 const ADJACENT: i32 = 20;
@@ -609,7 +609,8 @@ impl View {
     /// most `limit`: each title, and each alias of an entity, is a hit of its
     /// own, so an entity can be found by several names. An alias that is the
     /// title as names are compared, or one the entity repeats, is left out.
-    /// Equal scores are in name order.
+    /// Entities that have been picked before (see [`View::set_picked`]) score
+    /// a little higher than their names match. Equal scores are in name order.
     ///
     /// `limit` counts names, not rows: a name that several pages share, or
     /// that a page can be told apart from its namesakes by several keys, comes
@@ -618,12 +619,20 @@ impl View {
     /// answer, and the choices for one name together.
     pub fn search_titles(&self, query: &str, limit: usize) -> Result<Vec<TitleHit>> {
         let index = self.index()?;
+        let points = self.picked.borrow().entity_points(&index);
         // Real entities come with the ID the index holds them by, so nothing
         // is asked of the graph for each one; a name nobody has made has no
         // ID, no aliases, no properties and no rivals to tell apart.
         let mut hits: Vec<(EntityRef, Option<BlockId>, Match, Option<String>)> = Vec::new();
         let mut consider = |entity: EntityRef, id: Option<BlockId>, aliases: Vec<&Value>| {
-            if let Some(m) = fuzzy_match(query, &entity.title) {
+            let points = id.and_then(|id| points.get(&id)).copied().unwrap_or(0);
+            let matched = |name: &str| {
+                fuzzy_match(query, name).map(|m| Match {
+                    score: m.score.saturating_add(points),
+                    ..m
+                })
+            };
+            if let Some(m) = matched(&entity.title) {
                 hits.push((entity.clone(), id, m, None));
             }
             let mut seen = vec![normalise_name(&entity.title)];
@@ -634,7 +643,7 @@ impl View {
                     continue;
                 }
                 seen.push(name);
-                if let Some(m) = fuzzy_match(query, &alias) {
+                if let Some(m) = matched(&alias) {
                     hits.push((entity.clone(), id, m, Some(alias)));
                 }
             }
