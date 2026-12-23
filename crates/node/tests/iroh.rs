@@ -10,23 +10,34 @@ use std::time::Duration;
 use iroh::endpoint::{Connection, presets};
 use iroh::protocol::Router;
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use iroh::{Endpoint, EndpointAddr, RelayMode};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, ensure_journal};
 use quiddity_node::events::Level;
 use quiddity_node::{ALPN, Allowed, ConnectedDevice, Peer, SyncState};
 use quiddity_sync::{Message, Session, write_frame};
 
+/// The key of the test device called `name`.
+fn key(name: &str) -> SecretKey {
+    let mut seed = [0; 32];
+    seed[..name.len()].copy_from_slice(name.as_bytes());
+    SecretKey::from_bytes(&seed)
+}
+
+/// The ID of the test device called `name`.
+fn id(name: &str) -> String {
+    key(name).public().to_string()
+}
+
+/// The devices that [`listen`] knows the keys of.
+const NAMES: [&str; 13] = [
+    "a", "b", "device", "device-0", "device-1", "evicted", "laptop", "node", "one", "phone",
+    "stranger", "two", "us",
+];
+
 /// A peer listening on localhost only: no relays, no address lookup.
 async fn listen(peer: &Peer) -> (Router, EndpointAddr) {
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-        .unwrap()
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await
-        .unwrap();
-    let addr = EndpointAddr::new(endpoint.id()).with_ip_addr(endpoint.bound_sockets()[0]);
+    let name = NAMES.iter().find(|name| id(name) == peer.device());
+    let (endpoint, addr) = bind(&key(name.expect("a name in NAMES"))).await;
     let router = Router::builder(endpoint).accept(ALPN, peer.clone()).spawn();
     (router, addr)
 }
@@ -63,9 +74,9 @@ fn edit(peer: &Peer, text: &str) {
 
 #[tokio::test]
 async fn two_devices_sync_and_stay_in_sync() {
-    let laptop = Peer::new(Graph::new(), Allowed::Any, "laptop");
+    let laptop = Peer::new(Graph::new(), Allowed::Any, id("laptop"));
     edit(&laptop, "before connecting");
-    let phone = Peer::new(Graph::blank(), Allowed::Any, "phone");
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
 
     let (laptop_router, laptop_addr) = listen(&laptop).await;
     let (phone_router, _) = listen(&phone).await;
@@ -88,9 +99,9 @@ async fn two_devices_sync_and_stay_in_sync() {
 
 #[tokio::test]
 async fn devices_that_never_meet_sync_through_a_node() {
-    let node = Peer::new(Graph::new(), Allowed::Any, "node");
-    let phone = Peer::new(Graph::blank(), Allowed::Any, "phone");
-    let laptop = Peer::new(Graph::blank(), Allowed::Any, "laptop");
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
+    let laptop = Peer::new(Graph::blank(), Allowed::Any, id("laptop"));
     let (node_router, node_addr) = listen(&node).await;
     let (phone_router, _) = listen(&phone).await;
     let (laptop_router, _) = listen(&laptop).await;
@@ -120,10 +131,10 @@ async fn devices_that_never_meet_sync_through_a_node() {
 #[tokio::test]
 async fn merges_reach_connected_devices() {
     let date = "2026-10-26".parse().unwrap();
-    let node = Peer::new(Graph::new(), Allowed::Any, "node");
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
     let devices = [
-        Peer::new(Graph::blank(), Allowed::Any, "device-0"),
-        Peer::new(Graph::blank(), Allowed::Any, "device-1"),
+        Peer::new(Graph::blank(), Allowed::Any, id("device-0")),
+        Peer::new(Graph::blank(), Allowed::Any, id("device-1")),
     ];
     for (i, device) in devices.iter().enumerate() {
         let graph = device.graph();
@@ -180,8 +191,8 @@ async fn a_device_behind_its_peer_is_told_so() {
         .unwrap();
     evicted.commit();
 
-    let node = Peer::new(compacted, Allowed::Any, "node");
-    let device = Peer::new(evicted, Allowed::Any, "evicted");
+    let node = Peer::new(compacted, Allowed::Any, id("node"));
+    let device = Peer::new(evicted, Allowed::Any, id("evicted"));
     let (node_router, node_addr) = listen(&node).await;
     let (device_router, _) = listen(&device).await;
     let result = device
@@ -216,8 +227,8 @@ async fn a_device_behind_its_peer_is_told_so() {
 async fn a_device_holding_another_graph_is_refused() {
     let (one, two) = (Graph::new(), Graph::new());
     let (one_id, two_id) = (one.graph_id(), two.graph_id());
-    let one = Peer::new(one, Allowed::Any, "one");
-    let two = Peer::new(two, Allowed::Any, "two");
+    let one = Peer::new(one, Allowed::Any, id("one"));
+    let two = Peer::new(two, Allowed::Any, id("two"));
     edit(&one, "from one");
     edit(&two, "from two");
     let (one_router, one_addr) = listen(&one).await;
@@ -250,7 +261,7 @@ async fn a_device_holding_another_graph_is_refused() {
     eventually("the other graph to be recorded", || {
         one.events().iter().any(|e| {
             e.level == Level::Problem
-                && e.device.as_deref() == Some("two")
+                && e.device.as_deref() == Some(id("two").as_str())
                 && e.message.contains(&one_id)
                 && e.message.contains(&two_id)
         })
@@ -294,23 +305,18 @@ impl ProtocolHandler for Slow {
     }
 }
 
-/// How a one-off sync with `handler` ends for `peer`, which counts a moment's
-/// quiet as the end if nothing is owed.
+/// How a one-off sync with the device `name`, which answers as `handler`
+/// does, ends for `peer`, which counts a moment's quiet as the end if nothing
+/// is owed.
 async fn sync_once(
     peer: &Peer,
+    name: &str,
     handler: impl ProtocolHandler,
     stalled: Duration,
 ) -> Result<(), quiddity_node::Error> {
-    let bind = || {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-            .unwrap()
-            .alpns(vec![ALPN.to_vec()])
-            .bind()
-    };
-    let (ours, theirs) = (bind().await.unwrap(), bind().await.unwrap());
-    let addr = EndpointAddr::new(theirs.id()).with_ip_addr(theirs.bound_sockets()[0]);
+    let ours = NAMES.iter().find(|name| id(name) == peer.device()).unwrap();
+    let (ours, _) = bind(&key(ours)).await;
+    let (theirs, addr) = bind(&key(name)).await;
     let router = Router::builder(theirs).accept(ALPN, handler).spawn();
     peer.set_stalled_timeout(stalled);
     let result = peer
@@ -327,43 +333,86 @@ async fn a_quiet_device_is_not_a_synced_one() {
     let theirs = Graph::new();
     theirs.create_block(None, None, "never sent").unwrap();
     theirs.commit();
-    let hello = |graph: &Graph| Session::new("them").hello(graph);
+    let hello = |graph: &Graph| Session::new(id("them")).hello(graph);
     let stalled = Duration::from_millis(300);
-    let device = || Peer::new(Graph::blank(), Allowed::Any, "us");
+    let device = || Peer::new(Graph::blank(), Allowed::Any, id("us"));
 
-    let nothing = sync_once(&device(), Says(Vec::new()), stalled).await;
+    let nothing = sync_once(&device(), "them", Says(Vec::new()), stalled).await;
     assert!(
         matches!(nothing, Err(quiddity_node::Error::Silent)),
         "{nothing:?}"
     );
-    let promised = sync_once(&device(), Says(vec![hello(&theirs)]), stalled).await;
+    let promised = sync_once(&device(), "them", Says(vec![hello(&theirs)]), stalled).await;
     assert!(
         matches!(promised, Err(quiddity_node::Error::Unfinished)),
         "{promised:?}"
     );
     // It has nothing we lack, but never says that it has read what it was sent.
-    let unread = sync_once(&device(), Says(vec![hello(&Graph::blank())]), stalled).await;
+    let unread = sync_once(
+        &device(),
+        "them",
+        Says(vec![hello(&Graph::blank())]),
+        stalled,
+    )
+    .await;
     assert!(
         matches!(unread, Err(quiddity_node::Error::Unconfirmed)),
         "{unread:?}"
     );
 }
 
+/// A device is who its connection proves it is. One whose hello says it is
+/// another is refused by whichever side it says it to, and nothing it claims
+/// is recorded.
+#[tokio::test]
+async fn a_device_that_says_it_is_another_is_refused() {
+    let home = Peer::new(Graph::new(), Allowed::Any, id("node"));
+    let before = home.graph().version();
+    // It holds the key of "phone" and says it is "laptop".
+    let impostor = Peer::new(Graph::blank(), Allowed::Any, id("laptop"));
+    let (home_router, home_addr) = listen(&home).await;
+    let (endpoint, addr) = bind(&key("phone")).await;
+    let router = Router::builder(endpoint)
+        .accept(ALPN, impostor.clone())
+        .spawn();
+    let idle = Some(Duration::from_secs(2));
+
+    let dialled = home.connect(home_router.endpoint(), addr, idle).await;
+    assert!(
+        matches!(&dialled, Err(quiddity_node::Error::OtherDevice(claimed)) if *claimed == id("laptop")),
+        "{dialled:?}"
+    );
+    let dialling = impostor.connect(router.endpoint(), home_addr, idle).await;
+    assert!(dialling.is_err());
+    eventually("both refusals to be recorded", || {
+        let refused = |e: &quiddity_node::events::Event| {
+            e.device == Some(id("phone")) && e.message.contains(&id("laptop"))
+        };
+        home.events().iter().filter(|e| refused(e)).count() == 2
+    })
+    .await;
+    assert!(impostor.graph().roots().is_empty(), "it was given nothing");
+    assert_eq!(home.graph().version(), before, "and nobody was listed");
+
+    home_router.shutdown().await.unwrap();
+    router.shutdown().await.unwrap();
+}
+
 /// A device that is slower than the quiet that ends a sync is waited for,
 /// and what each side had has arrived by the time the sync is over.
 #[tokio::test]
 async fn a_slow_device_is_waited_for() {
-    let node = Peer::new(Graph::new(), Allowed::Any, "node");
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
     edit(&node, "from the node");
     let device = Peer::new(
         Graph::from_snapshot(&node.graph().snapshot().unwrap()).unwrap(),
         Allowed::Any,
-        "device",
+        id("device"),
     );
     edit(&node, "the node's news");
     edit(&device, &"a long page from the device ".repeat(20_000));
 
-    sync_once(&device, Slow(node.clone()), Duration::from_secs(20))
+    sync_once(&device, "node", Slow(node.clone()), Duration::from_secs(20))
         .await
         .unwrap();
     assert_eq!(layout(device.graph()).len(), 3);
@@ -372,10 +421,10 @@ async fn a_slow_device_is_waited_for() {
 
 #[tokio::test]
 async fn unlisted_devices_are_refused() {
-    let node = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "node");
+    let node = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), id("node"));
     edit(&node, "private");
     let (node_router, node_addr) = listen(&node).await;
-    let stranger = Peer::new(Graph::blank(), Allowed::Any, "stranger");
+    let stranger = Peer::new(Graph::blank(), Allowed::Any, id("stranger"));
     let (stranger_router, _) = listen(&stranger).await;
 
     let result = stranger
@@ -425,9 +474,9 @@ async fn eventually(what: &str, condition: impl Fn() -> bool) {
 /// stop seeing them when the device goes, though it never says so.
 #[tokio::test]
 async fn presence_reaches_devices_through_a_node_and_goes_with_them() {
-    let node = Peer::new(Graph::new(), Allowed::Any, "node");
-    let phone = Peer::new(Graph::blank(), Allowed::Any, "phone");
-    let laptop = Peer::new(Graph::blank(), Allowed::Any, "laptop");
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
+    let laptop = Peer::new(Graph::blank(), Allowed::Any, id("laptop"));
     let (node_router, node_addr) = listen(&node).await;
     let (phone_router, _) = listen(&phone).await;
     let (laptop_router, _) = listen(&laptop).await;
@@ -472,8 +521,8 @@ async fn presence_reaches_devices_through_a_node_and_goes_with_them() {
 /// survives the loss of one.
 #[tokio::test]
 async fn presence_survives_one_of_two_connections_closing() {
-    let a = Peer::new(Graph::new(), Allowed::Any, "a");
-    let b = Peer::new(Graph::blank(), Allowed::Any, "b");
+    let a = Peer::new(Graph::new(), Allowed::Any, id("a"));
+    let b = Peer::new(Graph::blank(), Allowed::Any, id("b"));
     let (a_router, a_addr) = listen(&a).await;
     let (b_router, b_addr) = listen(&b).await;
 
@@ -501,8 +550,8 @@ async fn presence_survives_one_of_two_connections_closing() {
 /// Two connected devices that have converged, with the phone's edits held
 /// for `idle` unless something sooner sends them.
 async fn connected_pair(idle: Duration) -> (Peer, Peer, Vec<Router>, tokio::task::JoinHandle<()>) {
-    let laptop = Peer::new(Graph::new(), Allowed::Any, "laptop");
-    let phone = Peer::new(Graph::blank(), Allowed::Any, "phone");
+    let laptop = Peer::new(Graph::new(), Allowed::Any, id("laptop"));
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
     phone.set_edit_idle(idle);
     let (laptop_router, laptop_addr) = listen(&laptop).await;
     let (phone_router, _) = listen(&phone).await;
@@ -728,7 +777,7 @@ async fn a_blank_device_cannot_authorise_anyone() {
 }
 
 /// An endpoint with this key, on localhost.
-async fn bind(key: &iroh::SecretKey) -> (Endpoint, EndpointAddr) {
+async fn bind(key: &SecretKey) -> (Endpoint, EndpointAddr) {
     let endpoint = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
         .bind_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
@@ -768,7 +817,7 @@ fn dial_listed(
 /// back, wherever it comes back.
 #[tokio::test]
 async fn listed_devices_are_dialled_and_dialled_again() {
-    let b_key = iroh::SecretKey::generate();
+    let b_key = SecretKey::generate();
     let b_id = b_key.public();
     let (home, home_router, _) = member(Graph::new()).await;
     edit(&home, "before");
@@ -807,7 +856,7 @@ async fn listed_devices_are_dialled_and_dialled_again() {
 /// a retry (as a change of network does) dials it at once.
 #[tokio::test]
 async fn retrying_dials_a_device_that_was_being_left_alone() {
-    let b_key = iroh::SecretKey::generate();
+    let b_key = SecretKey::generate();
     let b_id = b_key.public();
     let (home, home_router, _) = member(Graph::new()).await;
     edit(&home, "from home");
@@ -885,7 +934,7 @@ fn dialler(
 /// built up.
 #[tokio::test]
 async fn a_connection_ending_starts_the_waits_again() {
-    let b_key = iroh::SecretKey::generate();
+    let b_key = SecretKey::generate();
     let b_id = b_key.public();
     let (home, home_router, _) = member(Graph::new()).await;
     edit(&home, "first");
@@ -935,7 +984,7 @@ async fn a_connection_ending_starts_the_waits_again() {
 /// from a device that is asleep when it starts, or that can't reach it.
 #[tokio::test]
 async fn a_blank_replica_dials_the_device_it_trusts() {
-    let b_key = iroh::SecretKey::generate();
+    let b_key = SecretKey::generate();
     let b_id = b_key.public();
     let (home, home_router, home_addr) = member(Graph::new()).await;
     edit(&home, "from home");
@@ -973,7 +1022,7 @@ async fn devices_listed_later_are_dialled_and_odd_names_are_not() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     home.allow("not an endpoint id").unwrap();
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let late = Peer::new(
         Graph::blank(),
         Allowed::Only(HashSet::from([home_router.endpoint().id()])),
@@ -1014,7 +1063,7 @@ impl ProtocolHandler for Counter {
 #[tokio::test]
 async fn a_listed_device_that_refuses_is_retried_with_backoff() {
     let (home, home_router, _) = member(Graph::new()).await;
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let (endpoint, addr) = bind(&key).await;
     let attempts = Arc::new(AtomicUsize::new(0));
     let router = Router::builder(endpoint)
@@ -1039,7 +1088,7 @@ async fn a_listed_device_that_refuses_is_retried_with_backoff() {
 #[tokio::test]
 async fn a_removed_device_is_not_dialled_any_more() {
     let (home, home_router, _) = member(Graph::new()).await;
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let id = key.public().to_string();
     let (endpoint, addr) = bind(&key).await;
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -1074,7 +1123,7 @@ async fn a_removed_device_is_not_dialled_any_more() {
 #[tokio::test]
 async fn a_dead_address_is_given_up_on() {
     let (home, home_router, _) = member(Graph::new()).await;
-    let (endpoint, addr) = bind(&iroh::SecretKey::generate()).await;
+    let (endpoint, addr) = bind(&SecretKey::generate()).await;
     endpoint.close().await;
     home.set_handshake_timeout(Duration::from_millis(300));
 
@@ -1094,7 +1143,7 @@ async fn a_dead_address_is_given_up_on() {
 #[tokio::test]
 async fn the_dialler_does_not_dial_itself() {
     let (home, home_router, _) = member(Graph::new()).await;
-    let other = iroh::SecretKey::generate().public();
+    let other = SecretKey::generate().public();
     // The graph lists this device as well, as a saved graph does.
     home.allow(&home_router.endpoint().id().to_string())
         .unwrap();
@@ -1185,7 +1234,7 @@ async fn a_snapshot_is_a_change() {
 /// its endpoint, and shutting it down closes the endpoint.
 #[tokio::test]
 async fn serve_puts_a_peer_on_the_network() {
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let home = Peer::new(Graph::new(), Allowed::Any, key.public().to_string());
     edit(&home, "served");
     let local = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
@@ -1207,7 +1256,7 @@ async fn serve_puts_a_peer_on_the_network() {
 /// one in a blank replica, which has none to list anyone in.
 #[tokio::test]
 async fn admitting_a_device_lists_it_or_trusts_it() {
-    let key = iroh::SecretKey::generate().public().to_string();
+    let key = SecretKey::generate().public().to_string();
     let joined = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "joined");
     joined.admit(&key).unwrap();
     assert!(joined.graph().devices().iter().any(|d| d.id == key));
@@ -1270,7 +1319,7 @@ async fn the_sync_state_follows_connections_typing_and_presence() {
     assert_eq!(
         details.connected,
         [ConnectedDevice {
-            device: "laptop".into(),
+            device: id("laptop"),
             ahead: false
         }]
     );
@@ -1339,9 +1388,9 @@ async fn settled_waits_for_a_connection_and_gives_up_at_the_timeout() {
 /// connected: a blank device is `Behind` until its graph has arrived.
 #[tokio::test]
 async fn settled_returns_once_the_peers_graph_has_arrived() {
-    let laptop = Peer::new(Graph::new(), Allowed::Any, "laptop");
+    let laptop = Peer::new(Graph::new(), Allowed::Any, id("laptop"));
     edit(&laptop, "before connecting");
-    let phone = Peer::new(Graph::blank(), Allowed::Any, "phone");
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
     let (laptop_router, laptop_addr) = listen(&laptop).await;
     let (phone_router, _) = listen(&phone).await;
     let (dialler, endpoint) = (phone.clone(), phone_router.endpoint().clone());
@@ -1400,11 +1449,11 @@ async fn settled_does_not_count_held_typing_as_done() {
 /// it is known at, and not otherwise.
 #[tokio::test]
 async fn serve_at_dials_listed_devices_where_they_are_known() {
-    let home_key = iroh::SecretKey::generate();
+    let home_key = SecretKey::generate();
     let home = Peer::new(Graph::new(), Allowed::Any, home_key.public().to_string());
     edit(&home, "at home");
     let (guest_key, local) = (
-        iroh::SecretKey::generate(),
+        SecretKey::generate(),
         Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
     );
     let guest = Peer::new(
@@ -1448,7 +1497,7 @@ async fn tiered(
     home_router: &Router,
     tier: AvailabilityTier,
 ) -> (Peer, Router, EndpointAddr) {
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let id = key.public().to_string();
     home.allow(&id).unwrap();
     assert!(home.graph().record_tier(&id, tier).unwrap());
@@ -1464,7 +1513,7 @@ async fn tiered(
 
 /// A device in `tier` that isn't there: dialling it fails.
 fn absent(home: &Peer, tier: AvailabilityTier) -> EndpointAddr {
-    let id = iroh::SecretKey::generate().public();
+    let id = SecretKey::generate().public();
     home.allow(&id.to_string()).unwrap();
     assert!(home.graph().record_tier(&id.to_string(), tier).unwrap());
     EndpointAddr::new(id)
@@ -1525,7 +1574,7 @@ async fn an_unreachable_tier_lets_the_next_one_through_and_is_still_retried() {
     let (home, home_router, _) = member(Graph::new()).await;
     edit(&home, "from home");
     home.set_tier(AvailabilityTier::Phone);
-    let node_key = iroh::SecretKey::generate();
+    let node_key = SecretKey::generate();
     let node_id = node_key.public().to_string();
     home.allow(&node_id).unwrap();
     assert!(
@@ -1710,7 +1759,7 @@ async fn a_device_seen_during_its_backoff_is_dialled() {
         tiered(&home, &home_router, AvailabilityTier::Always).await;
 
     // The laptop is bound but not accepting yet, so dialling it fails.
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let id = key.public().to_string();
     home.allow(&id).unwrap();
     assert!(
@@ -1796,7 +1845,7 @@ async fn a_link_ending_while_the_device_is_live_through_another_is_not_a_sightin
     home.set_tier(AvailabilityTier::Phone);
     let (node, node_router, node_addr) = tiered(&home, &home_router, AvailabilityTier::Mains).await;
 
-    let key = iroh::SecretKey::generate();
+    let key = SecretKey::generate();
     let id = key.public().to_string();
     home.allow(&id).unwrap();
     assert!(

@@ -116,7 +116,8 @@ enum Command {
         /// A device allowed to connect. Repeat for more.
         #[arg(long)]
         allow: Vec<EndpointId>,
-        /// Allow any device to connect.
+        /// Allow any device to connect. Each one that does is listed in the
+        /// graph, as with `allow`, so it may go on connecting without this.
         #[arg(long, conflicts_with = "allow")]
         allow_any: bool,
         /// Write the graph as Markdown to this directory, replacing what is
@@ -148,7 +149,8 @@ enum Command {
         /// A device allowed to connect. Repeat for more.
         #[arg(long)]
         allow: Vec<EndpointId>,
-        /// Allow any device to connect.
+        /// Allow any device to connect. Each one that does is listed in the
+        /// graph, as with `allow`, so it may go on connecting without this.
         #[arg(long, conflicts_with = "allow")]
         allow_any: bool,
         /// Let the assistant edit and delete as well as read and add: change

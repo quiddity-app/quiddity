@@ -97,6 +97,10 @@ const BEHIND: u32 = 2;
 /// graph, for the same reason.
 const OTHER_GRAPH: u32 = 3;
 
+/// The code a device closes a connection with when the peer says it is a
+/// device other than the one its connection proves it to be.
+const OTHER_DEVICE: u32 = 4;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -125,6 +129,8 @@ pub enum Error {
     Incompatible(Option<i64>),
     #[error("the peer holds another graph, and this device won't merge two")]
     OtherGraph,
+    #[error("the peer says it is {0}, which isn't the device at the other end")]
+    OtherDevice(String),
     #[error("this device is behind the peer's history: it needs to start again from a snapshot")]
     Behind,
     #[error("the peer is behind this device's history: it needs to start again from a snapshot")]
@@ -1613,7 +1619,7 @@ impl Peer {
         };
         let result = async {
             let (send, recv) = connection.open_bi().await?;
-            self.sync(send, recv, idle).await
+            self.sync(&device, send, recv, idle).await
         }
         .await;
         close(&connection, &result);
@@ -1621,8 +1627,11 @@ impl Peer {
         result
     }
 
+    /// Syncs with `remote`, the device that the connection's other end has
+    /// proved itself to be.
     async fn sync(
         &self,
+        remote: &str,
         mut send: SendStream,
         mut recv: RecvStream,
         idle: Option<Duration>,
@@ -1690,6 +1699,13 @@ impl Peer {
                                 self.presence_changed();
                             }
                             continue;
+                        }
+                        // The hello feeds the device list and presence, and
+                        // is only the peer's word: the connection isn't.
+                        if let Message::Hello { device, .. } = &message
+                            && device != remote
+                        {
+                            return Err(Error::OtherDevice(device.clone()));
                         }
                         let carries_graph = matches!(message, Message::Updates(_) | Message::Snapshot(_));
                         if carries_graph {
@@ -2035,6 +2051,9 @@ fn close(connection: &Connection, result: &Result<(), Error>) {
     match result {
         Err(Error::PeerBehind) => connection.close(BEHIND.into(), b"behind this device's history"),
         Err(Error::OtherGraph) => connection.close(OTHER_GRAPH.into(), b"another graph"),
+        Err(Error::OtherDevice(_)) => {
+            connection.close(OTHER_DEVICE.into(), b"not the device it says it is");
+        }
         _ => connection.close(0u32.into(), b"done"),
     }
 }
@@ -2368,7 +2387,7 @@ impl ProtocolHandler for Peer {
         );
         let result = async {
             let (send, recv) = connection.accept_bi().await?;
-            self.sync(send, recv, None).await
+            self.sync(&device, send, recv, None).await
         }
         .await;
         close(&connection, &result);
