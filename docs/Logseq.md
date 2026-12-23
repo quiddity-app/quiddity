@@ -3,7 +3,10 @@ type:: prior art
 - An open-source outliner that keeps its pages as Markdown files. https://logseq.com
 - Quiddity's closest relative, from which it takes: the outliner, journals as home, `key:: value` properties with a page's own in its first block, block references (written with a `##id(…)` line here, not `id::`), and the shape of the Markdown files. [[Properties]] [[Export and import]]
 - A Logseq graph can be imported: its `journals/` become journals, and `logseq/` is skipped.
-	- Logseq links to a day by its own name for it, `[[10th November 2026]]` (its `do MMMM yyyy` format), where a [[Journal]] here is named `2026-11-10`. So that such links don't point nowhere, the import gives the journal that name as an `alias`, for every day that something links to that way, in a link, a tag or a property value. The ordinal has to be right (`11st` isn't a day) and the case doesn't matter. Other date formats are not recognised.
+	- Logseq links to a day by its own name for it, `[[Oct 25th, 2026]]`, where a [[Journal]] here is named `2026-10-25`. So that such links don't point nowhere, the import gives the journal that name as an `alias`, for every day that something links to that way, in a link, a tag or a property value.
+		- The format is the graph's own, `:journal/page-title-format` in its `logseq/config.edn`, or Logseq's default, `MMM do, yyyy`, if it doesn't say. `do MMMM yyyy` (`25th October 2026`) is read as well, whatever it says. A format with a part that a journal title can't have here, such as a two-digit year, isn't read, and a warning in the log names it.
+		- The name has to be exactly the day's (`11st` isn't a day), but the case doesn't matter.
+		- To write new links that way too, add the format to "Other formats links may use" in the settings. [[Journal]]
 	- Logseq only makes a day's file once something is written on it, so a day that is linked to and has no file is made as a journal, with the alias. A day nothing links to by name gets no alias.
 	- Only an import without `quiddity.json` does this.
 - Some of what Logseq writes means something else here, and an import doesn't change it.
