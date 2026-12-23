@@ -645,3 +645,31 @@ fn set_dates_survive_compaction_and_sync() -> Result<()> {
     assert_eq!(compacted.modified_at(page), Some(at(2_000_000)));
     Ok(())
 }
+
+/// Logseq puts commas between a page's aliases and between its tags. An
+/// export of Quiddity's own writes lists, and a comma there is only a comma.
+#[test]
+fn only_a_logseq_import_reads_commas_as_lists() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    fs::write(
+        dir.join("Me.md"),
+        "alias:: Mine, Other\ntags:: a, #b\n\n- Hi\n",
+    )?;
+    let import = || -> Result<(Vec<usize>, String)> {
+        let graph = Graph::new();
+        import_dir(&graph, dir)?;
+        let index = Index::build(&graph)?;
+        let me = index.named("Me")[0];
+        let found = ["Mine", "Other", "Mine, Other"].map(|name| index.named(name).len());
+        Ok((found.to_vec(), graph.text(graph.children(me)[0])?))
+    };
+    let (found, properties) = import()?;
+    assert_eq!(found, [1, 1, 0]);
+    assert_eq!(properties, "alias:: [Mine, Other]\n##tag:: [a, b]");
+    fs::write(dir.join("quiddity.json"), "{}")?;
+    let (found, properties) = import()?;
+    assert_eq!(found, [0, 0, 1]);
+    assert_eq!(properties, "alias:: Mine, Other\ntags:: a, #b");
+    Ok(())
+}

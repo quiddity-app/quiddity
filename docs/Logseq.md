@@ -9,6 +9,10 @@ type:: prior art
 - Some of what Logseq writes means something else here, and an import doesn't change it.
 	- A `#` in a link, `[[Learning #rust]]`, narrows it to the entity that has that tag. Write `[[Learning \#rust]]` for a name with a `#` in it. [[Links]]
 	- A link in a link, `[[a [[b]] c]]`, is only the inner one. [[Syntax]]
+- Several values
+	- Logseq separates the values of `alias` and `tags` with commas, which mean nothing on a property line here. So the import writes a page's `alias:: Mine, Other` as `alias:: [Mine, Other]`, and its `tags:: a, #b` as `##tag:: [a, b]`, since that is what a page's tags are here. [[alias]] [[tags]]
+	- A comma in a link or in quotes separates nothing, and a value whose brackets don't balance is left as written. So is every other property: `place:: Leith, Edinburgh` is one value. Several links, as in `type:: [[person]], [[employee]]`, are read as links without being rewritten.
+	- Only an import without `quiddity.json` does this.
 - Namespaces
 	- Logseq makes `Places/Scotland` a child of `Places`, and writes the slash as `___` in the file name (`Places___Scotland.md`) unless the file has a `title::`. The import reads `___` back as `/`.
 	- Each namespaced page gets a `parent` property naming the page above it, so `Places/Scotland/Edinburgh` has `parent:: [[Places/Scotland]]`. A namespace with no page of its own is made, as Logseq does. A page that already writes a `parent` keeps it.

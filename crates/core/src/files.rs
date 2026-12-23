@@ -225,7 +225,10 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     // whether a page that comes after it links to it by date.
     let mut parsed = Vec::with_capacity(files.len());
     for path in files {
-        let outline = parse_outline(&fs::read_to_string(&path)?, indent);
+        let mut outline = parse_outline(&fs::read_to_string(&path)?, indent);
+        if logseq {
+            outline.properties = outline.properties.map(|p| crate::logseq::read_lists(&p));
+        }
         parsed.push((path, outline));
     }
     let linked = if logseq {
