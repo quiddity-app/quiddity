@@ -32,3 +32,14 @@ jobs:
         # types, which this job doesn't set up. The `typecheck` job in ci.yml
         # runs it, where it has them.
         SKIP: eslint
+
+  # Workflows are linted by jdx's own action: arbitre (jactionlint's v3) has no
+  # pre-commit hook, and this needs none of the toolchain the job above sets up.
+  arbitre:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0

@@ -32,3 +32,5 @@
 	- Pedantic lints that are off, and why (each has its reason beside it in `Cargo.toml`): `too_many_lines`, `similar_names`, `items_after_statements`, `option_option`, `unnecessary_wraps`, `needless_pass_by_value` and `assert_is_empty`, which are judgement calls; and `missing_errors_doc` and `missing_panics_doc`, which would put a section on every internal function.
 	- Not turned on: `missing_docs`, `unreachable_pub` and the `cargo` group, which were hundreds of findings in a workspace that isn't published.
 	- CI uses the toolchain `mise.toml` pins, which is newer than the MSRV, so it can know lints an older `rustc` doesn't. `assert_is_empty` is one: clippy before 1.100 warns that the name in `Cargo.toml` is unknown. Treat the pinned toolchain as the one that decides, and don't add a lint to the manifest without running it.
+- GitHub Actions
+	- [[arbitre]] lints the workflows in CI, in the `arbitre` job of `pre-commit.yml`. It is not a pre-commit hook.
