@@ -29,6 +29,7 @@ mod horizon;
 mod index;
 mod join;
 pub mod journal;
+mod logseq;
 mod merge;
 mod node_id;
 pub mod outline;
