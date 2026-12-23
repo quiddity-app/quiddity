@@ -180,12 +180,7 @@ impl Session {
         let store = Store::new(dir, keys);
         let graph = match store.load() {
             Ok(graph) => graph,
-            // Made, then loaded as any graph is, so that this session holds the
-            // lock on it too.
-            Err(quiddity_node::StoreError::Missing(_)) => {
-                store.init(false)?;
-                store.load()?
-            }
+            Err(quiddity_node::StoreError::Missing(_)) => store.init(false)?,
             Err(e) => return Err(e.into()),
         };
         Self::from_graph(store, graph)
@@ -206,8 +201,9 @@ impl Session {
     /// `blank` it is empty and waits to be filled by syncing with another
     /// device that has the graph; otherwise it is a graph of its own.
     pub fn create(dir: &Path, keys: Keyring, blank: bool) -> Result<Self, Error> {
-        Store::new(dir, keys.clone()).init(blank)?;
-        Self::open(dir, keys)
+        let store = Store::new(dir, keys);
+        let graph = store.init(blank)?;
+        Self::from_graph(store, graph)
     }
 
     /// Writes the graph out now, rather than a moment after it last changed.
@@ -236,12 +232,15 @@ impl Session {
 
     /// Opens the graph in `dir` after it couldn't be opened, as `how` says.
     pub fn recover(dir: &Path, keys: Keyring, how: Recovery) -> Result<Self, Error> {
-        if how != Recovery::Retry {
-            let store = Store::new(dir, keys.clone());
-            store.set_aside()?;
-            store.init(how == Recovery::Blank)?;
+        if how == Recovery::Retry {
+            return Self::open(dir, keys);
         }
-        Self::open(dir, keys)
+        // One store throughout, so that the lock is held throughout: nobody
+        // else can open or make a graph here in between.
+        let store = Store::new(dir, keys);
+        store.set_aside()?;
+        let graph = store.init(how == Recovery::Blank)?;
+        Self::from_graph(store, graph)
     }
 
     /// Opens the store for the bytes of the graph's binaries and has the peer

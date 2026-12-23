@@ -282,9 +282,10 @@ pub struct Store {
     /// Clones share it.
     durable: Arc<Mutex<Version>>,
     /// The lock on the graph, once [`Store::load`] has taken it: kept for as long
-    /// as any clone of this store lives. Clones share it, so that the save-on-change
-    /// task and the command that started it are one holder, not two.
-    lock: Arc<Mutex<Option<fs::File>>>,
+    /// as any clone of this store lives, with where it is. Clones share it, so
+    /// that the save-on-change task and the command that started it are one
+    /// holder, not two.
+    lock: Arc<Mutex<Option<(PathBuf, fs::File)>>>,
     contents: Contents,
 }
 
@@ -363,12 +364,21 @@ impl Store {
     /// replica for a device that will sync an existing graph). A file that
     /// holds only the device's key, because something asked for the key first
     /// or a graph was set aside, is filled.
+    ///
+    /// It takes the graph's lock, as [`Store::load`] does, before it looks for a
+    /// graph and until this store is dropped: another process that is making
+    /// one here, or has made and opened one, is not written over.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
     pub fn init(&self, blank: bool) -> Result<Graph, StoreError> {
         if self.holds_graph() {
             return Err(StoreError::Exists(self.dir.clone()));
         }
         self.ensure()?;
+        self.lock()?;
+        // Again, as another process may have made one before the lock was ours.
+        if self.holds_graph() {
+            return Err(StoreError::Exists(self.dir.clone()));
+        }
         let node = self.node_id()?;
         let graph = if blank {
             let graph = Graph::blank();
@@ -412,18 +422,26 @@ impl Store {
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
     pub fn load(&self) -> Result<Graph, StoreError> {
         self.lock()?;
-        self.read()
+        let graph = self.read()?;
+        // The replica that is kept edits as the node it has always been, so that
+        // opening a graph a hundred times doesn't add a hundred peers to it.
+        let node = self.node_id()?;
+        graph.set_node_id(node)?;
+        *self.durable() = graph.version();
+        Ok(graph)
     }
 
     /// The graph, to look at: it takes no lock, so it works while another
-    /// process has the graph open. What it returns must not be saved, since it
-    /// edits as the same node as that process does.
+    /// process has the graph open. It isn't the replica this device edits, so
+    /// it has a node ID of its own, which nothing keeps, and must not be saved.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
     pub fn load_to_read(&self) -> Result<Graph, StoreError> {
         self.read()
     }
 
-    /// Takes the graph's lock, if this store doesn't hold it already.
+    /// Takes the graph's lock, if this store doesn't hold it already. Where
+    /// the path has come to stand for another file (it was a symlink, and
+    /// [`Store::set_aside`] moved it), the lock is the new one's.
     ///
     /// Two processes editing one graph would edit as the same node, which a
     /// merge can't tell from one node editing twice: the saves of one would
@@ -437,17 +455,20 @@ impl Store {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if held.is_some() {
-            return Ok(());
-        }
-        let file = match self.lock_path().and_then(|path| {
-            fs::OpenOptions::new()
+        let opened = self.lock_path().and_then(|path| {
+            if held.as_ref().is_some_and(|(held, _)| *held == path) {
+                return Ok(None);
+            }
+            let file = fs::OpenOptions::new()
                 .create(true)
                 .truncate(false)
                 .write(true)
-                .open(path)
-        }) {
-            Ok(file) => file,
+                .open(&path)?;
+            Ok(Some((path, file)))
+        });
+        let (path, file) = match opened {
+            Ok(Some(opened)) => opened,
+            Ok(None) => return Ok(()),
             // No directory, so no graph, and nothing to lock.
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Err(StoreError::Missing(self.dir.clone()));
@@ -456,7 +477,7 @@ impl Store {
         };
         match file.try_lock() {
             Ok(()) => {
-                *held = Some(file);
+                *held = Some((path, file));
                 Ok(())
             }
             Err(fs::TryLockError::WouldBlock) => Err(StoreError::InUse(self.dir.clone())),
@@ -480,6 +501,7 @@ impl Store {
         Ok(with_suffix(&real, ".lock"))
     }
 
+    /// The graph the file holds, as a replica with a new node ID.
     fn read(&self) -> Result<Graph, StoreError> {
         let db = self.open()?;
         // The cheap checks ran on opening; this reads every page, which is
@@ -496,16 +518,8 @@ impl Store {
             updates = current.log.len(),
             "loading the snapshot"
         );
-        let mut durable = self.durable();
-        // The replica that is kept edits as the node it has always been, so that
-        // opening a graph a hundred times doesn't add a hundred peers to it.
-        let node = self.node_id()?;
         match assemble(&current) {
-            Ok(graph) => {
-                graph.set_node_id(node)?;
-                *durable = graph.version();
-                Ok(graph)
-            }
+            Ok(graph) => Ok(graph),
             Err(e) => {
                 // A snapshot that can't be decoded is never replaced by an
                 // empty graph, but the previous generation is better than
@@ -515,9 +529,7 @@ impl Store {
                     return Err(e.into());
                 };
                 let graph = assemble(&previous).map_err(|_| e)?;
-                graph.set_node_id(node)?;
                 warn!("the snapshot couldn't be loaded: using the previous one");
-                *durable = graph.version();
                 Ok(graph)
             }
         }
@@ -1272,8 +1284,11 @@ impl Store {
     }
 }
 
-/// A generation is its snapshot and the chunks of updates saved since.
+/// A generation is its snapshot and the chunks of updates saved since. Both
+/// are read in one transaction: a save between them could fold the log into a
+/// new snapshot, and the old one without its log is an older graph.
 fn read_generation(db: &Connection, id: i64) -> Result<Option<Generation>, StoreError> {
+    let db = db.unchecked_transaction()?;
     let Some(base) = db
         .query_row("SELECT data FROM snapshot WHERE id = ?1", [id], |r| {
             r.get(0)
@@ -1339,6 +1354,8 @@ fn new_salt() -> Result<[u8; 16], StoreError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::*;
 
     #[test]
@@ -1877,6 +1894,73 @@ mod tests {
         second.load().unwrap();
     }
 
+    /// Making a graph takes its lock too, from before looking for one, so a
+    /// second process that is making one there doesn't write over the first's.
+    #[test]
+    fn a_graph_is_made_by_one_store_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (first, second) = (store_at(tmp.path()), store_at(tmp.path()));
+        // The first has asked for the key, so there is a file, and has the
+        // lock, but no graph is in it yet.
+        first.key().unwrap();
+        first.lock().unwrap();
+        assert!(matches!(second.init(false), Err(StoreError::InUse(_))));
+        let made = first.init(false).unwrap().graph_id();
+        assert!(matches!(second.load(), Err(StoreError::InUse(_))));
+        assert!(matches!(second.init(false), Err(StoreError::Exists(_))));
+        drop(first);
+        assert_eq!(second.load().unwrap().graph_id(), made);
+    }
+
+    /// Looking at a graph writes nothing, even one that this device has never
+    /// edited, and what is read isn't the replica that is edited.
+    #[test]
+    fn reading_a_graph_places_no_node_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        store.init(false).unwrap();
+        let db = store.connect().unwrap();
+        db.execute("DELETE FROM node", []).unwrap();
+        let read = store.load_to_read().unwrap();
+        let kept: i64 = db
+            .query_row("SELECT COUNT(*) FROM node", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0);
+        assert_ne!(read.node_id(), store.node_id().unwrap());
+        assert_eq!(store.load().unwrap().node_id(), store.node_id().unwrap());
+    }
+
+    /// Reading beside a process that saves gives the graph as it was at some
+    /// save, and never a snapshot without the log that went with it.
+    #[test]
+    fn reading_beside_a_save_never_goes_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        let graph = store.init(false).unwrap();
+        for i in 0..100 {
+            graph
+                .create_block(None, None, &format!("block {i}"))
+                .unwrap();
+        }
+        store.write(&graph, true).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for i in 0..200 {
+                    graph.create_block(None, None, "more").unwrap();
+                    patiently(|| store.write(&graph, i % 2 == 0));
+                }
+                done.store(true, Ordering::Relaxed);
+            });
+            let mut last = 0;
+            while !done.load(Ordering::Relaxed) {
+                let read = patiently(|| store.load_to_read()).roots().len();
+                assert!(read >= last, "{read} after {last}");
+                last = read;
+            }
+        });
+    }
+
     /// A graph in use isn't set aside, and a path through a symlink is the
     /// same graph as the path it stands for.
     #[cfg(unix)]
@@ -1901,6 +1985,31 @@ mod tests {
         inside.load().unwrap();
         symlink(&folder, &link).unwrap();
         assert!(matches!(store_at(&link).load(), Err(StoreError::InUse(_))));
+    }
+
+    /// Setting a graph aside moves a symlink and not what it leads to, so the
+    /// graph made in its place is another file, and is locked as one.
+    #[cfg(unix)]
+    #[test]
+    fn a_graph_made_where_a_symlink_was_is_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, alias) = (
+            tmp.path().join("real.quiddity"),
+            tmp.path().join("alias.quiddity"),
+        );
+        let old = store_named(&real, tmp.path()).init(false).unwrap();
+        symlink(&real, &alias).unwrap();
+        let store = store_named(&alias, tmp.path());
+        store.load().unwrap();
+        store.set_aside().unwrap();
+        let new = store.init(false).unwrap();
+        assert_ne!(new.graph_id(), old.graph_id());
+
+        let other = store_named(&alias, tmp.path());
+        assert!(matches!(other.load(), Err(StoreError::InUse(_))));
+        // The old graph is nobody's now.
+        let left = store_named(&real, tmp.path()).load().unwrap();
+        assert_eq!(left.graph_id(), old.graph_id());
     }
 
     /// A graph that isn't there is missing, not in use.
@@ -2063,8 +2172,15 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    /// The names of files, less the empty ones that are only there to be locked.
+    fn without_lock(mut names: Vec<String>) -> Vec<String> {
+        names.retain(|name| !name.contains(".lock"));
+        names
+    }
+
     /// Once nothing has the graph open, saving leaves one file and nothing
-    /// else beside it: the write-ahead log is checkpointed away on close.
+    /// else beside it but its lock: the write-ahead log is checkpointed away on
+    /// close.
     #[test]
     fn a_saved_graph_is_one_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2078,7 +2194,7 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(names, [FILE]);
+        assert_eq!(without_lock(names), [FILE]);
     }
 
     /// What is not a graph of ours is refused, whatever else it is: another
@@ -2317,11 +2433,12 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(beside, ["notes.quiddity"]);
+        assert_eq!(without_lock(beside), ["notes.quiddity"]);
+        assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
+        drop(store);
         let again = store_named(&file, keys.path());
         assert_eq!(again.load().unwrap().version(), graph.version());
         assert_eq!(again.key().unwrap().public(), key.public());
-        assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
     }
 
     /// A graph that exists as a file is that file, whatever it is called, so
@@ -2537,6 +2654,7 @@ mod tests {
             let maker = Store::new(tmp.path(), Keyring::new(tmp.path().join("maker's keys")));
             maker.init(false).unwrap();
             maker.write(&graph, true).unwrap();
+            drop(maker);
             // Make the file what the last build made: no salt, and its own key.
             as_layout(&store, old);
             let own = SecretKey::generate();
@@ -3014,6 +3132,7 @@ mod tests {
         before.init(false).unwrap();
         let node = before.node_id().unwrap();
         fs::rename(before.dir(), device.tmp.path().join("after")).unwrap();
+        drop(before);
         let after = device.graph("after");
         assert_eq!(after.node_id().unwrap(), node);
         assert_eq!(

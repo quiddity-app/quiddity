@@ -671,6 +671,7 @@ async fn the_command_notes_and_then_deletes() {
     graph.commit();
     store.save(&graph).unwrap();
     blobs.shutdown().await.unwrap();
+    drop(store);
 
     let dry = run(node(&path).args(["gc", "--dry-run", "--grace-days", "0"]));
     assert_eq!(

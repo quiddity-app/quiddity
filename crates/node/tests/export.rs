@@ -293,6 +293,7 @@ async fn a_running_node_exports_its_files_over_an_earlier_export() {
     blobs.put(bytes.clone()).await.unwrap();
     store.save(&graph).unwrap();
     blobs.shutdown().await.unwrap();
+    drop(store);
     fs::create_dir_all(&out).unwrap();
     fs::write(out.join("quiddity.json"), "{}").unwrap();
     fs::write(out.join("stale"), "old").unwrap();
