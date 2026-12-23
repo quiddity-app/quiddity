@@ -1,5 +1,6 @@
 import { Channel, invoke as invokeNow } from '@tauri-apps/api/core';
 
+import { listenForFlush } from './leaving';
 import { whenShellReady } from './shell-ready';
 
 import type { Begin, GraphList, Problem } from './recovery';
@@ -46,6 +47,7 @@ export const tauriBackend: Backend = {
   async joining() {
     return await invoke<boolean>('is_joining');
   },
+  onClosing: listenForFlush,
   async push(updates, typed) {
     // Block IDs are digits and an `@`, so a comma can separate them.
     const headers: Record<string, string> = {};

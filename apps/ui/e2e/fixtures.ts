@@ -60,6 +60,8 @@ declare global {
       pushFailure: string | null;
       /** How many times the page said the network may have changed. */
       networkChanges: number;
+      /** Plays the app closing; says whether the page sent everything. */
+      close(): Promise<boolean>;
       /** The devices the page asked to let in. */
       allowed: string[];
       /** How the page asked to go on from a graph that wouldn't open. */

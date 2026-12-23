@@ -23,6 +23,7 @@ import { AddRow } from './ui';
 
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
 
+import { whenEditingStops } from '@/lib/leaving';
 import { useGraph } from '@/lib/use-graph';
 import { moveDirection } from '@/lib/move-keys';
 import {
@@ -186,6 +187,18 @@ export function EditableOutline({
       }
     },
     [entityId, save],
+  );
+  // So is the app closing.
+  useEffect(
+    () =>
+      whenEditingStops(() => {
+        graph.settle();
+        for (const key of opened.current.keys()) {
+          save(key);
+        }
+        setCurrent(null);
+      }),
+    [graph, save],
   );
   const editing = useMemo<Editing>(
     () => ({
