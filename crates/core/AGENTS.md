@@ -216,7 +216,9 @@ checks it. A property entity may be: the alias keeps its key.
   starts with a property, tag or `##` line, is its properties block
   (`parse_properties_block`). Only those lines are read: others are `stray`
   (`EntityInfo::stray`, flagged as `Flag::StrayLine`), and their links aren't
-  backlinks. Properties are read only from there.
+  backlinks. Properties are read only from there. A value that was meant as a
+  list and isn't one is still text, and `EntityInfo::broken_lists` has its key:
+  `Value` has lost how it was written, so only `read_block` can tell.
 - **A tag is a link, and a valueless inline property.** `read_block` is the
   one reading of a block's text for the index: `#a` is a link to `a`, and each
   name in a `##tag` line of a properties block (`tags::expand`) becomes the same

@@ -19,7 +19,7 @@
 - Values
 	- Text, written bare, or `"quoted"` when it contains a delimiter.
 	- A link, `[[Name#key(value)]]`, or a block reference, `((id))`.
-	- A list of those, `[a, "b, c", [[D]]]`. Lists are always written with brackets, and don't nest.
+	- A list of those, `[a, "b, c", [[D]]]`. Lists are always written with brackets, and don't nest. A comma after the last item adds nothing. One with a bracket or a quote left open, `[a, b (c]`, is text, and is flagged.
 	- What a value means beyond that, a number or a date say, is up to the property's schema. [[Properties]]
 - Escapes
 	- `\` before any of `\ ( ) [ ] , " #` makes it literal.

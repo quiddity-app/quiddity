@@ -1184,3 +1184,39 @@ fn a_link_to_a_journal_is_a_date_or_an_anniversary_and_nothing_else() -> Result<
     ));
     Ok(())
 }
+
+/// A value that is read as something other than it looks like is flagged,
+/// since the text itself is never refused.
+#[test]
+fn values_that_are_not_what_they_look_like_are_flagged() -> Result<()> {
+    let graph = Graph::new();
+    let page = entity(
+        &graph,
+        "Page",
+        "colours:: [red, blue (pale]\nshades:: [red, blue]\n\
+         type:: #person, see [[Jane]], ((abc)) too, [[plant]], animal",
+    )?;
+    let note = graph.create_block(Some(page), None, "sizes:: [s, m (tall]")?;
+    let index = Index::build(&graph)?;
+    let odd = |name: &str| Flag::OddName {
+        key: "type".into(),
+        name: name.into(),
+    };
+    assert_eq!(
+        index.flags(page),
+        [
+            odd("#person"),
+            odd("see [[Jane]]"),
+            odd("((abc)) too"),
+            Flag::BrokenList {
+                key: "colours".into()
+            },
+        ]
+    );
+    // Text that nothing says is a reference is only text.
+    graph.set_text(note, "a note")?;
+    let first = graph.children(page)[0];
+    graph.set_text(first, "colours:: #red, see [[Jane]]")?;
+    assert_eq!(Index::build(&graph)?.flags(page), []);
+    Ok(())
+}
