@@ -17,6 +17,14 @@ outline text format.
 - `Graph::blank()` has no schema version until it syncs; `Graph::new()`
   writes one.
 
+- **What `publishable_snapshot` publishes is a list of what may be**
+  (`PUBLISHED` in `publish.rs`): a new top-level map is left out of a published
+  site until it is added there, so forgetting loses content rather than leaking
+  it. A new top-level container that isn't a map stops publishing altogether
+  until it is listed or `publishable_snapshot` learns to empty it. Entries
+  name a kind too, since a document can hold one container of each kind under
+  a name, and reading it shows only one of them.
+
 ## The graph's ID
 
 - **`Graph::new` makes one, `Graph::blank` has none.** It is in the `graph` map

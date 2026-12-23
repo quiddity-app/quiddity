@@ -34,6 +34,8 @@ pub enum Error {
     Twin(NodeId),
     #[error("that isn't a chunk or a manifest of a graph's content")]
     BadContent,
+    #[error("the graph's {0:?} isn't known to be fit to publish, and can't be left out")]
+    Unpublishable(String),
     #[error("in quiddity.toml: {0}")]
     Settings(String),
 }

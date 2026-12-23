@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, Graph, Result};
 
-const SETTINGS: &str = "settings";
+pub(crate) const SETTINGS: &str = "settings";
 const HOME: &str = "home";
 const EVICT_BEYOND: &str = "evict_beyond";
 const JOURNAL_ALIASES: &str = "journal_aliases";
