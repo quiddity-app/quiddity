@@ -11,12 +11,21 @@ use crate::schema::{Cardinality, Mismatch, ValueType, coerce};
 use crate::tags;
 use crate::{BlockId, Index};
 
+/// Which of an entity's own properties a flag is about, where that is one of
+/// them and not a key, which may be written more than once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertyAt {
+    pub key: String,
+    /// How many properties with the same key come before it.
+    pub nth: usize,
+}
+
 /// Something about an entity that doesn't fit the schema of a property.
 /// Keys are as written, so the UI can find what to mark.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Flag {
     /// A value that isn't of the property's `##value-type`.
-    Mismatch { key: String, mismatch: Mismatch },
+    Mismatch { at: PropertyAt, mismatch: Mismatch },
     /// A reference to an entity that the property's `##values` doesn't find.
     NotInValues { key: String, target: BlockId },
     /// A property on an entity its `##applies-to` doesn't find.
@@ -44,10 +53,10 @@ pub enum Flag {
     /// which is read as nothing.
     StrayLine { text: String },
     /// A value that was meant as a list, `[a, b (c]`, and is read as text.
-    BrokenList { key: String },
+    BrokenList { at: PropertyAt },
     /// Text on a property that takes references, which is read as the name of
     /// an entity and doesn't look like one: `#person`, or `see [[Jane]]`.
-    OddName { key: String, name: String },
+    OddName { at: PropertyAt, name: String },
     /// A property entity named for another property's inverse label, which
     /// it would be confused with in queries.
     InverseClash { label: String, property: String },
@@ -81,11 +90,9 @@ impl Index {
                 .map(|text| Flag::StrayLine { text: text.clone() }),
         );
 
-        flags.extend(
-            info.broken_lists
-                .iter()
-                .map(|key| Flag::BrokenList { key: key.clone() }),
-        );
+        flags.extend(info.broken_lists.iter().map(|&i| Flag::BrokenList {
+            at: info.written(i),
+        }));
 
         flags.extend(
             info.meta
@@ -125,7 +132,7 @@ impl Index {
         flags: &mut Vec<Flag>,
     ) -> BTreeMap<String, &'a str> {
         let mut written: BTreeMap<String, &str> = BTreeMap::new();
-        for p in &info.properties {
+        for (i, p) in info.properties.iter().enumerate() {
             let key = normalise_name(&p.key);
             let schema = self.schema(&key);
             let read = |v: &Value| {
@@ -137,7 +144,7 @@ impl Index {
             };
             if let Some(Err(mismatch)) = p.value.as_ref().map(read) {
                 flags.push(Flag::Mismatch {
-                    key: p.key.clone(),
+                    at: info.written(i),
                     mismatch,
                 });
             }
@@ -147,7 +154,7 @@ impl Index {
                     && (name.starts_with('#') || name.contains("[[") || name.contains("(("))
                 {
                     flags.push(Flag::OddName {
-                        key: p.key.clone(),
+                        at: info.written(i),
                         name,
                     });
                 }

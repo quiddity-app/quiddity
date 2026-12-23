@@ -63,7 +63,10 @@ impl Graph {
             return Ok(false);
         }
         let aliases = self.aliases(entity)?;
-        self.set_text(entity, name)?;
+        // Only the first line is the name; anything after it is left.
+        let text = self.text(entity)?;
+        let rest = text.find('\n').map_or("", |end| &text[end..]);
+        self.set_text(entity, &format!("{name}{rest}"))?;
         let key = normalise_name(&old);
         if !old.is_empty() && key != normalise_name(name) && !aliases.contains(&key) {
             let line = format_property_line("alias", Some(&Value::Text(old)));
@@ -299,6 +302,10 @@ mod tests {
         let page = graph.create_entity("Old", &[])?;
         graph.rename_entity(page, "  New name  \nignored")?;
         assert_eq!(graph.text(page)?, "New name");
+        // What is under the name already isn't the name's to lose.
+        graph.set_text(page, "Old\n and more\n")?;
+        graph.rename_entity(page, "New")?;
+        assert_eq!(graph.text(page)?, "New\n and more\n");
         Ok(())
     }
 

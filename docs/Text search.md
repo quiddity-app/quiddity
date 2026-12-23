@@ -2,7 +2,8 @@
 - The rules
 	- Words are runs of letters, digits and combining marks, compared by [[Unicode normalisation]]: ignoring case and Unicode form, so `Cafe\u0301` finds `Café` and `STRASSE` finds `Straße`. Punctuation and emoji separate words.
 	- A block is found when every query word matches one of its words. The last may be unfinished, because the query is usually still being typed: `note` finds `notes`, but `not loro` doesn't find `notes on loro`.
-	- An entity's own name is not text. [[Title matching]] has titles.
+	- An entity's own name is not text, and nor are its `alias` lines. [[Title matching]] has titles and aliases.
+	- A block's `##id` line isn't searched, as nobody looks for one.
 - Ranking is BM25.
 	- A rarer word counts for more, repeats count for less and less, and a block shorter than average beats a longer one with the same words.
 	- A query of several words gets a bonus when they are together and in order, so `alpha beta` ranks `alpha beta` above `alpha x beta`.
@@ -13,7 +14,7 @@
 	- The next step, if it is slow, is an inverted index kept beside the `Index` in `quiddity-view` and rebuilt with it.
 - Limits
 	- No stemming, so `link` doesn't find `linking`.
-	- Property lines are searched like any other text.
+	- Other property lines are searched like any other text.
 	- Results land on the page, not the block.
 - Code: `View::search_text` in `crates/view/src/fts.rs`, and `apps/ui/lib/search/text.ts`.
 - Testing [[Testing]]

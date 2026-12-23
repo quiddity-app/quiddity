@@ -4,7 +4,7 @@
 	- The bytes live in the graph's file, not in the [[Loro]] document, and are served to other devices on [[iroh-blobs]]' own protocol. [[iroh]] [[Storage]]
 	- Every device keeps every blob. Options per device, to fetch on demand or to cap the cache on a phone, can come later.
 	- The UI gets bytes through a [[Tauri]] command and shows them from object URLs. The published site has no store, so it shows a placeholder.
-	- An export writes blobs to `assets/`, named `<blake3>.<ext>`, and the Markdown refers to them by that path. [[Export and import]]
+	- An export writes blobs to `assets/`, named `<blake3>.<ext>`, and a block's `##blob` line has the hash and the name, which is how a file is found again. [[Export and import]]
 - Garbage collection, by `quiddity-node gc`
 	- A file is deleted only when all of these hold: the graph refers to it nowhere now; it has gone unreferenced for the grace period (30 days); and it was first seen unreferenced at a version of the graph that every device [[Compaction]] still waits for has since stored.
 	- The last is what makes it safe. A device that has not heard that a file was dropped may be about to refer to it again; either it has stored a version from after the drop, and so knew, or it is not yet counted as having, and the file waits. A device that has fallen too far behind stops being waited for, as it does for compaction.

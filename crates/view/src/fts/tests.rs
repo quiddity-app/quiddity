@@ -216,3 +216,27 @@ fn a_score_is_the_idf_and_term_score_of_the_corpus() {
     let score = |text: &str| page_with(&[text.into()]).search_text("x y", 10).unwrap()[0].score;
     close(score("x y z"), score("y x z") * PHRASE);
 }
+
+/// A block's ID is for the program, and an entity's other names are titles.
+#[test]
+fn ids_and_aliases_are_not_searched() {
+    let v = page_with(&[
+        "alias:: Crab\nshell:: \u{1f980} hard".into(),
+        "\u{1f980} before\n##id(crab-1)\nafter".into(),
+        "about an id, an alias and a #crab".into(),
+    ]);
+    for (query, found) in [
+        ("crab", 1),
+        ("id", 1),
+        ("alias", 1),
+        ("hard", 1),
+        ("before", 1),
+        ("after", 1),
+    ] {
+        assert_eq!(v.search_text(query, 10).unwrap().len(), found, "{query}");
+    }
+    let hit = &v.search_text("after", 10).unwrap()[0];
+    let units: Vec<u16> = hit.text.encode_utf16().collect();
+    let (start, end) = hit.ranges[0];
+    assert_eq!(String::from_utf16(&units[start..end]).unwrap(), "after");
+}

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use quiddity_core::syntax::{Value, normalise_name};
-use quiddity_core::{BlockId, Flag, Index};
+use quiddity_core::{BlockId, Flag, Index, PropertyAt};
 use serde::Serialize;
 
 use crate::query::{
@@ -53,26 +53,46 @@ pub struct InverseNode {
     pub hidden: usize,
 }
 
-/// A flag in words, and the key of the chip it belongs on, if any.
-fn describe(index: &Index, flag: &Flag) -> (Option<(String, bool)>, String) {
+/// The chip a flag belongs on.
+struct Chip {
+    key: String,
+    /// Whether it is a `##` line's.
+    meta: bool,
+    /// How many chips of the same key come before it.
+    nth: usize,
+}
+
+/// A flag in words, and the chip it belongs on, if any.
+fn describe(index: &Index, flag: &Flag) -> (Option<Chip>, String) {
+    // The first of a key's, for what is about them all.
+    let first = |key: &str, meta| {
+        Some(Chip {
+            key: key.to_owned(),
+            meta,
+            nth: 0,
+        })
+    };
+    let written = |at: &PropertyAt| {
+        Some(Chip {
+            key: at.key.clone(),
+            meta: false,
+            nth: at.nth,
+        })
+    };
     let title = |id: BlockId| {
         index
             .entity(id)
             .map_or_else(String::new, |e| e.name.clone())
     };
     match flag {
-        Flag::Mismatch { key, mismatch } => (
-            Some((key.clone(), false)),
-            format!("Not a {}", mismatch.expected),
-        ),
+        Flag::Mismatch { at, mismatch } => (written(at), format!("Not a {}", mismatch.expected)),
         Flag::NotInValues { key, target } => (
-            Some((key.clone(), false)),
+            first(key, false),
             format!("{} isn't one of the values it allows", title(*target)),
         ),
-        Flag::NotApplicable { key } => (
-            Some((key.clone(), false)),
-            "Doesn't apply to this entity".to_owned(),
-        ),
+        Flag::NotApplicable { key } => {
+            (first(key, false), "Doesn't apply to this entity".to_owned())
+        }
         Flag::Cardinality {
             key,
             count: 0,
@@ -83,18 +103,15 @@ fn describe(index: &Index, flag: &Flag) -> (Option<(String, bool)>, String) {
             count,
             allowed,
         } => (
-            Some((key.clone(), false)),
+            first(key, false),
             format!("{count} values, where {allowed} are allowed"),
         ),
-        Flag::Cycle { key } => (
-            Some((key.clone(), false)),
-            "Leads back to this entity".to_owned(),
-        ),
+        Flag::Cycle { key } => (first(key, false), "Leads back to this entity".to_owned()),
         Flag::UnknownMeta { key } => (
-            Some((key.clone(), true)),
+            first(key, true),
             "Not a meta-property Quiddity knows".to_owned(),
         ),
-        Flag::BadMeta { key, message } => (Some((key.clone(), true)), message.clone()),
+        Flag::BadMeta { key, message } => (first(key, true), message.clone()),
         Flag::MetaOutsideProperty => (
             None,
             "Meta-properties mean something only on an entity that is the only one with its name"
@@ -104,12 +121,12 @@ fn describe(index: &Index, flag: &Flag) -> (Option<(String, bool)>, String) {
             None,
             format!("Not a property or a tag, so it is only text: {text}"),
         ),
-        Flag::BrokenList { key } => (
-            Some((key.clone(), false)),
+        Flag::BrokenList { at } => (
+            written(at),
             "Not a list, so it is one piece of text: is a bracket or a quote left open?".to_owned(),
         ),
-        Flag::OddName { key, name } => (
-            Some((key.clone(), false)),
+        Flag::OddName { at, name } => (
+            written(at),
             format!("Read as an entity called {name}: write a name alone, or as [[name]]"),
         ),
         Flag::InverseClash { label, property } => (
@@ -131,12 +148,13 @@ impl View {
         let mut loose = Vec::new();
         for flag in index.flags(id) {
             let (about, message) = describe(&index, &flag);
-            let chip = about.and_then(|(key, meta)| {
-                let key = normalise_name(&key);
+            let chip = about.and_then(|about| {
+                let key = normalise_name(&about.key);
                 chips
                     .as_deref_mut()?
                     .iter_mut()
-                    .find(|p| p.meta == meta && normalise_name(&p.key) == key)
+                    .filter(|p| p.meta == about.meta && normalise_name(&p.key) == key)
+                    .nth(about.nth)
             });
             match chip {
                 Some(chip) => chip.flags.push(message),

@@ -3620,7 +3620,11 @@ mod meta {
                 "type:: property\n##applies-to(#type(person))\n##cardinality(1)",
             );
             entity(g, "Film", "rating:: lots\ntype:: person");
-            entity(g, "Odd", "type:: #person\nseen:: [a, b (c]");
+            entity(
+                g,
+                "Odd",
+                "Rating:: 1\nrating:: 2\nrating:: many\ntype:: animal\ntype:: #person\nseen:: a\nseen:: [a, b (c]",
+            );
             // Two entities of one name: neither is the property's, so the
             // meta-property on the first means nothing.
             entity(g, "Twin", "##transitive");
@@ -3643,13 +3647,19 @@ mod meta {
             "flags with no chip of their own"
         );
         let odd = v.entity(&id_of(&v, "Odd")).unwrap();
-        for (chip, says) in odd.blocks[0]
-            .properties
-            .iter()
-            .zip(["called #person", "Not a list"])
-        {
-            assert_eq!(chip.flags.len(), 1);
-            assert!(chip.flags[0].contains(says), "{:?}", chip.flags);
+        // On the one it is about, where a key is written more than once.
+        let says = [
+            "",
+            "",
+            "Not a number",
+            "",
+            "called #person",
+            "",
+            "Not a list",
+        ];
+        for (chip, says) in odd.blocks[0].properties.iter().zip(says) {
+            assert_eq!(chip.flags.len(), usize::from(!says.is_empty()), "{chip:?}");
+            assert!(chip.flags.iter().all(|f| f.contains(says)), "{chip:?}");
         }
         let twin = v.entity(&id_of(&v, "Twin")).unwrap();
         assert_eq!(
