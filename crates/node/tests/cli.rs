@@ -609,7 +609,8 @@ fn mcp_saves_what_is_added_when_it_is_terminated() {
     assert!(exported_page(&graph, "Before the signal").contains("- Hello"));
 }
 
-/// `--editable` is what makes the tools that change or delete appear.
+/// `--editable` is what makes the tools that change or delete appear, and
+/// `--edit-properties` those for a page's properties alone.
 #[test]
 fn mcp_offers_editing_only_with_editable() {
     let dir = tempfile::tempdir().unwrap();
@@ -619,6 +620,12 @@ fn mcp_offers_editing_only_with_editable() {
     assert!(!plain.tools().contains(&"edit_block".to_owned()));
     drop(plain.stdin.take());
     plain.process.wait().unwrap();
+    let mut properties = McpClient::start_with(&graph, &["--edit-properties"]);
+    let tools = properties.tools();
+    assert!(tools.contains(&"edit_property".to_owned()));
+    assert!(!tools.contains(&"edit_block".to_owned()));
+    drop(properties.stdin.take());
+    properties.process.wait().unwrap();
     let mut editable = McpClient::start_with(&graph, &["--editable"]);
     assert!(editable.tools().contains(&"edit_block".to_owned()));
     drop(editable.stdin.take());

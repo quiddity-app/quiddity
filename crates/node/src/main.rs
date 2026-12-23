@@ -153,11 +153,8 @@ enum Command {
         /// graph, as with `allow`, so it may go on connecting without this.
         #[arg(long, conflicts_with = "allow")]
         allow_any: bool,
-        /// Let the assistant edit and delete as well as read and add: change
-        /// a block, add under one, delete one, rename or delete a page. By
-        /// default it can only add, since a mistake syncs to every device.
-        #[arg(long)]
-        editable: bool,
+        #[command(flatten)]
+        may: May,
         /// Serve MCP over streamable HTTP on this address rather than over
         /// standard input and output. There is no authentication: use a
         /// loopback address (`127.0.0.1:8080`) or put a proxy in front.
@@ -179,6 +176,34 @@ enum Command {
         #[command(flatten)]
         net: Net,
     },
+}
+
+/// What an assistant may do beyond reading and adding, which is all it can by
+/// default, since a mistake syncs to every device.
+#[derive(clap::Args, Debug)]
+struct May {
+    /// Let the assistant change pages' properties and rename pages, as well
+    /// as read and add. The rest of a page stays as it is.
+    #[arg(long)]
+    edit_properties: bool,
+    /// Let the assistant edit and delete as well as read and add: change
+    /// a block or a property, add under a block, delete one, rename or delete
+    /// a page. By default it can only add, since a mistake syncs to every
+    /// device.
+    #[arg(long, conflicts_with = "edit_properties")]
+    editable: bool,
+}
+
+impl May {
+    fn access(&self) -> Access {
+        if self.editable {
+            Access::Editable
+        } else if self.edit_properties {
+            Access::EditProperties
+        } else {
+            Access::AddOnly
+        }
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -483,7 +508,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             Command::Mcp {
                 allow,
                 allow_any,
-                editable,
+                may,
                 http,
                 allow_host,
                 net,
@@ -491,7 +516,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 mcp_node(
                     &stores,
                     allowed(allow, allow_any),
-                    access_for(editable),
+                    may.access(),
                     http,
                     allow_host,
                     net,
@@ -555,7 +580,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Mcp {
             allow,
             allow_any,
-            editable,
+            may,
             http,
             allow_host,
             net,
@@ -563,7 +588,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             mcp_node(
                 std::slice::from_ref(store),
                 allowed(allow, allow_any),
-                access_for(editable),
+                may.access(),
                 http,
                 allow_host,
                 net,
@@ -945,15 +970,6 @@ fn names_of(stores: &[Store]) -> anyhow::Result<Vec<String>> {
         }
     }
     Ok(names)
-}
-
-/// What an assistant may do, as `--editable` says.
-fn access_for(editable: bool) -> Access {
-    if editable {
-        Access::Editable
-    } else {
-        Access::AddOnly
-    }
 }
 
 /// Serves the graphs to an assistant over MCP, as well as to other devices.

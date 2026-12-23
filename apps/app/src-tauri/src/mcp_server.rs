@@ -37,6 +37,8 @@ pub enum Mode {
     ReadOnly,
     /// Read, and add blocks and pages; never change or delete what is there.
     AddOnly,
+    /// Read, add, and change pages' properties and names.
+    EditProperties,
     /// Read, add, edit, rename and delete.
     Editable,
 }
@@ -47,6 +49,7 @@ impl Mode {
         match self {
             Self::ReadOnly => Access::ReadOnly,
             Self::AddOnly => Access::AddOnly,
+            Self::EditProperties => Access::EditProperties,
             Self::Editable => Access::Editable,
         }
     }
@@ -840,10 +843,15 @@ mod tests {
     #[test]
     fn the_ui_is_told_modes_status_and_errors_in_its_own_words() {
         use serde_json::json;
-        let modes = [Mode::ReadOnly, Mode::AddOnly, Mode::Editable];
+        let modes = [
+            Mode::ReadOnly,
+            Mode::AddOnly,
+            Mode::EditProperties,
+            Mode::Editable,
+        ];
         assert_eq!(
             serde_json::to_value(modes).unwrap(),
-            json!(["read-only", "add-only", "editable"])
+            json!(["read-only", "add-only", "edit-properties", "editable"])
         );
         assert_eq!(
             serde_json::to_value(Status::Listening { port: 7 }).unwrap(),

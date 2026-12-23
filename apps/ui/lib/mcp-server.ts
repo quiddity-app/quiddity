@@ -1,7 +1,7 @@
 import type { Invoke } from './updates';
 
 /** What an assistant may do to the graph. */
-export type McpMode = 'read-only' | 'add-only' | 'editable';
+export type McpMode = 'read-only' | 'add-only' | 'edit-properties' | 'editable';
 
 /** What a person sees for each mode, in the order Settings lists them. */
 export const mcpModes: readonly {
@@ -19,6 +19,12 @@ export const mcpModes: readonly {
     label: 'Add',
     summary:
       'Also add blocks and pages. What is already there is never changed or deleted.',
+  },
+  {
+    mode: 'edit-properties',
+    label: 'Edit properties',
+    summary:
+      "Also change pages' properties and titles. The rest of a page is never changed or deleted.",
   },
   {
     mode: 'editable',
