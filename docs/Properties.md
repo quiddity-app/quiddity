@@ -25,7 +25,7 @@ alias:: property
 	- Those names are links in every way: the entity is linked from the page, a name nobody has made is a link to nowhere, and the graph draws the same edges whether or not there are brackets. [[Graph view]]
 	- Any other property shows the links written in its text as links: `note:: met [[Jane]] at lunch`.
 	- Quiddity's own properties have built-in schemas, so a new graph needs nothing written into it first. A property entity's meta-properties override them.
-	- A schema can't reject anything: the text is what it is. A value that doesn't fit is flagged instead.
+	- A schema can't reject anything: the text is what it is. A value that doesn't fit is flagged instead. So is text read as the name of an entity that doesn't look like one, on a property that takes references: `type:: #person`, or `author:: see [[Jane]]`.
 - In the UI
 	- When a block isn't being edited, its properties are text, `key::` in bold and then the value. [[Rendering]]
 	- A property's key goes to the property's entity. If there is none yet, the key is a link that looks like any other key, and following it makes one with an empty block to describe it in. Shift-click opens it at the side. Making it is one step of [[Undo]].

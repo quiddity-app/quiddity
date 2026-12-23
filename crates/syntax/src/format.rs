@@ -1,7 +1,7 @@
 use crate::parse::{Link, Value, is_bare_key, is_line_key, parse_block, parse_line_value};
 
 /// Where a value is being written; each context has different delimiters.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Context {
     /// Inside a qualifier's `#key(…)`.
     Paren,
@@ -142,10 +142,12 @@ fn format_in(value: &Value, ctx: Context) -> String {
 /// `]]` or `))` beyond the value, so text containing them is always quoted
 /// there: whether it reads back can't be judged from the value alone. So is
 /// text containing `]]`, which a line starting `[[key(` would otherwise read
-/// as the end of its bracketed key.
+/// as the end of its bracketed key. And in a list, so is text containing a
+/// backtick, which could open a code span with one in a later item.
 fn format_text(s: &str, ctx: Context) -> String {
     let nested = !matches!(ctx, Context::Line);
-    let pairs_up = nested && ["[[", "((", "]]"].iter().any(|pair| s.contains(pair));
+    let pairs_up = nested && ["[[", "((", "]]"].iter().any(|pair| s.contains(pair))
+        || ctx == Context::ListItem && s.contains('`');
     let as_is = !s.is_empty()
         && s.trim() == s
         && !s.contains(['\n', '\r'])
@@ -296,6 +298,20 @@ mod tests {
                 assert_eq!(block.links.len(), 1, "{src}");
                 assert_eq!(block.links[0].qualifiers[0].value, Some(v), "{src}");
             }
+        }
+    }
+
+    /// A backtick in one item can't open a code span with one in another.
+    #[test]
+    fn items_with_backticks_stay_apart() {
+        for other in [text("b`"), Value::BlockRef("`".to_owned())] {
+            let list = Value::List(vec![text("`a"), other]);
+            let line = format_property_line("k", Some(&list));
+            assert_eq!(
+                parse_property_line(&line),
+                Some(("k".to_owned(), Some(list))),
+                "{line}"
+            );
         }
     }
 }

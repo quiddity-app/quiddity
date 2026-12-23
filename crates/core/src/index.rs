@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::civil::Date;
 use quiddity_syntax::{
-    Block, Link, MetaProperty, Property, PropertyStyle, Qualifier, Value, normalise_name,
-    parse_block, parse_properties_block, ref_items,
+    Block, Link, MetaProperty, Property, PropertyStyle, Qualifier, Value, is_broken_list,
+    normalise_name, parse_block, parse_properties_block, ref_items,
 };
 
 use crate::effective::Effective;
@@ -23,6 +23,9 @@ struct Read {
     links: Vec<Link>,
     /// The lines of a properties block that it doesn't read.
     stray: Vec<String>,
+    /// The keys of a properties block's lines whose value was meant as a list
+    /// and is read as text.
+    broken_lists: Vec<String>,
     /// Whether it was read as an entity's properties block.
     properties_block: bool,
 }
@@ -43,6 +46,12 @@ fn read_block(text: &str, first_child: bool) -> Read {
         }
         None => (parse_block(text), Vec::new()),
     };
+    let broken_lists = block
+        .properties
+        .iter()
+        .filter(|p| properties_block && is_broken_list(&text[p.span.clone()]))
+        .map(|p| p.key.clone())
+        .collect();
     let mut links = block.links.clone();
     links.extend(
         block
@@ -56,6 +65,7 @@ fn read_block(text: &str, first_child: bool) -> Read {
         block,
         links,
         stray,
+        broken_lists,
         properties_block,
     }
 }
@@ -150,6 +160,9 @@ pub struct EntityInfo {
     /// Lines of its properties block that are no property, tag or `##` line,
     /// as written. They are read as nothing, and flagged.
     pub stray: Vec<String>,
+    /// The keys of its properties whose value was meant as a list and is read
+    /// as text, since something in it isn't closed.
+    pub broken_lists: Vec<String>,
 }
 
 impl EntityInfo {
@@ -412,21 +425,13 @@ impl Index {
                     .filter(|next| next.parent == Some(entity))
                     .map(|next| cache.read(next.id, &next.text, true))
                     .filter(|read| read.properties_block);
-                let ((properties, meta), stray) = found.map_or_else(
-                    || ((Vec::new(), Vec::new()), Vec::new()),
-                    |read| {
-                        (
-                            (read.block.properties.clone(), read.block.meta.clone()),
-                            read.stray.clone(),
-                        )
-                    },
-                );
                 let info = EntityInfo {
                     id: entity,
                     name: block.text.lines().next().unwrap_or("").trim().to_owned(),
-                    properties,
-                    meta,
-                    stray,
+                    properties: found.map_or_else(Vec::new, |r| r.block.properties.clone()),
+                    meta: found.map_or_else(Vec::new, |r| r.block.meta.clone()),
+                    stray: found.map_or_else(Vec::new, |r| r.stray.clone()),
+                    broken_lists: found.map_or_else(Vec::new, |r| r.broken_lists.clone()),
                 };
                 if let Some(identity) = info.identity() {
                     self.by_identity.entry(identity).or_default().push(entity);

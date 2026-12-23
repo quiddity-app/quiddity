@@ -155,10 +155,12 @@ fn starts_a_blob(line: &str) -> bool {
 
 /// Whether a line belongs in a properties block.
 fn is_properties_line(line: &str) -> bool {
+    // Most lines are prose, so don't read one as what only a `#` can start.
     parse_property_line(line).is_some()
-        || parse_meta_line(line).is_some()
-        || parse_meta_value_line(line).is_some()
-        || is_tags_line(line)
+        || line.trim_start().starts_with('#')
+            && (parse_meta_line(line).is_some()
+                || parse_meta_value_line(line).is_some()
+                || is_tags_line(line))
 }
 
 /// Whether a line is nothing but tags, `#a #[[b c]]`.
@@ -177,21 +179,26 @@ fn is_tags_line(line: &str) -> bool {
     true
 }
 
-/// Whether a block consists only of `key:: value` lines (and `##` lines), like the initial block of an entity that holds the entity's
-/// properties.
+/// Whether a block consists only of lines that belong in a properties block,
+/// as [`parse_properties_block`] has them, with no prose. A blob's block, which
+/// starts with a `##blob` line, does too.
 #[must_use]
 pub fn is_properties_block(text: &str) -> bool {
-    let mut any = false;
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        if parse_property_line(line).is_none()
-            && parse_meta_line(line).is_none()
-            && parse_meta_value_line(line).is_none()
-        {
-            return false;
-        }
-        any = true;
-    }
-    any
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty()).peekable();
+    lines.peek().is_some() && lines.all(is_properties_line)
+}
+
+/// Whether a `key:: value` line's value was meant as a list and is read as
+/// text, since something in it isn't closed: `[a, b (draft]`.
+#[must_use]
+pub fn is_broken_list(line: &str) -> bool {
+    split_property_line(line)
+        .and_then(|(_, value)| value)
+        .is_some_and(|value| {
+            Scanner::new(value).at_list_start()
+                && value.ends_with(']')
+                && matches!(parse_line_value(value), Value::Text(_))
+        })
 }
 
 /// Parses a `key:: value` line, or a line that is only `#key`, which is the
@@ -363,9 +370,9 @@ fn line_value(value: &str) -> (Value, Refs) {
     let mut sc = Scanner::new(value);
     let mut refs = Refs::default();
     let parsed = if sc.at_list_start() {
-        parse_list(&mut sc, &mut refs)
+        parse_list(&mut sc, Within::Line, &mut refs)
     } else {
-        parse_scalar(&mut sc, &[], &mut refs)
+        parse_scalar(&mut sc, &[], Within::Line, &mut refs)
     };
     sc.skip_ws();
     match parsed {
@@ -605,15 +612,25 @@ fn parse_paren_value_inner(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Opti
     }
     sc.skip_ws();
     let value = if sc.at_list_start() {
-        parse_list(sc, refs)?
+        parse_list(sc, Within::Link, refs)?
     } else {
-        parse_scalar(sc, &[')'], refs)?
+        parse_scalar(sc, &[')'], Within::Link, refs)?
     };
     sc.skip_ws();
     sc.eat(")").then_some(value)
 }
 
-fn parse_list(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Option<Value>> {
+/// Where a value is written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Within {
+    /// A property line, where a code span is opaque, as it is in prose.
+    Line,
+    /// A link's qualifier. A backtick there is only a backtick: a span could
+    /// reach past the end of the link.
+    Link,
+}
+
+fn parse_list(sc: &mut Scanner<'_>, within: Within, refs: &mut Refs) -> Option<Option<Value>> {
     sc.eat("[");
     let mut items = Vec::new();
     sc.skip_ws();
@@ -621,7 +638,7 @@ fn parse_list(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Option<Value>> {
         return Some(Some(Value::List(items)));
     }
     loop {
-        let item = parse_scalar(sc, &[',', ']'], refs)?;
+        let item = parse_scalar(sc, &[',', ']'], within, refs)?;
         items.push(item.unwrap_or_else(|| Value::Text(String::new())));
         sc.skip_ws();
         if sc.eat("]") {
@@ -630,12 +647,22 @@ fn parse_list(sc: &mut Scanner<'_>, refs: &mut Refs) -> Option<Option<Value>> {
         if !sc.eat(",") {
             return None;
         }
+        // A comma after the last item adds nothing.
+        sc.skip_ws();
+        if sc.eat("]") {
+            return Some(Some(Value::List(items)));
+        }
     }
 }
 
 /// Parses a single value up to one of `terms` (or the end, if `terms` is
 /// empty). Brackets and parentheses inside it must balance.
-fn parse_scalar(sc: &mut Scanner<'_>, terms: &[char], refs: &mut Refs) -> Option<Option<Value>> {
+fn parse_scalar(
+    sc: &mut Scanner<'_>,
+    terms: &[char],
+    within: Within,
+    refs: &mut Refs,
+) -> Option<Option<Value>> {
     sc.skip_ws();
     if sc.peek() == Some('"') {
         let start = sc.pos;
@@ -675,6 +702,11 @@ fn parse_scalar(sc: &mut Scanner<'_>, terms: &[char], refs: &mut Refs) -> Option
             continue;
         }
         match c {
+            '`' if within == Within::Line => {
+                skip_code_span(sc);
+                text.push_str(&sc.src[at..sc.pos]);
+                continue;
+            }
             '(' | '[' => depth += 1,
             ')' | ']' => depth = depth.saturating_sub(1),
             _ => {}
@@ -725,7 +757,7 @@ pub(crate) fn parse_quoted(sc: &mut Scanner<'_>) -> Option<String> {
 /// `[a, [[b]]]` and `[[a]], [[b]]` all mean the same. Lists are flattened and
 /// each text in them is split on its top-level commas, trimmed, with empty
 /// pieces dropped. A comma inside `[[…]]` or `((…))` doesn't split, which is
-/// how a name with a comma in it is written.
+/// how a name with a comma in it is written, and nor does one in a code span.
 ///
 /// Text has lost its quotes and escapes by the time it is a [`Value`], so a
 /// quoted or escaped comma splits here too: use `[[…]]` for those names.
@@ -754,12 +786,12 @@ fn text_parts(text: &str, split: bool) -> Vec<Value> {
     let mut from = 0;
     while let Some(c) = sc.peek() {
         let at = sc.pos;
-        let found = if sc.rest().starts_with("[[") {
-            parse_link(&mut sc).map(Value::Link)
-        } else if sc.rest().starts_with("((") {
-            parse_block_ref(&mut sc).map(Value::BlockRef)
-        } else {
-            None
+        let found = match c {
+            '`' => {
+                skip_code_span(&mut sc);
+                continue;
+            }
+            _ => parse_reference(&mut sc),
         };
         match found {
             Some(v) if !split => {
@@ -782,6 +814,17 @@ fn text_parts(text: &str, split: bool) -> Vec<Value> {
     parts
 }
 
+/// The link or block reference the scanner is at, if it is at one.
+fn parse_reference(sc: &mut Scanner<'_>) -> Option<Value> {
+    if sc.rest().starts_with("[[") {
+        parse_link(sc).map(Value::Link)
+    } else if sc.rest().starts_with("((") {
+        parse_block_ref(sc).map(Value::BlockRef)
+    } else {
+        None
+    }
+}
+
 /// Adds `piece` as a value: when `whole`, trimmed and, if it is exactly one
 /// link or block reference, as that.
 fn push_text(parts: &mut Vec<Value>, piece: &str, whole: bool) {
@@ -791,14 +834,7 @@ fn push_text(parts: &mut Vec<Value>, piece: &str, whole: bool) {
     }
     if whole {
         let mut sc = Scanner::new(piece);
-        let single = if piece.starts_with("[[") {
-            parse_link(&mut sc).map(Value::Link)
-        } else if piece.starts_with("((") {
-            parse_block_ref(&mut sc).map(Value::BlockRef)
-        } else {
-            None
-        };
-        if let Some(v) = single.filter(|_| sc.at_end()) {
+        if let Some(v) = parse_reference(&mut sc).filter(|_| sc.at_end()) {
             parts.push(v);
             return;
         }
@@ -1118,6 +1154,58 @@ mod tests {
         assert_eq!(parse_line_value("[unterminated"), text("[unterminated"));
         assert_eq!(parse_line_value("[a] and more"), text("[a] and more"));
         assert_eq!(parse_line_value("\"a\" b"), text("\"a\" b"));
+        // A comma after the last item adds nothing, and one between two does.
+        let list = |items: &[&str]| Value::List(items.iter().map(|s| text(s)).collect());
+        assert_eq!(parse_line_value("[a, b, ]"), list(&["a", "b"]));
+        assert_eq!(parse_line_value("[a,,b]"), list(&["a", "", "b"]));
+    }
+
+    /// Nothing in a code span is a link, or ends an item, as in prose.
+    #[test]
+    fn code_spans_in_line_values_are_opaque() {
+        for line in [
+            "k:: `[[x]]`",
+            "k:: see `((x))` there",
+            "k:: [`a, [[x]]`]",
+            "k:: [a `] [[x]]` b, c] and",
+        ] {
+            let block = parse_block(line);
+            assert!(block.links.is_empty(), "{line}");
+            assert!(block.block_refs.is_empty(), "{line}");
+        }
+        assert_eq!(
+            parse_line_value("[`a, b`, c]"),
+            Value::List(vec![text("`a, b`"), text("c")])
+        );
+        assert_eq!(
+            ref_items(&text("`a, [[b]]`, c")),
+            [text("`a, [[b]]`"), text("c")]
+        );
+        assert_eq!(text_with_links("`[[a]]`"), [text("`[[a]]`")]);
+        // A backtick in a link's qualifier can't pair with one after the link.
+        let [link] = parse_block("k:: [[x#y(a`b)]] and `code`")
+            .links
+            .try_into()
+            .unwrap();
+        assert_eq!(link.qualifiers[0].value, Some(text("a`b")));
+    }
+
+    #[test]
+    fn a_list_that_is_read_as_text_is_broken() {
+        for line in ["k:: [a, b (c]", "k:: [a, b]]", r#"k:: [a, "b" c]"#] {
+            assert!(is_broken_list(line), "{line}");
+        }
+        for line in [
+            "k:: [a, b]",
+            r#"k:: "[a, b (c]""#,
+            "k:: [a](https://example.com)",
+            "k:: [[a]], [[b]]",
+            "k:: a [b]",
+            "k::",
+            "#k",
+        ] {
+            assert!(!is_broken_list(line), "{line}");
+        }
     }
 
     #[test]
@@ -1357,6 +1445,7 @@ mod tests {
         assert!(!is_properties_block("type:: journal\nand some text"));
         assert!(!is_properties_block(""));
         assert!(is_properties_block("#tag"));
+        assert!(is_properties_block("#person #employee\nborn:: 1970"));
         assert!(is_properties_block("type:: person\n#flag"));
         assert!(!is_properties_block("#tag and prose"));
         assert!(!is_properties_block("#tag(1)"));

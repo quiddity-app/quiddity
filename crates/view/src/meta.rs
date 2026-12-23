@@ -104,6 +104,14 @@ fn describe(index: &Index, flag: &Flag) -> (Option<(String, bool)>, String) {
             None,
             format!("Not a property or a tag, so it is only text: {text}"),
         ),
+        Flag::BrokenList { key } => (
+            Some((key.clone(), false)),
+            "Not a list, so it is one piece of text: is a bracket or a quote left open?".to_owned(),
+        ),
+        Flag::OddName { key, name } => (
+            Some((key.clone(), false)),
+            format!("Read as an entity called {name}: write a name alone, or as [[name]]"),
+        ),
         Flag::InverseClash { label, property } => (
             None,
             format!("{label} is also the inverse of {property}, which queries for it will mean"),

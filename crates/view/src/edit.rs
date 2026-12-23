@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use quiddity_core::BlockId;
 use quiddity_core::outline::{Indent, Outline, OutlineBlock, format_outline, parse_outline};
 use quiddity_core::ref_id;
-use quiddity_core::syntax::{is_properties_block, parse_block, parse_properties_block};
+use quiddity_core::syntax::{is_properties_block, parse_block};
 use serde::Serialize;
 
 use crate::{Change, Error, Result, View};
@@ -782,7 +782,5 @@ fn has_id(text: &str) -> bool {
 /// line (`##id(…)`, `##blob(…)`, `##key:: value`) or a line of tags. Text run
 /// on from the end of one would change it.
 fn is_properties_line(line: &str) -> bool {
-    // Neither alone is enough: a block of one `##blob` line is no properties
-    // block, and `is_properties_block` doesn't take a line of several tags.
-    is_properties_block(line) || parse_properties_block(line).is_some()
+    is_properties_block(line)
 }

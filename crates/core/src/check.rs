@@ -43,6 +43,11 @@ pub enum Flag {
     /// A line of a properties block that is no property, tag or `##` line,
     /// which is read as nothing.
     StrayLine { text: String },
+    /// A value that was meant as a list, `[a, b (c]`, and is read as text.
+    BrokenList { key: String },
+    /// Text on a property that takes references, which is read as the name of
+    /// an entity and doesn't look like one: `#person`, or `see [[Jane]]`.
+    OddName { key: String, name: String },
     /// A property entity named for another property's inverse label, which
     /// it would be confused with in queries.
     InverseClash { label: String, property: String },
@@ -74,6 +79,12 @@ impl Index {
             info.stray
                 .iter()
                 .map(|text| Flag::StrayLine { text: text.clone() }),
+        );
+
+        flags.extend(
+            info.broken_lists
+                .iter()
+                .map(|key| Flag::BrokenList { key: key.clone() }),
         );
 
         flags.extend(
@@ -129,6 +140,17 @@ impl Index {
                     key: p.key.clone(),
                     mismatch,
                 });
+            }
+            for item in p.value.iter().flat_map(|v| schema.items(v)) {
+                if let Value::Text(name) = item
+                    && schema.member(&Value::Text(name.clone())) == Some(ValueType::Ref)
+                    && (name.starts_with('#') || name.contains("[[") || name.contains("(("))
+                {
+                    flags.push(Flag::OddName {
+                        key: p.key.clone(),
+                        name,
+                    });
+                }
             }
             written.entry(key).or_insert(&p.key);
         }

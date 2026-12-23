@@ -17,3 +17,4 @@ cc e64d0e338916135b2c2eb3a2d4e3d0f35b2a9c0965bc4d85b3c9fff8d0f13e1a # shrinks to
 cc 8ce0f1481074681f81133af9b7d9c7b956ab563d2e1ef7623de6e45cb285c1fe # shrinks to key = "\\", q = Some(Not(Has { key: "0\\", value: Some(Name("]]")) })), before = None
 cc e91892f6967cacbb61af814afc00a4811d261ec53bba85678e565b95f1cbce2e # shrinks to text = "\\"
 cc cdd93d6dbfd18aeb2afb65ceaa6f3d36686bc74baecfae8e184048db79a52407 # shrinks to text = "\\&\""
+cc 5deacfba3ebbe5697ef8f6a5f81172f0dd860ef1460443f53f6420f3a4f14085 # shrinks to lines = [Property("A", Some(List([Text("`"), BlockRef("`")])))], tight = false
