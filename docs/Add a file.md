@@ -1,6 +1,7 @@
 - Keep a file in your graph: an image, a PDF, anything. It is stored on every device you share the graph with. [[Binaries]]
 - Adding one
 	- Drop a file onto a page, or paste one. It is added at the end of the page, as a block that shows the file. Several at once each get a block. It makes no page of its own.
+	- A file can be up to 100 MB, as it is held whole in memory to be stored and shown. One that is larger, or can't be read, is named above the page with the reason, and the others dropped with it are still added.
 	- It is one step to undo. [[Undo]]
 	- Only the app keeps files. The published site and the made-up graph in a browser say so rather than pretending.
 - Looking at one
