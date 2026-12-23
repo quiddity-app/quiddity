@@ -148,6 +148,16 @@ fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
     Ok(written)
 }
 
+/// What an import did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ImportedDir {
+    /// The entities made, those the import made of its own accord included.
+    pub entities: Vec<BlockId>,
+    /// The symbolic links that weren't followed, whether or not there was
+    /// anything to import at the other end.
+    pub links: Vec<PathBuf>,
+}
+
 /// Imports every Markdown file under `dir` as an entity. Files in a
 /// `journals` directory named for a date (`2026-10-25.md`, or Logseq's
 /// `2026_10_25.md`) become journal pages. A `quiddity.toml` sets the graph's
@@ -167,7 +177,9 @@ fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
 /// journal that is linked to that way gets the Logseq form as an `alias`, and
 /// one that is linked to but has no file (Logseq makes a day's file only once
 /// something is written on it) is made, so that the link has somewhere to go.
-pub fn import_dir(graph: &Graph, dir: &Path) -> Result<Vec<BlockId>> {
+///
+/// Symbolic links are not followed, and are in what it returns.
+pub fn import_dir(graph: &Graph, dir: &Path) -> Result<ImportedDir> {
     import_dir_dated(graph, dir, &HashMap::new())
 }
 
@@ -179,7 +191,7 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     graph: &Graph,
     dir: &Path,
     times: &HashMap<PathBuf, PageTimes, S>,
-) -> Result<Vec<BlockId>> {
+) -> Result<ImportedDir> {
     // Name the directory: the error from reading it doesn't.
     if !dir.is_dir() {
         return Err(io::Error::new(
@@ -188,13 +200,15 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
         )
         .into());
     }
+    let mut found = Found::default();
+    collect_markdown(dir, &mut found)?;
+    let Found {
+        markdown: mut files,
+        mut links,
+    } = found;
     // Read first, so that a mistake in it stops the import before anything
     // has been added.
-    let settings_path = dir.join(SETTINGS);
-    if fs::symlink_metadata(&settings_path).is_ok_and(|m| m.file_type().is_symlink()) {
-        warn!(path = %settings_path.display(), "skipping a symbolic link");
-    }
-    let settings = match read_unless_link(&settings_path) {
+    let settings = match read_unless_link(&dir.join(SETTINGS)) {
         Ok(text) => Some(Settings::from_toml(&text)?),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
@@ -202,9 +216,8 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     // A linked manifest is not one: its target shouldn't pick how pages are read.
     let logseq = !fs::symlink_metadata(dir.join(MANIFEST)).is_ok_and(|m| m.is_file());
     let indent = if logseq { Indent::Auto } else { Indent::Tabs };
-    let mut files = Vec::new();
-    collect_markdown(dir, &mut files)?;
     files.sort();
+    links.sort();
     if files.is_empty() {
         warn!("no Markdown files to import");
     }
@@ -293,8 +306,11 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
         debug!("applying the settings");
         graph.apply_settings(&settings)?;
     }
-    debug!(entities = ids.len(), "imported");
-    Ok(ids)
+    debug!(entities = ids.len(), links = links.len(), "imported");
+    Ok(ImportedDir {
+        entities: ids,
+        links,
+    })
 }
 
 /// `s` with each `%XX` read as the byte it stands for, as Logseq encodes the
@@ -663,10 +679,17 @@ fn read_unless_link(path: &Path) -> io::Result<String> {
     fs::read_to_string(path)
 }
 
-/// Collects the Markdown files under `dir`. Symbolic links, to files or to
-/// directories, are not followed (and are named in a warning), so an import
-/// reads only what is inside the directory it was given.
-fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+/// What is in a directory to import.
+#[derive(Default)]
+struct Found {
+    markdown: Vec<PathBuf>,
+    links: Vec<PathBuf>,
+}
+
+/// Collects the Markdown files under `dir`, and the symbolic links. Links, to
+/// files or to directories, are not followed, so an import reads only what is
+/// inside the directory it was given.
+fn collect_markdown(dir: &Path, found: &mut Found) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -679,14 +702,15 @@ fn collect_markdown(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
         }
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            warn!(path = %path.display(), "skipping a symbolic link");
+            debug!(path = %path.display(), "skipping a symbolic link");
+            found.links.push(path);
         } else if kind.is_dir() {
-            collect_markdown(&path, out)?;
+            collect_markdown(&path, found)?;
         } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("md"))
         {
-            out.push(path);
+            found.markdown.push(path);
         }
     }
     Ok(())
@@ -954,8 +978,22 @@ mod tests {
         fs::write(outside.join("quiddity.json"), "{}").unwrap();
         symlink(outside.join("quiddity.json"), dir.join("quiddity.json")).unwrap();
         let graph = Graph::new();
-        let ids = import_dir(&graph, &dir).unwrap();
+        let ImportedDir {
+            entities: ids,
+            links,
+        } = import_dir(&graph, &dir).unwrap();
         assert_eq!(ids.len(), 2);
+        assert_eq!(
+            links,
+            [
+                "entities/dangling.md",
+                "entities/leak.md",
+                "linked",
+                "quiddity.json",
+                "quiddity.toml"
+            ]
+            .map(|link| dir.join(link))
+        );
         let names: Vec<_> = ids
             .iter()
             .map(|id| graph.entity_name(*id).unwrap())

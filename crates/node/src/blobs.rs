@@ -55,9 +55,9 @@ pub struct Exported {
 pub struct Imported {
     /// Files kept.
     pub stored: usize,
-    /// Files in `assets/` that are not named for the hash of what is in
-    /// them, and so are not Quiddity's: left alone.
-    pub skipped: usize,
+    /// The names of the files in `assets/` that are not named for the hash of
+    /// what is in them, and so are not Quiddity's: left alone.
+    pub skipped: Vec<String>,
 }
 
 impl BlobError {
@@ -208,6 +208,7 @@ impl Blobs {
                 continue;
             }
             let path = entry.path();
+            let name = || entry.file_name().to_string_lossy().into_owned();
             let named = path
                 .file_stem()
                 .and_then(std::ffi::OsStr::to_str)
@@ -216,17 +217,18 @@ impl Blobs {
                 .filter(|s| s.len() == 64)
                 .and_then(|s| s.parse::<Hash>().ok());
             let Some(named) = named else {
-                done.skipped += 1;
+                done.skipped.push(name());
                 continue;
             };
             let bytes = tokio::fs::read(&path).await?;
             if Hash::new(&bytes) != named {
-                done.skipped += 1;
+                done.skipped.push(name());
                 continue;
             }
             self.put(bytes).await?;
             done.stored += 1;
         }
+        done.skipped.sort();
         Ok(done)
     }
 
@@ -292,7 +294,7 @@ mod tests {
         symlink(&outside, from.join("assets")).unwrap();
         let blobs = Blobs::open(&tmp.path().join("store")).await.unwrap();
         let done = blobs.import_assets(&from).await.unwrap();
-        assert_eq!((done.stored, done.skipped), (0, 0));
+        assert_eq!(done, Imported::default());
         assert!(!blobs.has(hash).await.unwrap());
         blobs.shutdown().await.unwrap();
     }

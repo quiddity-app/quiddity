@@ -956,3 +956,28 @@ fn sigusr1_without_an_export_is_ignored() {
     assert!(!printed.contains("exported"), "{printed}");
     assert!(logged.contains("--export"), "{logged}");
 }
+
+/// What an import left behind is said, not only logged.
+#[cfg(unix)]
+#[test]
+fn import_names_what_it_left() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (graph, md) = (tmp.path().join("graph"), tmp.path().join("md"));
+    fs::create_dir_all(md.join("assets")).unwrap();
+    fs::write(md.join("Jane.md"), "- Hello\n").unwrap();
+    fs::write(md.join("assets/cat.png"), "a picture").unwrap();
+    symlink(md.join("Jane.md"), md.join("link.md")).unwrap();
+    run(node(&graph).arg("init"));
+    let said = run(node(&graph).arg("import").arg(&md));
+    let link = md.join("link.md");
+    assert_eq!(
+        said,
+        format!(
+            "imported 1 entities\nleft {}: a symbolic link\n\
+             imported 0 files\nleft assets/cat.png: not named for its hash",
+            link.display()
+        )
+    );
+}

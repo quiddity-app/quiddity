@@ -643,7 +643,10 @@ async fn import(
     let imported = import_dir_dated(&graph, dir, times)?;
     merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
     store.save(&graph)?;
-    println!("imported {} entities", imported.len());
+    println!("imported {} entities", imported.entities.len());
+    for link in &imported.links {
+        println!("left {}: a symbolic link", link.display());
+    }
     if tokio::fs::symlink_metadata(dir.join("assets"))
         .await
         .is_ok_and(|m| m.is_dir())
@@ -651,11 +654,10 @@ async fn import(
         let blobs = Blobs::open(store.dir()).await?;
         let files = blobs.import_assets(dir).await?;
         blobs.shutdown().await?;
-        print!("imported {} files", files.stored);
-        if files.skipped > 0 {
-            print!(", left {} that are not named for their hash", files.skipped);
+        println!("imported {} files", files.stored);
+        for name in &files.skipped {
+            println!("left assets/{name}: not named for its hash");
         }
-        println!();
     }
     Ok(())
 }
