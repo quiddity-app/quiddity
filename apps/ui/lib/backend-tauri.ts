@@ -15,13 +15,22 @@ import type { CommitChanges, SyncDetails } from './model';
 const invoke: typeof invokeNow = (command, args, options) =>
   whenShellReady(() => invokeNow(command, args, options));
 
+/**
+ * What this page calls itself, so that the shell gives its edits to the graph
+ * it loaded: switching graphs changes the shell's before it changes the page.
+ */
+const page =
+  typeof window === 'undefined'
+    ? ''
+    : crypto.getRandomValues(new Uint32Array(3)).join('-');
+
 /** The shell holds the graph on disk; bytes cross as raw IPC bodies. */
 export const tauriBackend: Backend = {
   async capabilities() {
     return new Set(await invoke<Capability[]>('capabilities'));
   },
   async load() {
-    return new Uint8Array(await invoke<ArrayBuffer>('load_graph'));
+    return new Uint8Array(await invoke<ArrayBuffer>('load_graph', { page }));
   },
   async startupProblem() {
     return await invoke<Problem | null>('startup_problem');
@@ -50,7 +59,7 @@ export const tauriBackend: Backend = {
   onClosing: listenForFlush,
   async push(updates, typed) {
     // Block IDs are digits and an `@`, so a comma can separate them.
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { 'x-page': page };
     if (typed.length > 0) {
       headers['x-typed'] = typed.join(',');
     }

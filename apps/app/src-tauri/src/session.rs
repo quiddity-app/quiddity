@@ -110,6 +110,9 @@ pub enum Error {
     GraphExists(String),
     #[error("there is no graph called {0:?}")]
     NoSuchGraph(String),
+    /// Edits from a page whose graph has been left, and has stopped since.
+    #[error("the graph these edits were made in isn't open")]
+    NotItsGraph,
     #[error("this app was told which graph to open, so it has only that one")]
     OneGraph,
 }
