@@ -90,6 +90,7 @@ export function MoreMenu() {
         path: '/',
         main: null,
         open: view.open.filter((o) => o !== entity),
+        search: view.search,
       }),
     );
   };

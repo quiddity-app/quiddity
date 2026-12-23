@@ -751,6 +751,14 @@ The action strip above the main pane holds the search button; **Cmd/Ctrl-K**
   are, and recorded as the panel unmounts, so every way of closing it counts
   (Ctrl-K closes it from outside). The menu hangs out of the dialog, so the
   dialog mustn't clip, and focus goes back to the box when the menu closes.
+- **`SearchBox` (`components/search-box.tsx`) is the box and its results**,
+  used by the panel (`search.tsx`) and by the search at the side
+  (`side-search.tsx`, drawn by `RightPane` from `View.search`, `search=` in the
+  URL). It doesn't know where it is: `onOpen` says where an entity goes. The side
+  search writes what is typed to the address after a pause and with
+  `history.replaceState`, since a navigation per keystroke would be slow and
+  Safari refuses more than a hundred address changes in thirty seconds. **A
+  `view.href({...})` that keeps `open` should keep `search` too.**
 - **Create entity is not a hit**: it is a row of the panel's own, after the
   facets', and the highlight is never on it by default (`active` is `'create'`
   only once moved to). Results arrive after the keystroke, so a default would

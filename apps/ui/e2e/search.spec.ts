@@ -300,3 +300,151 @@ test('previous searches drop down from the box, to be searched for again', async
   await expect(button).toHaveCount(0);
   await expect(box).toBeFocused();
 });
+
+test('a search opened at the side stays while its results are opened', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await openSearch(page);
+  const panel = page.getByRole('dialog', { name: 'Search' });
+  await page.getByRole('combobox').fill('crdt');
+  await page.keyboard.press('Control+Enter');
+  await expect(panel).toHaveCount(0);
+  const side = page.getByRole('region', { name: 'Search at the side' });
+  const box = side.getByRole('combobox');
+  await expect(box).toHaveValue('crdt');
+
+  const title = page.getByRole('heading', { level: 1 });
+  await side.getByRole('option', { name: /^CRDT/ }).first().click();
+  await expect(title).toHaveText('CRDT');
+  await side.getByRole('option', { name: /^Notes on loro/ }).click();
+  await expect(title).toHaveText('Reading list');
+  await expect(box).toHaveValue('crdt');
+
+  // Edited there, it is still there on another page, and one can open beside it.
+  await box.fill('iroh');
+  await expect(page).toHaveURL(/search=iroh/);
+  await expect(
+    side.getByRole('option', { name: 'iroh' }).first(),
+  ).toBeVisible();
+  await page.keyboard.press('Shift+Enter');
+  await expect(
+    page.locator('aside article').getByRole('heading', { name: 'iroh' }),
+  ).toBeVisible();
+  await expect(title).toHaveText('Reading list');
+  await expect(box).toHaveValue('iroh');
+
+  // Another takes its place, and what was in it can be searched for again.
+  await openSearch(page);
+  await panel.getByRole('combobox').fill('quid');
+  await panel
+    .getByRole('button', { name: 'Open this search at the side' })
+    .click();
+  await expect(box).toHaveValue('quid');
+  await side.getByRole('button', { name: 'Previous searches' }).click();
+  await expect(side.getByRole('menuitem')).toHaveText([
+    'quid',
+    'iroh',
+    'crdt',
+    'Clear previous searches',
+  ]);
+  await page.keyboard.press('Escape');
+
+  await side.getByRole('link', { name: 'Close search at the side' }).click();
+  await expect(side).toHaveCount(0);
+  await expect(page.locator('aside article')).toHaveCount(1);
+});
+
+test('a link followed straight after typing keeps what was typed at the side', async ({
+  page,
+}) => {
+  await page.goto('/journals/?search=loro');
+  const side = page.getByRole('region', { name: 'Search at the side' });
+  await side.getByRole('combobox').fill('loro notes');
+  await page
+    .getByRole('navigation')
+    .or(page.locator('aside').first())
+    .getByRole('link', { name: 'Quiddity', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Quiddity');
+  await expect(page).toHaveURL(/search=loro(\+|%20)notes/);
+  await expect(side.getByRole('combobox')).toHaveValue('loro notes');
+});
+
+test('a search that takes the place of the one at the side starts at its first result', async ({
+  page,
+}) => {
+  await page.goto('/journals/?search=loro');
+  const side = page.getByRole('region', { name: 'Search at the side' });
+  const box = side.getByRole('combobox');
+  const create = side.getByRole('option', { name: /Create entity/ });
+  await expect(create).toBeVisible();
+  await box.press('ArrowUp');
+  await expect(create).toHaveAttribute('aria-selected', 'true');
+
+  await openSearch(page);
+  await page.getByRole('dialog').getByRole('combobox').fill('crdt');
+  await page.keyboard.press('Control+Enter');
+  await expect(box).toHaveValue('crdt');
+  await expect(side.getByRole('option').first()).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(create).toHaveAttribute('aria-selected', 'false');
+});
+
+test('going back straight after typing at the side is not undone by what was typed', async ({
+  page,
+}) => {
+  await page.goto('/journals/?search=loro');
+  const box = page
+    .getByRole('region', { name: 'Search at the side' })
+    .getByRole('combobox');
+  await expect(box).toHaveValue('loro');
+  await openSearch(page);
+  await page.getByRole('dialog').getByRole('combobox').fill('crdt');
+  await page.keyboard.press('Control+Enter');
+  await expect(box).toHaveValue('crdt');
+
+  await box.fill('crdts');
+  // As the keyboard's Back does, which leaves the focus in the box.
+  await page.evaluate(() => {
+    window.history.back();
+  });
+  await expect(box).toHaveValue('loro');
+  // Longer than typing waits before it is written to the address.
+  await page.waitForTimeout(600);
+  await expect(page).toHaveURL(/search=loro$/);
+  await expect(box).toHaveValue('loro');
+});
+
+test('going back to a page with the same search drops what was being typed', async ({
+  page,
+}) => {
+  await page.goto('/journals/?search=loro');
+  const side = page.getByRole('region', { name: 'Search at the side' });
+  const box = side.getByRole('combobox');
+  await side.getByRole('option').first().click();
+  await expect(page).toHaveURL(/\/entity\/.*search=loro$/);
+
+  await box.fill('loro notes');
+  await page.evaluate(() => {
+    window.history.back();
+  });
+  await expect(page).toHaveURL(/\/journals\//);
+  // Longer than typing waits before it is written to the address.
+  await page.waitForTimeout(600);
+  await expect(page).toHaveURL(/search=loro$/);
+  await expect(box).toHaveValue('loro');
+});
+
+test('the box at the side shows when it has the focus', async ({ page }) => {
+  await page.goto('/journals/?search=loro');
+  const side = page.getByRole('region', { name: 'Search at the side' });
+  const frame = side.locator('> div').last();
+  await expect(side.getByRole('combobox')).toBeVisible();
+  await expect(frame).toHaveCSS('outline-style', 'none');
+  await side.getByRole('combobox').focus();
+  await expect(frame).toHaveCSS('outline-style', 'solid');
+});

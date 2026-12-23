@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { usePathname, useSearchParams } from 'next/navigation';
 
@@ -50,6 +50,62 @@ const useNames: () => Names | null = process.env.NEXT_PUBLIC_QUIDDITY_PAGE_NAMES
   ? usePublishedNames
   : () => null;
 
+/**
+ * A search written to the address that the router hasn't caught up with: it
+ * takes on a change made to the history in its own time, and until then a link
+ * drawn from what it says, clicked straight after typing, would put the search
+ * back as it was. `from` is what the router still says, and `to` what was
+ * written.
+ */
+let written: { from: string | null; to: string } | null = null;
+const listeners = new Set<() => void>();
+
+function setWritten(next: typeof written) {
+  written = next;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+/**
+ * Puts what is being searched for at the side in the address, without
+ * navigating: it is part of where the person is, but typing isn't a step to go
+ * back over.
+ */
+export function writeSearch(query: string) {
+  const url = new URL(window.location.href);
+  const from = url.searchParams.get('search');
+  // Closed since, or on the way out.
+  if (from !== null) {
+    url.searchParams.set('search', query);
+    window.history.replaceState(null, '', url);
+    setWritten({ from: written ? written.from : from, to: query });
+  }
+}
+
+/** Forgets what was written once the router has moved on, to it or elsewhere. */
+export function useWrittenSettles() {
+  const search = useSearchParams().get('search');
+  useEffect(() => {
+    if (written && search !== written.from) {
+      setWritten(null);
+    }
+  }, [search]);
+  useEffect(
+    () => () => {
+      setWritten(null);
+    },
+    [],
+  );
+}
+
+const subscribeWritten = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
 const NO_PARAMS = new URLSearchParams();
 const subscribe = () => () => {};
 
@@ -69,7 +125,25 @@ const useQuery: () => URLSearchParams =
           () => true,
           () => false,
         );
-        return hydrated ? params : NO_PARAMS;
+        const ahead = useSyncExternalStore(
+          subscribeWritten,
+          () => written,
+          () => null,
+        );
+        return useMemo(() => {
+          if (!hydrated) {
+            return NO_PARAMS;
+          }
+          if (ahead === null) {
+            return params;
+          }
+          if (params.get('search') !== ahead.from) {
+            return params;
+          }
+          const next = new URLSearchParams(params);
+          next.set('search', ahead.to);
+          return next;
+        }, [hydrated, params, ahead]);
       };
 
 /** The current view, and hrefs derived from it that keep the rest of it. */
@@ -94,6 +168,8 @@ export function useView() {
       }),
     toClosed: (id: EntityId) =>
       href({ ...view, open: view.open.filter((o) => o !== id) }),
+    /** With a search for `query` at the side in place of any there, or none if null. */
+    toSearch: (query: string | null) => href({ ...view, search: query }),
     toAllClosed: () => href({ ...view, open: [] }),
     togglePane: (pane: Pane) =>
       href({
