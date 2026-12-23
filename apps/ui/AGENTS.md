@@ -145,6 +145,23 @@ what it was asked to allow in `window.__quiddityRemote.allowed`, for
 `e2e/devices.spec.ts`. The populated list, and so naming and removal, has no browser test: the made-up
 graph records no devices (`quiddity-view` tests them).
 
+**A backend may have `contactsStatus`, `contactsEnable` and `contactsDisable`**
+(the phone's contacts, `docs/Android contacts.md`). The Devices page has a
+Contacts section only where `contacts` is a capability, which it is only on
+Android. `Graph.contactsStatus()` asks each
+time, when the section appears and when the page is come back to, since contacts
+can be turned off in the system's settings: so it isn't a promise to `use`, and a
+phone that doesn't answer fails that section and not the page. A phone
+has one graph's contacts, so the status names that graph (`graph`) and the one
+shown (`current`), and `contactsEnable` is also what moves the phone to the one
+shown. It is given that name, so the shell can refuse if another graph has been
+opened since the page was drawn. The memory backend plays a phone with `?contacts`, one whose user refuses
+with `?contacts=denied`, one that has another graph's with
+`?contacts=elsewhere`, one that was on until the user withdrew the permission
+with `?contacts=revoked` and one that doesn't answer with `?contacts=silent`, and
+records what was asked in
+`window.__quiddityRemote.contacts`, for `e2e/contacts.spec.ts`.
+
 ## Sync indicator
 
 A cloud with a coloured dot, left of the search button

@@ -12,6 +12,7 @@ import { chooseBackend } from './backend';
  * - `commit-contents`: what a commit changed can be read after compaction.
  * - `updates`: the app can replace itself with a newer version.
  * - `mcp-server`: the app can serve the graph to an assistant.
+ * - `contacts`: the system has contacts, which a graph's can be kept in.
  */
 export type Capability =
   | 'pairing'
@@ -19,7 +20,8 @@ export type Capability =
   | 'change-contents'
   | 'commit-contents'
   | 'updates'
-  | 'mcp-server';
+  | 'mcp-server'
+  | 'contacts';
 
 export type Capabilities = ReadonlySet<Capability>;
 

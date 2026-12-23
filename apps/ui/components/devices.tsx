@@ -1,11 +1,11 @@
 'use client';
 
-import { use, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
 import { Region, Skeleton } from './boundary';
 import { Button, ErrorLine, Input, Page, pageTitle, sectionTitle } from './ui';
 
-import type { Device } from '@/lib/model';
+import type { ContactsStatus, Device } from '@/lib/model';
 
 import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
 
@@ -308,6 +308,125 @@ export function Add() {
   );
 }
 
+/**
+ * Turns the graph's contacts into the phone's, where the system has some.
+ *
+ * Where they stand is asked for again whenever the page is come back to, as
+ * they can be turned off in the system's settings. A phone that doesn't answer
+ * is this section's failure alone: the rest of the page is for pairing, which
+ * doesn't need it.
+ */
+function PhoneContacts() {
+  const graph = useGraph();
+  const [status, setStatus] = useState<ContactsStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [unanswered, setUnanswered] = useState<string | null>(null);
+  useEffect(() => {
+    if (busy) {
+      return;
+    }
+    // Only the answer to the last question counts, and none from before a change
+    // was asked for.
+    let latest = 0;
+    const ask = () => {
+      if (document.visibilityState === 'hidden') {
+        return;
+      }
+      const question = ++latest;
+      graph
+        .contactsStatus()
+        .then((now) => {
+          if (question === latest) {
+            setStatus(now);
+            setUnanswered(null);
+          }
+        })
+        .catch((error: Error) => {
+          if (question === latest) {
+            setUnanswered(error.message);
+          }
+        });
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => {
+      latest += 1;
+      document.removeEventListener('visibilitychange', ask);
+    };
+  }, [graph, busy]);
+  if (!status) {
+    return unanswered === null ? null : (
+      <section aria-labelledby="phone-contacts" className="mb-8">
+        <h2 id="phone-contacts" className={sectionTitle}>
+          Contacts
+        </h2>
+        <ErrorLine>{unanswered}</ErrorLine>
+      </section>
+    );
+  }
+  const { enabled, graph: owner, current, permission } = status;
+  const elsewhere = enabled && owner !== current;
+  const whose = elsewhere ? `On, for the graph ${owner}` : 'On';
+  // They were on, and the user has since stopped Quiddity using them.
+  const stopped = !enabled && owner !== null && permission !== 'granted';
+  const off = stopped ? 'Stopped' : 'Off';
+  const set = (on: string | null) => {
+    setBusy(true);
+    setFailure(null);
+    graph
+      .setContacts(on)
+      .then(setStatus)
+      .catch((error: Error) => setFailure(error.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <section aria-labelledby="phone-contacts" className="mb-8">
+      <h2 id="phone-contacts" className={sectionTitle}>
+        Contacts
+      </h2>
+      <p className="mb-2">
+        Show the entities that have a phone number, an email address or another
+        contact field in this phone’s contacts, under an account called
+        Quiddity, and take edits made there back into the graph. Which
+        properties are which fields is set by{' '}
+        <code className="font-mono text-sm">##contact</code>. A phone has one
+        graph’s contacts, and they are kept in step while Quiddity is open and
+        showing that graph. Turning them off, or using another graph’s, removes
+        them from the phone. Their graph takes in what was edited there first,
+        but anything it has no property for is lost.
+      </p>
+      <p className="mb-2 flex flex-wrap items-center gap-3">
+        {enabled && !elsewhere ? null : (
+          <Button disabled={busy} onClick={() => set(current)}>
+            {elsewhere ? 'Use this graph' : 'Turn on'}
+          </Button>
+        )}
+        {enabled ? (
+          <Button disabled={busy} onClick={() => set(null)}>
+            Turn off
+          </Button>
+        ) : null}
+        <span role="status">{enabled ? whose : off}</span>
+      </p>
+      {stopped ? (
+        <p className="mb-2">
+          Quiddity is no longer allowed to use this phone’s contacts. Those it
+          put there stay until you turn this on again, or remove the Quiddity
+          account in the phone’s settings.
+        </p>
+      ) : null}
+      {(failure ?? unanswered) === null ? null : (
+        <ErrorLine>{failure ?? unanswered}</ErrorLine>
+      )}
+    </section>
+  );
+}
+
+function Contacts() {
+  return useGraph().can('contacts') ? <PhoneContacts /> : null;
+}
+
 function Pairing() {
   const graph = useGraph();
   if (!graph.can('pairing')) {
@@ -334,6 +453,7 @@ export function Devices() {
         failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
       >
         <Pairing />
+        <Contacts />
         <Listed />
       </Region>
     </Page>

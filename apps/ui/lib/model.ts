@@ -87,6 +87,20 @@ export interface ConnectedDevice {
   ahead: boolean;
 }
 
+/** Where the phone's contacts stand: the graph's contacts, kept in the system's. */
+export interface ContactsStatus {
+  /** Whether the app may use them: `granted`, `denied`, or `prompt` (not asked yet). */
+  permission: string;
+  /** Whether they are on, for whichever graph. They aren't while the app may
+   * not use them, though any there already stay on the phone. */
+  enabled: boolean;
+  /** The graph whose contacts the phone's are. A phone has one graph's, which
+   * needn't be the one shown. */
+  graph: string | null;
+  /** The graph shown. */
+  current: string;
+}
+
 /** A device the graph records: one that holds it, or has been let in to it. */
 export interface Device {
   /** Its endpoint ID, which another device needs to let it in. */

@@ -19,6 +19,7 @@ import type {
   BlockHit,
   Check,
   Connections,
+  ContactsStatus,
   Device,
   SyncDetails,
   Entity,
@@ -85,6 +86,16 @@ export interface Backend {
   /** Lets another device in, given the ID it shows (`pairing`). Rejects with
    * the reason if the ID is not one. */
   allowDevice?(device: string): Promise<void>;
+  /** Where the phone's contacts stand (`contacts`). */
+  contactsStatus?(): Promise<ContactsStatus>;
+  /** Makes the phone's contacts `graph`'s, the one shown, turning them on if
+   * they are off, which asks for the permission if it hasn't been given
+   * (`contacts`). Rejects with the reason if it couldn't be done, and if another
+   * graph is shown by the time the shell hears of it. */
+  contactsEnable?(graph: string): Promise<ContactsStatus>;
+  /** Turns them off, whichever graph's they are (`contacts`). That graph first
+   * takes in what was edited on the phone, if it can. */
+  contactsDisable?(): Promise<ContactsStatus>;
   /** Keeps a file's bytes and returns their hash, in hex, which is what the
    * graph then refers to them by (`files`). */
   putBlob?(bytes: Uint8Array): Promise<string>;
@@ -511,6 +522,34 @@ export class Graph {
 
   /** This device's ID. Asked for once: a promise to `use`. */
   deviceId = () => (this.id ??= this.backend.deviceId!());
+
+  /** Where the phone's contacts stand now. Not a promise to `use`: they change
+   * without the page, so it is asked for each time. Rejects with a message the
+   * user can read. */
+  async contactsStatus(): Promise<ContactsStatus> {
+    try {
+      return await this.backend.contactsStatus!();
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
+    }
+  }
+
+  /** Turns the phone's contacts on, as those of `graph`, the one the status says
+   * is shown, or with null off, whichever graph's they are. Rejects with a
+   * message the user can read. */
+  async setContacts(graph: string | null): Promise<ContactsStatus> {
+    try {
+      return await (graph === null
+        ? this.backend.contactsDisable!()
+        : this.backend.contactsEnable!(graph));
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
+    }
+  }
 
   /** Lets another device in. Rejects with a message the user can read. */
   async allowDevice(device: string) {

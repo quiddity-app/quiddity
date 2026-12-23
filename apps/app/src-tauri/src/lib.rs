@@ -425,10 +425,12 @@ async fn contacts_status(
     contacts.view(&session).await
 }
 
-/// Makes the phone's contacts those of the graph being shown, turning them on
-/// if they are off, which asks for the permission if it hasn't been given.
+/// Makes the phone's contacts those of `graph`, turning them on if they are off,
+/// which asks for the permission if it hasn't been given. It is refused if
+/// `graph`, which the page was showing, isn't the one shown by now.
 #[tauri::command]
 async fn contacts_enable(
+    graph: String,
     state: Shared<'_>,
     contacts: State<'_, Arc<PhoneContacts>>,
     companions: State<'_, Companions>,
@@ -439,14 +441,14 @@ async fn contacts_enable(
         let session = state.lock().expect("session lock poisoned");
         session.store().dir().to_owned()
     };
-    let asked = contacts.ask(dir).await?;
+    let asked = contacts.ask(dir, &graph).await?;
     let change = companions.change().await;
     let session = state.lock().expect("session lock poisoned").clone();
     contacts.keep(&change, asked, &session).await
 }
 
 /// Turns contacts off, which removes the account and its contacts from the
-/// phone. The graph is untouched.
+/// phone. The graph they are of takes in what was edited there first, if it can.
 #[tauri::command]
 async fn contacts_disable(
     state: Shared<'_>,
