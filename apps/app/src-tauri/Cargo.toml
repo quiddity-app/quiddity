@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 getrandom = "0.4"
 iroh = "=1.7.0"
+quiddity-contacts = { path = "../../../crates/contacts" }
 quiddity-core = { path = "../../../crates/core" }
 quiddity-node = { path = "../../../crates/node" }
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +27,7 @@ serde_json = "1"
 tauri = { version = "2", features = ["devtools"] }
 tauri-plugin-opener = "2"
 tauri-plugin-quiddity-contacts = { path = "../plugins/contacts" }
+tauri-plugin-store = "2"
 thiserror = "2"
 tokio = { version = "=1.55.0", features = ["net", "sync", "time"] }
 tracing = "0.1"
@@ -48,6 +50,8 @@ tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 [dev-dependencies]
 # For `src/android.rs`, which the tests compile on any platform.
 jni = "=0.22.5"
+# An app with no window, for what is kept through a plugin.
+tauri = { version = "=2.13.1", features = ["test"] }
 tempfile = "=3.27.0"
 tokio = { version = "=1.55.0", features = ["macros", "rt", "time", "test-util"] }
 

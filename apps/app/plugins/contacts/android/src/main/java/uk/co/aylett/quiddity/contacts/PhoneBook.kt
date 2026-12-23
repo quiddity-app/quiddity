@@ -101,14 +101,15 @@ class PhoneBook(private val context: Context) {
 
     /**
      * Every contact that was handed over, as it was. Fails if one of them has
-     * an edit, which was made since [edited] was asked: put to these rows, the
-     * graph's contact would replace it.
+     * an edit or was deleted, which was since [edited] was asked: put to these
+     * rows, the graph's contact would replace the edit, and one left out would
+     * be made again.
      */
     fun held(): JSONArray {
         val rows = JSONArray()
-        rawContacts("${RawContacts.DELETED}=0") { raw ->
+        rawContacts("${RawContacts.SYNC1} IS NOT NULL") { raw ->
             val base = raw.base ?: return@rawContacts
-            check(!raw.dirty) { "a contact was edited while the contacts were being read" }
+            check(!raw.dirty && !raw.deleted) { "a contact was edited while the contacts were being read" }
             rows.put(JSONObject().put("row", raw.row.toString()).put("contact", base))
         }
         return rows

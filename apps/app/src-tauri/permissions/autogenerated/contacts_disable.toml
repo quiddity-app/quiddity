@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-contacts-disable"
+description = "Enables the contacts_disable command without any pre-configured scope."
+commands.allow = ["contacts_disable"]
+
+[[permission]]
+identifier = "deny-contacts-disable"
+description = "Denies the contacts_disable command without any pre-configured scope."
+commands.deny = ["contacts_disable"]

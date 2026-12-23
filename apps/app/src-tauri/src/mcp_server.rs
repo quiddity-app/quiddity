@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::companions::{Companion, Companions, Doing};
+use crate::private_file;
 use crate::session::Session;
 
 /// The port a server listens on until it is told another.
@@ -261,16 +262,11 @@ impl Config {
     }
 
     fn write(&self, settings: &Settings) -> Result<(), Error> {
-        if let Some(dir) = self.0.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        write_private(&self.0.path, &serde_json::to_vec_pretty(settings)?)?;
+        private_file::write(&self.0.path, &serde_json::to_vec_pretty(settings)?)?;
         Ok(())
     }
 }
 
-/// Writes `bytes` to `path` where only this user can read it: it holds a key.
-/// The file is written aside and renamed, so a crash never leaves half of one.
 /// The settings in `path`, and what is wrong with the file if it can't be
 /// read: no file is the defaults, which is off.
 fn read_settings(path: &Path) -> (Settings, Option<String>) {
@@ -290,22 +286,6 @@ fn read_settings(path: &Path) -> (Settings, Option<String>) {
         Settings::default(),
         Some(format!("{} ({why})", path.display())),
     )
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let aside = path.with_extension("json.new");
-    let mut file = options.open(&aside)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(aside, path)
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -45,7 +45,7 @@ pub struct Held {
 /// has, rather than lose an edit that nothing has read. The next [`reconcile`]
 /// takes the edit in.
 pub trait Store {
-    type Error: std::error::Error;
+    type Error: std::error::Error + 'static;
 
     /// The rows that were edited, made or deleted since they were last put.
     fn edited(&mut self) -> Result<Vec<Edited>, Self::Error>;

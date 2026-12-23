@@ -115,6 +115,8 @@ pub enum Error {
     NotItsGraph,
     #[error("this app was told which graph to open, so it has only that one")]
     OneGraph,
+    #[error("contacts: {0}")]
+    Contacts(String),
 }
 
 impl Serialize for Error {
@@ -440,6 +442,49 @@ impl Session {
                 })
                 .collect(),
         }
+    }
+
+    /// Whether the graph has something that couldn't be saved.
+    pub fn unsaved(&self) -> bool {
+        self.peer.sync_details().save_problem.is_some()
+    }
+
+    /// Keeps a copy of the contacts in step with the graph (see
+    /// `quiddity_contacts::reconcile`), and then does with the graph what
+    /// the UI's edits are given: saves it, and tells the other devices and
+    /// the UI, which hears of it as it does of an edit from another device.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    pub fn reconcile_contacts<S: quiddity_contacts::Store>(
+        &self,
+        store: &mut S,
+    ) -> Result<quiddity_contacts::Report, Error> {
+        let graph = self.peer.graph();
+        let unsaved = self.unsaved();
+        let done = quiddity_contacts::reconcile(graph, store);
+        // An edit made before the store failed is in the graph all the same,
+        // and is kept: it will be found made when the store is tried again.
+        let changed = !matches!(&done, Ok(report) if !report.changed);
+        if changed {
+            graph.commit();
+            self.peer.tidy()?;
+        }
+        // The phone no longer has an edit it gave when the last save failed, so
+        // that is tried again though nothing is new.
+        if changed || unsaved {
+            let saved = self.store.save(graph);
+            self.peer
+                .set_save_problem(saved.as_ref().err().map(ToString::to_string));
+            // Heard by the other devices whether or not the disk takes it, as
+            // an edit from the UI is.
+            if changed {
+                self.peer.changed();
+            }
+            saved?;
+        }
+        done.map_err(|e| Error::Contacts(e.to_string()))
     }
 
     /// Lets the device `device` connect: lists it in the graph, or, if this
