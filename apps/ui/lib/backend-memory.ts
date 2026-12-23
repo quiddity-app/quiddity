@@ -468,6 +468,7 @@ export const memoryBackend: Backend = {
   },
   async subscribePicked(onPicked) {
     tellPicked = onPicked;
+    onPicked(structuredClone(picked));
   },
   async putBlob(bytes) {
     const hash = await hashOf(bytes);

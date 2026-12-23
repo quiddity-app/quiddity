@@ -5,18 +5,27 @@ alias:: past picks
 	- A page you often pick comes higher in link completion and in the Pages section of [[Search]]. It can pass one with a shorter title, not one that matches clearly better. [[Ranking]]
 	- Where pages share a name, the way of telling them apart that you usually choose comes first: `#class(Persons)` above `#alias(JD)`, say. [[Disambiguation]]
 	- A list never changes order while it is up. What you pick counts from the next search.
-	- It is for each [[Graph]] and each device. The app remembers; the published site and the made-up graph outside the app keep nothing.
+	- It is for each [[Graph]], and what you pick on one of its devices counts on the others.
+	- The app remembers; the published site and the made-up graph outside the app keep nothing.
 - What is counted
 	- Two sorts of thing: an [[Entity]], by whichever of its names it was picked, and a property key, picked as the way to qualify a link where there was more than one way.
 	- A pick is choosing from link completion, from the Pages section of search, or from the ways to write a link in the [[Actions menu]]. An entry only moved past, or taken back with Escape, isn't one, and nor is following a link.
 	- Not what was typed, or what was passed over.
-	- A count halves every 30 days. One device can count for at most 8 for any one thing, so that an old favourite can be overtaken. A single pick is forgotten after 100 days, and a device keeps its strongest 1,000.
+	- A count halves every 30 days. One device can count for at most 8 for any one thing, so that an old favourite can be overtaken. A single pick is forgotten after 100 days, and a device keeps its strongest 1,000. Keys with names over 200 bytes aren't counted.
+- What is shared
+	- The counts, by device, with the graph's own devices and nobody else: they already have the graph, and learn from this which of its pages you pick and roughly how much.
+	- A device passes on what it hears, as with [[Presence]], so two that are never on together hear of each other through an always-on node ([[Availability tiers]]).
+	- A device is taken at its word about the counts it passes on, as it is about what it writes in the graph.
+	- Counts are kept for the 100 devices that picked most lately, so that what there is to send always fits in a message.
+	- Devices on a version that knows nothing of habits ignore them.
 - How it works
 	- A count is kept as one time: when it will have faded to one. That stays the same as the count fades, so nothing is rewritten as time goes by, and it only moves later as more is picked. `Habits` in [[quiddity-sync]].
 	- Only a device adds to its own counts, so of two copies of one the later time is the newer. Copies merge in any order, and any number of times, without counting a pick twice. What a thing counts for is the sum over the devices.
 	- A time too far ahead to be honest came from a clock that was wrong. It is dropped, or it would be a favourite that never faded.
-	- They are not in the graph's document, where every pick would be history for ever ([[Compaction]]), but in a file of their own beside the graph's. [[Storage]]
+	- They are not in the graph's document, where every pick would be history for ever ([[Compaction]]), but in a file of their own beside the graph's, `graph.quiddity.picks`. Setting a damaged graph aside sets it aside too, so that a new graph starts with none; one that is synced again gets them back from its other devices. [[Recovery]] [[Storage]]
 	- [[The shell]] keeps the file (`Picks` in [[quiddity-node]]) and sends the counts to [[The UI]], which ranks in its own replica (`View::set_picked` in [[quiddity-view]]) and tells the shell of each pick.
-	- The UI gives its replica new counts only when it searches for something else, so that asking for more of a list gives the same hits and then more.
-- Planned, not built: passing them between devices as [[Presence]] is.
+	- Each search holds on to the counts it began with until it is for something else, so that asking for more of a list gives the same hits and then more, whatever is picked meanwhile.
+	- They travel on the [[Sync]] connection as `Message::Habits`: everything once each side's hello is accepted, then what changes. Each connection remembers what its peer has said or been told, and sends only what is news to it.
+		- Not [[iroh]]'s gossip, which carries a message to whoever is on at the time and keeps none for a device that isn't.
+		- A one-off sync carries them too. A phone's [[Background sync]] sends what was picked on it before it counts as up to date, but may stop before it has heard what was picked elsewhere, which then waits for the next sync.
 - Tested as properties: however copies pass between devices, they come to agree, and every pick is counted once, by its age. [[Testing]]

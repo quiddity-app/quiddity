@@ -3,7 +3,7 @@
 	- Each device is an iroh endpoint, identified by its endpoint ID, an Ed25519 public key. `quiddity-node id` prints it.
 	- Devices find each other by ID through n0's address lookup servers, and by [[iroh-mdns-address-lookup]] on the local network, so two devices on one wifi connect with no relay or internet. `--local` and `QUIDDITY_LOCAL` turn both off. On Android the app holds a multicast lock while its endpoint is listening, or the wifi chip would drop the packets ([[Background]]).
 	- Connections are authenticated QUIC. They use hole punching where they can and fall back to a relay. Quiddity could run its own relays.
-	- The protocol is `quiddity/sync/3`, by ALPN, and a change to the hello's encoding is a new name, so that a device on the old protocol is refused at connecting and not misread: [[Loro]] versions and updates, with [[Presence]] on the same stream.
+	- The protocol is `quiddity/sync/3`, by ALPN, and a change to the hello's encoding is a new name, so that a device on the old protocol is refused at connecting and not misread: [[Loro]] versions and updates, with [[Presence]] and [[Habits]] on the same stream.
 	- Which devices may connect is the [[Device list]].
 - The protocol
 	- On connecting, each side sends a hello: its graph's schema version (none, for a blank replica), the graph's ID (none, for a blank replica or a graph from before graphs had them), its device ID, where its history starts, and its Loro version vector.

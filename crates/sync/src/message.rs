@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use quiddity_core::{GraphId, Version};
 
-use crate::Record;
+use crate::{Habits, Record};
 
 /// One protocol message. Messages are framed by the transport, so each is
 /// encoded without its own length.
@@ -32,12 +32,16 @@ pub enum Message {
     /// A device's presence record, for a peer that has yet to be told of it
     /// (see [`crate::Presence`]).
     Presence(Record),
+    /// What has been picked, on any device, that a peer has yet to be told
+    /// (see [`Habits`]).
+    Habits(Habits),
 }
 
 const HELLO: u8 = 1;
 const UPDATES: u8 = 2;
 const SNAPSHOT: u8 = 3;
 const PRESENCE: u8 = 4;
+const HABITS: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecodeError {
@@ -84,6 +88,7 @@ impl Message {
             }
             Message::Updates(bytes) => tagged(UPDATES, bytes),
             Message::Snapshot(bytes) => tagged(SNAPSHOT, bytes),
+            Message::Habits(habits) => tagged(HABITS, &habits.encode()),
             Message::Presence(record) => {
                 let mut out = vec![PRESENCE];
                 out.extend_from_slice(&record.epoch.to_le_bytes());
@@ -136,6 +141,7 @@ impl Message {
             }
             UPDATES => Ok(Message::Updates(rest.to_vec())),
             SNAPSHOT => Ok(Message::Snapshot(rest.to_vec())),
+            HABITS => Ok(Message::Habits(Habits::decode(rest)?)),
             PRESENCE => {
                 let (epoch, rest) = take_u64(rest)?;
                 let (seq, rest) = take_u64(rest)?;

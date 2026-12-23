@@ -46,6 +46,29 @@ test('a page picked in search comes first in the same search next time', async (
   await expect(pages).toHaveText(['Quiddity', 'Quill']);
 });
 
+test('a search at the side keeps its order when something in it is picked', async ({
+  page,
+}) => {
+  await openEntity(page, 'Loro');
+  await makePage(page, 'Quill');
+  await openSearch(page);
+  await page.getByRole('combobox').fill('qui');
+  await page.keyboard.press('Control+Enter');
+  const pages = page
+    .getByRole('region', { name: 'Search at the side' })
+    .getByRole('group', { name: 'Pages' })
+    .getByRole('option')
+    .filter({ hasText: /^Qui/ });
+  await expect(pages).toHaveText(['Quill', 'Quiddity']);
+  await pages.last().click();
+  await expect(
+    page.getByRole('heading', { name: 'Quiddity', level: 1 }),
+  ).toBeVisible();
+  // Another device's change has it search again.
+  await makePage(page, 'Quilt');
+  await expect(pages).toHaveText(['Quill', 'Quilt', 'Quiddity']);
+});
+
 test('an entry left in a link is counted, and one taken back is not', async ({
   page,
 }) => {

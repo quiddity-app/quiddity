@@ -253,7 +253,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   a table in the graph's file: a table is a new layout, which older builds refuse
   to open, and the file would say what its owner looks at. It is disposable, so
   nothing about it is an error: a file that can't be read is started again, and
-  one that can't be written is a warning.
+  one that can't be written is a warning. `Peer::sync` sends each connection
+  what `told` lacks, once `link.device` is set.
 - **A device behind its peer's history** gets `Error::Behind`. The side
   that finds its peer behind closes with code `BEHIND`, so the other can say
   why even if the close arrives before the peer's hello is read. **Another

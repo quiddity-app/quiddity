@@ -3,12 +3,14 @@
 import {
   useDeferredValue,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
 import { useGraph } from '../use-graph';
 
+import type { Picked } from '../model';
 import type { Facet, Hit } from './facet';
 
 /** How many hits a section starts with, and how many more each time it is asked. */
@@ -38,9 +40,10 @@ async function searchFacet(
   query: string,
   graph: ReturnType<typeof useGraph>,
   limit: number,
+  ranking: Picked,
 ): Promise<Answer> {
   try {
-    const hits = await facet.search(query, graph, limit + 1);
+    const hits = await facet.search(query, graph, limit + 1, ranking);
     return { hits: hits.slice(0, limit), more: hits.length > limit };
   } catch (error: unknown) {
     console.error(`Search of ${facet.id} failed`, error);
@@ -83,7 +86,15 @@ export function useSearch(
   }>({ query: '', limits: {} });
   const limits = asked.query === deferred ? asked.limits : undefined;
 
+  // What the lists for a query are ranked by, for as long as they are up: more
+  // may be picked meanwhile, but only another query is ranked by it.
+  const ranking = useRef<{ query: string; picked: Picked }>(undefined);
+
   useEffect(() => {
+    if (ranking.current?.query !== deferred) {
+      ranking.current = { query: deferred, picked: graph.getRanking() };
+    }
+    const { picked } = ranking.current;
     if (!deferred) {
       setAnswers({});
       return;
@@ -94,11 +105,13 @@ export function useSearch(
     const timers = facets.map((facet) =>
       setTimeout(() => {
         const limit = limits?.[facet.id] ?? FIRST;
-        void searchFacet(facet, deferred, graph, limit).then((answer) => {
-          if (!stale) {
-            setAnswers((old) => ({ ...old, [facet.id]: answer }));
-          }
-        });
+        void searchFacet(facet, deferred, graph, limit, picked).then(
+          (answer) => {
+            if (!stale) {
+              setAnswers((old) => ({ ...old, [facet.id]: answer }));
+            }
+          },
+        );
       }, 0),
     );
     return () => {

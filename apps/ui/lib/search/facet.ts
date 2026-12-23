@@ -1,4 +1,4 @@
-import type { EntityId } from '../model';
+import type { EntityId, Picked } from '../model';
 import type { Graph } from '../graph';
 
 /** What choosing a hit does. Data rather than a callback where it can be, so
@@ -38,8 +38,14 @@ export interface Facet {
   title: string;
   /** The best hits, at most `limit` of them. `query` is trimmed and not empty.
    * A larger limit must give the same hits and then more, since that is how the
-   * panel loads more of them. */
-  search(query: string, graph: Graph, limit: number): Hit[] | Promise<Hit[]>;
+   * panel loads more of them. `ranking` is what had been picked when the panel
+   * first asked for `query`, and is the same each time it asks for more. */
+  search(
+    query: string,
+    graph: Graph,
+    limit: number,
+    ranking: Picked,
+  ): Hit[] | Promise<Hit[]>;
 }
 
 /** Searches only for queries that pass `applies`, which may also rewrite them
@@ -50,9 +56,9 @@ export function when(
 ): Facet {
   return {
     ...facet,
-    search: (q, g, limit) => {
+    search: (q, g, limit, ranking) => {
       const rest = applies(q)?.trim();
-      return rest ? facet.search(rest, g, limit) : [];
+      return rest ? facet.search(rest, g, limit, ranking) : [];
     },
   };
 }

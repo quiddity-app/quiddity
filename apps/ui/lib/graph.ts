@@ -213,10 +213,10 @@ export class Graph {
     NOTIFY_MAX_MS,
   );
   private typingTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What has been picked, if the replica has yet to be told. */
-  private picked: Picked | undefined;
-  /** The last thing titles were searched for, until something is picked. */
-  private searched: string | undefined;
+  /** What has been picked, as the backend last said. */
+  private picked: Picked = { entities: {}, qualifiers: {} };
+  /** What the replica ranks by at the moment. */
+  private rankedBy = this.picked;
 
   constructor(
     private replica: Replica,
@@ -366,7 +366,7 @@ export class Graph {
   /** Every way of writing the link `key` so that it reaches an entity it
    * reaches now. Not cached: asked for when the actions menu opens. */
   linkChoices = (key: string) => {
-    this.takePicked();
+    this.rankBy(this.picked);
     return this.replica.linkChoices(key) as LinkChoice[];
   };
 
@@ -382,21 +382,22 @@ export class Graph {
   /** The names an entity answers to besides its title. Not cached. */
   aliasNames = (entity: string) => this.replica.aliasNames(entity) as string[];
 
-  /** What has been picked is taken account of from the next query on. Another
-   * device's picks can arrive while a list is up, and asking for more of it must
-   * give the same hits and then more. */
-  searchTitles = (query: string, limit: number) => {
-    if (query !== this.searched) {
-      this.takePicked();
-      this.searched = query;
-    }
+  /** Pages whose names match, ranked by what has been picked, or by the
+   * `ranking` that a list which is asked for more began with. */
+  searchTitles = (query: string, limit: number, ranking = this.picked) => {
+    this.rankBy(ranking);
     return this.replica.searchTitles(query, limit) as TitleHit[];
   };
 
-  private takePicked() {
-    if (this.picked) {
-      this.replica.setPicked(this.picked);
-      this.picked = undefined;
+  /** What has been picked so far. Things are picked, here and on other
+   * devices, while a list is up, so one that can be asked for more holds on to
+   * this, to be given the same hits and then more. */
+  getRanking = () => this.picked;
+
+  private rankBy(picked: Picked) {
+    if (picked !== this.rankedBy) {
+      this.replica.setPicked(picked);
+      this.rankedBy = picked;
     }
   }
 
@@ -408,8 +409,6 @@ export class Graph {
   /** Counts something picked from a list. A name that is only linked to
    * (`~name`) isn't an entity to count. */
   pick({ entity, qualifiers }: Pick) {
-    // The list is done with, and the same search is a new one.
-    this.searched = undefined;
     const real = entity?.startsWith('~') ? null : entity;
     if (real === null && qualifiers.length === 0) {
       return;

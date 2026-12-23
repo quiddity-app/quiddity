@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -21,6 +22,7 @@ use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::mcp::{self, Access};
+use quiddity_node::picks::Picks;
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, NetError, Peer, allow_device};
 use tracing::{debug, error, info, warn};
@@ -439,6 +441,9 @@ fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
     // `serve` holds the blob store, so the export reuses this handle.
     let blobs = Blobs::open(store.dir())?;
     peer.set_blobs(blobs.clone());
+    // Nothing is picked here, but devices that are never on together hear of
+    // each other's picks from this one.
+    peer.set_picks(Arc::new(Picks::open(store, peer.device())));
     // A node is the reason to run this: always on.
     peer.set_tier(AvailabilityTier::Always);
     Ok((peer, blobs))
@@ -1030,6 +1035,7 @@ async fn sync(
         Allowed::Only(HashSet::from([id])),
         store.key()?.public().to_string(),
     );
+    peer.set_picks(Arc::new(Picks::open(store, peer.device())));
     let endpoint = net.endpoint(store).await?;
     let mut target = EndpointAddr::new(id);
     if let Some(addr) = addr {

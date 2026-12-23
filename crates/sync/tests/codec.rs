@@ -4,10 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use jiff::Timestamp;
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
 use quiddity_core::{Graph, GraphId, Version};
-use quiddity_sync::{FrameError, FrameReader, MAX_FRAME, Message, Record, write_frame};
+use quiddity_sync::{
+    Choice, FrameError, FrameReader, Habits, MAX_FRAME, Message, Record, write_frame,
+};
 
 /// A real version: from a graph that has seen edits from several peers.
 fn version() -> impl Strategy<Value = Version> {
@@ -60,6 +63,13 @@ fn message() -> impl Strategy<Value = Message> {
                     focus,
                 })
             ),
+        vec((any::<String>(), any::<String>()), 0..4).prop_map(|picks| {
+            let mut habits = Habits::default();
+            for (device, key) in picks {
+                habits.pick(&device, Choice::qualifier(&key), Timestamp::UNIX_EPOCH);
+            }
+            Message::Habits(habits)
+        }),
     ]
 }
 

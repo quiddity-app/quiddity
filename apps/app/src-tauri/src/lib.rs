@@ -333,10 +333,16 @@ async fn subscribe_status(
 }
 
 /// Counts what the person picked from a list, for ranking what they are
-/// offered next.
+/// offered next in the graph that `page` loaded, as for `push_updates`.
 #[tauri::command]
-async fn pick(state: Shared<'_>, pick: session::Pick) -> Result<(), Error> {
-    state.lock().expect("session lock poisoned").pick(pick)
+async fn pick(
+    state: Shared<'_>,
+    pages: State<'_, Pages>,
+    page: String,
+    pick: session::Pick,
+) -> Result<(), Error> {
+    let shown = state.lock().expect("session lock poisoned").clone();
+    pages.pick(&page, pick, &shown)
 }
 
 /// Tells the UI what has been picked before, now and each time that changes.

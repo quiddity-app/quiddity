@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use events::{Events, Level};
@@ -47,12 +47,14 @@ use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
+use picks::Picks;
 use quiddity_core::{
     AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, join_properties_blocks,
     merge_duplicates,
 };
 use quiddity_sync::{
-    DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
+    DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
+    write_frame,
 };
 use recorder::Recorder;
 pub use recorder::new_authors;
@@ -277,6 +279,8 @@ struct Inner {
     status_changes: watch::Sender<u64>,
     /// The bytes of the graph's binaries, if this device keeps them.
     blobs: Mutex<Option<blobs::Blobs>>,
+    /// What has been picked, if this device keeps that.
+    picks: OnceLock<Arc<Picks>>,
     /// What has lately happened on the network: see [`Peer::events`].
     events: Mutex<Events>,
 }
@@ -374,6 +378,7 @@ impl Peer {
                 next_link: AtomicU64::new(0),
                 status_changes: watch::Sender::new(0),
                 blobs: Mutex::new(None),
+                picks: OnceLock::new(),
                 events: Mutex::new(Events::default()),
                 gate: Mutex::new(Gate {
                     pending: BTreeSet::new(),
@@ -993,6 +998,13 @@ impl Peer {
                 ids.contains(device) || self.trusted(device) || self.listed(device)
             }
         }
+    }
+
+    /// Gives the peer what has been picked on this device, to share with the
+    /// others and to add theirs to. Call it before putting the peer on the
+    /// network; only the first call counts.
+    pub fn set_picks(&self, picks: Arc<Picks>) {
+        self.inner.picks.set(picks).ok();
     }
 
     /// Has this peer keep the bytes of the graph's binaries in `blobs`: it
@@ -1673,6 +1685,10 @@ impl Peer {
         let mut publish = self.inner.publish.subscribe();
         let mut gate_changes = self.inner.gate_changes.subscribe();
         let mut presence_changes = self.subscribe_presence();
+        let picks = self.inner.picks.get();
+        let mut picked = picks.map(|picks| picks.subscribe());
+        // What the peer is known to have of them.
+        let mut told = Habits::default();
         let mut link = Link {
             peer: self,
             id: self.inner.next_link.fetch_add(1, Ordering::Relaxed),
@@ -1705,6 +1721,12 @@ impl Peer {
                     None => Some(recv.read(&mut buf).await),
                 }
             };
+            let picks_changed = async {
+                match &mut picked {
+                    Some(picked) => picked.changed().await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 read = read => {
                     let Some(read) = read else {
@@ -1729,6 +1751,16 @@ impl Peer {
                             if let Some(device) = &link.device {
                                 self.presence().presence.receive(device, record);
                                 self.presence_changed();
+                            }
+                            continue;
+                        }
+                        if let Message::Habits(theirs) = message {
+                            if let Some(picks) = picks
+                                && link.device.is_some()
+                            {
+                                let now = Timestamp::now();
+                                told.merge(&theirs, now);
+                                picks.merge(&theirs, now);
                             }
                             continue;
                         }
@@ -1773,6 +1805,11 @@ impl Peer {
                             && *session.state() == State::Syncing
                             && let Some(device) = session.peer()
                         {
+                            // Before it is known to be up to date, which is
+                            // when a sync in the background stops.
+                            if let Some(picks) = picks {
+                                tell_picks(picks, &mut told, &mut send).await?;
+                            }
                             self.connected(device);
                             link.device = Some(device.to_owned());
                         }
@@ -1791,6 +1828,16 @@ impl Peer {
                         for record in records {
                             write(&mut send, &Message::Presence(record)).await?;
                         }
+                    }
+                }
+                changed = picks_changed => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    if let Some(picks) = picks
+                        && link.device.is_some()
+                    {
+                        tell_picks(picks, &mut told, &mut send).await?;
                     }
                 }
                 changed = publish.changed() => {
@@ -2034,6 +2081,18 @@ async fn write(send: &mut SendStream, message: &Message) -> Result<(), Error> {
     let mut framed = Vec::new();
     write_frame(&mut framed, &message.encode())?;
     send.write_all(&framed).await?;
+    Ok(())
+}
+
+/// Tells the peer what has been picked that it isn't known to have, which is
+/// what `told` says.
+async fn tell_picks(picks: &Picks, told: &mut Habits, send: &mut SendStream) -> Result<(), Error> {
+    let now = Timestamp::now();
+    let news = picks.news(told, now);
+    if !news.is_empty() {
+        told.merge(&news, now);
+        write(send, &Message::Habits(news)).await?;
+    }
     Ok(())
 }
 
