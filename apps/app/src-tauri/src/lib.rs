@@ -621,10 +621,10 @@ fn start_network(session: &Session, running: &Running) {
 /// Gets an opened graph going: keeps its binaries (unless `blobs` is off, for a
 /// background run on a metered network: the peer then neither offers nor
 /// fetches them), then puts it on the network.
-async fn start(session: &Session, running: &Running, blobs: bool) {
+fn start(session: &Session, running: &Running, blobs: bool) {
     // Before the network, which gives and fetches what this keeps. A
     // store that won't open leaves the app without binaries, no more.
-    if blobs && let Err(e) = session.keep_blobs().await {
+    if blobs && let Err(e) = session.keep_blobs() {
         warn!(error = %e, "not keeping binaries");
     }
     start_network(session, running);
@@ -633,7 +633,7 @@ async fn start(session: &Session, running: &Running, blobs: bool) {
 /// [`start`], for a window: the session is then held, so that a window made
 /// again in this process finds it (`process.rs`).
 async fn begin(session: Session, running: &Running, change: &Change<'_>) -> Session {
-    start(&session, running, true).await;
+    start(&session, running, true);
     shown(session, running, change).await
 }
 
@@ -807,7 +807,7 @@ pub fn run() {
             let library = app.state::<Library>().inner().clone();
             tauri::async_runtime::spawn(async move {
                 background::open_rest(&library, &shown, &rest_keys, async |session, running| {
-                    start(session, running, true).await;
+                    start(session, running, true);
                 })
                 .await;
             });

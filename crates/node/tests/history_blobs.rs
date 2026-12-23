@@ -9,9 +9,9 @@ use quiddity_node::blobs::{BlobError, Blobs, Hash};
 use quiddity_node::history_blobs::write_contents;
 use quiddity_node::{Allowed, Peer, Written};
 
-async fn blobs() -> (tempfile::TempDir, Blobs) {
+fn blobs() -> (tempfile::TempDir, Blobs) {
     let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     (dir, blobs)
 }
 
@@ -43,7 +43,7 @@ fn as_read(content: &Content) -> Vec<(quiddity_core::BlockId, Vec<quiddity_core:
 /// what they were made from.
 #[tokio::test]
 async fn content_is_kept_under_its_digests_and_reads_back() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let content = Content::of(&graph()).unwrap();
     let digest = blobs.put_content(&content).await.unwrap();
     assert_eq!(digest, content.hash());
@@ -66,7 +66,7 @@ async fn content_is_kept_under_its_digests_and_reads_back() {
 /// made from, so a device that has only the content can rebase from it.
 #[tokio::test]
 async fn the_base_reads_back_as_the_graph_scanned() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let graph = graph();
     let digest = blobs
         .put_content(&Content::of(&graph).unwrap())
@@ -82,7 +82,7 @@ async fn the_base_reads_back_as_the_graph_scanned() {
 /// and nothing else.
 #[tokio::test]
 async fn a_commit_shares_what_it_did_not_change() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let graph = graph();
     blobs
         .put_content(&Content::of(&graph).unwrap())
@@ -104,7 +104,7 @@ async fn a_commit_shares_what_it_did_not_change() {
 /// other than the one its chunk holds, is refused rather than trusted.
 #[tokio::test]
 async fn a_base_that_confuses_blocks_is_refused() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let content = Content::of(&graph()).unwrap();
     blobs.put_content(&content).await.unwrap();
     // Each entry is an entity's ID (12 bytes) and its chunk's hash (32), after
@@ -133,7 +133,7 @@ async fn a_base_that_confuses_blocks_is_refused() {
 /// A part that isn't here is reported as missing, by its hash, whichever it is.
 #[tokio::test]
 async fn a_missing_part_is_reported() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let content = Content::of(&graph()).unwrap();
     let digest = blobs.put_content(&content).await.unwrap();
     let chunk = hash(content.chunks()[1].hash());
@@ -152,7 +152,7 @@ async fn a_missing_part_is_reported() {
 /// A blob that is there but isn't a manifest is refused, not trusted.
 #[tokio::test]
 async fn bytes_that_are_not_a_manifest_are_refused() {
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let stray = blobs.put(&b"not a manifest"[..]).await.unwrap();
     let digest = Digest::from_bytes(*stray.as_bytes());
     assert!(matches!(
@@ -179,7 +179,7 @@ fn recorded(edits: usize) -> (Peer, Vec<Content>) {
 /// log that would rebuild it has been dropped.
 #[tokio::test]
 async fn contents_outlive_the_op_log() {
-    let (_dir, store) = blobs().await;
+    let (_dir, store) = blobs();
     let (peer, states) = recorded(4);
     peer.set_blobs(store.clone());
     let commits = peer.graph().commits();
@@ -235,7 +235,7 @@ async fn contents_outlive_the_op_log() {
 /// history is still here, the writer can fill those chunks without a peer.
 #[tokio::test]
 async fn recovery_follows_a_synced_manifest() {
-    let (_dir, store) = blobs().await;
+    let (_dir, store) = blobs();
     let (peer, states) = recorded(1);
     let commit = peer.graph().commits().remove(0);
     let state = &states[0];
@@ -259,7 +259,7 @@ async fn recovery_follows_a_synced_manifest() {
 /// missing: otherwise the fetcher would see nothing wanted and stop retrying.
 #[tokio::test]
 async fn a_manifest_that_cannot_be_read_stays_wanted() {
-    let (_dir, store) = blobs().await;
+    let (_dir, store) = blobs();
     let (peer, states) = recorded(1);
     let commit = peer.graph().commits().remove(0);
     let state = &states[0];
@@ -274,7 +274,7 @@ async fn a_manifest_that_cannot_be_read_stays_wanted() {
 /// What `write_contents` says it did, for each way a commit can stand.
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {
-    let (_dir, store) = blobs().await;
+    let (_dir, store) = blobs();
     let (peer, _) = recorded(3);
     let graph = peer.graph();
     let commits = graph.commits();
@@ -348,7 +348,7 @@ async fn it_says_what_it_did_for_each_commit() {
     // A commit this replica can't rebuild is counted, not an error.
     let compacted =
         Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap();
-    let (_other, fresh) = blobs().await;
+    let (_other, fresh) = blobs();
     let lost = write_contents(&compacted, &fresh, &compacted.commits()[..1])
         .await
         .unwrap();
@@ -371,7 +371,7 @@ async fn a_peer_without_a_store_writes_nothing() {
 /// written again, as long as the graph can still rebuild it.
 #[tokio::test]
 async fn a_commit_with_a_chunk_missing_is_written_again() {
-    let (_dir, store) = blobs().await;
+    let (_dir, store) = blobs();
     let (peer, states) = recorded(2);
     let graph = peer.graph();
     write_contents(graph, &store, &graph.commits())
@@ -394,7 +394,7 @@ async fn a_commit_with_a_chunk_missing_is_written_again() {
 async fn changes_between_contents_are_read_from_the_blobs() {
     use quiddity_node::history_blobs::BlockChange;
 
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let graph = Graph::new_as(NodeId::new(1));
     let page = graph.create_block(None, None, "Page").unwrap();
     let gone = graph.create_block(Some(page), None, "gone").unwrap();
@@ -465,7 +465,7 @@ async fn a_commits_changes_are_read_after_its_op_log_is_gone() {
     use quiddity_core::Session;
     use quiddity_node::history_blobs::{BlockChange, CommitChangesError, commit_changes};
 
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let graph = Graph::new_as(NodeId::new(1));
     let page = graph.create_block(None, None, "Page").unwrap();
     graph.commit();
@@ -540,7 +540,7 @@ async fn a_first_commit_adds_everything_and_unwritten_content_is_reported() {
     use quiddity_core::Session;
     use quiddity_node::history_blobs::{BlockChange, CommitChangesError, commit_changes};
 
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     let graph = graph();
     let now = "2026-10-01T00:00:00Z".parse().unwrap();
     let cut = graph
@@ -627,7 +627,7 @@ async fn a_peer_reads_a_commits_changes_by_its_key() {
         peer.commit_changes(&last.to_string()).await,
         Err(CommitChangesError::NoBlobs)
     ));
-    let (_dir, blobs) = blobs().await;
+    let (_dir, blobs) = blobs();
     peer.set_blobs(blobs);
     assert!(matches!(
         peer.commit_changes(&last.to_string()).await,

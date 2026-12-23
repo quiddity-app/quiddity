@@ -19,7 +19,7 @@ fn bytes(seed: u8, len: usize) -> Vec<u8> {
 #[tokio::test]
 async fn only_the_doomed_blobs_go_and_the_rest_are_untouched() {
     let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     // Small ones are kept inline by the store and large ones in files of
     // their own; both kinds, in both fates.
     let sizes = [1usize, 100, 5_000, 70_000, 3_000_000];
@@ -34,7 +34,7 @@ async fn only_the_doomed_blobs_go_and_the_rest_are_untouched() {
     blobs.shutdown().await.unwrap();
 
     // What was deleted is gone from the file, not only from what was open.
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     for (hash, data) in &all {
         if doomed.contains(hash) {
             assert!(!blobs.has(*hash).await.unwrap(), "{hash} should be gone");
@@ -63,7 +63,7 @@ async fn only_the_doomed_blobs_go_and_the_rest_are_untouched() {
 #[tokio::test]
 async fn nothing_doomed_or_nothing_there_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     let a = blobs.put(&b"a"[..]).await.unwrap();
     let b = blobs.put(&b"b"[..]).await.unwrap();
     blobs.delete(&BTreeSet::new()).await.unwrap();
@@ -73,7 +73,7 @@ async fn nothing_doomed_or_nothing_there_changes_nothing() {
         .unwrap();
     blobs.shutdown().await.unwrap();
 
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     assert_eq!(blobs.stored().await.unwrap(), BTreeSet::from([a, b]));
     blobs.shutdown().await.unwrap();
 }
@@ -82,12 +82,12 @@ async fn nothing_doomed_or_nothing_there_changes_nothing() {
 #[tokio::test]
 async fn everything_can_be_deleted_when_everything_is_named() {
     let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     let a = blobs.put(&b"a"[..]).await.unwrap();
     blobs.delete(&BTreeSet::from([a])).await.unwrap();
     blobs.shutdown().await.unwrap();
 
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     assert!(blobs.stored().await.unwrap().is_empty());
     blobs.put(&b"a"[..]).await.unwrap();
     assert!(blobs.has(a).await.unwrap());
@@ -99,7 +99,7 @@ async fn everything_can_be_deleted_when_everything_is_named() {
 #[tokio::test]
 async fn the_empty_file_is_always_there_and_never_collected() {
     let dir = tempfile::tempdir().unwrap();
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     let empty = blobs.put(&b""[..]).await.unwrap();
     let other = blobs.put(&b"other"[..]).await.unwrap();
     assert_eq!(empty, Hash::new(b""));
@@ -107,7 +107,7 @@ async fn the_empty_file_is_always_there_and_never_collected() {
     blobs.delete(&BTreeSet::from([empty])).await.unwrap();
     blobs.shutdown().await.unwrap();
 
-    let blobs = Blobs::open(dir.path()).await.unwrap();
+    let blobs = Blobs::open(dir.path()).unwrap();
     assert!(blobs.has(empty).await.unwrap());
     assert!(blobs.get(empty).await.unwrap().is_empty());
     assert!(blobs.has(other).await.unwrap());

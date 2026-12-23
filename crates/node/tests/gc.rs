@@ -5,8 +5,6 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -42,13 +40,6 @@ fn version_after(n: usize) -> Version {
         all
     })[n]
         .clone()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, b| {
-        write!(text, "{b:02x}").expect("formatting into a String failed");
-        text
-    })
 }
 
 fn hashes(seeds: &[u8]) -> BTreeSet<Hash> {
@@ -124,26 +115,6 @@ fn a_file_keeps_its_first_sighting_and_is_forgotten_when_referenced_again() {
     assert!(Ledger::default().is_empty());
 }
 
-/// A line that can't be read is left out, which only starts that file's
-/// clock again: the safe mistake.
-#[test]
-fn lines_that_cannot_be_read_are_left_out() {
-    let mut ledger = Ledger::default();
-    ledger.observe(&hashes(&[1]), t0(), &version_after(1));
-    let good = format!(
-        "{} {} {}\n",
-        Hash::new([1]),
-        t0().as_second(),
-        hex(&version_after(1).encode())
-    );
-    let hash = Hash::new([9]);
-    let text = format!(
-        "{good}\nnot a hash 1 00\n{hash} soon 00\n{hash} 5\n{hash} 5 0\n{hash} 5 zz\n{hash} 5 00 extra\n"
-    );
-    assert_eq!(Ledger::from_text(&text), ledger);
-    assert!(Ledger::from_text("").is_empty());
-}
-
 /// A small world: a graph with two other devices, two files with their
 /// bytes, one of which is then dropped from the graph.
 struct World {
@@ -164,7 +135,7 @@ impl World {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let graph = Graph::new();
-        let blobs = Blobs::open(dir.path()).await.unwrap();
+        let blobs = Blobs::open(dir.path()).unwrap();
         let mut entities = Vec::new();
         for bytes in [&b"kept bytes"[..], &b"dropped bytes"[..]] {
             let hash = blobs.put(bytes).await.unwrap();
@@ -204,7 +175,7 @@ impl World {
     }
 
     async fn stored(&self) -> BTreeSet<Hash> {
-        let blobs = Blobs::open(self.path()).await.unwrap();
+        let blobs = Blobs::open(self.path()).unwrap();
         let stored = blobs.stored().await.unwrap();
         blobs.shutdown().await.unwrap();
         stored
@@ -266,7 +237,7 @@ impl World {
     /// Records the graph's commits and writes their contents, and returns the
     /// commits and every blob that holds them.
     async fn with_history(&self) -> (Vec<Commit>, BTreeSet<Hash>) {
-        let blobs = Blobs::open(self.path()).await.unwrap();
+        let blobs = Blobs::open(self.path()).unwrap();
         let before = blobs.stored().await.unwrap();
         let commits = self
             .graph
@@ -349,7 +320,7 @@ async fn a_chunk_a_folded_commit_shared_stays_for_the_one_that_remains() {
     let (first, first_blobs) = w.with_history().await;
     w.graph.create_block(None, None, "later").unwrap();
     w.graph.commit();
-    let blobs = Blobs::open(w.path()).await.unwrap();
+    let blobs = Blobs::open(w.path()).unwrap();
     let node = w.graph.node_id();
     let later = w.graph.cut_commits(node, Session::Continues, t0()).unwrap();
     assert_eq!(later.len(), 1);
@@ -369,7 +340,7 @@ async fn a_chunk_a_folded_commit_shared_stays_for_the_one_that_remains() {
 
     let remaining = w.graph.commits();
     assert_eq!(remaining.len(), 1);
-    let blobs = Blobs::open(w.path()).await.unwrap();
+    let blobs = Blobs::open(w.path()).unwrap();
     let state = blobs
         .read_content(remaining[0].content.unwrap())
         .await
@@ -386,7 +357,7 @@ async fn a_chunk_a_folded_commit_shared_stays_for_the_one_that_remains() {
 #[tokio::test]
 async fn a_manifest_that_cannot_be_read_is_kept_and_is_not_an_error() {
     let w = World::new().await;
-    let blobs = Blobs::open(w.path()).await.unwrap();
+    let blobs = Blobs::open(w.path()).unwrap();
     let stray = blobs.put(&b"not a manifest"[..]).await.unwrap();
     blobs.shutdown().await.unwrap();
     let mut commit = w
@@ -420,7 +391,7 @@ async fn a_late_manifest_protects_its_chunks_before_they_are_collected() {
 
     let manifest = content.manifest();
     let manifest_hash = Hash::new(manifest.as_slice());
-    let blobs = Blobs::open(w.path()).await.unwrap();
+    let blobs = Blobs::open(w.path()).unwrap();
     let mut chunks = BTreeSet::new();
     for chunk in content.chunks() {
         chunks.insert(blobs.put(chunk.bytes().to_vec()).await.unwrap());
@@ -440,7 +411,7 @@ async fn a_late_manifest_protects_its_chunks_before_they_are_collected() {
     due.insert(w.dropped);
     assert_eq!(preview.removed, due);
 
-    let blobs = Blobs::open(w.path()).await.unwrap();
+    let blobs = Blobs::open(w.path()).unwrap();
     assert_eq!(blobs.put(manifest).await.unwrap(), manifest_hash);
     blobs.shutdown().await.unwrap();
 
@@ -663,7 +634,7 @@ async fn the_command_notes_and_then_deletes() {
     let path = dir.path().join("graph");
     let store = common::store(&path);
     let graph = store.init(false).unwrap();
-    let blobs = Blobs::open(&path).await.unwrap();
+    let blobs = Blobs::open(&path).unwrap();
     let kept = blobs.put(&b"in use"[..]).await.unwrap();
     let loose = blobs.put(&b"loose"[..]).await.unwrap();
     let asset = Asset::new(&kept.to_string(), "text/plain", 6, Some("in use.txt")).unwrap();
@@ -689,7 +660,7 @@ async fn the_command_notes_and_then_deletes() {
         "1 files in use\n0 unreferenced, not yet due\ndeleted 1 files"
     );
 
-    let blobs = Blobs::open(&path).await.unwrap();
+    let blobs = Blobs::open(&path).unwrap();
     assert!(blobs.has(kept).await.unwrap());
     assert!(!blobs.has(loose).await.unwrap());
     blobs.shutdown().await.unwrap();
@@ -740,69 +711,4 @@ fn rows_that_cannot_be_read_are_left_out() {
     )
     .unwrap();
     assert_eq!(Ledger::load(dir.path()).unwrap(), ledger);
-}
-
-/// A text ledger from before the file kept it is taken in once, and set aside;
-/// what the file already has stands, as the later sighting.
-#[test]
-fn an_old_text_ledger_is_taken_in_and_set_aside() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut kept = Ledger::default();
-    kept.observe(&hashes(&[1]), t0() + DAY, &version_after(2));
-    kept.save(dir.path()).unwrap();
-
-    let line = |seed: u8, at: Timestamp, n: usize| {
-        format!(
-            "{} {} {}\n",
-            Hash::new([seed]),
-            at.as_second(),
-            hex(&version_after(n).encode())
-        )
-    };
-    // Seen before the file knew of it, and a file the file has seen since.
-    fs::write(
-        dir.path().join("unreferenced-blobs.txt"),
-        format!("{}{}", line(1, t0(), 1), line(2, t0(), 1)),
-    )
-    .unwrap();
-
-    let loaded = Ledger::load(dir.path()).unwrap();
-    assert_eq!(loaded.len(), 2);
-    // A day and a half on: the file seen from the text is due, and the one the
-    // file knew of, seen later, is not yet: the file's sighting stood.
-    let later = t0() + SignedDuration::from_hours(36);
-    assert_eq!(loaded.due(later, DAY, &version_after(2)), hashes(&[2]));
-    assert!(!dir.path().join("unreferenced-blobs.txt").exists());
-    assert!(dir.path().join("unreferenced-blobs.txt.migrated").exists());
-    // Taken in once: it is in the file now.
-    assert_eq!(Ledger::load(dir.path()).unwrap(), loaded);
-}
-
-/// An old ledger that can't be read is an error and not an empty ledger: with
-/// nothing to go on, every file would start its clock again.
-#[test]
-fn an_old_ledger_that_cannot_be_read_is_an_error() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join("unreferenced-blobs.txt")).unwrap();
-    assert!(Ledger::load(dir.path()).is_err());
-}
-
-/// A graph named by its file has no old text ledger beside it: one in the
-/// folder is somebody else's, and is left where it is.
-#[test]
-fn a_graph_named_by_its_file_does_not_take_a_neighbours_ledger() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("unreferenced-blobs.txt"),
-        format!(
-            "{} {} {}\n",
-            Hash::new([1]),
-            t0().as_second(),
-            hex(&version_after(1).encode())
-        ),
-    )
-    .unwrap();
-    let loaded = Ledger::load(&dir.path().join("mine.quiddity")).unwrap();
-    assert!(loaded.is_empty());
-    assert!(dir.path().join("unreferenced-blobs.txt").exists());
 }

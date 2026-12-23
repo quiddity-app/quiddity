@@ -26,7 +26,7 @@ async fn device(graph: Graph, dir: &Path) -> (Peer, Server, Blobs) {
         Allowed::Only(HashSet::new()),
         key.public().to_string(),
     );
-    let blobs = Blobs::open(dir).await.unwrap();
+    let blobs = Blobs::open(dir).unwrap();
     peer.set_blobs(blobs.clone());
     let server = quiddity_node::serve(&peer, key, LOCAL).await.unwrap();
     (peer, server, blobs)
@@ -145,7 +145,7 @@ async fn a_device_the_graph_does_not_list_cannot_fetch() {
         .bind()
         .await
         .unwrap();
-    let stranger = Blobs::open(stranger_dir.path()).await.unwrap();
+    let stranger = Blobs::open(stranger_dir.path()).unwrap();
     let connection = endpoint
         .connect(address(&home_server), blobs::ALPN)
         .await
