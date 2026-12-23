@@ -426,6 +426,7 @@ async fn editing_is_offered_only_when_asked_for() {
     assert_eq!(
         all,
         [
+            "add_property",
             "append_to_block",
             "append_to_journal",
             "append_to_page",
@@ -433,11 +434,13 @@ async fn editing_is_offered_only_when_asked_for() {
             "delete_block",
             "delete_page",
             "edit_block",
+            "edit_property",
             "get_journal",
             "get_page",
             "list_blocks",
             "list_pages",
             "query",
+            "remove_property",
             "rename_page",
             "search"
         ]
@@ -559,6 +562,86 @@ async fn a_renamed_page_keeps_its_old_name_and_cannot_take_another_pages() {
     assert_eq!(index.named("Jane Doe"), index.named("Jane"));
 }
 
+/// `Access::EditProperties` is `AddOnly` and the four that change what a page
+/// says about itself: nothing that takes a block's ID, or deletes a page.
+#[tokio::test]
+async fn editing_properties_offers_nothing_that_changes_the_rest_of_a_page() {
+    let offered = async |access| {
+        let (_, client) = connect_as(graph(), access).await;
+        let tools = client.list_all_tools().await.unwrap();
+        tools
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect::<HashSet<_>>()
+    };
+    let (add, properties) = (
+        offered(Access::AddOnly).await,
+        offered(Access::EditProperties).await,
+    );
+    assert!(add.is_subset(&properties));
+    let mut more: Vec<_> = properties.difference(&add).collect();
+    more.sort();
+    assert_eq!(
+        more,
+        [
+            "add_property",
+            "edit_property",
+            "remove_property",
+            "rename_page"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_pages_properties_are_changed_an_entry_at_a_time() {
+    let (peer, client) = connect_as(graph(), Access::EditProperties).await;
+    let mut changes = peer.subscribe();
+    let body = "Met at [[Summit]] last year";
+    for (tool, args, properties) in [
+        (
+            "add_property",
+            object!({ "page": "jane", "entry": "born:: 1970" }),
+            "type:: person\nborn:: 1970",
+        ),
+        (
+            "edit_property",
+            object!({ "page": "Jane", "entry": "born:: 1970", "new_entry": "born:: 1971" }),
+            "type:: person\nborn:: 1971",
+        ),
+        (
+            "remove_property",
+            object!({ "page": "Jane", "entry": "type:: person" }),
+            "born:: 1971",
+        ),
+    ] {
+        changes.mark_unchanged();
+        ok(&client, tool, args.into()).await;
+        assert!(changes.has_changed().unwrap(), "{tool} told nobody");
+        assert_eq!(blocks(&peer, "Jane"), [properties, body]);
+    }
+    let again = object!({ "page": "Jane", "entry": "born:: 1971" });
+    let said = ok(&client, "add_property", again.into()).await;
+    assert!(said.contains("already"), "{said}");
+
+    // The title is shown among the properties, so it is asked for as one.
+    let title = object!({ "page": "Jane", "entry": "title:: Jane", "new_entry": "title:: J" });
+    let said = refused(&client, "edit_property", title.into()).await;
+    assert!(said.contains("rename_page"), "{said}");
+    // The body isn't a property, whatever it is asked for as.
+    let args = object!({ "page": "Jane", "entry": body });
+    refused(&client, "remove_property", args.into()).await;
+    assert_eq!(blocks(&peer, "Jane"), ["born:: 1971", body]);
+}
+
+#[tokio::test]
+async fn a_journal_is_not_renamed() {
+    let (peer, client) = connect_as(graph(), Access::EditProperties).await;
+    let args = object!({ "page": "2026-10-25", "new_name": "Sunday" });
+    let said = refused(&client, "rename_page", args.into()).await;
+    assert!(said.contains("journal"), "{said}");
+    assert_eq!(blocks(&peer, "2026-10-25"), ["##journal(2026-10-25)"]);
+}
+
 #[tokio::test]
 async fn deleting_a_page_removes_it() {
     let (peer, client) = connect_as(graph(), Access::Editable).await;
@@ -582,6 +665,15 @@ async fn a_replica_that_has_not_joined_is_not_edited() {
         ("append_to_block", object!({ "id": "x", "text": "y" })),
         ("rename_page", object!({ "page": "A", "new_name": "B" })),
         ("delete_page", object!({ "name": "A" })),
+        ("add_property", object!({ "page": "A", "entry": "a:: 1" })),
+        (
+            "remove_property",
+            object!({ "page": "A", "entry": "a:: 1" }),
+        ),
+        (
+            "edit_property",
+            object!({ "page": "A", "entry": "a:: 1", "new_entry": "a:: 2" }),
+        ),
     ] {
         let said = refused(&client, tool, args.into()).await;
         assert!(said.contains("has not synced"), "{tool}: {said}");

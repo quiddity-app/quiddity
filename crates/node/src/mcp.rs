@@ -8,8 +8,9 @@
 //! the list of pages) and it adds: a block on a page or on a day's journal,
 //! and a new page. By default it never changes or deletes what is there, since
 //! an assistant's mistake in a synced graph is a mistake on every device. With
-//! [`Access::Editable`] it can also read block IDs, edit, add under, and delete
-//! blocks, and rename and delete pages: for an agent that keeps its memory here.
+//! [`Access::EditProperties`] it can also change a page's properties and its
+//! name, and with [`Access::Editable`] read block IDs, edit, add under, and delete
+//! blocks, and delete pages: for an agent that keeps its memory here.
 
 use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -27,7 +28,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
 use quiddity_core::syntax::{fold, natural_cmp, parse_query};
-use quiddity_core::{BlockId, Graph, Index, Version, ensure_journal};
+use quiddity_core::{BlockId, EntryError, Graph, Index, Version, ensure_journal};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -173,6 +174,32 @@ struct RenamePageArgs {
     new_name: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AddPropertyArgs {
+    /// The page's name or one of its aliases.
+    page: String,
+    /// The entry to add: one line, `key:: value`, `#tag` or a `##` line.
+    entry: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct EditPropertyArgs {
+    /// The page's name or one of its aliases.
+    page: String,
+    /// The entry to change: the whole line, as `get_page` shows it.
+    entry: String,
+    /// What the line becomes, `key:: value` in full and not only the value.
+    new_entry: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RemovePropertyArgs {
+    /// The page's name or one of its aliases.
+    page: String,
+    /// The entry to remove: the whole line, as `get_page` shows it.
+    entry: String,
+}
+
 /// What the tools may do to what is already in the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -180,7 +207,10 @@ pub enum Access {
     ReadOnly,
     /// Read, and add. Nothing is changed or deleted.
     AddOnly,
-    /// Everything `AddOnly` does, and edit, rename and delete too.
+    /// Everything `AddOnly` does, and change a page's properties and rename
+    /// it. The rest of what is there is not changed or deleted.
+    EditProperties,
+    /// Everything `EditProperties` does, and edit and delete blocks and pages.
     Editable,
 }
 
@@ -197,7 +227,10 @@ impl Mcp {
         let tool_router = match access {
             Access::ReadOnly => Self::reading(),
             Access::AddOnly => Self::reading() + Self::adding(),
-            Access::Editable => Self::reading() + Self::adding() + Self::editing(),
+            Access::EditProperties => Self::reading() + Self::adding() + Self::describing(),
+            Access::Editable => {
+                Self::reading() + Self::adding() + Self::describing() + Self::editing()
+            }
         };
         Self { peer, tool_router }
     }
@@ -486,6 +519,119 @@ impl Mcp {
     }
 }
 
+/// The tools that change what a page says about itself, its properties and its
+/// name, and nothing else on it: [`Access::EditProperties`] and up.
+#[tool_router(router = describing)]
+impl Mcp {
+    #[tool(
+        description = "Add an entry to a page's properties, which are the lines at the top of \
+                       get_page's outline.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    fn add_property(
+        &self,
+        Parameters(args): Parameters<AddPropertyArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        let added = graph
+            .add_entry(entity, &args.entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        let (entry, page) = (args.entry.trim(), args.page.trim());
+        Ok(if added {
+            format!("Added {entry:?} to the properties of {page}.")
+        } else {
+            format!("{entry:?} is already in the properties of {page}.")
+        })
+    }
+
+    #[tool(
+        description = "Change an entry in a page's properties, in its place. The title is \
+                       changed with rename_page.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn edit_property(
+        &self,
+        Parameters(args): Parameters<EditPropertyArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .replace_entry(entity, &args.entry, &args.new_entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        Ok(format!(
+            "Changed {:?} to {:?} on {}.",
+            args.entry.trim(),
+            args.new_entry.trim(),
+            args.page.trim()
+        ))
+    }
+
+    #[tool(
+        description = "Remove an entry from a page's properties.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn remove_property(
+        &self,
+        Parameters(args): Parameters<RemovePropertyArgs>,
+    ) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .remove_entry(entity, &args.entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        Ok(format!(
+            "Removed {:?} from {}.",
+            args.entry.trim(),
+            args.page.trim()
+        ))
+    }
+
+    #[tool(
+        description = "Rename a page, which changes its title. The old name stays as an alias, \
+                       so links to it still work. A day's journal can't be renamed.",
+        annotations(read_only_hint = false, destructive_hint = true)
+    )]
+    fn rename_page(&self, Parameters(args): Parameters<RenamePageArgs>) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        let name = args.new_name.trim();
+        if name.is_empty() || name.contains('\n') {
+            return Err("a page's name is one line, and not empty".to_owned());
+        }
+        if index
+            .named(name)
+            .into_iter()
+            .any(|id| index.canonical(id) != entity)
+        {
+            return Err(format!("{name:?} is already the name of another page"));
+        }
+        if index.entity(entity).is_some_and(|e| e.identity().is_some()) {
+            return Err("a journal is known by its date, so it can't be renamed".to_owned());
+        }
+        let changed = graph.rename_entity(entity, name).map_err(failure)?;
+        self.wrote();
+        Ok(if changed {
+            format!("Renamed {} to {name}.", args.page.trim())
+        } else {
+            format!("{name} is already its name.")
+        })
+    }
+}
+
+/// Why an entry wasn't changed, naming the tool that does what was meant.
+fn entry_failure(e: EntryError) -> Failure {
+    match e {
+        EntryError::Title => {
+            "the title is the page's name, not one of its properties: use rename_page".to_owned()
+        }
+        e => failure(e),
+    }
+}
+
 /// The tools only [`Access::Editable`] offers: those that change or delete,
 /// and those that are only of use with them.
 #[tool_router(router = editing)]
@@ -550,34 +696,6 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Editable only. Rename a page. The old name stays as an alias, so links \
-                       to it still work.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    fn rename_page(&self, Parameters(args): Parameters<RenamePageArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.page)?;
-        let name = args.new_name.trim();
-        if name.is_empty() || name.contains('\n') {
-            return Err("a page's name is one line, and not empty".to_owned());
-        }
-        if index
-            .named(name)
-            .into_iter()
-            .any(|id| index.canonical(id) != entity)
-        {
-            return Err(format!("{name:?} is already the name of another page"));
-        }
-        let changed = graph.rename_entity(entity, name).map_err(failure)?;
-        self.wrote();
-        Ok(if changed {
-            format!("Renamed {} to {name}.", args.page.trim())
-        } else {
-            format!("{name} is already its name.")
-        })
-    }
-
-    #[tool(
         description = "Editable only. Delete a page and all its blocks. Links to it are left \
                        as they are and point at nothing.",
         annotations(read_only_hint = false, destructive_hint = true)
@@ -639,9 +757,11 @@ fn list(graph: &Graph, block: BlockId, depth: usize, out: &mut String) -> Result
     name = "quiddity",
     instructions = "A Quiddity graph: pages (entities) made of blocks, linked with [[double \
                     brackets]]. Read with search, get_page, get_journal, query and list_pages. \
-                    Add with append_to_journal, append_to_page and create_page. Unless \
-                    list_blocks, edit_block, append_to_block, delete_block, rename_page and \
-                    delete_page are offered, nothing can be changed or deleted from here. \
+                    Add with append_to_journal, append_to_page and create_page. If they are \
+                    offered, add_property, edit_property, remove_property and rename_page \
+                    change a page's properties and title, and list_blocks, edit_block, \
+                    append_to_block, delete_block and delete_page change the rest. Unless a \
+                    tool for it is offered, nothing can be changed or deleted from here. \
                     Changes sync to the user's other devices."
 )]
 #[allow(

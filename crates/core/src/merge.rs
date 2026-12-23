@@ -221,7 +221,7 @@ pub(crate) fn squash(line: &str) -> String {
 
 /// Whether a line is what makes the entity a duplicate of the day, which
 /// stays where it is.
-fn is_identity(line: &str) -> bool {
+pub(crate) fn is_identity(line: &str) -> bool {
     quiddity_syntax::parse_block(line)
         .meta
         .iter()

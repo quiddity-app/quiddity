@@ -353,15 +353,17 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   `println!`; the log is on stderr, and `cli.rs` runs it at `-vv` and checks that
   every line of stdout is JSON. `serve`'s `println!`s are why `mcp` logs at info
   instead.
-- **It adds, and never changes or deletes, unless `--editable`.** That is a decision, not a gap: an
+- **It adds, and never changes or deletes, unless `--edit-properties` or `--editable`.** That is a decision, not a gap: an
   assistant's mistake in a synced graph is on every device. Reading tools carry
   `read_only_hint`, and a test pins which. Writes refuse a blank replica (as
   `import` does) and a name more than one entity has. `Mcp::new` takes an
   `Access` and builds the router from the blocks of tools it allows (`reading`,
-  `adding`, `editing`), so the others are not listed and cannot be called. **A
+  `adding`, `describing`, `editing`), so the others are not listed and cannot be called. **A
   tool's access is the `impl` block it is written in**: a new one goes in
   `editing` unless it is safe to offer more widely (a test lists each set).
-  Edits address blocks by ID, never a page's root.
+  Edits address blocks by ID, never a page's root. `describing` is a page's
+  properties and name and must reach nothing else on it: its tools go through
+  core's `entries.rs`, which takes an entry by its whole line.
 - **A journal's default day is UTC**: there is no time zone database here.
 
 ## Recording history
