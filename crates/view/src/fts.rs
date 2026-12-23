@@ -6,10 +6,14 @@
 //! are ranked by BM25 (rarer words and shorter blocks count for more), with a
 //! bonus when the words are together and in order. Every query reads every
 //! block, as the index does when it is rebuilt.
+//!
+//! A block's `##id` line and an entity's `alias` lines aren't searched. An ID
+//! is for the program, and other names are found with titles.
 
 use serde::Serialize;
 
-use quiddity_core::syntax::{fold, is_word_char};
+use quiddity_core::ref_id::is_id;
+use quiddity_core::syntax::{PropertyStyle, fold, is_word_char, normalise_name, parse_block};
 
 use crate::query::EntityRef;
 use crate::{Result, View};
@@ -68,6 +72,28 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
     }
     out.extend(current.map(finish));
     out
+}
+
+/// The words of a block that a search looks at.
+fn searched(text: &str) -> Vec<Token> {
+    let mut found = tokens(text);
+    // Most blocks have neither, and every search reads every block.
+    if !text.contains("##") && !text.contains("::") {
+        return found;
+    }
+    let read = parse_block(text);
+    let ids = read.meta.iter().filter(|m| is_id(m)).map(|m| &m.span);
+    let aliases = read
+        .properties
+        .iter()
+        .filter(|p| p.style == PropertyStyle::Line && normalise_name(&p.key) == "alias")
+        .map(|p| &p.span);
+    for skipped in ids.chain(aliases) {
+        let start = text[..skipped.start].encode_utf16().count();
+        let end = start + text[skipped.clone()].encode_utf16().count();
+        found.retain(|t| t.start < start || t.start >= end);
+    }
+    found
 }
 
 /// Replaces a token's text, as written, with the form it is indexed and
@@ -138,7 +164,7 @@ impl View {
                 block: scanned.id,
                 entity,
                 text: &scanned.text,
-                tokens: tokens(&scanned.text),
+                tokens: searched(&scanned.text),
             });
         }
 

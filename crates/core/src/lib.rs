@@ -42,7 +42,7 @@ mod tidy;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use audit::{Audit, CommitAudit, EntityAudit, EntityHistory, Event, NodeAudit};
-pub use check::Flag;
+pub use check::{Flag, PropertyAt};
 pub use consistency::{Finding, check_consistency};
 pub use content::{Chunk, ChunkBlock, Content, Digest};
 pub use day::{Day, NotADay};

@@ -11,7 +11,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use quiddity_core::schema::{Cardinality, ValueType, ValueTypes};
 use quiddity_core::syntax::{Query, Value, normalise_name, parse_query};
-use quiddity_core::{BlockId, Flag, Graph, Index, Result};
+use quiddity_core::{BlockId, Flag, Graph, Index, PropertyAt, Result};
 
 /// Makes an entity whose properties block is `props`, if it isn't empty.
 fn entity(graph: &Graph, name: &str, props: &str) -> Result<BlockId> {
@@ -644,7 +644,7 @@ fn flags() -> Result<()> {
     let bob = index.named("Bob")[0];
     let ann_flags = index.flags(ann);
     assert!(
-        matches!(&ann_flags[0], Flag::Mismatch { key, .. } if key == "rating"),
+        matches!(&ann_flags[0], Flag::Mismatch { at, .. } if at.key == "rating"),
         "{ann_flags:?}"
     );
     assert_eq!(
@@ -1198,8 +1198,12 @@ fn values_that_are_not_what_they_look_like_are_flagged() -> Result<()> {
     )?;
     let note = graph.create_block(Some(page), None, "sizes:: [s, m (tall]")?;
     let index = Index::build(&graph)?;
+    let at = |key: &str| PropertyAt {
+        key: key.into(),
+        nth: 0,
+    };
     let odd = |name: &str| Flag::OddName {
-        key: "type".into(),
+        at: at("type"),
         name: name.into(),
     };
     assert_eq!(
@@ -1208,9 +1212,7 @@ fn values_that_are_not_what_they_look_like_are_flagged() -> Result<()> {
             odd("#person"),
             odd("see [[Jane]]"),
             odd("((abc)) too"),
-            Flag::BrokenList {
-                key: "colours".into()
-            },
+            Flag::BrokenList { at: at("colours") },
         ]
     );
     // Text that nothing says is a reference is only text.

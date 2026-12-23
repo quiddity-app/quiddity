@@ -11,7 +11,7 @@ use quiddity_syntax::{
 use crate::effective::Effective;
 use crate::schema::{PropertySchema, ValueType};
 use crate::tags;
-use crate::{BlockId, Day, Flag, Graph, Result, Scanned};
+use crate::{BlockId, Day, Flag, Graph, PropertyAt, Result, Scanned};
 
 /// What the index reads from one block's text.
 #[derive(Debug)]
@@ -23,9 +23,9 @@ struct Read {
     links: Vec<Link>,
     /// The lines of a properties block that it doesn't read.
     stray: Vec<String>,
-    /// The keys of a properties block's lines whose value was meant as a list
-    /// and is read as text.
-    broken_lists: Vec<String>,
+    /// Which properties of a properties block have a value that was meant as a
+    /// list and is read as text.
+    broken_lists: Vec<usize>,
     /// Whether it was read as an entity's properties block.
     properties_block: bool,
 }
@@ -49,8 +49,9 @@ fn read_block(text: &str, first_child: bool) -> Read {
     let broken_lists = block
         .properties
         .iter()
-        .filter(|p| properties_block && is_broken_list(&text[p.span.clone()]))
-        .map(|p| p.key.clone())
+        .enumerate()
+        .filter(|(_, p)| properties_block && is_broken_list(&text[p.span.clone()]))
+        .map(|(i, _)| i)
         .collect();
     let mut links = block.links.clone();
     links.extend(
@@ -160,12 +161,21 @@ pub struct EntityInfo {
     /// Lines of its properties block that are no property, tag or `##` line,
     /// as written. They are read as nothing, and flagged.
     pub stray: Vec<String>,
-    /// The keys of its properties whose value was meant as a list and is read
-    /// as text, since something in it isn't closed.
-    pub broken_lists: Vec<String>,
+    /// Which of its properties have a value that was meant as a list and is
+    /// read as text, since something in it isn't closed.
+    pub broken_lists: Vec<usize>,
 }
 
 impl EntityInfo {
+    /// The property at `i` in `properties`, as a flag names it.
+    pub(crate) fn written(&self, i: usize) -> PropertyAt {
+        let key = self.properties[i].key.clone();
+        let same = normalise_name(&key);
+        let before = self.properties[..i].iter();
+        let nth = before.filter(|p| normalise_name(&p.key) == same).count();
+        PropertyAt { key, nth }
+    }
+
     /// The other names it answers to: the items of every `alias` property,
     /// which may each be a single name or a list of them.
     #[must_use]
