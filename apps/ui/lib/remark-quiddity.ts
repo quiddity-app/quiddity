@@ -9,11 +9,14 @@ export const PROP_CLOSE = '';
 // `[label](dest)` where dest is an entity link or block reference. Markdown
 // reads these itself unless the name has a space, so the text node is searched
 // for them too; the label here is plain text, as the Markdown parser has
-// already taken the formatted ones.
+// already taken the formatted ones. A `[[` inside `[[` starts the link again,
+// and `((` straight after a word is a call, as the parser of the block's text
+// has it.
 const TOKEN = new RegExp(
   String.raw`\[([^\[\]]+)\]\(\s*(?:\[\[([^\]]+)\]\]|\(\(([^)\s]+)\)\))\s*\)|` +
-    String.raw`\[\[([^\]]+)\]\]|\(\(([^)]+)\)\)|${PROP_OPEN}(\d+)${PROP_CLOSE}`,
-  'g',
+    String.raw`\[\[((?:(?!\[\[)[^\]])+)\]\]|(?<![\p{L}\p{M}\p{N}_])\(\(([^)]+)\)\)|` +
+    String.raw`${PROP_OPEN}(\d+)${PROP_CLOSE}`,
+  'gu',
 );
 
 const custom = (

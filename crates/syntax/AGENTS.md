@@ -47,7 +47,10 @@ The reference parser and formatter for block text: `key:: value` lines,
 - **`#key` alone on a line is `key::`**, for now. `parse_property_line` (and so
   `is_properties_block`) accepts it, and `parse_block` reads it as a tag.
   `format_property_line` writes a property with no value as `key::`.
-- `#` starts a tag only after whitespace, `(`, the start of
+- **The UI has a pattern of its own for links and references**
+  (`apps/ui/lib/remark-quiddity.ts`), which it draws them by. Change what one
+  is here and change it there.
+- `#` starts a tag only after whitespace, `(` (but not `](`), the start of
   the text, or directly after another tag (`#a#b`). Code
   spans and fences are skipped; all-digit keys (`#123`) aren't keys.
 - **Meta-property lines and queries must agree on where a query ends.**

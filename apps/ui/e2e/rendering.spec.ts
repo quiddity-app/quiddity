@@ -170,6 +170,20 @@ test('[text](dest) links to an entity, a block or an app page', async ({
   ).toBeVisible();
 });
 
+test('brackets that are not a link or a reference are text', async ({
+  page,
+}) => {
+  const block = await write(
+    page,
+    'a [[Reading [[Loro]] list]] and print((x)) and [see](#heading)',
+  );
+  await expect(block).toHaveText(
+    /a \[\[Reading Loro list\]\] and print\(\(x\)\) and see/,
+  );
+  await expect(block.getByRole('link')).toHaveCount(1);
+  await expect(block.getByRole('link', { name: 'Loro' })).toBeVisible();
+});
+
 test('an external link opens outside the page instead of replacing it', async ({
   page,
 }) => {

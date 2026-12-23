@@ -458,17 +458,22 @@ fn scan_inline(line: &str, offset: usize, tags: bool, block: &mut Block) {
                 Some(link) => block.links.push(link),
                 None => sc.pos += 2,
             },
-            '(' if sc.rest().starts_with("((") => match parse_block_ref(&mut sc) {
-                Some(id) => block.block_refs.push(id),
-                // One step, not two: in `[text](((id)))` the first parenthesis
-                // is the link's, and the reference starts at the second.
-                None => {
-                    sc.bump();
+            // Straight after a word it's a call, `print((x))`, not a reference.
+            '(' if sc.rest().starts_with("((") && !prev.is_some_and(is_call_name) => {
+                match parse_block_ref(&mut sc) {
+                    Some(id) => block.block_refs.push(id),
+                    // One step, not two: in `[text](((id)))` the first parenthesis
+                    // is the link's, and the reference starts at the second.
+                    None => {
+                        sc.bump();
+                    }
                 }
-            },
+            }
             '#' if tags
                 && (prev.is_none_or(|p| p.is_whitespace() || p == '(')
-                    || follows_property(block, offset + at)) =>
+                    || follows_property(block, offset + at))
+                // A heading that a Markdown link goes to, `[see](#heading)`.
+                && !line[..at].ends_with("](") =>
             {
                 sc.pos += 1;
                 if let Some(key) = parse_key(&mut sc) {
@@ -486,6 +491,11 @@ fn scan_inline(line: &str, offset: usize, tags: bool, block: &mut Block) {
         }
         prev = line[..sc.pos].chars().next_back();
     }
+}
+
+/// Whether `c` can end the name of something that is called, `f((x))`.
+fn is_call_name(c: char) -> bool {
+    c == '_' || crate::name::is_word_char(c)
 }
 
 /// Whether an inline property ends exactly at `pos`, so that `#a(1)#b(2)`
@@ -817,20 +827,29 @@ fn parse_block_ref(sc: &mut Scanner<'_>) -> Option<String> {
     Some(id.to_owned())
 }
 
-/// Parses `[[…]]`. If the qualifiers aren't well-formed, everything up to the
-/// first `]]` is taken as the name.
+/// Parses `[[…]]`. If what follows the name isn't qualifiers, as in
+/// `[[Learning #rust and more]]`, everything up to the first `]]` is taken as
+/// the name. That is not so if it holds another `[[`, which is then a link of
+/// its own, or a qualifier's value that isn't well-formed: those are mistakes,
+/// or another app's nested links, and nobody means them as a name.
 pub(crate) fn parse_link(sc: &mut Scanner<'_>) -> Option<Link> {
     let start = sc.pos;
     let watched_in_quote = sc.watched_in_quote;
     if let Some(link) = parse_structured_link(sc) {
         return Some(link);
     }
+    // It stops at a value it can't read.
+    if sc.peek() == Some('(') {
+        sc.pos = start;
+        sc.watched_in_quote = watched_in_quote;
+        return None;
+    }
     sc.pos = start;
     sc.watched_in_quote = watched_in_quote;
     let inner = sc.rest().strip_prefix("[[")?;
     let end = inner.find("]]")?;
     let name = inner[..end].trim();
-    if name.is_empty() {
+    if name.is_empty() || name.contains("[[") {
         return None;
     }
     sc.pos += 2 + end + 2;
@@ -1216,6 +1235,7 @@ mod tests {
             "``a `#b` c``",
             r"\#escaped",
             "#[[ ]]",
+            "[see](#heading)",
             "#[[a[b]]",
             "``a #b`` c",
             "`a`` #b` c",
@@ -1247,6 +1267,7 @@ mod tests {
         assert_eq!(props("`code` #tag"), vec![prop("tag", None)]);
         assert_eq!(props("```\nx\n```\n#tag"), vec![prop("tag", None)]);
         assert_eq!(props("(#tag)"), vec![prop("tag", None)]);
+        assert_eq!(props("[x] (#tag)"), vec![prop("tag", None)]);
         assert_eq!(props("unclosed `` #tag"), vec![prop("tag", None)]);
         assert_eq!(props("not a link [[ #tag"), vec![prop("tag", None)]);
         assert_eq!(props("not a ref (( #tag"), vec![prop("tag", None)]);
@@ -1288,13 +1309,27 @@ mod tests {
         assert_eq!(links("[[unclosed"), vec![]);
         assert_eq!(links("[[C#]]"), vec![link("C#")]);
         assert_eq!(links(r"[[F\#sharp]]"), vec![link("F#sharp")]);
-        assert_eq!(links("[[Name#bad(]]"), vec![link("Name#bad(")]);
-        let block = parse_block("[[x#y( #k]]");
+        assert_eq!(
+            links("[[Learning #1 and more]]"),
+            vec![link("Learning #1 and more")]
+        );
+        let block = parse_block("[[x#y #k (z)]]");
         assert_eq!(
             (block.links, block.properties),
-            (vec![link("x#y( #k")], vec![]),
+            (vec![link("x#y #k (z)")], vec![]),
             "nothing inside a link is a tag"
         );
+        // Mistakes, and links that another app lets nest.
+        for not_a_name in [
+            "[[Name#bad(]]",
+            "[[Jane#type(person]]",
+            "[[Jane#type(person)(x)]]",
+        ] {
+            assert_eq!(links(not_a_name), vec![], "{not_a_name}");
+        }
+        for nested in ["[[a [[b]] c]]", "[[a#x [[b]] c]]", "[[a#x(y [[b]]"] {
+            assert_eq!(links(nested), vec![link("b")], "{nested}");
+        }
         assert_eq!(
             links("[[Book#author([[Jane]])]]"),
             vec![Link {
@@ -1349,6 +1384,10 @@ mod tests {
             block.block_refs,
             vec!["0198f0c4-aaaa".to_owned(), "b".to_owned()]
         );
+        for call in ["print((x))", "f_((x))", "log2((x))"] {
+            assert_eq!(parse_block(call).block_refs, Vec::<String>::new(), "{call}");
+        }
+        assert_eq!(parse_block("(x)((b)).").block_refs, vec!["b".to_owned()]);
     }
 
     #[test]
