@@ -20,11 +20,13 @@
 //! when it comes back, and the hellos work out what was lost.
 
 mod frame;
+mod habits;
 mod message;
 mod presence;
 mod session;
 
 pub use frame::{FrameError, FrameReader, MAX_FRAME, write_frame};
+pub use habits::{Choice, Habits};
 pub use message::{DecodeError, Message};
 pub use presence::{Presence, Record};
 pub use session::{Error, Session, State};

@@ -166,20 +166,31 @@ fn tagged(tag: u8, bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Appends a field with a little-endian `u32` length.
-fn put(out: &mut Vec<u8>, field: &[u8]) {
+pub(crate) fn put(out: &mut Vec<u8>, field: &[u8]) {
     let len = u32::try_from(field.len()).expect("fields are under 4 GiB");
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(field);
 }
 
+/// Appends how many things follow, as a little-endian `u32`.
+pub(crate) fn put_len(out: &mut Vec<u8>, len: usize) {
+    let len = u32::try_from(len).expect("there are under 4 billion");
+    out.extend_from_slice(&len.to_le_bytes());
+}
+
 /// Reads a field written by [`put`].
-fn take(bytes: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
-    let (len, rest) = bytes
-        .split_first_chunk::<4>()
-        .ok_or(DecodeError::Malformed)?;
-    let len = u32::from_le_bytes(*len) as usize;
+pub(crate) fn take(bytes: &[u8]) -> Result<(&[u8], &[u8]), DecodeError> {
+    let (len, rest) = take_u32(bytes)?;
+    let len = len as usize;
     let field = rest.get(..len).ok_or(DecodeError::Malformed)?;
     Ok((field, &rest[len..]))
+}
+
+pub(crate) fn take_u32(bytes: &[u8]) -> Result<(u32, &[u8]), DecodeError> {
+    let (n, rest) = bytes
+        .split_first_chunk::<4>()
+        .ok_or(DecodeError::Malformed)?;
+    Ok((u32::from_le_bytes(*n), rest))
 }
 
 fn take_u64(bytes: &[u8]) -> Result<(u64, &[u8]), DecodeError> {
@@ -189,7 +200,7 @@ fn take_u64(bytes: &[u8]) -> Result<(u64, &[u8]), DecodeError> {
     Ok((u64::from_le_bytes(*n), rest))
 }
 
-fn take_string(bytes: &[u8]) -> Result<(String, &[u8]), DecodeError> {
+pub(crate) fn take_string(bytes: &[u8]) -> Result<(String, &[u8]), DecodeError> {
     let (field, rest) = take(bytes)?;
     let field = String::from_utf8(field.to_vec()).map_err(|_| DecodeError::Malformed)?;
     Ok((field, rest))
@@ -198,8 +209,7 @@ fn take_string(bytes: &[u8]) -> Result<(String, &[u8]), DecodeError> {
 /// Appends a set of strings: a little-endian `u32` count, then each as by
 /// [`put`].
 fn put_set(out: &mut Vec<u8>, set: &BTreeSet<String>) {
-    let len = u32::try_from(set.len()).expect("sets are under 4 billion");
-    out.extend_from_slice(&len.to_le_bytes());
+    put_len(out, set.len());
     for item in set {
         put(out, item.as_bytes());
     }
@@ -207,10 +217,7 @@ fn put_set(out: &mut Vec<u8>, set: &BTreeSet<String>) {
 
 /// Reads a set written by [`put_set`].
 fn take_set(bytes: &[u8]) -> Result<(BTreeSet<String>, &[u8]), DecodeError> {
-    let (len, mut rest) = bytes
-        .split_first_chunk::<4>()
-        .ok_or(DecodeError::Malformed)?;
-    let len = u32::from_le_bytes(*len) as usize;
+    let (len, mut rest) = take_u32(bytes)?;
     let mut set = BTreeSet::new();
     for _ in 0..len {
         let (item, after) = take_string(rest)?;
