@@ -21,7 +21,8 @@ pub enum Flag {
     NotInValues { key: String, target: BlockId },
     /// A property on an entity its `##applies-to` doesn't find.
     NotApplicable { key: String },
-    /// More or fewer values than `##cardinality` allows. A property with
+    /// More values written than `##cardinality` allows, or fewer had, whether
+    /// written or from another entity. A property with
     /// `##applies-to` is counted on every entity it applies to, so one that
     /// is missing is flagged too.
     Cardinality {
@@ -180,10 +181,12 @@ impl Index {
                     key: as_written.clone(),
                 });
             }
-            if applies && !schema.cardinality.allows(items.len()) {
+            let has = self.effective.get(&id).and_then(|eff| eff.get(key));
+            let has = has.map_or(0, Vec::len);
+            if applies && let Some(count) = schema.cardinality.broken_by(items.len(), has) {
                 flags.push(Flag::Cardinality {
                     key: as_written.clone(),
-                    count: items.len(),
+                    count,
                     allowed: schema.cardinality,
                 });
             }

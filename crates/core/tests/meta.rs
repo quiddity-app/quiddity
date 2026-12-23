@@ -473,13 +473,53 @@ fn what_is_not_inherited() -> Result<()> {
     entity(
         &graph,
         "plant",
-        "kind of:: living thing\nalias:: flora\ntitle:: Plants\nleaves:: yes",
+        "kind of:: living thing\nalias:: flora\ntitle:: Plants\nleaves:: yes\nfavourite:: true",
     )?;
     let tree = entity(&graph, "tree", "kind of:: plant")?;
     entity(&graph, "living thing", "")?;
     let index = Index::build(&graph)?;
     let keys: Vec<_> = index.effective_properties(tree).into_keys().collect();
     assert_eq!(keys, ["kind of", "leaves"]);
+    Ok(())
+}
+
+/// A value an entity has from another is one it has: it isn't flagged as
+/// lacking what a query finds it by. Only what it writes can be too many.
+#[test]
+fn inherited_values_count_towards_the_fewest_and_not_the_most() -> Result<()> {
+    let graph = Graph::new();
+    entity(&graph, "supertype", "##transitive\n##inherits")?;
+    entity(
+        &graph,
+        "kingdom",
+        "##applies-to(#species)\n##cardinality(1)",
+    )?;
+    entity(
+        &graph,
+        "tree",
+        "supertype:: plant\n#species\nkingdom:: Plantae",
+    )?;
+    entity(&graph, "plant", "supertype:: thing")?;
+    entity(&graph, "thing", "")?;
+    let oak = entity(&graph, "Oak", "#species\nsupertype:: tree")?;
+    let stray = entity(&graph, "Stray", "#species")?;
+    let torn = entity(&graph, "Torn", "#species\nkingdom:: [Plantae, Fungi]")?;
+    let index = Index::build(&graph)?;
+
+    assert_eq!(found(&index, "#kingdom(Plantae)"), ["Oak", "Torn", "tree"]);
+    assert_eq!(targets(&index, oak, "supertype").len(), 3);
+    assert_eq!(index.flags(oak), []);
+    let counts = |id| {
+        let flags = index.flags(id).into_iter();
+        flags
+            .map(|flag| match flag {
+                Flag::Cardinality { key, count, .. } => (key, count),
+                flag => panic!("{flag:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counts(stray), [("kingdom".to_owned(), 0)]);
+    assert_eq!(counts(torn), [("kingdom".to_owned(), 2)]);
     Ok(())
 }
 
