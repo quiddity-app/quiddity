@@ -7,8 +7,13 @@
 //! it has them all from [`Companions`], and each decides for itself whether
 //! there is anything to do.
 //!
-//! The network isn't one: it goes on for a graph that is no longer shown
-//! (`running.rs`).
+//! A [`Resident`] is for what isn't tied to the graph shown: the phone's
+//! contacts, which are one graph's whichever is in front. It is started and
+//! stopped under the same lock, and stopped for good with the rest, but
+//! switching graphs leaves it alone.
+//!
+//! The network is neither: each graph has its own, for as long as the graph is
+//! open (`running.rs`).
 //!
 //! It knows nothing about Tauri, like `session.rs`, so it is tested on its own.
 
@@ -36,12 +41,23 @@ pub trait Companion: Send + Sync {
     fn stop(&self) -> Doing<'_>;
 }
 
-/// Every companion. Cloning shares them.
+/// Something that runs for as long as the app does, whichever graph is shown.
+pub trait Resident: Send + Sync {
+    /// Starts, if this device's settings say to.
+    fn start(&self) -> Doing<'_>;
+
+    /// Stops, if it is running, and returns once it will write nothing more to
+    /// any graph and has saved what it wrote.
+    fn stop(&self) -> Doing<'_>;
+}
+
+/// Every companion and resident. Cloning shares them.
 #[derive(Clone)]
 pub struct Companions(Arc<Inner>);
 
 struct Inner {
     all: Vec<Arc<dyn Companion>>,
+    residents: Vec<Arc<dyn Resident>>,
     /// Held for the whole of a change to what is running: see [`Change`].
     changing: Mutex<()>,
     /// Set when the app is leaving: nothing is started after that.
@@ -60,9 +76,10 @@ pub struct Change<'a> {
 }
 
 impl Companions {
-    pub fn new(all: Vec<Arc<dyn Companion>>) -> Self {
+    pub fn new(all: Vec<Arc<dyn Companion>>, residents: Vec<Arc<dyn Resident>>) -> Self {
         Self(Arc::new(Inner {
             all,
+            residents,
             changing: Mutex::new(()),
             retired: AtomicBool::new(false),
         }))
@@ -105,11 +122,29 @@ impl Change<'_> {
         }
     }
 
-    /// Stops every companion for good, as the app is leaving: none is started
-    /// after this.
+    /// Starts every resident, once, as the app starts.
+    pub async fn settle(&self) {
+        for resident in &self.companions.residents {
+            self.restart_resident(resident.as_ref()).await;
+        }
+    }
+
+    /// Stops `resident` and starts it again as its settings now say.
+    pub async fn restart_resident(&self, resident: &dyn Resident) {
+        resident.stop().await;
+        if !self.companions.retired.load(Ordering::SeqCst) {
+            resident.start().await;
+        }
+    }
+
+    /// Stops every companion and resident for good, as the app is leaving: none
+    /// is started after this.
     pub async fn retire(&self) {
         self.companions.retired.store(true, Ordering::SeqCst);
         self.stop().await;
+        for resident in &self.companions.residents {
+            resident.stop().await;
+        }
     }
 
     async fn start_one(&self, companion: &dyn Companion, session: &Session) {
@@ -151,6 +186,16 @@ mod tests {
         }
     }
 
+    impl Resident for Noted {
+        fn start(&self) -> Doing<'_> {
+            self.note("start")
+        }
+
+        fn stop(&self) -> Doing<'_> {
+            self.note("stop")
+        }
+    }
+
     fn session(dir: &Path) -> Session {
         Session::open(dir, Keyring::new(dir.join("keys"))).unwrap()
     }
@@ -160,7 +205,7 @@ mod tests {
         let a = Arc::new(Noted("a", Arc::clone(&log)));
         let b = Arc::new(Noted("b", Arc::clone(&log)));
         let first: Arc<dyn Companion> = Arc::<Noted>::clone(&a);
-        (Companions::new(vec![first, b]), a, log)
+        (Companions::new(vec![first, b], vec![]), a, log)
     }
 
     fn said(log: &Log) -> Vec<String> {
@@ -194,6 +239,28 @@ mod tests {
         change.start(&session).await;
         change.restart(a.as_ref(), Some(&session)).await;
         assert_eq!(said(&log), ["stop a"]);
+    }
+
+    #[tokio::test]
+    async fn a_resident_stays_while_graphs_come_and_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = session(dir.path());
+        let log = Log::default();
+        let resident = Arc::new(Noted("resident", Arc::clone(&log)));
+        let companions = Companions::new(
+            vec![Arc::new(Noted("companion", Arc::clone(&log)))],
+            vec![Arc::<Noted>::clone(&resident)],
+        );
+        let change = companions.change().await;
+        change.settle().await;
+        assert_eq!(said(&log), ["stop resident", "start resident"]);
+        change.start(&session).await;
+        change.stop().await;
+        assert_eq!(said(&log), ["start companion", "stop companion"]);
+        change.retire().await;
+        assert_eq!(said(&log), ["stop companion", "stop resident"]);
+        change.restart_resident(resident.as_ref()).await;
+        assert_eq!(said(&log), ["stop resident"], "the app is leaving");
     }
 
     #[tokio::test(start_paused = true)]

@@ -188,6 +188,26 @@ pub fn look_for(dir: &Path) -> Option<Live> {
     everyone().into_iter().find(|live| dir_of(live) == dir)
 }
 
+/// Whether a graph that a background run has lent will do. The run needs the
+/// last of its session gone when it is done with it, so whoever takes one holds
+/// [`opening`] until they have let it go: the run waits for that to finish.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lent {
+    Included,
+    LeftOut,
+}
+
+/// The live session in `dir`: the graph shown, one the app keeps running, or, if
+/// `lent` says so, one that a background run is to let go.
+pub fn session_in(dir: &Path, lent: Lent) -> Option<Session> {
+    let registry = registry();
+    let others = registry.others.iter();
+    let others = others.filter(|o| !o.lent || lent == Lent::Included);
+    let mut live = registry.shown.iter().chain(others.map(|o| &o.live));
+    live.find(|live| dir_of(live) == dir)
+        .map(|live| live.session.clone())
+}
+
 /// Lets go of what a background run lent in `dir`, once it is done, and
 /// returns it to be stopped. A graph that a window took meanwhile, or that was
 /// never lent, stays, and this returns none.
@@ -246,8 +266,8 @@ mod tests {
     fn a_window_made_again_is_handed_the_companions_of_the_one_before() {
         let _alone = TESTING.blocking_lock();
         forget();
-        assert!(accompany(Companions::new(vec![])).is_none());
-        assert!(accompany(Companions::new(vec![])).is_some());
+        assert!(accompany(Companions::new(vec![], vec![])).is_none());
+        assert!(accompany(Companions::new(vec![], vec![])).is_some());
         forget();
     }
 
@@ -280,6 +300,12 @@ mod tests {
         // A run's is let go when it is done, and the window's is not touched...
         lend(live(&b));
         assert!(take_for(&a).is_some(), "the window's graph is still there");
+        assert!(session_in(&a, Lent::LeftOut).is_some());
+        assert!(
+            session_in(&b, Lent::LeftOut).is_none(),
+            "the run is to let it go"
+        );
+        assert!(session_in(&b, Lent::Included).is_some());
         assert!(look_for(&b).is_some(), "looking doesn't take it");
         assert!(release(&a).is_none(), "it was not lent");
         assert!(release(&b).is_some());
@@ -336,6 +362,7 @@ mod tests {
             "each says how it stands, for the picker"
         );
         assert!(look_for(&b).is_some(), "a run syncs it where it is");
+        assert!(session_in(&b, Lent::LeftOut).is_some());
         assert!(unshelve(&c).is_none());
 
         // Kept once: the same graph again replaces it. (The graph's file is

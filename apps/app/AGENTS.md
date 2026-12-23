@@ -54,7 +54,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   read from the blobs `write_contents` kept (`Peer::commit_changes`), for
   the audit log's Show changes: it rejects if the content isn't on this device.
 - **What runs beside the graph shown, and only that one, is a `Companion`**
-  (`companions.rs`): the MCP server and the phone's contacts. What opens, switches
+  (`companions.rs`): the MCP server is the only one so far. What opens, switches
   and leaves graphs starts and stops them all without naming any; a new one is
   implemented on its own, reads its own settings in `start`, and is added to the
   list in `companions` in `lib.rs`. **Starting and stopping are methods of
@@ -65,6 +65,11 @@ holds its own replica and answers its own queries (see `apps/ui` and
   it. **They are stopped before a graph is saved to be left**, so nothing is
   written after the save; the app leaving `retire`s them, so nothing starts
   again. The network isn't one, as it goes on for a graph no longer shown.
+- **What goes on whichever graph is shown is a `Resident`** (`companions.rs`
+  too): the phone's contacts. `setup` starts it (`Change::settle`), switching
+  graphs leaves it alone, and `retire` stops it, so a window made again doesn't
+  leave the last one's running. Its settings change with
+  `Change::restart_resident`.
 - **What is chosen for this device, and isn't a graph's, is in
   `device_settings.rs`**: `device-settings.json` beside the device's key, kept
   through `tauri-plugin-store`, with a method for each setting. Only the shell
@@ -72,17 +77,21 @@ holds its own replica and answers its own queries (see `apps/ui` and
   shell's own. The MCP server's settings are not there, as they hold a key and
   need a file only the user can read.
 - **On Android one graph's contacts are kept in the phone's** (`contacts.rs`, a
-  companion; `phone.rs` is the real phone, over `plugins/contacts`). The phone
+  resident; `phone.rs` is the real phone, over `plugins/contacts`). The phone
   has one account, so **the device setting `contacts-graph` names the graph that
-  has it**, and `start` does nothing for any other: an edit made on the phone
-  waits for its own graph to be shown. `run` is a loop that reconciles
-  (`quiddity_contacts::reconcile`) at once, when the graph changes (after a quiet
-  moment), and on a poll that only looks for an edit; `step` is one go. `stop`
+  has it**, shown or not. `run` is a loop that looks the graph up each time
+  (`process::session_in`) and reconciles (`quiddity_contacts::reconcile`) when it is
+  first there, when it changes (after a quiet moment), and on a poll that only
+  looks for an edit; `step` is one go. **It holds no `Session` between goes, and
+  leaves out a graph a background run lent** (`Lent::LeftOut`): the run has to
+  drop the last of its session for the graph's file lock to be free. `stop`
   waits for a go in progress. **Nothing on the phone says which graph a contact
   is from**, so `keep`, which gives the phone to the graph shown, first has the
-  graph that had it take in the edits (`process::look_for` finds it running),
-  and refuses if there are edits and that graph isn't open. `turn_off` takes them
-  in if it can. The user's answer to the permission is waited for in `ask`,
+  graph that had it take in the edits, and refuses if there are edits and that
+  graph isn't open. `turn_off` takes them in if it can. **Both use a lent graph
+  too, so their commands hold `process::opening`**, which the run waits for
+  before it lets go; it is taken before `Companions::change`, as switching
+  does. The user's answer to the permission is waited for in `ask`,
   outside `Companions::change`. `Session::reconcile_contacts` saves and announces
   what reconciling changed, even when the phone failed part-way, since an edit
   already made to the graph is in it. It is all tested natively against a fake

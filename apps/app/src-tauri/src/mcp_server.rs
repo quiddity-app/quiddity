@@ -763,7 +763,7 @@ mod tests {
         let session = session(tmp.path());
         let open = || Some(session.clone());
         let server = Server::new(Config::load(tmp.path()));
-        let companions = Companions::new(vec![]);
+        let companions = Companions::new(vec![], vec![]);
         let port = free_port();
         let turn_on = |config: &Config| config.choose(true, port, Mode::ReadOnly);
         let key = |view: &View| format!("Bearer {}", view.settings.api_key.as_ref().unwrap());
@@ -797,7 +797,7 @@ mod tests {
         let session = session(tmp.path());
         let open = || Some(session.clone());
         let unasked = || -> Option<Session> { panic!("nothing to restart") };
-        let companions = Companions::new(vec![]);
+        let companions = Companions::new(vec![], vec![]);
         let file = tmp.path().join("mcp-server.json");
         std::fs::write(&file, b"{\"enabled\": tru").unwrap();
         let server = Server::new(Config::load(tmp.path()));

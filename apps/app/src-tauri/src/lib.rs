@@ -442,6 +442,8 @@ async fn contacts_enable(
         session.store().dir().to_owned()
     };
     let asked = contacts.ask(dir, &graph).await?;
+    // For the graph that had them, which a background run may have lent.
+    let _opening = process::opening().await;
     let change = companions.change().await;
     let session = state.lock().expect("session lock poisoned").clone();
     contacts.keep(&change, asked, &session).await
@@ -455,6 +457,8 @@ async fn contacts_disable(
     contacts: State<'_, Arc<PhoneContacts>>,
     companions: State<'_, Companions>,
 ) -> Result<contacts::View, Error> {
+    // For the graph they are of, which a background run may have lent.
+    let _opening = process::opening().await;
     let change = companions.change().await;
     let session = state.lock().expect("session lock poisoned").clone();
     contacts.turn_off(&change, &session).await
@@ -772,13 +776,14 @@ fn companions(app: &tauri::AppHandle) -> Result<Companions, Box<dyn std::error::
     let contacts = Arc::new(PhoneContacts::new(
         phone::ThisPhone::new(app.clone(), settings),
         app.state::<Library>().inner().clone(),
-        |dir| process::look_for(dir).map(|live| live.session),
+        process::session_in,
     ));
     app.manage(Arc::clone(&contacts));
-    let companions = Companions::new(vec![mcp, contacts]);
+    let companions = Companions::new(vec![mcp], vec![contacts]);
     if let Some(old) = process::accompany(companions.clone()) {
         tauri::async_runtime::block_on(async { old.change().await.retire().await });
     }
+    tauri::async_runtime::block_on(async { companions.change().await.settle().await });
     Ok(companions)
 }
 

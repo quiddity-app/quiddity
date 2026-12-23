@@ -2,9 +2,9 @@
 //!
 //! The phone has one account for all its contacts and the device can have
 //! several graphs, so one graph has the phone: the one this device's settings
-//! name ([`Phone::graph`]), whichever is shown. [`Contacts`] is a companion
-//! (`companions.rs`), so that graph's are kept in step while it is the one
-//! shown, and what is edited on the phone meanwhile waits there for it.
+//! name ([`Phone::graph`]), whichever is shown. Every graph is kept open while
+//! the app runs, so [`Contacts`] is a resident (`companions.rs`) and not a
+//! companion of the graph shown: it goes on while another is in front.
 //!
 //! The graph is in this process and nowhere else, so the contacts can only be
 //! reconciled while the app is running: when the graph changes, when the user
@@ -20,13 +20,14 @@ use std::time::Duration;
 use quiddity_contacts::{Report, Store};
 use serde::Serialize;
 use tauri_plugin_quiddity_contacts::Status;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::{debug, warn};
 
-use crate::companions::{Change, Companion, Doing};
+use crate::companions::{Change, Doing, Resident};
 use crate::library::Library;
+use crate::process::Lent;
 use crate::session::{Error, Session};
 
 /// How often the contacts app is looked at for an edit, when nothing else has
@@ -68,13 +69,15 @@ pub struct View {
     current: String,
 }
 
-/// The companion that keeps the phone's contacts in step, and what turns that
+/// Finds the graph in a directory, if it is open, shown or not.
+type Find = fn(&Path, Lent) -> Option<Session>;
+
+/// The resident that keeps the phone's contacts in step, and what turns that
 /// on and off.
 pub struct Contacts<P> {
     phone: Arc<P>,
     library: Library,
-    /// The graph in a directory, if it is running, shown or not.
-    find: fn(&Path) -> Option<Session>,
+    find: Find,
     looping: Mutex<Option<Looping>>,
 }
 
@@ -89,7 +92,7 @@ struct Looping {
 }
 
 impl<P: Phone> Contacts<P> {
-    pub fn new(phone: P, library: Library, find: fn(&Path) -> Option<Session>) -> Self {
+    pub fn new(phone: P, library: Library, find: Find) -> Self {
         Self {
             phone: Arc::new(phone),
             library,
@@ -156,7 +159,7 @@ impl<P: Phone> Contacts<P> {
         }
         self.stop().await;
         let kept = self.hand_over(self.name(session)).await;
-        change.restart(self, Some(session)).await;
+        change.restart_resident(self).await;
         kept?;
         self.view(session).await
     }
@@ -204,13 +207,16 @@ impl<P: Phone> Contacts<P> {
                 phone.set_graph(None)
             })
             .await;
-        change.restart(self, Some(session)).await;
+        change.restart_resident(self).await;
         off?;
         self.view(session).await
     }
 
+    /// The graph called `name`, to take in the phone's edits while contacts are
+    /// changed. One that a background run lent will do for that: it is let go
+    /// straight after, and the caller holds `process::opening`.
     fn running(&self, name: &str) -> Option<Session> {
-        (self.find)(&self.library.dir_listed(name))
+        (self.find)(&self.library.dir_listed(name), Lent::Included)
     }
 
     fn looping(&self) -> Option<Looping> {
@@ -221,16 +227,24 @@ impl<P: Phone> Contacts<P> {
     }
 }
 
-impl<P: Phone> Companion for Contacts<P> {
-    fn start<'a>(&'a self, session: &'a Session) -> Doing<'a> {
+impl<P: Phone> Resident for Contacts<P> {
+    fn start(&self) -> Doing<'_> {
         Box::pin(async move {
-            if self.phone.graph().as_deref() != Some(&*self.name(session)) {
+            // The setting changes only with this stopped (`keep`, `turn_off`).
+            let Some(name) = self.phone.graph() else {
                 return;
-            }
+            };
             let (stop, stopped) = oneshot::channel();
-            let (phone, shared) = (Arc::clone(&self.phone), session.clone());
-            let go = move |look| step(&shared, &*phone, look);
-            let ended = tokio::spawn(run(session.clone(), stopped, POLL, QUIET, go));
+            let (find, dir) = (self.find, self.library.dir_listed(&name));
+            let phone = Arc::clone(&self.phone);
+            let go = move |session: &Session, look| step(session, &*phone, look);
+            let ended = tokio::spawn(run(
+                move || find(&dir, Lent::LeftOut),
+                stopped,
+                POLL,
+                QUIET,
+                go,
+            ));
             *self.looping.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(Looping { stop, ended });
         })
@@ -291,72 +305,93 @@ fn step<P: Phone>(session: &Session, phone: &P, look: Look) -> Result<Option<Rep
     session.reconcile_contacts(&mut phone.rows()).map(Some)
 }
 
-/// Runs `go` (a step, told what to look at) at once, and then each time the
-/// graph changes or `poll` has passed. It ends when it is `stopped`, once the go
-/// it is in the middle of is done, or when the session's peer does.
+/// Runs `go` (a step, told what to look at) on the graph `find` gives: when it
+/// is first there, each time it changes, and each time `poll` has passed. A graph
+/// that isn't open is looked for again as often. It ends when it is `stopped`,
+/// once the go it is in the middle of is done.
+///
+/// The session isn't held between goes, so that a graph can be closed and opened
+/// again meanwhile: that needs the last of it gone.
 async fn run<F>(
-    session: Session,
+    find: impl Fn() -> Option<Session>,
     mut stopped: oneshot::Receiver<()>,
     poll: Duration,
     quiet: Duration,
     go: F,
 ) where
-    F: Fn(Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
+    F: Fn(&Session, Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
 {
     let go = Arc::new(go);
-    let mut changes = session.peer().subscribe();
-    // There may be contacts the phone lacks.
-    let mut look = Look::Everything;
+    let mut watched: Option<watch::Receiver<u64>> = None;
     loop {
-        // What changed before now is dealt with by what follows. A change
-        // during it, including the step's own, is not: it makes another.
-        changes.borrow_and_update();
-        let attempt = {
+        if let Some(session) = find() {
+            let fresh = session.peer().subscribe();
+            // The phone may lack anything from a graph that wasn't there last
+            // time, or that has changed since it was looked at.
+            let seen = watched.take().filter(|seen| seen.same_channel(&fresh));
+            let again = seen.is_some();
+            let mut changes = seen.unwrap_or(fresh);
+            // What changed before now is dealt with by what follows. A change
+            // during it, including the step's own, is not: it makes another.
+            // Asked and marked as seen at once, or one between would be missed.
+            let changed = changes.borrow_and_update().has_changed();
+            let look = if again && !changed {
+                Look::Edits
+            } else {
+                Look::Everything
+            };
+            watched = Some(changes);
             let go = Arc::clone(&go);
-            spawn_blocking(move || go(look)).await
-        };
-        // What the phone lacks after a failure isn't an edit, which is all that
-        // a poll would look for.
-        let mut poll_for = Look::Everything;
-        match attempt {
-            Ok(Ok(report)) => {
-                poll_for = Look::Edits;
-                if let Some(report) = report {
-                    debug!(?report, "reconciled the contacts");
+            let failed = match spawn_blocking(move || go(&session, look)).await {
+                Ok(Ok(report)) => {
+                    if let Some(report) = report {
+                        debug!(?report, "reconciled the contacts");
+                    }
+                    None
                 }
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(e) => Some(e.to_string()),
+            };
+            if let Some(error) = failed {
+                warn!(error, "couldn't reconcile the contacts");
+                // The phone may lack anything, as with a graph that wasn't there.
+                watched = None;
             }
-            Ok(Err(e)) => warn!(error = %e, "couldn't reconcile the contacts"),
-            Err(e) => warn!(error = %e, "reconciling the contacts stopped"),
+        } else {
+            watched = None;
         }
+        // Cloned, so that what is waited for here still counts as a change above.
+        let mut changes = watched.clone();
         let deadline = Instant::now() + poll;
         let next = async {
             tokio::select! {
-                changed = changes.changed() => {
-                    changed.ok()?;
+                () = changed(changes.as_mut()) => {
                     // Let a burst of changes finish, but one that goes on can't
                     // keep the phone's edits waiting.
                     let burst = async {
-                        while let Ok(changed) = timeout(quiet, changes.changed()).await {
-                            changed.ok()?;
-                        }
-                        Some(())
+                        while timeout(quiet, changed(changes.as_mut())).await.is_ok() {}
                     };
-                    if let Ok(None) = timeout_at(deadline, burst).await {
-                        return None;
-                    }
-                    Some(Look::Everything)
+                    let _ = timeout_at(deadline, burst).await;
                 }
-                () = sleep_until(deadline) => Some(poll_for),
+                () = sleep_until(deadline) => {}
             }
         };
-        look = tokio::select! {
+        tokio::select! {
             _ = &mut stopped => return,
-            next = next => match next {
-                Some(look) => look,
-                None => return,
-            },
-        };
+            () = next => {}
+        }
     }
+}
+
+/// Waits for a change, or for ever if there is nothing to change: no graph, or
+/// one that has gone.
+async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
+    if let Some(changes) = changes
+        && changes.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending::<()>().await;
 }
 
 #[cfg(test)]
@@ -627,12 +662,13 @@ mod tests {
         let (full, polled) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (f, p) = (Arc::clone(&full), Arc::clone(&polled));
         let (stop, stopped) = oneshot::channel();
+        let shared = session.clone();
         let looping = tokio::spawn(run(
-            session.clone(),
+            move || Some(shared.clone()),
             stopped,
             Duration::from_millis(40),
             Duration::from_millis(5),
-            move |look| {
+            move |_, look| {
                 let counter = if look == Look::Everything { &f } else { &p };
                 counter.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
@@ -658,10 +694,17 @@ mod tests {
         let (_stop, stopped) = oneshot::channel();
         let hour = Duration::from_hours(1);
         let quiet = Duration::from_secs(2);
-        tokio::spawn(run(session.clone(), stopped, hour, quiet, move |_| {
-            g.fetch_add(1, Ordering::SeqCst);
-            Ok(None)
-        }));
+        let found = session.clone();
+        tokio::spawn(run(
+            move || Some(found.clone()),
+            stopped,
+            hour,
+            quiet,
+            move |_, _| {
+                g.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            },
+        ));
         let goes = || goes.load(Ordering::SeqCst);
         until("it starts", || goes() == 1).await;
         for _ in 0..5 {
@@ -679,10 +722,17 @@ mod tests {
         let goes = Arc::new(AtomicUsize::new(0));
         let g = Arc::clone(&goes);
         let (_stop, stopped) = oneshot::channel();
-        tokio::spawn(run(session.clone(), stopped, POLL, QUIET, move |_| {
-            g.fetch_add(1, Ordering::SeqCst);
-            Ok(None)
-        }));
+        let found = session.clone();
+        tokio::spawn(run(
+            move || Some(found.clone()),
+            stopped,
+            POLL,
+            QUIET,
+            move |_, _| {
+                g.fetch_add(1, Ordering::SeqCst);
+                Ok(None)
+            },
+        ));
         for _ in 0..30 {
             session.peer().changed();
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -699,7 +749,9 @@ mod tests {
         let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
         let l = Arc::clone(&looks);
         let (_stop, stopped) = oneshot::channel();
-        tokio::spawn(run(open(dir.path()), stopped, POLL, QUIET, move |look| {
+        let found = open(dir.path());
+        let find = move || Some(found.clone());
+        tokio::spawn(run(find, stopped, POLL, QUIET, move |_, look| {
             let mut looks = l.lock().unwrap();
             looks.push(look);
             if looks.len() == 1 {
@@ -715,6 +767,46 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_graph_is_waited_for_and_looked_at_afresh_when_it_is_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let open_now: Arc<Mutex<Option<Session>>> = Arc::default();
+        let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
+        let (finds, l) = (Arc::clone(&open_now), Arc::clone(&looks));
+        let (_stop, stopped) = oneshot::channel();
+        tokio::spawn(run(
+            move || finds.lock().unwrap().clone(),
+            stopped,
+            POLL,
+            QUIET,
+            move |_, look| {
+                l.lock().unwrap().push(look);
+                Ok(None)
+            },
+        ));
+        let looked = |n| looks.lock().unwrap().len() >= n;
+        tokio::time::sleep(POLL * 3).await;
+        assert!(!looked(1), "there is no graph to look at");
+
+        *open_now.lock().unwrap() = Some(open(dir.path()));
+        until("it is found", || looked(2)).await;
+        assert_eq!(looks.lock().unwrap()[..2], [Look::Everything, Look::Edits]);
+
+        // Its lock is free once the go is over, or it couldn't be opened again.
+        drop(open_now.lock().unwrap().take());
+        let again = Mutex::new(None);
+        until("its lock is free", || {
+            let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys")));
+            *again.lock().unwrap() = opened.ok();
+            again.lock().unwrap().is_some()
+        })
+        .await;
+        looks.lock().unwrap().clear();
+        *open_now.lock().unwrap() = again.into_inner().unwrap();
+        until("it is found again", || looked(1)).await;
+        assert_eq!(looks.lock().unwrap()[0], Look::Everything);
+    }
+
     #[tokio::test]
     async fn stopping_waits_for_the_go_in_progress() {
         let dir = tempfile::tempdir().unwrap();
@@ -726,11 +818,17 @@ mod tests {
         let held = Mutex::new(held);
         let (stop, stopped) = oneshot::channel();
         let long = Duration::from_mins(1);
-        let mut looping = tokio::spawn(run(session, stopped, long, long, move |_| {
-            s.fetch_add(1, Ordering::SeqCst);
-            held.lock().unwrap().recv().unwrap();
-            Ok(None)
-        }));
+        let mut looping = tokio::spawn(run(
+            move || Some(session.clone()),
+            stopped,
+            long,
+            long,
+            move |_, _| {
+                s.fetch_add(1, Ordering::SeqCst);
+                held.lock().unwrap().recv().unwrap();
+                Ok(None)
+            },
+        ));
         until("it starts", || started.load(Ordering::SeqCst) == 1).await;
         stop.send(()).unwrap();
         let early = timeout(Duration::from_millis(100), &mut looping).await;
@@ -749,7 +847,7 @@ mod tests {
         let phone = Fake::default();
         let library = Library::new(root.path().to_owned(), Some(outside));
         let contacts = Contacts::new(phone.clone(), library, find);
-        let companions = Companions::new(vec![]);
+        let companions = Companions::new(vec![], vec![]);
         let change = companions.change().await;
         phone.on().account = true;
         phone.set_graph(Some("Family")).unwrap();
@@ -760,7 +858,7 @@ mod tests {
         assert_eq!(contacts_in(&family), [("Jane".to_owned(), 2)]);
     }
 
-    /// Two graphs on one phone, both running, and the contacts companion.
+    /// Two graphs on one phone, both running, and what keeps its contacts.
     struct Two {
         home: Session,
         work: Session,
@@ -773,9 +871,15 @@ mod tests {
     thread_local! {
         /// The graphs that are running, for `find`.
         static RUNNING: Mutex<Vec<Session>> = const { Mutex::new(Vec::new()) };
+        /// The one of them that a background run has lent, if one is.
+        static LENT: Mutex<Option<PathBuf>> = const { Mutex::new(None) };
     }
 
-    fn find(dir: &Path) -> Option<Session> {
+    fn find(dir: &Path, lent: Lent) -> Option<Session> {
+        let is_lent = LENT.with(|of| of.lock().unwrap().as_deref() == Some(dir));
+        if is_lent && lent == Lent::LeftOut {
+            return None;
+        }
         RUNNING.with(|all| {
             let all = all.lock().unwrap();
             all.iter().find(|s| s.store().dir() == dir).cloned()
@@ -792,13 +896,13 @@ mod tests {
             RUNNING.with(|all| *all.lock().unwrap() = vec![home.clone(), work.clone()]);
             let phone = Fake::default();
             let contacts = Arc::new(Contacts::new(phone.clone(), library, find));
-            let companion: Arc<dyn Companion> = Arc::<Contacts<Fake>>::clone(&contacts);
+            let resident: Arc<dyn Resident> = Arc::<Contacts<Fake>>::clone(&contacts);
             Self {
                 home,
                 work,
                 phone,
                 contacts,
-                companions: Companions::new(vec![companion]),
+                companions: Companions::new(vec![], vec![resident]),
                 _root: root,
             }
         }
@@ -825,8 +929,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn only_the_graph_the_setting_names_has_the_phone() {
+    #[tokio::test(start_paused = true)]
+    async fn only_the_graph_the_setting_names_has_the_phone_whichever_is_shown() {
         let two = Two::new();
         two.show(&two.home).await;
         let off = two.contacts.view(&two.home).await.unwrap();
@@ -837,20 +941,18 @@ mod tests {
         assert_eq!((on.graph.as_deref(), &*on.current), (Some("Home"), "Home"));
         two.phone_has("Jane").await;
 
-        // Another graph is shown: the phone's contacts stay as they were, and
-        // so does an edit made there, for the graph it belongs to.
+        // Another graph is shown: the phone goes on with the one it had.
         two.show(&two.work).await;
-        two.phone.edit("Jane");
-        assert!(two.contacts.looping().is_none(), "nothing runs for it");
         let elsewhere = two.contacts.view(&two.work).await.unwrap();
         assert!(elsewhere.status.enabled);
         assert_eq!(
             (elsewhere.graph.as_deref(), &*elsewhere.current),
             (Some("Home"), "Work.v2")
         );
-        two.show(&two.home).await;
+        two.phone.edit("Jane");
         until("the edit is taken in", || two.phone.on().edited.is_empty()).await;
-        two.companions.change().await.stop().await;
+        two.companions.change().await.retire().await;
+        assert_eq!(two.phone.names(), ["Jane"]);
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
         assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
     }
@@ -890,6 +992,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contacts_that_are_on_go_on_when_the_app_starts_again() {
+        let two = Two::new();
+        two.companions.change().await.settle().await;
+        assert!(two.contacts.looping().is_none(), "no graph has the phone");
+        two.phone.enable().unwrap();
+        two.phone.set_graph(Some("Work.v2")).unwrap();
+        two.companions.change().await.settle().await;
+        two.phone_has("Bob").await;
+    }
+
+    #[tokio::test]
     async fn moving_the_phone_to_another_graph_gives_the_first_its_edits() {
         let two = Two::new();
         two.keep(&two.home).await.unwrap();
@@ -900,7 +1013,7 @@ mod tests {
         let moved = two.keep(&two.work).await.unwrap();
         assert_eq!(moved.graph.as_deref(), Some("Work.v2"));
         two.phone_has("Bob").await;
-        two.companions.change().await.stop().await;
+        two.companions.change().await.retire().await;
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
         assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
     }
@@ -911,7 +1024,7 @@ mod tests {
         let two = Two::new();
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
-        two.companions.change().await.stop().await;
+        two.contacts.stop().await;
 
         two.contacts.hand_over("Work.v2".to_owned()).await.unwrap();
         assert!(two.phone.names().is_empty());
@@ -925,7 +1038,7 @@ mod tests {
         two.phone_has("Jane").await;
         two.show(&two.work).await;
         two.phone.edit("Jane");
-        RUNNING.with(|all| all.lock().unwrap().clear());
+        RUNNING.with(|all| all.lock().unwrap().remove(0));
 
         let refused = two.keep(&two.work).await.unwrap_err();
         assert!(refused.to_string().contains("Home"), "{refused}");
@@ -952,7 +1065,25 @@ mod tests {
         assert!(!off.status.enabled && off.graph.is_none());
         assert!(two.phone.names().is_empty());
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
-        change.start(&two.home).await;
         assert!(two.contacts.looping().is_none(), "no graph has the phone");
+    }
+
+    /// The loop leaves it alone, but the edits would go with the account.
+    #[tokio::test]
+    async fn a_graph_a_background_run_lent_takes_the_edits_when_contacts_go() {
+        let two = Two::new();
+        let home = two.home.store().dir().to_owned();
+        LENT.with(|of| *of.lock().unwrap() = Some(home));
+        two.phone.on().account = true;
+        two.phone.set_graph(Some("Home")).unwrap();
+        step(&two.home, &two.phone, Look::Everything).unwrap();
+        two.phone.edit("Jane");
+        let change = two.companions.change().await;
+        change.settle().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(two.phone.on().edited.len(), 1, "the loop took it");
+
+        two.contacts.turn_off(&change, &two.work).await.unwrap();
+        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
     }
 }
