@@ -22,6 +22,8 @@ pub struct Tasks {
     /// is the page's own, so a new page's replaces the last's: see `replace`.
     pub updates: Option<JoinHandle<()>>,
     pub status: Option<JoinHandle<()>>,
+    /// What the UI hears of what has been picked: the page's own, as those are.
+    pub picked: Option<JoinHandle<()>>,
     /// The network's endpoint while it is up, for `network_changed`. Shared
     /// with the network task, which fills it and empties it, so that a graph
     /// switched away from leaves nothing behind to be told.
@@ -43,9 +45,13 @@ impl Running {
     /// that its changes go on being sent and received.
     pub fn shelve(&self) -> Running {
         let mut tasks = self.tasks();
-        for task in [tasks.updates.take(), tasks.status.take()]
-            .into_iter()
-            .flatten()
+        for task in [
+            tasks.updates.take(),
+            tasks.status.take(),
+            tasks.picked.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }
@@ -71,7 +77,10 @@ impl Running {
     /// Stops the session's tasks, and waits for the network to close.
     pub async fn stop(&self) {
         let tasks = std::mem::take(&mut *self.tasks());
-        for task in [&tasks.updates, &tasks.status].into_iter().flatten() {
+        for task in [&tasks.updates, &tasks.status, &tasks.picked]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
         }
         if let Some(stop) = tasks.stop {

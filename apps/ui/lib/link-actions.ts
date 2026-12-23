@@ -4,13 +4,15 @@ import { fromAction } from './cm-annotations';
 import { linkAt } from './completion';
 
 import type { Action, ActionProvider } from './actions';
-import type { LinkChoice } from './model';
+import type { LinkChoice, Pick } from './model';
 
 /** What the link actions are made from. */
 export interface LinkSource {
   /** Every way of writing the link `key` so that it reaches an entity it
    * reaches now. Throws for text that isn't a link. */
   choices(key: string): LinkChoice[];
+  /** Counts the choice that was made. */
+  pick(pick: Pick): void;
 }
 
 /** What a choice tells a person who has to pick between them. */
@@ -71,6 +73,7 @@ export function linkActions(source: LinkSource): ActionProvider {
           userEvent: 'input.complete',
           scrollIntoView: true,
         });
+        source.pick({ entity: choice.entity.id, qualifiers: choice.keys });
       };
     const others = choices.filter((c) => c.link !== key);
     const entities = new Set(choices.map((c) => c.entity.id));

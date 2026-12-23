@@ -25,6 +25,8 @@
     "allow-set-focus",
     "allow-subscribe-updates",
     "allow-subscribe-status",
+    "allow-subscribe-picked",
+    "allow-pick",
     "allow-network-changed",
     "allow-device-id",
     "allow-allow-device",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-subscribe-picked"
+description = "Enables the subscribe_picked command without any pre-configured scope."
+commands.allow = ["subscribe_picked"]
+
+[[permission]]
+identifier = "deny-subscribe-picked"
+description = "Denies the subscribe_picked command without any pre-configured scope."
+commands.deny = ["subscribe_picked"]

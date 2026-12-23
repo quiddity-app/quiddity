@@ -6,7 +6,7 @@ import { whenShellReady } from './shell-ready';
 import type { Begin, GraphList, Problem } from './recovery';
 import type { Capability } from './capabilities';
 import type { Backend } from './graph';
-import type { CommitChanges, SyncDetails } from './model';
+import type { CommitChanges, Picked, SyncDetails } from './model';
 
 /**
  * `invoke`, once the shell has finished starting: on Android the page can ask
@@ -82,6 +82,14 @@ export const tauriBackend: Backend = {
     const channel = new Channel<SyncDetails>();
     channel.onmessage = onStatus;
     await invoke('subscribe_status', { channel });
+  },
+  async pick(pick) {
+    await invoke('pick', { pick });
+  },
+  async subscribePicked(onPicked) {
+    const channel = new Channel<Picked>();
+    channel.onmessage = onPicked;
+    await invoke('subscribe_picked', { channel });
   },
   async putBlob(bytes) {
     return await invoke<string>('put_blob', bytes);

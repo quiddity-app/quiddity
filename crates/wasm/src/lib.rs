@@ -9,7 +9,7 @@
 
 use jiff::Timestamp;
 use quiddity_core::{Graph, Version};
-use quiddity_view::{Error, View};
+use quiddity_view::{Error, Picked, View};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -424,6 +424,15 @@ impl Replica {
     #[wasm_bindgen(js_name = linkMatches)]
     pub fn link_matches(&self, key: &str) -> Result<Vec<String>, JsError> {
         Ok(self.view.link_matches(key)?)
+    }
+
+    /// Says what has been picked from lists before, in place of what it was told
+    /// last: `{ entities, qualifiers }`, each an object of counts.
+    #[wasm_bindgen(js_name = setPicked)]
+    pub fn set_picked(&self, picked: JsValue) -> Result<(), JsError> {
+        let picked: Picked = serde_wasm_bindgen::from_value(picked)?;
+        self.view.set_picked(picked);
+        Ok(())
     }
 
     /// Every way of writing a link so that it reaches an entity it reaches

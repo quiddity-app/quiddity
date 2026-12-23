@@ -20,7 +20,7 @@ import {
 import { fromAction, fromGraph } from './cm-annotations';
 import { propertyTarget, type PropertySource } from './property-completion';
 
-import type { TitleHit } from './model';
+import type { Pick, TitleHit } from './model';
 
 /** The look of a popup list beside the caret (completions, the actions menu),
  * the same layer as the search panel (docs/Design language.md). */
@@ -232,6 +232,8 @@ export interface Entry {
   note: string;
   /** A line below it: a page's properties. */
   detail: string;
+  /** What choosing it counts as having picked, if it is a page. */
+  pick: Pick | null;
 }
 
 /** How a list is moved through. */
@@ -278,6 +280,7 @@ export function pageEntry(hit: TitleHit, insert: string): Entry {
     detail: hit.properties
       .map((p) => (p.value === null ? `#${p.key}` : `${p.key}: ${p.value}`))
       .join(' · '),
+    pick: { entity: hit.entity.id, qualifiers: hit.keys },
   };
 }
 
@@ -486,6 +489,8 @@ function nextOpen(
 export interface Completion {
   /** Pages whose titles match, best first. */
   search(query: string, limit: number): TitleHit[];
+  /** Counts a page that was chosen. */
+  pick(pick: Pick): void;
   /** Goes to the page a link reaches, making it if it goes nowhere. */
   follow(key: string): void;
   /** The keys and values of an entity's properties block. */
@@ -567,6 +572,44 @@ export function completion(options: Completion): Extension {
     });
   }
 
+  function chosen(open: Open, index: number) {
+    const pick = open.hits[index]?.pick;
+    if (pick) {
+      options.pick(pick);
+    }
+  }
+
+  /** Counts the entry a link is left with in `state`, if it still says what
+   * the entry wrote: another device may have changed it since. */
+  function left(state: EditorState) {
+    const open = state.field(field, false);
+    if (open?.target.mode !== 'preview' || open.selected === null) {
+      return;
+    }
+    const { from, to } = open.target;
+    if (state.sliceDoc(from, to) === open.hits[open.selected]?.insert) {
+      chosen(open, open.selected);
+    }
+  }
+
+  /** Counts the entry a link was left with. Each one moved past is written into
+   * the link, so which was chosen is known only when the list goes: by Enter,
+   * by the caret leaving, or with the editor. Escape puts back what was typed
+   * first, and typing on is no longer the entry. */
+  const counter = ViewPlugin.fromClass(
+    class {
+      constructor(private readonly view: EditorView) {}
+      update(update: ViewUpdate) {
+        if (!update.state.field(field) && !update.docChanged) {
+          left(update.startState);
+        }
+      }
+      destroy() {
+        left(this.view.state);
+      }
+    },
+  );
+
   /** Runs the search once the keystroke that wants it has been drawn: on the
    * next frame, then in a task of its own after it is painted. */
   const searcher = ViewPlugin.fromClass(
@@ -623,6 +666,7 @@ export function completion(options: Completion): Extension {
   function accept(view: EditorView, open: Open, index: number) {
     const text = open.hits[index]!.insert;
     const { from, to } = replaced(open, index);
+    chosen(open, index);
     view.dispatch({
       changes: { from, to, insert: text },
       selection: EditorSelection.cursor(from + text.length),
@@ -791,6 +835,7 @@ export function completion(options: Completion): Extension {
   return [
     field,
     searcher,
+    counter,
     keymap.of(keys),
     // Focus stays in the editor, so which entry Enter would write has to be
     // said there. A link's entry is in its text, which is read as it is.

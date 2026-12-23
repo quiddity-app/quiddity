@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 getrandom = "0.4"
 iroh = "=1.7.0"
+jiff.workspace = true
 quiddity-contacts = { path = "../../../crates/contacts" }
 quiddity-core = { path = "../../../crates/core" }
 quiddity-node = { path = "../../../crates/node" }
