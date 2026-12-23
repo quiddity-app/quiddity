@@ -673,3 +673,34 @@ fn only_a_logseq_import_reads_commas_as_lists() -> Result<()> {
     assert_eq!(properties, "alias:: Mine, Other\ntags:: a, #b");
     Ok(())
 }
+
+/// Links to days are read in the date format the graph sets, and in Logseq's
+/// default if it sets none.
+#[test]
+fn a_logseq_graphs_own_date_format_is_read() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("journals"))?;
+    fs::create_dir_all(dir.join("logseq"))?;
+    fs::write(dir.join("journals/2026_10_25.md"), "- A day\n")?;
+    fs::write(
+        dir.join("Plan.md"),
+        "- [[Oct 25th, 2026]] and [[25/10/2026]] and [[25th October 2026]]\n",
+    )?;
+    let found = || -> Result<[bool; 3]> {
+        let graph = Graph::new();
+        import_dir(&graph, dir)?;
+        let index = Index::build(&graph)?;
+        let day = index.journal("2026-10-25".parse().unwrap()).unwrap();
+        Ok(["Oct 25th, 2026", "25/10/2026", "25th October 2026"]
+            .map(|name| index.named(name) == [day]))
+    };
+    assert_eq!(found()?, [true, false, true]);
+    let config = dir.join("logseq/config.edn");
+    fs::write(&config, "{:journal/page-title-format \"dd/MM/yyyy\"}")?;
+    assert_eq!(found()?, [false, true, true]);
+    // One that can't be read is as good as none.
+    fs::write(&config, "{:journal/page-title-format \"dd/MM/yy\"}")?;
+    assert_eq!(found()?, [true, false, true]);
+    Ok(())
+}
