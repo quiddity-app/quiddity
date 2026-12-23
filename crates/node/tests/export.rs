@@ -115,13 +115,13 @@ async fn import_keeps_only_files_named_for_their_own_hash() {
 
     let blobs = Blobs::open(store.path()).await.unwrap();
     let done = blobs.import_assets(from.path()).await.unwrap();
-    assert_eq!(
-        done,
-        Imported {
-            stored: 2,
-            skipped: 3
-        }
-    );
+    let mut skipped = vec![
+        format!("{damaged}.png"),
+        format!("{}.png", &good.to_string()[1..]),
+        "photo.png".to_owned(),
+    ];
+    skipped.sort();
+    assert_eq!(done, Imported { stored: 2, skipped });
     assert!(blobs.has(good).await.unwrap());
     assert!(blobs.has(bare).await.unwrap());
     assert!(!blobs.has(damaged).await.unwrap());

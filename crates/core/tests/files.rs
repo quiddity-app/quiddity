@@ -160,7 +160,7 @@ fn imports_a_logseq_graph() -> Result<()> {
     fs::write(dir.join("logseq/bak/Jane.md"), "- an old backup\n")?;
 
     let graph = Graph::new();
-    assert_eq!(import_dir(&graph, dir)?.len(), 2);
+    assert_eq!(import_dir(&graph, dir)?.entities.len(), 2);
     let index = Index::build(&graph)?;
     let day = index
         .journal("2026-10-25".parse().unwrap())
@@ -619,7 +619,7 @@ fn pages_are_dated_as_the_times_say_and_others_by_the_clock() -> Result<()> {
     )]);
 
     let graph = Graph::new();
-    let ids = import_dir_dated(&graph, dir, &times)?;
+    let ids = import_dir_dated(&graph, dir, &times)?.entities;
     let by_name = |name: &str| {
         *ids.iter()
             .find(|id| graph.entity_name(**id).unwrap() == name)
