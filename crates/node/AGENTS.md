@@ -199,7 +199,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   connection to it ended, whichever side dialled; nothing is dialled while one
   lasts, so a connection coming up needs no count). That is a presence link
   ending, not the QUIC handshake, so a device that accepts and closes before
-  its hello still backs off.
+  its hello still backs off. **A device that has refused, or been refused, is
+  left for `REDIAL_MAX` at once** (`Peer::refusal`): a twin connects before it
+  is found out, which would otherwise start the waits again every time.
 - **Dialling is by `AvailabilityTier`** (`tiers.rs`, `docs/Availability tiers.md`).
   `dial_listed` works out the tier each wanted device is dialled as
   (`tier_dialled`: no tier recorded counts as `Always`, and tiers below this
