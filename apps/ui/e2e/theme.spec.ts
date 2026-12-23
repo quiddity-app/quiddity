@@ -1,5 +1,7 @@
 import { expect, test, editor, openEntity, openSearch } from './fixtures';
 
+import type { Page } from '@playwright/test';
+
 // What follows the theme without a component spelling a colour: the floating
 // layers, and the graph's canvas, which can't take a colour from a class.
 
@@ -155,3 +157,51 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(rgb(mine!.colour)).toBe(ground);
   });
 }
+
+/** The text drawn in the muted colour on a ground other than the page's own,
+ * where it is under 4.5:1 for contrast. */
+const mutedOffSurface = (page: Page) =>
+  page.evaluate(() => {
+    const resolved = (name: string) => {
+      const probe = document.createElement('div');
+      probe.style.color = `var(${name})`;
+      document.body.append(probe);
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    };
+    const muted = resolved('--ink-muted');
+    const surface = resolved('--surface');
+    const ground = (el: Element | null): string => {
+      if (!el) {
+        return surface;
+      }
+      const { backgroundColor } = getComputedStyle(el);
+      return backgroundColor === 'rgba(0, 0, 0, 0)'
+        ? ground(el.parentElement)
+        : backgroundColor;
+    };
+    return [...document.body.querySelectorAll('*')]
+      .filter(
+        (el) =>
+          [...el.childNodes].some(
+            (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim(),
+          ) &&
+          getComputedStyle(el).color === muted &&
+          ground(el) !== surface,
+      )
+      .map((el) => el.textContent);
+  });
+
+test("muted text is only on the page's own ground", async ({ page }) => {
+  // Favourites or Recents is empty on a first visit, which the sidebar says in
+  // text of its own.
+  await page.goto('/settings/');
+  await expect(page.getByText('Nothing yet.').first()).toBeVisible();
+  expect(await mutedOffSurface(page)).toEqual([]);
+
+  // A page whose properties block has meta-properties in it.
+  await openEntity(page, 'kind of');
+  await expect(page.getByText('##transitive').first()).toBeVisible();
+  expect(await mutedOffSurface(page)).toEqual([]);
+});

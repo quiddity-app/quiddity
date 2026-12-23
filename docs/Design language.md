@@ -6,7 +6,7 @@
 - Grounds
 	- `surface` is the page, the main pane and cards. `surface-pane` is the sidebars: a step darker in light and lighter in dark. `surface-hover` is hover, the current item, chips and code.
 - Three levels of text
-	- `ink` for content, `ink-secondary` for secondary text and icons on any ground, `ink-muted` for hints, and only on `surface`: on the other grounds it is under 4.5:1 for contrast.
+	- `ink` for content, `ink-secondary` for secondary text and icons on any ground, `ink-muted` for hints, and only on `surface`: on the other grounds it is under 4.5:1 for contrast. What can be drawn on more than one ground, such as a chip or a link in a properties block, takes `ink-secondary`. A browser test looks for muted text on any other ground.
 - Colour is rare
 	- `link`, `danger`, `flag-text` and `flag-ring`, and the five `sync-*` dots, which are always paired with a label so that colour is never the only signal. [[Sync status]]
 - Borders, not shadows
@@ -22,6 +22,7 @@
 	- On a touch screen (`coarse`, a Tailwind variant for `pointer: coarse`) buttons, fields, sidebar rows and search hits are at least 44px tall; with a mouse, controls are at least 32px.
 	- Nothing is only there on hover. `no-hover` is the variant for a device that can't hover, and it is why the "+ Add a block" row is simply shown on a touch screen. [[Editing]]
 	- A person who has asked for less motion gets none: the drawer doesn't slide, the placeholders don't pulse and the graph doesn't glide to its frame.
+	- What is out of sight is out of the tab order. On a narrow screen the closed drawer is hidden, not only moved off the edge. Opening it moves the focus into it and makes the page it covers `inert`; Escape, the dim layer or following a link closes it, and the focus goes back to its button.
 - Type and widths
 	- Text is [[IBM Plex Sans]] and code is [[JetBrains Mono]] in its no-ligatures build.
 	- The entity page reads at a fluid size, at least 20px, and sizes what is inside it (its title at 1.5 times, chips smaller) in `em`. Every other page reads at 16px and chrome at 14px. A page's title is 24px with one space under it, a section within a page 18px, and a heading inside a section 16px; all are semibold.

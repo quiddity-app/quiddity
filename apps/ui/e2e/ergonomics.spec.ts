@@ -69,3 +69,75 @@ test.describe('on a touch screen', () => {
     }
   });
 });
+
+test.describe('the navigation drawer on a narrow screen', () => {
+  test.use({ viewport: { width: 390, height: 800 } });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/settings/');
+    await expect(
+      page.getByRole('heading', { name: 'Settings', level: 1 }),
+    ).toBeVisible();
+  });
+
+  test('is out of the tab order while it is closed', async ({ page }) => {
+    await expect(page.locator('nav')).toBeHidden();
+    await page.keyboard.press('Tab');
+    await expect(
+      page.getByRole('button', { name: 'Open navigation' }),
+    ).toBeFocused();
+  });
+
+  test('takes the focus, keeps it from the page, and gives it back on Escape', async ({
+    page,
+  }) => {
+    const button = page.getByRole('button', { name: 'Open navigation' });
+    await button.press('Enter');
+    const nav = page.getByRole('navigation');
+    await expect(nav.getByRole('link', { name: 'Journals' })).toBeFocused();
+    // Playwright's roles see through `inert`, so it is looked for by name.
+    await expect(page.locator('[inert] main')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(nav).toBeHidden();
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('closes when a link in it is followed', async ({ page }) => {
+    const button = page.getByRole('button', { name: 'Open navigation' });
+    await button.press('Enter');
+    await page
+      .getByRole('navigation')
+      .getByRole('link', { name: 'All entities' })
+      .press('Enter');
+    await expect(
+      page.getByRole('heading', { name: 'All entities', level: 1 }),
+    ).toBeVisible();
+    await expect(page.locator('nav')).toBeHidden();
+    await expect(button).toBeFocused();
+  });
+
+  test('stays open for the menu of graphs', async ({ page }) => {
+    await page.goto('/settings/?graphs');
+    await page.getByRole('button', { name: 'Open navigation' }).press('Enter');
+    await page
+      .getByRole('complementary')
+      .getByRole('button', { name: /^Graph: / })
+      .click();
+    const menu = page.getByRole('menu', { name: 'Graphs' });
+    await expect(menu).toBeVisible();
+    // Escape closes one layer at a time.
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(page.getByRole('navigation')).toBeVisible();
+  });
+
+  test('leaves the page usable if the window grows past needing it', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Open navigation' }).press('Enter');
+    await expect(page.locator('[inert] main')).toHaveCount(1);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect(page.locator('[inert]')).toHaveCount(0);
+  });
+});
