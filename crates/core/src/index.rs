@@ -288,7 +288,8 @@ pub struct Index {
     by_identity: BTreeMap<Identity, Vec<BlockId>>,
     /// Duplicates, mapped to the entity they are merged into.
     canonical: HashMap<BlockId, BlockId>,
-    by_ref_id: HashMap<String, BlockId>,
+    /// The blocks with each `##id`, in document order. There should be one.
+    by_ref_id: HashMap<String, Vec<BlockId>>,
     /// The blocks that are blobs, in document order.
     blobs: Vec<(BlockId, crate::Asset)>,
     /// Names that are linked to and that no entity has, by normalised name.
@@ -421,8 +422,11 @@ impl Index {
                 }
             }
             if let Some(id) = crate::ref_id::of(&read.block.meta) {
-                let entry = index.by_ref_id.entry(id.to_owned()).or_insert(block);
-                *entry = (*entry).min(block);
+                index
+                    .by_ref_id
+                    .entry(id.to_owned())
+                    .or_default()
+                    .push(block);
             }
             references.extend(read.links.iter().cloned().map(|link| (block, link)));
             // Only a properties block's lines are the entity's properties, so
@@ -1045,10 +1049,19 @@ impl Index {
             })
     }
 
-    /// The block with this `id` property.
+    /// The block that `((id))` refers to: the first in document order of
+    /// those with this `##id`, so that a copy pasted after the original
+    /// doesn't take its references.
     #[must_use]
     pub fn resolve_block_ref(&self, id: &str) -> Option<BlockId> {
-        self.by_ref_id.get(id).copied()
+        self.blocks_with_ref_id(id).first().copied()
+    }
+
+    /// Every block with this `##id`, in document order. More than one is a
+    /// mistake (a block copied as text, say) for the view to flag.
+    #[must_use]
+    pub fn blocks_with_ref_id(&self, id: &str) -> &[BlockId] {
+        self.by_ref_id.get(id).map_or(&[], Vec::as_slice)
     }
 
     /// Blocks linking to `target`.
@@ -1219,7 +1232,21 @@ mod tests {
         );
         assert_eq!(index.resolve_block_ref("abc-123"), Some(quoted));
         assert_eq!(index.resolve_block_ref("nope"), None);
+        assert_eq!(index.blocks_with_ref_id("nope"), []);
         assert_eq!(index.resolve_block_ref("old-1"), None);
+        Ok(())
+    }
+
+    /// The order blocks were made in says nothing about which is the copy.
+    #[test]
+    fn a_shared_id_is_the_first_block_in_the_documents() -> Result<()> {
+        let graph = Graph::new();
+        let page = graph.create_entity("Page", &[])?;
+        let made_first = graph.create_block(Some(page), None, "a\n##id(x)")?;
+        let shown_first = graph.create_block(Some(page), Some(0), "b\n##id(x)")?;
+        let index = Index::build(&graph)?;
+        assert_eq!(index.blocks_with_ref_id("x"), [shown_first, made_first]);
+        assert_eq!(index.resolve_block_ref("x"), Some(shown_first));
         Ok(())
     }
 
