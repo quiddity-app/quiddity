@@ -4,10 +4,10 @@ import type { Facet } from './facet';
 export const titles: Facet = {
   id: 'titles',
   title: 'Pages',
-  search: (query, graph, limit) => {
+  search: (query, graph, limit, ranking) => {
     const seen = new Set<string>();
     return graph
-      .searchTitles(query, limit)
+      .searchTitles(query, limit, ranking)
       .flatMap(({ entity, score, ranges, alias, qualifiers }) => {
         // An entity is a hit once for each of its names that matches. The
         // search offers a name once for each way to tell it from others of

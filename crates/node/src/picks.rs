@@ -3,7 +3,8 @@
 //! The counting is `quiddity_sync`'s [`Habits`]. What is here is where a device
 //! keeps them: a file of their own beside the graph's, so that losing it
 //! costs some habits and nothing else, and so that a graph's file given to
-//! someone doesn't say what its owner looks at.
+//! someone doesn't say what its owner looks at. A [`Peer`](crate::Peer) given
+//! them shares them with the graph's other devices.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -39,7 +40,9 @@ impl Picks {
     /// graph for.
     #[must_use]
     pub fn open(store: &Store, device: impl Into<String>) -> Self {
-        let file = with_suffix(&store.file(), ".picks");
+        // One file, whichever symlink the graph is opened by.
+        let real = store.real_file().unwrap_or_else(|_| store.file());
+        let file = with_suffix(&real, ".picks");
         let habits = match fs::read(&file) {
             Ok(bytes) => Habits::decode(&bytes).unwrap_or_else(|e| {
                 warn!(error = %e, file = %file.display(), "starting the picks again");
@@ -70,6 +73,28 @@ impl Picks {
         for choice in choices {
             habits.pick(&self.device, choice, now);
         }
+        self.changed(habits);
+    }
+
+    /// Takes in what another device sent.
+    pub(crate) fn merge(&self, theirs: &Habits, now: Timestamp) {
+        let mut habits = self.habits();
+        let before = habits.clone();
+        habits.merge(theirs, now);
+        // Every device passes on what it hears, so being told what is known
+        // already must come to nothing.
+        if *habits != before {
+            self.changed(habits);
+        }
+    }
+
+    /// What there is to tell a device that has been told `told`.
+    pub(crate) fn news(&self, told: &Habits, now: Timestamp) -> Habits {
+        self.habits().newer_than(told, now)
+    }
+
+    /// Keeps `habits`, which have changed, and says that they have.
+    fn changed(&self, habits: MutexGuard<'_, Habits>) {
         if let Err(e) = self.keep(&habits) {
             warn!(error = %e, file = %self.file.display(), "couldn't keep the picks");
         }
@@ -153,6 +178,40 @@ mod tests {
             let mode = fs::metadata(file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_graph_opened_by_a_symlink_has_the_same_picks() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, alias) = (tmp.path().join("real"), tmp.path().join("alias"));
+        fs::create_dir(&real).unwrap();
+        fs::create_dir(&alias).unwrap();
+        let store = |dir| Store::new(dir, Keyring::new(tmp.path().join("keys")));
+        let (real, alias) = (store(&real), store(&alias));
+        fs::write(real.file(), "a graph").unwrap();
+        symlink(real.file(), alias.file()).unwrap();
+        Picks::open(&real, "a").pick([Choice::qualifier("class")], now());
+        assert_eq!(Picks::open(&alias, "a").totals(now()).len(), 1);
+    }
+
+    /// Otherwise two devices would tell each other the same thing for ever.
+    #[test]
+    fn only_what_is_new_is_announced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path(), Keyring::new(tmp.path().join("keys")));
+        let picks = Picks::open(&store, "a");
+        let mut theirs = Habits::default();
+        theirs.pick("b", Choice::qualifier("class"), now());
+        let mut heard = picks.subscribe();
+        picks.merge(&theirs, now());
+        assert!(heard.has_changed().unwrap());
+        assert_eq!(Picks::open(&store, "a").totals(now()).len(), 1);
+        heard.mark_unchanged();
+        picks.merge(&theirs, now());
+        assert!(!heard.has_changed().unwrap());
     }
 
     #[test]

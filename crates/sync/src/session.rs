@@ -152,9 +152,9 @@ impl Session {
                 self.theirs = version;
                 Ok(self.flush(graph, now)?.into_iter().collect())
             }
-            // Presence is a device's business, not a session's: the caller
-            // routes it between connections.
-            Message::Presence(_) => Ok(Vec::new()),
+            // Presence and habits are a device's business, not a session's:
+            // the caller routes them between connections.
+            Message::Presence(_) | Message::Habits(_) => Ok(Vec::new()),
             Message::Updates(_) | Message::Snapshot(_) if self.state == State::Starting => {
                 Err(Error::UpdatesBeforeHello)
             }

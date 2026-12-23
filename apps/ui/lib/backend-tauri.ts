@@ -84,7 +84,7 @@ export const tauriBackend: Backend = {
     await invoke('subscribe_status', { channel });
   },
   async pick(pick) {
-    await invoke('pick', { pick });
+    await invoke('pick', { page, pick });
   },
   async subscribePicked(onPicked) {
     const channel = new Channel<Picked>();

@@ -217,6 +217,7 @@ impl Session {
         let device = store.key()?.public().to_string();
         let picks = Arc::new(Picks::open(&store, device.as_str()));
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), device);
+        peer.set_picks(Arc::clone(&picks));
         Ok(Self {
             picks,
             store: store.with_contents(quiddity_node::store::Contents::Kept),

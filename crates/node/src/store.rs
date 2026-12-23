@@ -473,19 +473,23 @@ impl Store {
     }
 
     /// The lock's file: beside the graph's file as it is really called, so that
-    /// a path through a symlink, to the file or to its directory, is locked as
-    /// the path it stands for is. A graph yet to be made has no file to resolve,
-    /// so its directory is.
+    /// a path through a symlink is locked as the path it stands for is.
     fn lock_path(&self) -> io::Result<PathBuf> {
+        Ok(with_suffix(&self.real_file()?, ".lock"))
+    }
+
+    /// The graph's file as it is really called, where a symlink leads to it or
+    /// to its directory: one name for what is kept beside it, however the graph
+    /// is reached. A graph yet to be made has no file to resolve, so its
+    /// directory is.
+    pub(crate) fn real_file(&self) -> io::Result<PathBuf> {
         let file = self.file();
-        let real = match fs::canonicalize(&file) {
-            Ok(real) => real,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        match fs::canonicalize(&file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(
                 fs::canonicalize(self.folder())?.join(file.file_name().unwrap_or(FILE.as_ref()))
-            }
-            Err(e) => return Err(e),
-        };
-        Ok(with_suffix(&real, ".lock"))
+            ),
+            real => real,
+        }
     }
 
     /// The graph the file holds, as a replica with a new node ID.
@@ -946,8 +950,9 @@ impl Store {
                 }
             }
             // SQLite pairs a journal with its file by name, so one left beside
-            // the new file would be rolled back into it: they go together.
-            for suffix in ["", "-journal", "-wal", "-shm"] {
+            // the new file would be rolled back into it: they go together. So do
+            // the picks, which would be shared with the new graph's devices.
+            for suffix in ["", "-journal", "-wal", "-shm", ".picks"] {
                 let from = with_suffix(&self.file(), suffix);
                 let to = with_suffix(&self.file(), &format!(".damaged-{stamp}{suffix}"));
                 match fs::rename(&from, &to) {
@@ -1938,6 +1943,20 @@ mod tests {
         assert!(matches!(store_at(&link).load(), Err(StoreError::InUse(_))));
     }
 
+    /// Only a file that isn't there is one yet to be made.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_resolved_has_no_real_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        assert_eq!(
+            store.real_file().unwrap(),
+            fs::canonicalize(tmp.path()).unwrap().join(FILE)
+        );
+        symlink(store.file(), store.file()).unwrap();
+        assert!(store.real_file().is_err());
+    }
+
     /// Setting a graph aside moves a symlink and not what it leads to, so the
     /// graph made in its place is another file, and is locked as one.
     #[cfg(unix)]
@@ -2216,6 +2235,7 @@ mod tests {
         // Opening the file for real is SQLite's to do as it likes with a
         // journal, so the journal is put there after.
         fs::write(tmp.path().join(format!("{FILE}-journal")), b"a hot journal").unwrap();
+        fs::write(tmp.path().join(format!("{FILE}.picks")), b"some picks").unwrap();
 
         let moved = store.set_aside().unwrap();
         assert_eq!(moved.len(), 1);
@@ -2226,6 +2246,10 @@ mod tests {
         let journal = format!("{}-journal", moved[0].display());
         assert_eq!(fs::read(journal).unwrap(), b"a hot journal");
         assert!(!tmp.path().join(format!("{FILE}-journal")).exists());
+        // Nor do the new graph's devices hear what was picked in the old one.
+        let picks = format!("{}.picks", moved[0].display());
+        assert_eq!(fs::read(picks).unwrap(), b"some picks");
+        assert!(!tmp.path().join(format!("{FILE}.picks")).exists());
 
         store.init(false).unwrap();
         store.load().unwrap();

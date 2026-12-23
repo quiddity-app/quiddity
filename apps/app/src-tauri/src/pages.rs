@@ -6,7 +6,7 @@
 //! app then makes it send them all (`leaving.rs`). They belong to the graph
 //! they were made in, which goes on running in the background (`process.rs`),
 //! and not to the one shown now: so a page names itself when it loads the
-//! graph and with each push, and the push goes to the graph it loaded.
+//! graph, with each push and with each pick, which go to the graph it loaded.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use tauri::http::HeaderMap;
 
 use crate::process;
-use crate::session::{Error, Session};
+use crate::session::{Error, Pick, Session};
 
 /// The directory of the graph each page loaded, by the name the page gave.
 /// Pages that have gone stay in it: there is one more for each reload, which
@@ -37,6 +37,12 @@ impl Pages {
     pub fn push(&self, headers: &HeaderMap, updates: &[u8], shown: &Session) -> Result<(), Error> {
         let (page, typed) = said_of(headers);
         self.session(page, shown)?.apply(updates, &typed)
+    }
+
+    /// Counts what the person picked in the graph `page` loaded, given the
+    /// session that is shown.
+    pub fn pick(&self, page: &str, pick: Pick, shown: &Session) -> Result<(), Error> {
+        self.session(page, shown)?.pick(pick)
     }
 
     /// The session for the graph `page` loaded, given the one that is shown.
@@ -119,6 +125,13 @@ mod tests {
         let name = |session: &Session| session.peer().graph().entity_name(made).ok();
         assert_eq!(name(&old).as_deref(), Some("Made in the old graph"));
         assert_eq!(name(&new), None);
+        let pick = Pick {
+            entity: None,
+            qualifiers: vec!["class".to_owned()],
+        };
+        pages.pick("before", pick, &new).unwrap();
+        assert_eq!(old.picked().qualifiers.len(), 1);
+        assert!(new.picked().qualifiers.is_empty());
         pages.loaded("after".to_owned(), &new);
         assert_eq!(dir(&pages.session("after", &new).unwrap()), dir(&new));
 

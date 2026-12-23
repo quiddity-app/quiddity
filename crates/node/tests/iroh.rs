@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,8 +12,12 @@ use iroh::endpoint::{Connection, presets};
 use iroh::protocol::Router;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
+use jiff::Timestamp;
 use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, ensure_journal};
 use quiddity_node::events::Level;
+use quiddity_node::keyring::Keyring;
+use quiddity_node::picks::{Choice, Picks};
+use quiddity_node::store::Store;
 use quiddity_node::{ALPN, Allowed, ConnectedDevice, Peer, SyncState};
 use quiddity_sync::{Message, Session, write_frame};
 
@@ -560,6 +565,62 @@ async fn presence_reaches_devices_through_a_node_and_goes_with_them() {
     tasks[1].abort();
     node_router.shutdown().await.unwrap();
     laptop_router.shutdown().await.unwrap();
+}
+
+/// Picks for the device `name`, kept in `dir`, that `peer` shares.
+fn picks_of(peer: &Peer, dir: &Path) -> Arc<Picks> {
+    let store = Store::new(dir, Keyring::new(dir.join("keys")));
+    let picks = Arc::new(Picks::open(&store, peer.device()));
+    peer.set_picks(Arc::clone(&picks));
+    picks
+}
+
+/// What is picked on one device counts on another that is never on at the same
+/// time, through a node that is, and at once when both are connected.
+#[tokio::test]
+async fn picks_reach_devices_through_a_node() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
+    let phone = Peer::new(Graph::blank(), Allowed::Any, id("phone"));
+    let laptop = Peer::new(Graph::blank(), Allowed::Any, id("laptop"));
+    let held = picks_of(&node, dirs[0].path());
+    let on_phone = picks_of(&phone, dirs[1].path());
+    let on_laptop = picks_of(&laptop, dirs[2].path());
+    let (node_router, node_addr) = listen(&node).await;
+    let (phone_router, _) = listen(&phone).await;
+    let (laptop_router, _) = listen(&laptop).await;
+    let class = Choice::qualifier("class");
+    let count = |picks: &Picks| {
+        let totals = picks.totals(Timestamp::now());
+        totals.get(&class).copied().unwrap_or(0.0)
+    };
+
+    on_phone.pick([class.clone()], Timestamp::now());
+    let idle = Some(Duration::from_millis(500));
+    let once = phone.connect(phone_router.endpoint(), node_addr.clone(), idle);
+    once.await.unwrap();
+    assert!(count(&held) > 0.9);
+    let once = laptop.connect(laptop_router.endpoint(), node_addr.clone(), idle);
+    once.await.unwrap();
+    assert!(count(&on_laptop) > 0.9);
+
+    let mut tasks = Vec::new();
+    for (peer, router) in [(&phone, &phone_router), (&laptop, &laptop_router)] {
+        let (peer, endpoint, addr) = (peer.clone(), router.endpoint().clone(), node_addr.clone());
+        tasks.push(tokio::spawn(async move {
+            peer.connect(&endpoint, addr, None).await
+        }));
+    }
+    eventually("both to connect", || node.connected_devices().len() == 2).await;
+    on_laptop.pick([class.clone()], Timestamp::now());
+    eventually("the phone to hear of it", || count(&on_phone) > 1.9).await;
+
+    for task in tasks {
+        task.abort();
+    }
+    for router in [node_router, phone_router, laptop_router] {
+        router.shutdown().await.unwrap();
+    }
 }
 
 /// Devices that dial each other at once have two connections. Presence
