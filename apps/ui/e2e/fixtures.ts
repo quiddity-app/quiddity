@@ -36,6 +36,8 @@ declare global {
   interface Window {
     __quiddityRemote?: {
       createEntity(name: string): void;
+      /** Another device makes an entity, and the page never hears of it. */
+      createUnsent(name: string): void;
       /** Another device deletes the block with this text from a page. */
       deleteBlock(page: string, text: string): void;
       /** A file another device has added to a page, whose bytes this one doesn't have. */

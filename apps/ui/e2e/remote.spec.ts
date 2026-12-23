@@ -1,13 +1,21 @@
 import { expect, test, editBlock, mainBlocks, openEntity } from './fixtures';
 
-test('changes from another device appear without reloading', async ({
-  page,
-}) => {
+import type { Page } from '@playwright/test';
+
+/** Opens the list of every entity, and waits for the graph to be in it. */
+async function openAll(page: Page) {
   await page.goto('/all/');
   const main = page.locator('main');
   await expect(
     main.getByRole('link', { name: 'Quiddity', exact: true }).first(),
   ).toBeVisible();
+  return main;
+}
+
+test('changes from another device appear without reloading', async ({
+  page,
+}) => {
+  const main = await openAll(page);
   const arrived = main.getByRole('link', {
     name: 'From another device',
     exact: true,
@@ -65,4 +73,19 @@ test('typing in a block another device has deleted shows what the graph has, and
   ).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect(await mainBlocks(page)).toEqual(['Notes on loro and other CRDTs']);
+});
+
+test('changes that rest on some that never arrived are asked for again', async ({
+  page,
+}) => {
+  const main = await openAll(page);
+  await page.evaluate(() => {
+    window.__quiddityRemote!.createUnsent('Lost on the way');
+    window.__quiddityRemote!.createEntity('Sent after it');
+  });
+  for (const name of ['Lost on the way', 'Sent after it']) {
+    await expect(
+      main.getByRole('link', { name, exact: true }).first(),
+    ).toBeVisible();
+  }
 });

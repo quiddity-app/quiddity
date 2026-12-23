@@ -48,8 +48,13 @@ export interface Backend {
    * network don't have it. */
   networkChanged?(): Promise<void>;
   /** Calls `onUpdates` with what other devices change, for as long as the
-   * page lives. Backends with no other devices don't have it. */
-  subscribe?(onUpdates: (updates: Uint8Array) => void): Promise<void>;
+   * page lives or until it is called again. `have` is the version the page is
+   * at, and what it lacks is sent first. Backends with no other devices don't
+   * have it. */
+  subscribe?(
+    onUpdates: (updates: Uint8Array) => void,
+    have: Uint8Array,
+  ): Promise<void>;
   /** Calls `onStatus` with how this device stands with the others, now and
    * each time that changes. Backends with nothing to sync with don't have it. */
   subscribeStatus?(onStatus: (details: SyncDetails) => void): Promise<void>;
@@ -486,13 +491,37 @@ export class Graph {
    * Views are told at once, as for any change that isn't typing. They are not
    * pushed back: the shell has them. */
   receive(updates: Uint8Array) {
-    const brought = this.replica.import(updates);
+    let brought: Uint8Array;
+    try {
+      brought = this.replica.import(updates);
+    } catch (error) {
+      // They rest on something that never got here, and so would all that
+      // follow. The shell counts what it sends as received, so it has to be
+      // told what is here to send the rest again.
+      console.warn("Couldn't take changes from the shell; asking again", error);
+      this.listenTimer ??= setTimeout(() => {
+        this.listenTimer = undefined;
+        this.listen();
+      }, RETRY_MS);
+      return;
+    }
     // The shell has these: sending from before them would send them back,
     // and a replica that joined a compacted graph has no history to send.
     this.pushed = mergeVersions(this.pushed, brought);
     this.begin();
     this.invalidate();
     this.notify();
+  }
+
+  private listenTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Asks for what other devices change, from what this replica has on. */
+  listen() {
+    this.backend
+      .subscribe?.((updates) => this.receive(updates), this.replica.version())
+      .catch((error) =>
+        console.error("Couldn't listen for other devices", error),
+      );
   }
 
   private begun = false;
@@ -886,11 +915,7 @@ export function bootGraph(): Promise<Graph> {
     ]);
     const graph = new Graph(new Replica(snapshot), backend);
     // Before today's page is made, so nothing that arrives is missed.
-    backend
-      .subscribe?.((updates) => graph.receive(updates))
-      .catch((error) =>
-        console.error("Couldn't listen for other devices", error),
-      );
+    graph.listen();
     backend
       .subscribeStatus?.((status) => graph.setStatus(status))
       .catch((error) =>
