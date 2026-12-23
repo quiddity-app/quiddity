@@ -24,6 +24,7 @@ import { Search } from '@/components/search';
 import { SyncIndicator } from '@/components/sync-indicator';
 import { Shell } from '@/components/shell';
 import { StartupStatus } from '@/components/startup-status';
+import { StepNotice } from '@/components/step-notice';
 import { TitlebarOverlay } from '@/components/titlebar-overlay';
 import { UndoKeys } from '@/components/undo-keys';
 import { UnsavedNotice } from '@/components/unsaved-notice';
@@ -88,6 +89,9 @@ export default function RootLayout({
           actions={
             <ClientOnly>
               {/* Each waits alone: search takes Ctrl-K before the graph has loaded. */}
+              <Suspense fallback={null}>
+                <StepNotice />
+              </Suspense>
               <UpdateNotice />
               <Suspense fallback={null}>
                 <UnsavedNotice />

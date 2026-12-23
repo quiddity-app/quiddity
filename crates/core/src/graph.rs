@@ -1,14 +1,15 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
+use loro::event::Diff;
 use loro::{
     Container, ContainerID, ContainerType, ExportMode, Frontiers, ID, Index, LoroDoc, LoroText,
-    LoroTree, LoroValue, TreeID, TreeParentId, UndoManager, UpdateOptions, ValueOrContainer,
-    VersionVector,
+    LoroTree, LoroValue, TreeExternalDiff, TreeID, TreeParentId, UndoManager, UpdateOptions,
+    ValueOrContainer, VersionVector,
 };
 
 use crate::syntax::nfc;
@@ -527,6 +528,40 @@ impl Graph {
         self.undoer().as_mut().map_or(Ok(false), |u| Ok(u.redo()?))
     }
 
+    /// The entities, of those there are now, that something in has changed
+    /// since `before`: text edited, or blocks made, moved or deleted. What an
+    /// undo changed, say, which may be nowhere near what is being looked at.
+    pub fn entities_changed_since(&self, before: &Version) -> Result<BTreeSet<BlockId>> {
+        self.commit();
+        let frontiers = self.doc.vv_to_frontiers(&before.0);
+        let mut blocks = BTreeSet::new();
+        for (container, diff) in self
+            .doc
+            .diff(&frontiers, &self.doc.state_frontiers())?
+            .iter()
+        {
+            blocks.extend(self.block_with_text(container));
+            let Diff::Tree(tree) = diff else {
+                continue;
+            };
+            for item in &tree.diff {
+                blocks.insert(BlockId(item.target));
+                // Where a block went from has changed too.
+                if let TreeExternalDiff::Move { old_parent, .. }
+                | TreeExternalDiff::Delete { old_parent, .. } = &item.action
+                    && let TreeParentId::Node(parent) = old_parent
+                {
+                    blocks.insert(BlockId(*parent));
+                }
+            }
+        }
+        Ok(blocks
+            .into_iter()
+            .filter(|&block| self.contains(block))
+            .map(|block| self.entity_of(block))
+            .collect())
+    }
+
     /// Forgets everything that could be undone or redone.
     pub fn clear_undo(&self) {
         self.commit();
@@ -977,6 +1012,47 @@ mod tests {
         assert!(graph.undo()?);
         assert_eq!(graph.text(block)?, "their one");
         assert!(!graph.undo()?, "theirs is not ours to undo");
+        Ok(())
+    }
+
+    /// Whatever kind of step it was, the entities it was in are the ones that
+    /// changed, unless they have gone with it.
+    #[test]
+    fn what_a_step_changed_is_the_entities_it_was_in() -> Result<()> {
+        let (graph, block) = undoable()?;
+        let page = graph.entity_of(block);
+        let other = graph.create_block(None, None, "Other")?;
+        let there = graph.create_block(Some(other), None, "there")?;
+        graph.commit();
+        let changed = |edit: &dyn Fn() -> Result<()>| -> Result<[Vec<BlockId>; 2]> {
+            let mut before = graph.version();
+            edit()?;
+            let done = graph.entities_changed_since(&before)?;
+            before = graph.version();
+            assert!(graph.undo()?);
+            let undone = graph.entities_changed_since(&before)?;
+            Ok([done, undone].map(|ids| ids.into_iter().collect()))
+        };
+        let both = [vec![page, other], vec![page, other]];
+        let one = |id| [vec![id], vec![id]];
+        assert_eq!(changed(&|| graph.set_text(block, "x"))?, one(page));
+        assert_eq!(changed(&|| graph.set_text(other, "x"))?, one(other));
+        assert_eq!(changed(&|| graph.delete_block(there))?, one(other));
+        assert_eq!(
+            changed(&|| graph.create_block(Some(page), None, "new").map(drop))?,
+            one(page)
+        );
+        assert_eq!(
+            changed(&|| graph.move_block(there, Some(page), None))?,
+            both
+        );
+        // Gone, and then back.
+        assert_eq!(
+            changed(&|| graph.delete_block(other))?,
+            [vec![], vec![other]]
+        );
+        let now = graph.version();
+        assert!(graph.entities_changed_since(&now)?.is_empty());
         Ok(())
     }
 

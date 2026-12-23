@@ -159,12 +159,16 @@ function BlockRow({
 export function Outline({
   blocks,
   links,
+  shows,
 }: Readonly<{
   blocks: Block[];
   links: Record<string, ResolvedLink>;
+  /** The entity these are all the blocks of, if they are one's: it is marked,
+   * so that it can be told whether an entity is on show (`step-notice.tsx`). */
+  shows?: EntityId;
 }>) {
   return (
-    <ul className="space-y-1">
+    <ul className="space-y-1" data-entity={shows}>
       {blocks.map((block) => (
         <BlockRow key={block.id} block={block} links={links} />
       ))}
@@ -178,6 +182,7 @@ export function EntityBody({ id }: Readonly<{ id: EntityId }>) {
   return (
     <EditableOutline
       entityId={id}
+      shows={entity.id}
       blocks={entity.blocks}
       links={entity.links}
     />

@@ -89,6 +89,21 @@ test("undo is the graph's: it reaches an edit made on another page", async ({
   await clickAway(page);
   await page.keyboard.press('Control+z');
   await expect(readingList).toHaveCount(0);
+  // It isn't the page being looked at, so what changed is said.
+  const said = page.getByRole('status').filter({ hasText: 'a change to' });
+  await expect(said).toHaveText('Undid a change to Reading list');
+  await page.keyboard.press('Control+y');
+  await expect(said).toHaveText('Redid a change to Reading list');
+  await said.getByRole('link', { name: 'Reading list' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Reading list', level: 1 }),
+  ).toBeVisible();
+  await expect(said).toHaveCount(0);
+  // Here it shows for itself.
+  await clickAway(page);
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => mainBlocks(page)).toContain(DDIA);
+  await expect(said).toHaveCount(0);
 });
 
 test("starting up leaves nothing to undo: today's page stays", async ({

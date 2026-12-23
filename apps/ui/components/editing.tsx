@@ -79,8 +79,11 @@ export function EditableOutline({
   blocks,
   links,
   extent = 'whole',
+  shows,
 }: Readonly<{
   entityId: EntityId;
+  /** As `Outline` takes it. */
+  shows?: EntityId;
   blocks: Block[];
   links: Record<string, ResolvedLink>;
   extent?: Extent;
@@ -251,7 +254,7 @@ export function EditableOutline({
   );
   return (
     <EditingContext.Provider value={editing}>
-      <Outline blocks={blocks} links={links} />
+      <Outline blocks={blocks} links={links} shows={shows} />
       <EditToolbar />
       {extent === 'whole' && (
         <>

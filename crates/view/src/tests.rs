@@ -1,7 +1,7 @@
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan};
 use quiddity_core::syntax::{Link, Value};
-use quiddity_core::{BlockId, Graph};
+use quiddity_core::{BlockId, Graph, Version};
 
 use super::*;
 
@@ -907,6 +907,40 @@ mod blocks_together {
             .into_iter()
             .map(|(depth, text)| format!("{depth}:{text}"))
             .collect()
+    }
+
+    #[test]
+    fn what_changed_is_named_once_however_many_blocks_it_was_in() {
+        let (v, page, ids) = undoable(&["a", "b"]);
+        let changed = |before: &Version| v.changed_since(before).unwrap();
+        let before = v.graph().version();
+        v.delete_blocks(&ids).unwrap();
+        let on_page = [v.entity_ref(v.block_id(&page).unwrap()).unwrap()];
+        assert_eq!(changed(&before), on_page);
+
+        let before = v.graph().version();
+        assert!(v.undo().unwrap());
+        assert_eq!(changed(&before), on_page);
+        assert_eq!(changed(&v.graph().version()), []);
+    }
+
+    /// Two entities with one name read as one, so that is the one to name.
+    #[test]
+    fn what_changed_in_a_duplicate_is_named_as_what_it_reads_as() {
+        let v = View::new(Graph::new()).unwrap();
+        let day = "2026-10-26".parse().unwrap();
+        let ids = [(); 2].map(|()| quiddity_core::create_journal(v.graph(), day).unwrap());
+        v.graph().commit();
+        let before = v.graph().version();
+        for id in ids {
+            v.create_block(&id.to_string(), None, "x").unwrap();
+        }
+        let first = v.index().unwrap().canonical(ids[1]);
+        assert_eq!(first, v.index().unwrap().canonical(ids[0]));
+        assert_eq!(
+            v.changed_since(&before).unwrap(),
+            [v.entity_ref(first).unwrap()]
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 	- `splice_text` opens a group, so a burst of typing is one step until typing pauses, about 800 ms.
 	- Every other edit calls `structural()` first, which ends the burst. A new edit that forgets would be merged into the typing before it.
 - UI: Ctrl/Cmd-Z and Ctrl/Cmd-Shift-Z work whichever block has the focus, or none. [[Editing]]
+	- A step undone or redone on an entity that isn't showing, in the main pane or at the side, is said at the top: "Undid a change to" it, with a link, until the next edit or for 15 seconds. Undo reaches back through every page edited since the app started, so without that an edit made long ago could go with nothing to see. Undoing the making of an entity says nothing, as there is nothing left to link to.
 - Things worth knowing
 	- Since Loro 1.21 a deleted block comes back under its old id when its deletion is undone (before, it was a new block and the old id was dead). The editor still treats a dead id as the end of editing, since another device can delete a block for good.
 	- What the app does itself, such as creating today's journal, is not on the stack.
