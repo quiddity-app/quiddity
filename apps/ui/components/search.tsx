@@ -9,10 +9,12 @@ import { useView } from './use-view';
 import { Button, Kbd, sectionHeading } from './ui';
 
 import type { Facet, Hit } from '@/lib/search/facet';
+import type { EntityId } from '@/lib/model';
 
 import { text } from '@/lib/search/text';
 import { titles } from '@/lib/search/titles';
 import { useSearch } from '@/lib/search/use-search';
+import { useGraph } from '@/lib/use-graph';
 
 /** The sections of the panel, in order. New kinds of search are added here. */
 const facets: Facet[] = [titles, text];
@@ -70,6 +72,24 @@ interface Row {
   hit: Hit | null;
 }
 
+/** A name as it is compared, near enough to say whether a hit has it. */
+const folded = (name: string) =>
+  name.normalize('NFC').toLowerCase().replaceAll(/\s+/g, ' ').trim();
+
+/** The hits that are entities called `name`, by title or alias, not counting
+ * a name that is only linked to (`~name`): making that one is what makes it real. */
+const called = (name: string, rows: Row[]) =>
+  rows.filter(
+    ({ facet, hit }) =>
+      facet === titles &&
+      hit?.target.kind === 'entity' &&
+      !hit.target.id.startsWith('~') &&
+      folded(hit.label) === folded(name),
+  );
+
+/** A day has one page, its journal, so there is no making another. */
+const isDay = (name: string) => /^\d{4}-\d{2}-\d{2}$/.test(name);
+
 /** `label` with the runs in `ranges` marked. */
 function Highlighted({ hit }: Readonly<{ hit: Hit }>) {
   const parts: ReactNode[] = [];
@@ -93,7 +113,11 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
   const router = useRouter();
   const view = useView();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const graph = useGraph();
+  // The row that is highlighted. The offer to create is only ever highlighted
+  // by being chosen, never by default or by the rows above it going, so that
+  // Enter pressed before the results arrive can't make an entity.
+  const [active, setActive] = useState<number | 'create'>(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -106,10 +130,21 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
       return { facet, rows: more ? [...rows, { facet, hit: null }] : rows };
     });
   const flat = groups.flatMap((g) => g.rows);
-  const current = Math.min(active, flat.length - 1);
+  const name = query.trim();
+  // An edit to a replica that has joined no graph would stop it joining one.
+  const offersCreate = name !== '' && !isDay(name) && !graph.isBlank();
+  const count = flat.length + (offersCreate ? 1 : 0);
+  const creating = offersCreate && active === 'create';
+  const chosen = active === 'create' ? 0 : active;
+  const current = creating ? flat.length : Math.min(chosen, flat.length - 1);
+  const createId = `${id}-create`;
   // A hit's has its key after a second dash, so no hit can have this one's.
   const optionId = ({ facet, hit }: Row) =>
     hit ? `${id}-${facet.id}-${hit.key}` : `${id}-${facet.id}`;
+
+  const row = flat[current];
+  const highlighted = row && optionId(row);
+  const activeId = creating ? createId : highlighted;
 
   // The panel takes the focus, and gives it back to where it came from.
   useEffect(() => {
@@ -122,6 +157,17 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
     };
   }, []);
 
+  const open = (entity: EntityId, side: boolean) => {
+    // Not a link, so `Home` wouldn't know it was chosen before its redirect.
+    noteFollowed();
+    router.push(side ? view.toSide(entity) : view.toMain(entity));
+  };
+
+  const create = (side: boolean) => {
+    onClose();
+    open(graph.createEntity(name), side);
+  };
+
   const choose = ({ facet, hit }: Row, side: boolean) => {
     if (!hit) {
       // The first of the new hits takes this row's place, and so the highlight.
@@ -132,12 +178,24 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
     if (hit.target.kind === 'run') {
       hit.target.run();
     } else {
-      // Not a link, so `Home` wouldn't know it was chosen before its redirect.
-      noteFollowed();
-      router.push(
-        side ? view.toSide(hit.target.id) : view.toMain(hit.target.id),
-      );
+      open(hit.target.id, side);
     }
+  };
+
+  /** Moves the highlight a row down or up, round the ends. */
+  const move = (step: 1 | -1) => {
+    if (count === 0) {
+      return;
+    }
+    // With nothing highlighted, down goes to the first row and up to the last.
+    const from = current < 0 && step < 0 ? 0 : current;
+    const next = (from + step + count) % count;
+    setActive(next === flat.length ? 'create' : next);
+    // Only for the keys: under the pointer, scrolling would move another
+    // row beneath it, and that one would be highlighted and scrolled to.
+    list.current
+      ?.querySelectorAll('[role="option"]')
+      [next]?.scrollIntoView({ block: 'nearest' });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -146,17 +204,10 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
       onClose();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const n = flat.length;
-      if (n) {
-        const next =
-          (Math.max(current, 0) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
-        setActive(next);
-        // Only for the keys: under the pointer, scrolling would move another
-        // row beneath it, and that one would be highlighted and scrolled to.
-        list.current
-          ?.querySelectorAll('[role="option"]')
-          [next]?.scrollIntoView({ block: 'nearest' });
-      }
+      move(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter' && creating) {
+      e.preventDefault();
+      create(e.shiftKey);
     } else if (e.key === 'Enter' && flat[current]) {
       e.preventDefault();
       choose(flat[current], e.shiftKey);
@@ -183,9 +234,7 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
           role="combobox"
           aria-expanded
           aria-controls={`${id}-results`}
-          aria-activedescendant={
-            flat[current] ? optionId(flat[current]) : undefined
-          }
+          aria-activedescendant={activeId}
           aria-label="Search"
           placeholder="Search"
           autoComplete="off"
@@ -254,6 +303,35 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
               })}
             </section>
           ))}
+          {offersCreate && (
+            <div className="border-t border-border px-2 py-2">
+              <div
+                id={createId}
+                role="option"
+                aria-selected={creating}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                onMouseMove={() => {
+                  setActive('create');
+                }}
+                onClick={(e) => {
+                  create(e.shiftKey);
+                }}
+                className={`cursor-pointer truncate rounded px-2 py-1 text-sm coarse:py-3 ${
+                  creating ? 'bg-surface-hover' : ''
+                }`}
+              >
+                Create entity “{name}”
+                {called(name, flat).length > 0 && (
+                  <div className="whitespace-normal text-xs text-ink-muted">
+                    Separate from the one already called this. Links to the name
+                    will ask which is meant.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
         <p className="border-t border-border px-4 py-1.5 text-xs text-ink-muted">
           ↑↓ to move · Enter to open · Shift-Enter to open at the side · Esc to

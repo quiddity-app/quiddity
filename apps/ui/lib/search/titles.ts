@@ -8,7 +8,7 @@ export const titles: Facet = {
     const seen = new Set<string>();
     return graph
       .searchTitles(query, limit)
-      .flatMap(({ entity, score, ranges, alias }) => {
+      .flatMap(({ entity, score, ranges, alias, qualifiers }) => {
         // An entity is a hit once for each of its names that matches. The
         // search offers a name once for each way to tell it from others of
         // its name, which choosing a page has no use for: the first is kept.
@@ -22,7 +22,11 @@ export const titles: Facet = {
             key,
             // The ranges are in the alias when it was what matched.
             label: alias ?? entity.title,
-            detail: alias === null ? undefined : `Also called ${entity.title}`,
+            // What tells it from others of the name, or else they would look the same.
+            detail:
+              alias === null
+                ? qualifiers || undefined
+                : `Also called ${entity.title}`,
             ranges,
             score,
             target: { kind: 'entity' as const, id: entity.id },
