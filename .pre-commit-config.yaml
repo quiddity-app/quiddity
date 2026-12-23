@@ -1,7 +1,9 @@
 exclude: ^(fuzz/seeds/|pnpm-lock\.yaml$)
 repos:
 - repo: https://github.com/andrewaylett/pre-commit-hooks
-  rev: v0.9.0
+  # Unreleased: stops init-hooks adding jactionlint (andrewaylett/pre-commit-hooks
+  # PR 1599). Go back to a release tag once there is one.
+  rev: 1a161c283f7ec92d68615105c1659f0aa06a0c7e
   hooks:
   - id: init-hooks
 - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -32,10 +34,6 @@ repos:
   - id: editorconfig-checker
     exclude_types:
     - rust
-- repo: https://github.com/jdx/jactionlint
-  rev: v2.7.2
-  hooks:
-  - id: jactionlint
 - repo: https://github.com/python-jsonschema/check-jsonschema
   rev: 0.40.0
   hooks:

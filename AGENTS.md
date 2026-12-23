@@ -143,7 +143,7 @@ sends a mutant into a loop, check for the fast failure first.
   version `crates/wasm` pins (`mise install` gets both). Browser tests need
   Playwright's Chromium: see [apps/ui](apps/ui/AGENTS.md).
 - `mise install` leaves out the tools marked `lazy` in `mise.toml` (Node,
-  pnpm, `jj`, `pinact`, `jactionlint`, `shellcheck`): they are installed the
+  pnpm, `jj`, `pinact`, `shellcheck`): they are installed the
   first time you run one, or all at once by `mise install --include-lazy`. The
   Cargo extensions (`cargo mutants`, `cargo fuzz`, `cargo llvm-cov`) are installed
   by default, so they can't be lazy: mbx hides mise's shims from the subcommands
