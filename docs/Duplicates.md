@@ -9,6 +9,11 @@ alias:: merging
 	- A line that disagrees with one already there, such as a second `weather::`, is moved too, not chosen between. Choosing which copy to keep by when it was made, rather than by ID, is planned, not built.
 - A graph from before that may hold pages that were merged by mistake. The **Consistency check** in Settings lists the pages whose `##journal` line names a day they aren't named for. Nothing moves blocks back: the pages are visible again and flagged, and blocks that were moved stay where they are, which only you can judge. Repair is planned, not built. [[Stats and debug]]
 - `quiddity-node serve` merges shortly after every change and tells the devices connected to it, so they needn't merge for themselves. [[quiddity-node]]
+- Two devices that each give an entity its first property while apart leave it with two properties blocks, one after the other, and only the first is read. [[Entity]]
+	- The lines of the second are moved into the first, and a line both have is kept once. The emptied block stays, since the device that made it may still be writing in it; what it writes is moved in turn. Delete the block when it is no longer wanted.
+	- Only blocks made apart are joined, which the history says: a line of tags written under a properties block by someone who could see it is ordinary text. Once the history of the two blocks has been compacted away it can't be told, and they are left. [[Compaction]]
+	- As with journals, one device does it: one that speaks for the node that made the first block. It waits while anyone has either block open.
+	- The code is `join_properties_blocks` in [[quiddity-core]].
 - What it means elsewhere
 	- A link from a merged copy counts as a link from the one it was merged into, in [[All entities]] and the [[Graph view]].
 	- Exports leave out copies that have been fully merged: those whose properties block, `##` lines included, holds nothing the kept copy lacks, `##id` lines included, and which have no other blocks. Importing the same export twice makes two of everything except journals, which merge. [[Export and import]]

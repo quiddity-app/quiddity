@@ -6,8 +6,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use loro::{
-    Container, ContainerID, ContainerType, ExportMode, ID, Index, LoroDoc, LoroText, LoroTree,
-    LoroValue, TreeID, TreeParentId, UndoManager, UpdateOptions, ValueOrContainer, VersionVector,
+    Container, ContainerID, ContainerType, ExportMode, Frontiers, ID, Index, LoroDoc, LoroText,
+    LoroTree, LoroValue, TreeID, TreeParentId, UndoManager, UpdateOptions, ValueOrContainer,
+    VersionVector,
 };
 
 use crate::syntax::nfc;
@@ -352,6 +353,20 @@ impl Graph {
     /// it, or where it was compacted by [`Graph::shallow_snapshot`].
     pub fn history_start(&self) -> Version {
         Version(self.doc.shallow_since_vv().to_vv())
+    }
+
+    /// Whether two blocks were made apart: neither by a replica that had the
+    /// other. False if it can't be told, because the history that says so has
+    /// been compacted away.
+    pub fn made_apart(&self, a: BlockId, b: BlockId) -> bool {
+        let (a, b) = (a.0.id(), b.0.id());
+        // There is no version to be had for a block older than the history.
+        let knew = |of: ID, other: ID| {
+            self.doc
+                .frontiers_to_vv(&Frontiers::from_id(of))
+                .is_none_or(|had| had.includes_id(other))
+        };
+        !knew(a, b) && !knew(b, a)
     }
 
     /// Whether [`Graph::updates_since`] can bring a replica at `version` up

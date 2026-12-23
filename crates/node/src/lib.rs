@@ -48,7 +48,8 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
 use quiddity_core::{
-    AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, merge_duplicates,
+    AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, join_properties_blocks,
+    merge_duplicates,
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Message, Presence, Record, Session, State, write_frame,
@@ -1268,6 +1269,13 @@ impl Peer {
         self.presence().presence.watched(block)
     }
 
+    /// Whether anyone, on this device or another that is here, has `block`
+    /// open.
+    fn open(&self, block: &str) -> bool {
+        let state = self.presence();
+        state.presence.own().focus.contains(block) || state.presence.watched(block)
+    }
+
     /// The other devices that are here, and what they have open.
     #[must_use]
     pub fn present(&self) -> Vec<Record> {
@@ -1503,9 +1511,9 @@ impl Peer {
         Ok(moved)
     }
 
-    /// Merges duplicate entities that arrived from different devices, and
-    /// sends the merge on to connected devices. Returns whether anything
-    /// moved.
+    /// Merges duplicate entities, and joins the properties blocks of one
+    /// entity, that were made on different devices, and sends the merge on to
+    /// connected devices. Returns whether anything moved.
     fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
         let moved = {
@@ -1514,7 +1522,11 @@ impl Peer {
                 .merging
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            merge_duplicates(graph, &Index::build(graph)?, &graph.nodes_of(self.device()))? > 0
+            let mine = graph.nodes_of(self.device());
+            let joined = join_properties_blocks(graph, &graph.scan()?, &mine, |block| {
+                self.open(&block.to_string())
+            })?;
+            joined + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
         };
         if moved {
             debug!("merged duplicates");
@@ -2408,6 +2420,32 @@ mod tests {
 
     /// Tidying records what the device wrote as commits, claims its node, and
     /// has the graph saved once; with nothing new it does neither.
+    #[test]
+    fn properties_blocks_are_joined_once_nobody_is_in_them() {
+        let graph = Graph::new_as(NodeId::new(1));
+        let page = graph.create_entity("Page", &[]).unwrap();
+        let other = Graph::blank();
+        other.import(&graph.snapshot().unwrap()).unwrap();
+        let first = graph.create_block(Some(page), Some(0), "a:: 1").unwrap();
+        let second = other.create_block(Some(page), Some(0), "b:: 2").unwrap();
+        graph.import(&other.snapshot().unwrap()).unwrap();
+        let [first, second] = graph.children(page)[..] else {
+            panic!("{first} and {second} should both be there")
+        };
+        // Whichever Loro put first, this device speaks for its maker.
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        peer.record_history(&[other.node_id()]).unwrap();
+        for open in [first, second] {
+            peer.set_focus([open.to_string()]);
+            assert!(!peer.tidy().unwrap(), "someone is typing in it");
+        }
+        peer.set_focus(Vec::<String>::new());
+        assert!(peer.tidy().unwrap());
+        assert_eq!(peer.graph().text(second).unwrap(), "");
+        assert_eq!(peer.graph().entity_properties(page).unwrap().len(), 2);
+        assert!(!peer.tidy().unwrap(), "once");
+    }
+
     #[test]
     fn tidying_records_the_commits_of_what_the_device_wrote() {
         let peer = Peer::new(Graph::new(), Allowed::Any, "me");
