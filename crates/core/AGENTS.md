@@ -63,9 +63,12 @@ outline text format.
   stores them, and returns the blocks in document order with their parents.
   `scan_reusing` takes the text of blocks the caller already has and removes
   it from the map it is given, so the caller says which texts are still true.
-- `Index::from_scan` builds from that, and `Index::build` is `from_scan` of a
-  `scan`. `Index::entity_of(block)` is the entity a block is in, without asking
-  Loro. Parsing is cheap (23 ms for 38,000 blocks); don't cache it first.
+- `Index::from_scan` builds from that, and `Index::build` is that of a `scan`,
+  read as the graph's settings ask (`Reading::of`). **What changes how text is
+  read is a field of `Reading`**, handed to the build: nothing in it looks up a
+  setting, so an index and one built to check it can be read alike.
+  `Index::entity_of(block)` is the entity a block is in, without asking Loro.
+  Parsing is cheap (23 ms for 38,000 blocks); don't cache it first.
 - **`Index::update_text` brings the index up to date for one block's text
   changing, and says whether it could.** Only an ordinary block's backlinks
   depend on its text: names, properties, schemas and effective properties are

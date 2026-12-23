@@ -22,7 +22,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use quiddity_core::{BlockId, Graph, Index, ReadCache, Scanned, Settings, Version};
+use quiddity_core::{BlockId, Graph, Index, ReadCache, Reading, Scanned, Settings, Version};
 
 pub use actions::{KeySuggestion, LinkChoice};
 pub use audit::{
@@ -73,8 +73,8 @@ pub struct View {
     /// parses only the text that changed.
     reads: RefCell<ReadCache>,
     stale: Cell<bool>,
-    /// The formats the index was built with, from the graph's settings.
-    journal_aliases: RefCell<Vec<String>>,
+    /// How the index was read, by the graph's settings when it was built.
+    reading: RefCell<Reading>,
     /// Every block with its text, kept between revisions because reading it
     /// from Loro is the most expensive part of any whole-graph answer.
     corpus: RefCell<Corpus>,
@@ -181,7 +181,7 @@ impl View {
             graph,
             index: RefCell::default(),
             stale: Cell::new(true),
-            journal_aliases: RefCell::default(),
+            reading: RefCell::default(),
             corpus: RefCell::new(Corpus {
                 all: true,
                 ..Corpus::default()
@@ -387,12 +387,12 @@ impl View {
                 // Read only here: typing, which is most of what is asked,
                 // never changes a setting, and one that arrives by sync or
                 // import (`changed`) or is set here rescans.
-                *self.journal_aliases.borrow_mut() = self.journal_aliases();
+                *self.reading.borrow_mut() = Reading::of(&self.graph);
                 self.count(|w| w.index_builds += 1);
                 *index = Index::from_scan_with(
                     &corpus.blocks,
                     &mut self.reads.borrow_mut(),
-                    &self.journal_aliases.borrow(),
+                    &self.reading.borrow(),
                 );
             }
             self.stale.set(false);

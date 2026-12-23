@@ -289,13 +289,37 @@ pub struct Index {
     pub(crate) through: HashMap<(String, BlockId), Vec<BlockId>>,
 }
 
+/// How a graph's blocks are to be read, where there is a choice: what an
+/// index is built with besides the text. Building one looks up none of it, so
+/// what is chosen is settled in one place ([`Reading::of`]).
+///
+/// The default is to read what is written and nothing more.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// The formats a journal's day may be written in, besides its name, to
+    /// find it: as [`crate::journal::format_day`] reads them. Those names only
+    /// find the journal: they are not aliases it has and are not part of its
+    /// identity.
+    pub journal_aliases: Vec<String>,
+}
+
+impl Reading {
+    /// How `graph` asks to be read, by its settings.
+    #[must_use]
+    pub fn of(graph: &Graph) -> Self {
+        Self {
+            journal_aliases: graph.settings().journal_aliases.unwrap_or_default(),
+        }
+    }
+}
+
 impl Index {
+    /// An index of `graph` as it is now, read as it asks to be.
     pub fn build(graph: &Graph) -> Result<Self> {
-        let formats = graph.settings().journal_aliases.unwrap_or_default();
         Ok(Self::from_scan_with(
             &graph.scan()?,
             &mut ReadCache::default(),
-            &formats,
+            &Reading::of(graph),
         ))
     }
 
@@ -311,19 +335,12 @@ impl Index {
     /// already parsed, and leaving it holding what this build read.
     #[must_use]
     pub fn from_scan_cached(blocks: &[Scanned], cache: &mut ReadCache) -> Self {
-        Self::from_scan_with(blocks, cache, &[])
+        Self::from_scan_with(blocks, cache, &Reading::default())
     }
 
-    /// [`Index::from_scan_cached`], with every journal answering also to its
-    /// day written in each of `journal_aliases` (formats as
-    /// [`crate::journal::format_day`] reads them). Those names only find the
-    /// journal: they are not aliases it has and are not part of its identity.
+    /// [`Index::from_scan_cached`], read as `reading` says.
     #[must_use]
-    pub fn from_scan_with(
-        blocks: &[Scanned],
-        cache: &mut ReadCache,
-        journal_aliases: &[String],
-    ) -> Self {
+    pub fn from_scan_with(blocks: &[Scanned], cache: &mut ReadCache, reading: &Reading) -> Self {
         cache.start();
         let mut index = Self::default();
         index.read_entities(blocks, cache);
@@ -334,7 +351,7 @@ impl Index {
         // Before the links are read: which bare text is a link depends on
         // each property's type.
         index.read_schemas();
-        index.add_journal_aliases(journal_aliases);
+        index.add_journal_aliases(&reading.journal_aliases);
 
         let mut references = Vec::new();
         // Properties blocks and their entities, for the days that recur.
@@ -1197,11 +1214,11 @@ mod tests {
 
     /// An index of `graph` in which journals answer to `formats` too.
     fn with_formats(graph: &Graph, formats: &[&str]) -> Result<Index> {
-        let formats: Vec<String> = formats.iter().map(|f| (*f).to_owned()).collect();
+        let journal_aliases = formats.iter().map(|f| (*f).to_owned()).collect();
         Ok(Index::from_scan_with(
             &graph.scan()?,
             &mut ReadCache::default(),
-            &formats,
+            &Reading { journal_aliases },
         ))
     }
 
@@ -1215,6 +1232,22 @@ mod tests {
             Resolution::Unique(id) => vec![id],
             Resolution::Ambiguous(ids) => ids,
         }
+    }
+
+    /// Whoever builds an index of a graph, without saying how to read it, gets
+    /// the graph's own choice.
+    #[test]
+    fn a_graph_is_read_as_its_settings_ask() -> Result<()> {
+        let graph = Graph::new();
+        let day = "2026-10-25".parse().unwrap();
+        let journal = crate::create_journal(&graph, day)?;
+        assert!(reached(&Index::build(&graph)?, "25/10/2026").is_empty());
+        graph.apply_settings(&crate::Settings {
+            journal_aliases: Some(vec!["DD/MM/YYYY".to_owned()]),
+            ..crate::Settings::default()
+        })?;
+        assert_eq!(reached(&Index::build(&graph)?, "25/10/2026"), [journal]);
+        Ok(())
     }
 
     /// A journal answers to its day in each format, and to nothing that
