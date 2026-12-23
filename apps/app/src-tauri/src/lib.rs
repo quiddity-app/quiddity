@@ -14,6 +14,7 @@
 mod android;
 mod appearance;
 pub mod background;
+mod companions;
 // The handshake is only begun on desktop, where a window can be closed.
 #[cfg_attr(
     not(desktop),
@@ -42,6 +43,7 @@ use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use serde::Serialize;
 
+use companions::{Change, Companions};
 use leaving::Leaving;
 use library::{Graphs, Library};
 use running::Running;
@@ -90,7 +92,7 @@ async fn start_graph(
     app: tauri::AppHandle,
     first: State<'_, FirstRun>,
     running: State<'_, Running>,
-    mcp: State<'_, mcp_server::Config>,
+    companions: State<'_, Companions>,
     how: Start,
 ) -> Result<(), Error> {
     let dir = first
@@ -103,13 +105,13 @@ async fn start_graph(
         Ok(keys) => keys,
         Err(e) => return Err(Error::Keys(e.to_string())),
     };
-    // Held until the session is managed, so that the app leaving can't drain
-    // the MCP server between `begin` deciding to start it and it being there.
-    let _transition = mcp.transition().await;
+    // Held until the session is managed, so that the app leaving can't stop
+    // the companions between `begin` deciding to start them and it being there.
+    let change = companions.change().await;
     let session = begin(
         Session::create(&dir, keys, how == Start::Join)?,
         &running,
-        &mcp,
+        &change,
     )
     .await;
     app.manage(Mutex::new(session));
@@ -138,7 +140,7 @@ async fn recover(
     app: tauri::AppHandle,
     startup: State<'_, Startup>,
     running: State<'_, Running>,
-    mcp: State<'_, mcp_server::Config>,
+    companions: State<'_, Companions>,
     how: Recovery,
 ) -> Result<(), Error> {
     let dir = {
@@ -149,10 +151,10 @@ async fn recover(
         Ok(keys) => keys,
         Err(e) => return Err(Error::Keys(e.to_string())),
     };
-    let _transition = mcp.transition().await;
+    let change = companions.change().await;
     match Session::recover(&dir, keys, how) {
         Ok(session) => {
-            let session = begin(session, &running, &mcp).await;
+            let session = begin(session, &running, &change).await;
             app.manage(Mutex::new(session));
             *startup.0.lock().expect("startup lock poisoned") = None;
             Ok(())
@@ -395,16 +397,16 @@ async fn replace_session(
     state: &Shared<'_>,
     running: &Running,
     library: &Library,
-    mcp: &mcp_server::Config,
+    companions: &Companions,
     name: &str,
     next: Next,
 ) -> Result<(), Error> {
-    // Held to the end, so that a settings change can't start the server on the
+    // Held to the end, so that a settings change can't start a companion on the
     // graph being left while this opens the next.
-    let _transition = mcp.transition().await;
-    // Before the save, so an assistant can't write to the graph being left
-    // after it has been saved.
-    running.stop_mcp().await;
+    let change = companions.change().await;
+    // Before the save, so that none can write to the graph being left after it
+    // has been saved.
+    change.stop().await;
     let old = state.lock().expect("session lock poisoned").clone();
     // A moment's typing may not be saved yet.
     if let Err(e) = old.save() {
@@ -415,100 +417,58 @@ async fn replace_session(
         running: running.shelve(),
     });
     let session = match next {
-        Next::Open(session) => begin(session, running, mcp).await,
+        Next::Open(session) => begin(session, running, &change).await,
         Next::Resume(live) => {
             running.adopt(&live.running);
-            shown(live.session, running, mcp).await
+            shown(live.session, running, &change).await
         }
     };
     *state.lock().expect("session lock poisoned") = session;
     library.choose(name)
 }
 
-/// What Settings shows of the MCP server: what is chosen, and where it stands.
-#[derive(Debug, Serialize)]
-struct McpView {
-    /// Whether this build can serve at all: the desktop app can.
-    supported: bool,
-    #[serde(flatten)]
-    settings: mcp_server::Settings,
-    status: mcp_server::Status,
-}
-
-fn mcp_view(config: &mcp_server::Config, running: &Running) -> Result<McpView, mcp_server::Error> {
-    Ok(McpView {
-        supported: mcp_server::SUPPORTED,
-        settings: config.get()?,
-        status: running.tasks().mcp_status.clone(),
-    })
-}
-
-/// Stops the MCP server and starts it again as `config` now says, over the open
-/// graph. There is nothing to start while no graph is open (the first run, or a
-/// graph that won't open), and it starts with the graph when there is one.
-async fn restart_mcp(app: &tauri::AppHandle, running: &Running, config: &mcp_server::Config) {
-    running.stop_mcp().await;
-    if config.retired() {
-        return;
-    }
-    let session = app
-        .try_state::<Mutex<Session>>()
-        .map(|state| state.lock().expect("session lock poisoned").clone());
-    if let (Some(session), Ok(settings)) = (session, config.get()) {
-        mcp_server::start(running, &session, &settings).await;
-    }
+/// The graph that is open, if one is: there is none on the first run, or while
+/// it won't open.
+fn open_session(app: &tauri::AppHandle) -> Option<Session> {
+    app.try_state::<Mutex<Session>>()
+        .map(|state| state.lock().expect("session lock poisoned").clone())
 }
 
 /// The MCP server's settings and status, for the Settings page.
 #[tauri::command]
 async fn mcp_settings(
     app: tauri::AppHandle,
-    config: State<'_, mcp_server::Config>,
-    running: State<'_, Running>,
-) -> Result<McpView, mcp_server::Error> {
-    // Settings that couldn't be read or kept when the graph opened left the
-    // server unstarted (a damaged file, or a key that couldn't be written):
-    // once they can be (this is Settings' *Try again*), start what they say.
-    // A server that is on and not running, and hasn't failed, is that case.
-    let _transition = config.transition().await;
-    let was_damaged = config.damaged();
-    let view = mcp_view(&config, &running)?;
-    if was_damaged || (view.settings.enabled && view.status == mcp_server::Status::Off) {
-        restart_mcp(&app, &running, &config).await;
-        return mcp_view(&config, &running);
-    }
-    Ok(view)
+    server: State<'_, Arc<mcp_server::Server>>,
+    companions: State<'_, Companions>,
+) -> Result<mcp_server::View, mcp_server::Error> {
+    server.look(&companions, || open_session(&app)).await
 }
 
-/// Turns the MCP server on or off, and says which port and what it may do. It
-/// is restarted for the change, which ends the connections it had.
+/// Turns the MCP server on or off, and says which port and what it may do.
 #[tauri::command]
 async fn set_mcp_settings(
     app: tauri::AppHandle,
-    config: State<'_, mcp_server::Config>,
-    running: State<'_, Running>,
+    server: State<'_, Arc<mcp_server::Server>>,
+    companions: State<'_, Companions>,
     enabled: bool,
     port: u16,
     mode: mcp_server::Mode,
-) -> Result<McpView, mcp_server::Error> {
-    let _transition = config.transition().await;
-    config.choose(enabled, port, mode)?;
-    restart_mcp(&app, &running, &config).await;
-    mcp_view(&config, &running)
+) -> Result<mcp_server::View, mcp_server::Error> {
+    let choose = |config: &mcp_server::Config| config.choose(enabled, port, mode);
+    let open = || open_session(&app);
+    server.change(&companions, open, choose).await
 }
 
-/// Makes a new API key. The server is restarted with it, so the old one
-/// stops working at once.
+/// Makes a new API key for the MCP server, and the old one stops working.
 #[tauri::command]
 async fn regenerate_mcp_key(
     app: tauri::AppHandle,
-    config: State<'_, mcp_server::Config>,
-    running: State<'_, Running>,
-) -> Result<McpView, mcp_server::Error> {
-    let _transition = config.transition().await;
-    config.regenerate()?;
-    restart_mcp(&app, &running, &config).await;
-    mcp_view(&config, &running)
+    server: State<'_, Arc<mcp_server::Server>>,
+    companions: State<'_, Companions>,
+) -> Result<mcp_server::View, mcp_server::Error> {
+    let open = || open_session(&app);
+    let change = server.change(&companions, open, mcp_server::Config::regenerate);
+    change.await
 }
 
 /// Opens another graph on this device.
@@ -518,7 +478,7 @@ async fn switch_graph(
     state: Shared<'_>,
     running: State<'_, Running>,
     library: State<'_, Library>,
-    mcp: State<'_, mcp_server::Config>,
+    companions: State<'_, Companions>,
     name: String,
 ) -> Result<(), Error> {
     let dir = library.existing(&name)?;
@@ -535,7 +495,7 @@ async fn switch_graph(
         let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
         Next::Open(Session::open(&dir, keys)?)
     };
-    replace_session(&state, &running, &library, &mcp, &name, next).await
+    replace_session(&state, &running, &library, &companions, &name, next).await
 }
 
 /// Makes a graph and opens it: empty and of its own, or (`sync`) blank, to be
@@ -546,14 +506,22 @@ async fn create_graph(
     state: Shared<'_>,
     running: State<'_, Running>,
     library: State<'_, Library>,
-    mcp: State<'_, mcp_server::Config>,
+    companions: State<'_, Companions>,
     name: String,
     sync: bool,
 ) -> Result<(), Error> {
     let (name, dir) = library.fresh(&name)?;
     let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
     let session = Session::create(&dir, keys, sync)?;
-    replace_session(&state, &running, &library, &mcp, &name, Next::Open(session)).await
+    replace_session(
+        &state,
+        &running,
+        &library,
+        &companions,
+        &name,
+        Next::Open(session),
+    )
+    .await
 }
 
 /// Puts the session on the network, and keeps it saved as other devices
@@ -657,21 +625,15 @@ async fn start(session: &Session, running: &Running, blobs: bool) {
 
 /// [`start`], for a window: the session is then held, so that a window made
 /// again in this process finds it (`process.rs`).
-async fn begin(session: Session, running: &Running, mcp: &mcp_server::Config) -> Session {
+async fn begin(session: Session, running: &Running, change: &Change<'_>) -> Session {
     start(&session, running, true).await;
-    shown(session, running, mcp).await
+    shown(session, running, change).await
 }
 
-/// Makes `session`, already running, the one the window shows: the MCP server
-/// serves it, if the settings say so, and the process holds it.
-async fn shown(session: Session, running: &Running, mcp: &mcp_server::Config) -> Session {
-    // A settings file that can't be read or made leaves the server off.
-    if !mcp.retired() {
-        match mcp.get() {
-            Ok(settings) => mcp_server::start(running, &session, &settings).await,
-            Err(e) => warn!(error = %e, "not serving MCP"),
-        }
-    }
+/// Makes `session`, already running, the one the window shows: what runs beside
+/// the graph shown starts on it, and the process holds it.
+async fn shown(session: Session, running: &Running, change: &Change<'_>) -> Session {
+    change.start(&session).await;
     process::hold(process::Live {
         session: session.clone(),
         running: running.clone(),
@@ -692,6 +654,23 @@ fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Err
         Some(dir) => Ok(PathBuf::from(dir)),
         None => Ok(app.path().app_config_dir()?),
     }
+}
+
+/// What runs beside the graph shown (`companions.rs`). Each is also managed on
+/// its own where commands ask it for more than starting and stopping.
+///
+/// The entry point can run again in a process that goes on (see `process.rs`),
+/// and what the window before had is stopped first.
+fn companions(app: &tauri::AppHandle) -> Result<Companions, Box<dyn std::error::Error>> {
+    let mcp = Arc::new(mcp_server::Server::new(mcp_server::Config::load(
+        &config_dir(app)?,
+    )));
+    app.manage(Arc::clone(&mcp));
+    let companions = Companions::new(vec![mcp]);
+    if let Some(old) = process::accompany(companions.clone()) {
+        tauri::async_runtime::block_on(async { old.change().await.retire().await });
+    }
+    Ok(companions)
 }
 
 /// Where the graphs are: `QUIDDITY_GRAPH` names one graph's directory, for
@@ -772,12 +751,16 @@ pub fn run() {
             app.manage(library);
             let keys = keyring(app.handle())?;
             let (rest_keys, shown) = (keys.clone(), dir.clone());
-            app.manage(mcp_server::Config::load(&config_dir(app.handle())?));
+            let companions = companions(app.handle())?;
+            app.manage(companions.clone());
             let mut waiting = None;
             let problem = if let Some(live) = process::take_for(&dir) {
                 // The window is new but the process isn't: the graph is open
                 // and on the network already, and opening it again would take
                 // what the first holds.
+                tauri::async_runtime::block_on(async {
+                    companions.change().await.start(&live.session).await;
+                });
                 app.manage(live.running);
                 app.manage(Mutex::new(live.session));
                 None
@@ -788,10 +771,11 @@ pub fn run() {
                 match Session::find(&dir, keys) {
                     Ok(Some(session)) => {
                         let running = app.state::<Running>();
-                        let mcp = app.state::<mcp_server::Config>();
-                        app.manage(Mutex::new(tauri::async_runtime::block_on(begin(
-                            session, &running, &mcp,
-                        ))));
+                        let session = tauri::async_runtime::block_on(async {
+                            let change = companions.change().await;
+                            begin(session, &running, &change).await
+                        });
+                        app.manage(Mutex::new(session));
                         None
                     }
                     // No graph yet: the UI asks how to begin (`first_run`).
@@ -911,15 +895,10 @@ impl leaving::Departure for Desktop {
     }
 
     async fn stop_writers(&self) {
-        // Waits for a change under way, and retires the config so that none
-        // after it starts a server before the final save.
-        let Some(config) = self.0.try_state::<mcp_server::Config>() else {
-            return;
-        };
-        let _transition = config.transition().await;
-        config.retire();
-        if let Some(running) = self.0.try_state::<Running>() {
-            running.stop_mcp().await;
+        // Waits for a change under way, and lets none after it start anything
+        // before the final save.
+        if let Some(companions) = self.0.try_state::<Companions>() {
+            companions.change().await.retire().await;
         }
     }
 

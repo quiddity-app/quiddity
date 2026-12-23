@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::companions::Companions;
 use crate::running::Running;
 use crate::session::Session;
 
@@ -75,11 +76,14 @@ struct Other {
 struct Registry {
     shown: Option<Live>,
     others: Vec<Other>,
+    /// What runs beside the graph shown, for the window that was made last.
+    companions: Option<Companions>,
 }
 
 static LIVE: Mutex<Registry> = Mutex::new(Registry {
     shown: None,
     others: Vec::new(),
+    companions: None,
 });
 
 fn registry() -> MutexGuard<'static, Registry> {
@@ -112,6 +116,13 @@ pub fn hold(live: Live) {
     let mut registry = registry();
     registry.forget_other(dir_of(&live));
     registry.shown = Some(live);
+}
+
+/// Keeps `companions` as those of the window now being made, and returns the
+/// last window's, to be stopped: they would otherwise go on beside the new
+/// ones, on the same graph.
+pub fn accompany(companions: Companions) -> Option<Companions> {
+    registry().companions.replace(companions)
 }
 
 /// Keeps `live`, which a background run opened, running until the run is done
@@ -209,6 +220,7 @@ pub fn forget() {
     let mut registry = registry();
     registry.shown = None;
     registry.others.clear();
+    registry.companions = None;
 }
 
 /// Tests that use what is held take this first: it is the process's, and
@@ -228,6 +240,15 @@ mod tests {
             session,
             running: Running::default(),
         }
+    }
+
+    #[test]
+    fn a_window_made_again_is_handed_the_companions_of_the_one_before() {
+        let _alone = TESTING.blocking_lock();
+        forget();
+        assert!(accompany(Companions::new(vec![])).is_none());
+        assert!(accompany(Companions::new(vec![])).is_some());
+        forget();
     }
 
     /// One test, since what it holds is the process's.

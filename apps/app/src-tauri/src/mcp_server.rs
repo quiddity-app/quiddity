@@ -15,15 +15,15 @@
 #[cfg(desktop)]
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(desktop)]
 use quiddity_node::mcp::Access;
 use serde::{Deserialize, Serialize};
+#[cfg(desktop)]
 use tokio::sync::oneshot;
 
-use crate::running::Running;
+use crate::companions::{Companion, Companions, Doing};
 use crate::session::Session;
 
 /// The port a server listens on until it is told another.
@@ -75,6 +75,30 @@ impl Default for Settings {
     }
 }
 
+/// What serving takes, once it is decided. There is no "off" to pass: a server
+/// that isn't wanted isn't started.
+#[cfg(desktop)]
+#[derive(Debug, PartialEq, Eq)]
+struct Serve {
+    port: u16,
+    access: Access,
+    key: String,
+}
+
+#[cfg(desktop)]
+impl Settings {
+    /// Whether to serve, and how. Without a key there is nothing to keep others
+    /// out with, so it doesn't.
+    fn decide(&self) -> Option<Serve> {
+        let key = self.api_key.clone().filter(|_| self.enabled)?;
+        Some(Serve {
+            port: self.port,
+            access: self.mode.access(),
+            key,
+        })
+    }
+}
+
 /// A fresh key: 256 random bits, in hex.
 fn new_key() -> Result<String, getrandom::Error> {
     use std::fmt::Write as _;
@@ -119,13 +143,6 @@ struct Inner {
     settings: Mutex<Settings>,
     /// What was wrong with the settings file when it was read, if anything.
     damaged: Mutex<Option<String>>,
-    /// Held for the whole of a change to what is running: a settings change
-    /// with its restart, a graph being replaced, the app leaving. Without it a
-    /// restart could start the server on the graph being left, two starts could
-    /// race for the port, or a start could outlive the disabling that followed.
-    transition: tokio::sync::Mutex<()>,
-    /// Set when the app is leaving: nothing is started after that.
-    retired: AtomicBool,
 }
 
 impl Config {
@@ -141,8 +158,6 @@ impl Config {
             path,
             settings: Mutex::new(settings),
             damaged: Mutex::new(damaged),
-            transition: tokio::sync::Mutex::new(()),
-            retired: AtomicBool::new(false),
         }))
     }
 
@@ -175,24 +190,6 @@ impl Config {
         damaged
             .as_ref()
             .map_or(Ok(()), |what| Err(Error::Damaged(what.clone())))
-    }
-
-    /// Waits for any other change to what is running, and holds the others off
-    /// until the guard is dropped. Not to be taken again inside: it isn't reentrant.
-    pub async fn transition(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.0.transition.lock().await
-    }
-
-    /// The app is leaving, so no server may be started from now on. Only the
-    /// desktop leaves this way: a phone is stopped by the system.
-    #[cfg(desktop)]
-    pub fn retire(&self) {
-        self.0.retired.store(true, Ordering::SeqCst);
-    }
-
-    /// Whether [`Config::retire`] has been called.
-    pub fn retired(&self) -> bool {
-        self.0.retired.load(Ordering::SeqCst)
     }
 
     fn lock(&self) -> MutexGuard<'_, Settings> {
@@ -328,9 +325,10 @@ impl Serialize for Error {
     }
 }
 
-/// What a session has running for the server: how to stop it, and what it did.
+/// A server that is running: how to stop it, and what it serves.
+#[cfg(desktop)]
 #[derive(Debug)]
-pub struct Task {
+struct Task {
     stop: oneshot::Sender<()>,
     ended: tauri::async_runtime::JoinHandle<()>,
     /// Saves what an assistant writes. The network saves too, but not when it
@@ -340,10 +338,43 @@ pub struct Task {
     session: Session,
 }
 
+#[cfg(desktop)]
 impl Task {
+    /// Serves `session`'s graph on `listener`, as `access` and `key` say.
+    fn serve(
+        session: &Session,
+        listener: tokio::net::TcpListener,
+        access: Access,
+        key: String,
+    ) -> Self {
+        use quiddity_node::mcp::{self, Auth};
+
+        let (stop, stopped) = oneshot::channel::<()>();
+        let peer = session.peer().clone();
+        let saver = quiddity_node::save_on_change(peer.clone(), session.store().clone());
+        let ended = tauri::async_runtime::spawn(async move {
+            let stopped = async {
+                let _ = stopped.await;
+            };
+            // One graph, so its name is never asked for: any path reaches it.
+            let graphs = vec![(String::new(), peer)];
+            if let Err(e) =
+                mcp::serve_http(graphs, access, listener, vec![], Auth::Key(key), stopped).await
+            {
+                tracing::error!(error = %e, "the MCP server stopped");
+            }
+        });
+        Self {
+            stop,
+            ended,
+            saver,
+            session: session.clone(),
+        }
+    }
+
     /// Stops the server, waits for its connections to finish, and saves what
     /// they wrote.
-    pub async fn stop(self) {
+    async fn stop(self) {
         // A server that has already ended has nothing to stop.
         let _ = self.stop.send(());
         drop(self.ended.await);
@@ -354,59 +385,152 @@ impl Task {
     }
 }
 
-/// Starts the server for `peer` if the settings want one, and says in
-/// `running` where it stands. It is on loopback only: the key is sent in the
-/// clear, and so is no defence against anything but other programs on this
-/// machine and web pages (which the node's `Host` check also turns away).
-#[cfg(desktop)]
-pub async fn start(running: &Running, session: &Session, settings: &Settings) {
-    use quiddity_node::mcp::{self, Auth};
-
-    running.tasks().mcp_status = Status::Off;
-    let (true, Some(key)) = (settings.enabled, settings.api_key.clone()) else {
-        return;
-    };
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, settings.port));
-    let listener = match tokio::net::TcpListener::bind(address).await {
-        Ok(listener) => listener,
-        Err(e) => {
-            tracing::warn!(error = %e, %address, "the MCP server couldn't listen");
-            running.tasks().mcp_status = Status::Failed {
-                message: format!("couldn't listen on {address}: {e}"),
-            };
-            return;
-        }
-    };
-    let (stop, stopped) = oneshot::channel::<()>();
-    let (peer, access) = (session.peer().clone(), settings.mode.access());
-    let saver = quiddity_node::save_on_change(peer.clone(), session.store().clone());
-    let ended = tauri::async_runtime::spawn(async move {
-        let stopped = async {
-            let _ = stopped.await;
-        };
-        // One graph, so its name is never asked for: any path reaches it.
-        let graphs = vec![(String::new(), peer)];
-        if let Err(e) =
-            mcp::serve_http(graphs, access, listener, vec![], Auth::Key(key), stopped).await
-        {
-            tracing::error!(error = %e, "the MCP server stopped");
-        }
-    });
-    let mut tasks = running.tasks();
-    tasks.mcp = Some(Task {
-        stop,
-        ended,
-        saver,
-        session: session.clone(),
-    });
-    tasks.mcp_status = Status::Listening {
-        port: settings.port,
-    };
+/// What Settings shows of the server: what is chosen, and where it stands.
+#[derive(Debug, Serialize)]
+pub struct View {
+    /// Whether this build can serve at all: the desktop app can.
+    supported: bool,
+    #[serde(flatten)]
+    settings: Settings,
+    status: Status,
 }
 
-/// Phones are not a place to serve an assistant from.
-#[cfg(not(desktop))]
-pub async fn start(_: &Running, _: &Session, _: &Settings) {}
+/// The MCP server: its settings, and what is running of it.
+pub struct Server {
+    config: Config,
+    #[cfg(desktop)]
+    task: Mutex<Option<Task>>,
+    status: Mutex<Status>,
+}
+
+impl Server {
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            #[cfg(desktop)]
+            task: Mutex::default(),
+            status: Mutex::default(),
+        }
+    }
+
+    fn status(&self) -> Status {
+        self.lock_status().clone()
+    }
+
+    fn view(&self) -> Result<View, Error> {
+        Ok(View {
+            supported: SUPPORTED,
+            settings: self.config.get()?,
+            status: self.status(),
+        })
+    }
+
+    /// The settings and status, starting the server if it should be running.
+    ///
+    /// Settings that couldn't be read or kept when the graph opened left it
+    /// unstarted (a damaged file, or a key that couldn't be written): once they
+    /// can be (this is Settings' *Try again*), what they say is started. A
+    /// server that is on and not running, and hasn't failed, is that case.
+    ///
+    /// `open` finds the graph that is open, if one is. It is asked only once no
+    /// other change is under way, since that may be to another graph.
+    pub async fn look(
+        &self,
+        companions: &Companions,
+        open: impl Fn() -> Option<Session>,
+    ) -> Result<View, Error> {
+        let change = companions.change().await;
+        let was_damaged = self.config.damaged();
+        let view = self.view()?;
+        if was_damaged || (view.settings.enabled && view.status == Status::Off) {
+            change.restart(self, open().as_ref()).await;
+            return self.view();
+        }
+        Ok(view)
+    }
+
+    /// Changes the settings with `make`, and restarts the server for them,
+    /// which ends the connections it had. `open` is as for [`Server::look`].
+    pub async fn change(
+        &self,
+        companions: &Companions,
+        open: impl Fn() -> Option<Session>,
+        make: impl FnOnce(&Config) -> Result<Settings, Error>,
+    ) -> Result<View, Error> {
+        let change = companions.change().await;
+        make(&self.config)?;
+        change.restart(self, open().as_ref()).await;
+        self.view()
+    }
+
+    fn lock_status(&self) -> MutexGuard<'_, Status> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Serves `session`'s graph, and says where that got to. It is on loopback
+    /// only: the key is sent in the clear, and so is no defence against
+    /// anything but other programs on this machine and web pages (which the
+    /// node's `Host` check also turns away).
+    #[cfg(desktop)]
+    async fn serve(&self, session: &Session, serve: Serve) {
+        let Serve { port, access, key } = serve;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let status = match tokio::net::TcpListener::bind(address).await {
+            Ok(listener) => {
+                let task = Task::serve(session, listener, access, key);
+                *self.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+                Status::Listening { port }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, %address, "the MCP server couldn't listen");
+                Status::Failed {
+                    message: format!("couldn't listen on {address}: {e}"),
+                }
+            }
+        };
+        *self.lock_status() = status;
+    }
+}
+
+impl Companion for Server {
+    #[cfg(desktop)]
+    fn start<'a>(&'a self, session: &'a Session) -> Doing<'a> {
+        Box::pin(async move {
+            match self.config.get() {
+                Ok(settings) => {
+                    if let Some(serve) = settings.decide() {
+                        self.serve(session, serve).await;
+                    }
+                }
+                // Settings that can't be read or made leave the server off.
+                Err(e) => tracing::warn!(error = %e, "not serving MCP"),
+            }
+        })
+    }
+
+    /// Phones are not a place to serve an assistant from.
+    #[cfg(not(desktop))]
+    fn start<'a>(&'a self, _: &'a Session) -> Doing<'a> {
+        Box::pin(async {})
+    }
+
+    fn stop(&self) -> Doing<'_> {
+        Box::pin(async move {
+            #[cfg(desktop)]
+            {
+                let task = self
+                    .task
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(task) = task {
+                    task.stop().await;
+                }
+            }
+            *self.lock_status() = Status::Off;
+        })
+    }
+}
 
 /// Whether this build can serve at all, which is whether Settings offers it.
 pub const SUPPORTED: bool = cfg!(desktop);
@@ -555,22 +679,64 @@ mod tests {
         reply.lines().next().unwrap().to_owned()
     }
 
+    /// A server with `settings`, kept in `dir`.
+    #[cfg(desktop)]
+    fn server(dir: &Path, settings: &Settings) -> Server {
+        let config = Config::load(dir);
+        config.write(settings).unwrap();
+        Server::new(Config::load(dir))
+    }
+
+    /// A port nothing is listening on.
+    #[cfg(desktop)]
+    fn free_port() -> u16 {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().port()
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn it_serves_only_if_turned_on_and_with_a_key() {
+        let on = Settings {
+            enabled: true,
+            port: 9000,
+            mode: Mode::AddOnly,
+            api_key: Some("sesame".to_owned()),
+        };
+        assert_eq!(
+            on.decide(),
+            Some(Serve {
+                port: 9000,
+                access: Access::AddOnly,
+                key: "sesame".to_owned(),
+            })
+        );
+        let off = Settings {
+            enabled: false,
+            ..on.clone()
+        };
+        assert_eq!(off.decide(), None);
+        let keyless = Settings {
+            api_key: None,
+            ..on
+        };
+        assert_eq!(keyless.decide(), None);
+    }
+
     #[cfg(desktop)]
     #[tokio::test]
     async fn the_server_runs_only_when_turned_on_and_wants_its_key() {
         let (tmp, tmp2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-        let running = Running::default();
+        let port = free_port();
         let mut settings = Settings {
             api_key: Some("sesame".to_owned()),
             port,
             ..Settings::default()
         };
         // Off by default: nothing listens.
-        start(&running, &session(tmp.path()), &settings).await;
-        assert_eq!(running.tasks().mcp_status, Status::Off);
+        let off = server(tmp.path(), &settings);
+        off.start(&session(tmp.path())).await;
+        assert_eq!(off.status(), Status::Off);
         assert!(
             tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
                 .await
@@ -578,24 +744,102 @@ mod tests {
         );
 
         settings.enabled = true;
-        start(&running, &session(tmp.path()), &settings).await;
-        assert_eq!(running.tasks().mcp_status, Status::Listening { port });
+        let on = server(tmp.path(), &settings);
+        on.start(&session(tmp.path())).await;
+        assert_eq!(on.status(), Status::Listening { port });
         assert!(status_of(port, None).await.contains("401"));
         assert!(status_of(port, Some("Bearer wrong")).await.contains("401"));
         assert!(status_of(port, Some("Bearer sesame")).await.contains("200"));
 
         // A second server on the same port says why it couldn't.
-        let other = Running::default();
-        start(&other, &session(tmp2.path()), &settings).await;
-        assert!(matches!(other.tasks().mcp_status, Status::Failed { .. }));
+        let other = server(tmp2.path(), &settings);
+        other.start(&session(tmp2.path())).await;
+        assert!(matches!(other.status(), Status::Failed { .. }));
+        other.stop().await;
+        assert_eq!(other.status(), Status::Off);
 
-        running.stop_mcp().await;
-        assert_eq!(running.tasks().mcp_status, Status::Off);
+        on.stop().await;
+        assert_eq!(on.status(), Status::Off);
         assert!(
             tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
                 .await
                 .is_err()
         );
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn damaged_settings_serve_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("mcp-server.json"), b"{\"enabled\": tru").unwrap();
+        let server = Server::new(Config::load(tmp.path()));
+        server.start(&session(tmp.path())).await;
+        assert_eq!(server.status(), Status::Off);
+    }
+
+    /// What Settings does, over a graph that is open: each change takes hold at
+    /// once.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_change_of_settings_restarts_the_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = session(tmp.path());
+        let open = || Some(session.clone());
+        let server = Server::new(Config::load(tmp.path()));
+        let companions = Companions::new(vec![]);
+        let port = free_port();
+        let turn_on = |config: &Config| config.choose(true, port, Mode::ReadOnly);
+        let key = |view: &View| format!("Bearer {}", view.settings.api_key.as_ref().unwrap());
+
+        let on = server.change(&companions, open, turn_on).await.unwrap();
+        assert_eq!(on.status, Status::Listening { port });
+        assert!(status_of(port, Some(&key(&on))).await.contains("200"));
+
+        let renewed = server.change(&companions, open, Config::regenerate);
+        let renewed = renewed.await.unwrap();
+        assert!(status_of(port, Some(&key(&on))).await.contains("401"));
+        assert!(status_of(port, Some(&key(&renewed))).await.contains("200"));
+
+        // One that is refused leaves the server as it was.
+        let no_port = |config: &Config| config.choose(true, 0, Mode::ReadOnly);
+        let refused = server.change(&companions, open, no_port).await;
+        assert!(matches!(refused, Err(Error::Port)));
+        assert_eq!(server.status(), Status::Listening { port });
+
+        let turn_off = |config: &Config| config.choose(false, port, Mode::ReadOnly);
+        let off = server.change(&companions, open, turn_off).await.unwrap();
+        assert_eq!(off.status, Status::Off);
+    }
+
+    /// Opening Settings starts a server that ought to be running, and leaves
+    /// alone one that is, or that ought not to be.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn looking_at_settings_starts_what_could_not_start_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = session(tmp.path());
+        let open = || Some(session.clone());
+        let unasked = || -> Option<Session> { panic!("nothing to restart") };
+        let companions = Companions::new(vec![]);
+        let file = tmp.path().join("mcp-server.json");
+        std::fs::write(&file, b"{\"enabled\": tru").unwrap();
+        let server = Server::new(Config::load(tmp.path()));
+        let damaged = server.look(&companions, unasked).await;
+        assert!(matches!(damaged, Err(Error::Damaged(_))));
+
+        let port = free_port();
+        let mended = format!("{{\"enabled\": true, \"port\": {port}}}");
+        std::fs::write(&file, mended).unwrap();
+        // With no graph open there is nothing to serve yet.
+        let waiting = server.look(&companions, || None).await.unwrap();
+        assert_eq!(waiting.status, Status::Off);
+        let on = server.look(&companions, open).await.unwrap();
+        assert_eq!(on.status, Status::Listening { port });
+        server.look(&companions, unasked).await.unwrap();
+
+        let turn_off = |config: &Config| config.choose(false, port, Mode::ReadOnly);
+        server.change(&companions, open, turn_off).await.unwrap();
+        server.look(&companions, unasked).await.unwrap();
     }
 
     /// The UI reads these words (`lib/mcp-server.ts`), so they are pinned.
@@ -638,44 +882,27 @@ mod tests {
         assert_eq!(*config.lock(), Settings::default());
     }
 
-    #[cfg(desktop)]
-    #[tokio::test]
-    async fn enabled_without_a_key_serves_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let running = Running::default();
-        let settings = Settings {
-            enabled: true,
-            ..Settings::default()
-        };
-        start(&running, &session(tmp.path()), &settings).await;
-        assert_eq!(running.tasks().mcp_status, Status::Off);
-        assert!(running.tasks().mcp.is_none());
-    }
-
     /// What a server wrote is saved when it stops, with the network off.
     #[cfg(desktop)]
     #[tokio::test]
     async fn what_the_server_wrote_is_saved_when_it_stops() {
         let tmp = tempfile::tempdir().unwrap();
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
         let settings = Settings {
             enabled: true,
             api_key: Some("k".to_owned()),
-            port,
+            port: free_port(),
             ..Settings::default()
         };
-        let running = Running::default();
+        let server = server(tmp.path(), &settings);
         let session = session(tmp.path());
-        start(&running, &session, &settings).await;
+        server.start(&session).await;
         let graph = session.peer().graph();
         graph
             .create_block(None, None, "Written by an assistant")
             .unwrap();
         graph.commit();
         session.peer().changed();
-        running.stop_mcp().await;
+        server.stop().await;
         drop(session);
         // The aborted saver lets go of the store when it is next polled.
         let again = loop {

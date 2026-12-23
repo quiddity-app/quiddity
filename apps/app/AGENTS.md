@@ -47,7 +47,19 @@ holds its own replica and answers its own queries (see `apps/ui` and
   commit's key (as the audit log gives it) and returns what that commit changed,
   read from the blobs `write_contents` kept (`Peer::commit_changes`), for
   the audit log's Show changes: it rejects if the content isn't on this device.
-- **The MCP server is `mcp_server.rs`**: `quiddity_node::mcp::serve_http` over the open session's peer, in the app because only one process may edit a graph (`docs/MCP server.md`). It is off by default, binds `127.0.0.1` only, and answers `401` without `Authorization: Bearer KEY` (`Auth::Key`, compared in constant time). `Config` is `mcp-server.json` in the config directory (mode 0600, written aside and renamed), not in the graph; **a file that exists but can't be read or parsed is left as it is** (`Error::Damaged`: the server stays off and every settings command refuses until the user fixes or deletes it), never overwritten with defaults. `begin` starts it, so a background sync never serves; `Running` holds its task and `mcp_status`, and **a graph is left by `stop_mcp` before it is saved**, so nothing is written after the save (the app leaving does the same, `Departure::stop_writers`, and then `retire`s the config so nothing starts again). **The server saves for itself** (`save_on_change`, and a save when it stops), since the network's saver isn't there with `QUIDDITY_NO_SYNC`. **`Config::transition` is held across anything that changes what is running** (a settings command with its restart, `replace_session`, leaving): without it a restart could serve the graph being left, or two starts race for the port; it isn't reentrant, so `begin`, `start` and `stop_mcp` don't take it. **Known gap:** rmcp runs each request in a task of its own, so a tool call from a client that hung up just as the server stopped could still land after the save. Each of `set_mcp_settings` and `regenerate_mcp_key` restarts it, which is how a new key takes hold (the key is captured when it starts). A port that is taken is a `Failed` status for Settings, not an error. Desktop only (`SUPPORTED`). The three commands are in `build.rs` and the capabilities file as any are.
+- **What runs beside the graph shown, and only that one, is a `Companion`**
+  (`companions.rs`): the MCP server is the only one so far. What opens, switches
+  and leaves graphs starts and stops them all without naming any; a new one is
+  implemented on its own, reads its own settings in `start`, and is added to the
+  list in `companions` in `lib.rs`. **Starting and stopping are methods of
+  `Change`, which one caller has at a time** (`Companions::change`), held across
+  the whole of a change (a settings command with its restart, `replace_session`,
+  leaving): without it a restart could start one on the graph being left, or two
+  starts race for a port. It isn't reentrant, so `begin` and `shown` are handed
+  it. **They are stopped before a graph is saved to be left**, so nothing is
+  written after the save; the app leaving `retire`s them, so nothing starts
+  again. The network isn't one, as it goes on for a graph no longer shown.
+- **The MCP server is `mcp_server.rs`**: `quiddity_node::mcp::serve_http` over the open session's peer, in the app because only one process may edit a graph (`docs/MCP server.md`). It is off by default, binds `127.0.0.1` only, and answers `401` without `Authorization: Bearer KEY` (`Auth::Key`, compared in constant time). `Config` is `mcp-server.json` in the config directory (mode 0600, written aside and renamed), not in the graph; **a file that exists but can't be read or parsed is left as it is** (`Error::Damaged`: the server stays off and every settings command refuses until the user fixes or deletes it), never overwritten with defaults. It is a companion (above), so a background sync never serves. **`Settings::decide` says whether to serve and how (`Serve`)**, and what serves is given only that, so it never sees "off". `Server` holds the config, the task and the status. **The server saves for itself** (`save_on_change`, and a save when it stops), since the network's saver isn't there with `QUIDDITY_NO_SYNC`. **Known gap:** rmcp runs each request in a task of its own, so a tool call from a client that hung up just as the server stopped could still land after the save. What Settings asks of it is `Server::look` and `Server::change`, which the commands only pass on to. A change restarts it, which is how a new key takes hold (the key is captured when it starts). A port that is taken is a `Failed` status for Settings, not an error. Desktop only (`SUPPORTED`). The three commands are in `build.rs` and the capabilities file as any are.
 - **A device with no graph is not given one** (`docs/First run.md`).
   `setup` uses `Session::find`, which says there is none instead of making one,
   and manages `FirstRun` (always managed, like `Startup`) holding where it will
@@ -203,8 +215,8 @@ holds its own replica and answers its own queries (see `apps/ui` and
   only at the one shown (`look_for`, `network_changed`, `outstanding` and
   leaving's save do). **Per-session state is in `Running`**, and is either the
   page's (aborted by `shelve`) or the network's (moved by it): a new kind
-  needs to be put in one of them. The UI reloads afterwards. The MCP server
-  serves the graph shown only, and is stopped before the old graph is saved.
+  needs to be put in one of them. The UI reloads afterwards. What runs beside
+  the graph shown only is a companion, not in `Running`.
 - **`QUIDDITY_GRAPH`** names a graph made by `quiddity-node` (a directory, or its
   `.quiddity` file) to work on instead of the graphs in the data directory. It
   is then the only graph: the commands that make or open another refuse.
