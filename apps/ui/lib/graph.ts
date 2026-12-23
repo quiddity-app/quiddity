@@ -475,6 +475,10 @@ export class Graph {
     }
   }
 
+  /** Which graph this is, for what this device keeps about it outside it. The
+   * graphs that have no ID (from before there were any) are as one. */
+  graphId = () => this.replica.graphId() ?? '';
+
   /** A block's text as it is now, which a rendered view may lag behind. */
   blockText = (id: string) => this.replica.blockText(id);
 
