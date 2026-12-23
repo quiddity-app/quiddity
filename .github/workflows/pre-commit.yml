@@ -16,7 +16,9 @@ concurrency:
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    # Enough to install every hook's environment as well as run clippy: a run
+    # stopped before the end doesn't save the cache, so the next is as slow.
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
