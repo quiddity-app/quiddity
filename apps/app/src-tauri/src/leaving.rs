@@ -5,15 +5,15 @@
 //! the window can land in either gap. When the window or the app is asked to
 //! close, the shell holds it, asks the page to push what it has (the `flush`
 //! event), waits for the page's answer (the `flushed` command) for a short
-//! while, saves, and only then lets go.
+//! while, saves, and only then lets go. Installing an update leaves the same
+//! way (`updates.rs`).
 //!
 //! This holds the handshake and knows nothing about Tauri, so it is tested on
 //! its own; `lib.rs` wires it to the window's events.
 
-use std::sync::Mutex;
 use std::time::Duration;
 
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tracing::warn;
 
 /// How long to wait for the page before leaving without it: a page that has
@@ -24,7 +24,19 @@ pub const GRACE: Duration = Duration::from_secs(3);
 enum Stage {
     Open,
     Asked,
+    /// As `Asked`, but whoever took over ends the process, not who asked.
+    TakenOver,
     Done,
+}
+
+/// What `Leaving::depart` does about a leaving already under way, once it has
+/// saved.
+#[derive(Debug, PartialEq)]
+pub enum UnderWay {
+    /// Lets it end the process, as it was going to.
+    Finishes,
+    /// Keeps it from ending the process, which the caller will do.
+    HandsOver,
 }
 
 /// What a request to leave should do.
@@ -51,20 +63,21 @@ pub trait Departure {
     async fn stop_writers(&self);
     /// Writes the graph out.
     fn save(&self);
-    /// Ends the process. It is asked to leave again, and `begin` lets it through.
+    /// Lets the process end, or restart. If that asks to leave again, `begin`
+    /// lets it through.
     fn exit(&self);
 }
 
 /// Where the shell is in leaving.
 pub struct Leaving {
-    stage: Mutex<Stage>,
+    stage: watch::Sender<Stage>,
     answered: Notify,
 }
 
 impl Default for Leaving {
     fn default() -> Self {
         Self {
-            stage: Mutex::new(Stage::Open),
+            stage: watch::Sender::new(Stage::Open),
             answered: Notify::new(),
         }
     }
@@ -86,22 +99,49 @@ impl Leaving {
     }
 
     fn begin(&self) -> Begin {
-        let mut stage = self.stage.lock().expect("leaving lock poisoned");
-        match *stage {
-            Stage::Open => {
-                *stage = Stage::Asked;
-                Begin::Ask
+        let mut begin = Begin::Ask;
+        self.stage.send_modify(|stage| match stage {
+            Stage::Open => *stage = Stage::Asked,
+            Stage::Asked | Stage::TakenOver => begin = Begin::Wait,
+            Stage::Done => begin = Begin::Go,
+        });
+        begin
+    }
+
+    /// Leaves for a reason of the shell's own, rather than a request it could
+    /// hold. If the app is being left already, this returns once that has
+    /// saved everything, and `under_way` says which of them then ends the
+    /// process.
+    pub async fn depart<D: Departure>(&self, grace: Duration, to: &D, under_way: UnderWay) {
+        match self.begin() {
+            Begin::Ask => self.leave(grace, to).await,
+            Begin::Wait | Begin::Go => {
+                if under_way == UnderWay::HandsOver {
+                    self.stage.send_modify(|stage| {
+                        if *stage == Stage::Asked {
+                            *stage = Stage::TakenOver;
+                        }
+                    });
+                }
+                let mut stage = self.stage.subscribe();
+                // It can't be closed: `self` holds the sender.
+                drop(stage.wait_for(|stage| *stage == Stage::Done).await);
             }
-            Stage::Asked => Begin::Wait,
-            Stage::Done => Begin::Go,
         }
+    }
+
+    /// Whether everything has been saved and the page let go, after which the
+    /// process has to end: nothing more is saved.
+    pub fn done(&self) -> bool {
+        *self.stage.borrow() == Stage::Done
     }
 
     /// The page has pushed everything it had. An answer nobody asked for is
     /// ignored, so that it can't cut a later wait short.
     pub fn answered(&self) {
-        if *self.stage.lock().expect("leaving lock poisoned") == Stage::Asked {
-            self.answered.notify_one();
+        match *self.stage.borrow() {
+            Stage::Asked | Stage::TakenOver => self.answered.notify_one(),
+            Stage::Open | Stage::Done => {}
         }
     }
 
@@ -112,7 +152,8 @@ impl Leaving {
     }
 
     /// Asks the page to flush, waits for it (unless it couldn't be asked), saves,
-    /// and exits. The save comes after the wait, so it holds what the page sent.
+    /// and exits, unless that has been taken over. The save comes after the
+    /// wait, so it holds what the page sent.
     pub async fn leave<D: Departure>(&self, grace: Duration, to: &D) {
         match to.ask() {
             Ok(()) => self.wait(grace).await,
@@ -120,18 +161,22 @@ impl Leaving {
         }
         to.stop_writers().await;
         to.save();
-        self.finish();
-        to.exit();
+        if self.finish() != Stage::TakenOver {
+            to.exit();
+        }
     }
 
-    /// Everything is saved: further requests go through.
-    fn finish(&self) {
-        *self.stage.lock().expect("leaving lock poisoned") = Stage::Done;
+    /// Everything is saved: further requests go through. Returns the stage it
+    /// was at.
+    fn finish(&self) -> Stage {
+        self.stage.send_replace(Stage::Done)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
     #[test]
@@ -223,6 +268,58 @@ mod tests {
         let (steps, took) = left(false, false).await;
         assert_eq!(steps, ["ask", "stop", "save", "exit"]);
         assert_eq!(took, Duration::ZERO);
+    }
+
+    /// Installing an update while the window is being closed must not let the
+    /// installer end the process before the close has saved.
+    #[tokio::test(start_paused = true)]
+    async fn departing_leaves_once_and_waits_for_a_leaving_under_way() {
+        let leaving = Leaving::default();
+        let to = Recorder {
+            leaving: &leaving,
+            steps: Mutex::new(vec![]),
+            answers: false,
+            asks: true,
+        };
+        assert_eq!(leaving.begin(), Begin::Ask);
+        let start = tokio::time::Instant::now();
+        assert!(!leaving.done());
+        let second = async {
+            leaving.depart(GRACE, &to, UnderWay::Finishes).await;
+            assert!(leaving.done());
+            start.elapsed()
+        };
+        let ((), took) = tokio::join!(leaving.leave(GRACE, &to), second);
+        assert_eq!(took, GRACE);
+        leaving.depart(GRACE, &to, UnderWay::HandsOver).await;
+        assert_eq!(*to.steps.lock().unwrap(), ["ask", "stop", "save", "exit"]);
+    }
+
+    /// The Windows installer is started once everything is saved, so a close
+    /// under way must leave the process running for it. The page's answer still
+    /// counts.
+    #[tokio::test(start_paused = true)]
+    async fn a_leaving_that_is_taken_over_saves_and_does_not_exit() {
+        let leaving = Leaving::default();
+        assert_eq!(leaving.begin(), Begin::Ask);
+        let to = Recorder {
+            leaving: &leaving,
+            steps: Mutex::new(vec![]),
+            answers: false,
+            asks: true,
+        };
+        let start = tokio::time::Instant::now();
+        tokio::join!(
+            leaving.leave(GRACE, &to),
+            leaving.depart(GRACE, &to, UnderWay::HandsOver),
+            async {
+                assert_eq!(leaving.begin(), Begin::Wait);
+                leaving.answered();
+            }
+        );
+        assert!(start.elapsed() < GRACE);
+        assert!(leaving.done());
+        assert_eq!(*to.steps.lock().unwrap(), ["ask", "stop", "save"]);
     }
 
     #[tokio::test(start_paused = true)]
