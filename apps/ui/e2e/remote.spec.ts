@@ -1,4 +1,11 @@
-import { expect, test, editBlock, mainBlocks, openEntity } from './fixtures';
+import {
+  editBlock,
+  editor,
+  expect,
+  mainBlocks,
+  openEntity,
+  test,
+} from './fixtures';
 
 import type { Page } from '@playwright/test';
 
@@ -51,13 +58,18 @@ test('a page that has joined no graph makes nothing until one arrives', async ({
   ).toBeVisible();
 });
 
-test('typing in a block another device has deleted shows what the graph has, and goes on', async ({
-  page,
-}) => {
+/** Leaves the editor open, with ` 2e` typed at the end of a block. */
+async function typeInReadingList(page: Page) {
   await openEntity(page, 'Reading list');
   await editBlock(page, 'Designing Data-Intensive Applications');
   await page.keyboard.press('End');
   await page.keyboard.type(' 2e');
+}
+
+test('typing in a block another device has deleted shows what the graph has, and goes on', async ({
+  page,
+}) => {
+  await typeInReadingList(page);
   await page.evaluate(() => {
     // The other device's copy is as seeded, without the typing.
     window.__quiddityRemote!.deleteBlock(
@@ -88,4 +100,49 @@ test('changes that rest on some that never arrived are asked for again', async (
       main.getByRole('link', { name, exact: true }).first(),
     ).toBeVisible();
   }
+});
+
+test('closing the app settles the block being typed in behind another window', async ({
+  page,
+}) => {
+  await typeInReadingList(page);
+  await expect(editor(page)).toBeVisible();
+  // An update finishing while the user is elsewhere: the page's blur is then
+  // taken for the window's.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  expect(await page.evaluate(() => window.__quiddityRemote!.close())).toBe(
+    true,
+  );
+  await expect(editor(page)).toHaveCount(0);
+});
+
+test('closing the app settles the block being typed in and takes no more', async ({
+  page,
+}) => {
+  await typeInReadingList(page);
+  const block = page
+    .locator('main')
+    .getByText('Designing Data-Intensive Applications 2e');
+  const before = await page.evaluate(
+    () => window.__quiddityRemote!.typed.length,
+  );
+  // The shell asks, and the user goes on typing while it waits.
+  const sent = page.evaluate(() => window.__quiddityRemote!.close());
+  await page.keyboard.type(' and more');
+  await page.keyboard.press('ControlOrMeta+z');
+  expect(await sent).toBe(true);
+
+  const pushes = await page.evaluate(
+    () => window.__quiddityRemote!.typed.length,
+  );
+  expect(pushes).toBeGreaterThan(before);
+  await expect(block.first()).toBeVisible();
+  await expect(page.getByText('and more')).toHaveCount(0);
+  // Nothing was held back for a push that would come too late.
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => window.__quiddityRemote!.typed.length)).toBe(
+    pushes,
+  );
 });
