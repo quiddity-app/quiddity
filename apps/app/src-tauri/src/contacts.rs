@@ -127,8 +127,12 @@ impl<P: Phone> Contacts<P> {
 
     /// Asks the user for what keeping the contacts of the graph in `dir` needs,
     /// which can take as long as they like. [`Contacts::keep`] is what then turns
-    /// them on.
-    pub async fn ask(&self, dir: PathBuf) -> Result<Asked, Error> {
+    /// them on. `meant` is the graph the user was looking at, which `dir` isn't
+    /// if another was opened while their answer was on its way.
+    pub async fn ask(&self, dir: PathBuf, meant: &str) -> Result<Asked, Error> {
+        if self.library.listed_as(&dir) != meant {
+            return Err(another_opened());
+        }
         if self.call(P::enable).await?.enabled {
             Ok(Asked(dir))
         } else {
@@ -148,9 +152,7 @@ impl<P: Phone> Contacts<P> {
         session: &Session,
     ) -> Result<View, Error> {
         if asked.0 != session.store().dir() {
-            return Err(Error::Contacts(
-                "another graph has been opened since contacts were asked for".to_owned(),
-            ));
+            return Err(another_opened());
         }
         self.stop().await;
         let kept = self.hand_over(self.name(session)).await;
@@ -159,6 +161,9 @@ impl<P: Phone> Contacts<P> {
         self.view(session).await
     }
 
+    /// The phone has none of the first graph's contacts by the time it is the
+    /// other's. Any left would be taken for the other's if they were edited, and
+    /// so be sent to the devices that have it.
     async fn hand_over(&self, to: String) -> Result<(), Error> {
         let from = self.phone.graph().filter(|from| *from != to);
         let session = from.as_ref().and_then(|name| self.running(name));
@@ -174,6 +179,7 @@ impl<P: Phone> Contacts<P> {
                         )));
                     }
                 }
+                clear(phone)?;
             }
             phone.set_graph(Some(&to))
         })
@@ -256,6 +262,21 @@ fn edited<P: Phone>(phone: &P) -> Result<bool, Error> {
     Ok(!edited
         .map_err(|e| Error::Contacts(e.to_string()))?
         .is_empty())
+}
+
+fn another_opened() -> Error {
+    Error::Contacts("another graph has been opened since contacts were asked for".to_owned())
+}
+
+/// Takes every contact off the phone, and leaves the account. It fails on one
+/// that has been edited, rather than lose the edit.
+fn clear<P: Phone>(phone: &P) -> Result<(), Error> {
+    let failed = |e: <P::Rows<'_> as Store>::Error| Error::Contacts(e.to_string());
+    let mut rows = phone.rows();
+    for held in rows.held().map_err(failed)? {
+        rows.remove(&held.row).map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// One go at it. Nothing if contacts are off, as they are when the user has
@@ -783,7 +804,8 @@ mod tests {
         }
 
         async fn keep(&self, session: &Session) -> Result<View, Error> {
-            let asked = self.contacts.ask(session.store().dir().to_owned()).await?;
+            let (dir, name) = (session.store().dir(), self.contacts.name(session));
+            let asked = self.contacts.ask(dir.to_owned(), &name).await?;
             let change = self.companions.change().await;
             self.contacts.keep(&change, asked, session).await
         }
@@ -837,12 +859,14 @@ mod tests {
     #[tokio::test]
     async fn leave_given_for_one_graph_isnt_for_the_next_one_shown() {
         let two = Two::new();
-        let asked = two.contacts.ask(two.home.store().dir().to_owned());
-        let asked = asked.await.unwrap();
+        let dir = || two.home.store().dir().to_owned();
+        let asked = two.contacts.ask(dir(), "Home").await.unwrap();
         let change = two.companions.change().await;
 
         assert!(two.contacts.keep(&change, asked, &two.work).await.is_err());
         assert_eq!(two.phone.graph(), None);
+        // It may be the next one by the time the shell hears of it.
+        assert!(two.contacts.ask(dir(), "Work.v2").await.is_err());
     }
 
     /// Android can decline without an error.
@@ -879,6 +903,19 @@ mod tests {
         two.companions.change().await.stop().await;
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
         assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
+    }
+
+    /// The next graph's loop may take a while to have its first go, or fail.
+    #[tokio::test]
+    async fn a_phone_that_is_moved_has_none_of_the_first_graphs_contacts() {
+        let two = Two::new();
+        two.keep(&two.home).await.unwrap();
+        two.phone_has("Jane").await;
+        two.companions.change().await.stop().await;
+
+        two.contacts.hand_over("Work.v2".to_owned()).await.unwrap();
+        assert!(two.phone.names().is_empty());
+        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 1)]);
     }
 
     #[tokio::test]

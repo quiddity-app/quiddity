@@ -80,6 +80,10 @@ declare global {
       started: string[];
       /** Plays the shell telling the page how this device stands. */
       setStatus(status: string, details?: object): void;
+      /** What the page asked of the phone's contacts, in order. */
+      contacts: string[];
+      /** Plays the user removing the account in the system's settings. */
+      removeContacts(): void;
     };
   }
 }

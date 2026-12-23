@@ -24,17 +24,24 @@ pub enum Capability {
     Updates,
     /// The app can serve the graph to an assistant.
     McpServer,
+    /// The system has contacts, which a graph's can be kept in.
+    Contacts,
 }
 
 /// What can be done here. A phone's app store updates the app, and a phone is
 /// not a place to serve an assistant from.
 #[tauri::command]
 pub fn capabilities() -> Vec<Capability> {
-    use Capability::{ChangeContents, CommitContents, Files, McpServer, Pairing, Updates};
+    use Capability::{
+        ChangeContents, CommitContents, Contacts, Files, McpServer, Pairing, Updates,
+    };
 
     let mut offered = vec![Pairing, Files, ChangeContents, CommitContents];
     if cfg!(desktop) {
         offered.extend([Updates, McpServer]);
+    }
+    if cfg!(target_os = "android") {
+        offered.push(Contacts);
     }
     offered
 }
@@ -46,7 +53,7 @@ mod tests {
     /// In the words the UI knows them by.
     #[cfg(desktop)]
     #[test]
-    fn the_desktop_app_offers_everything() {
+    fn the_desktop_app_offers_everything_but_contacts() {
         let json = serde_json::to_string(&capabilities()).unwrap();
         assert_eq!(
             json,

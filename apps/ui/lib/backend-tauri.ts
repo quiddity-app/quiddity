@@ -6,7 +6,12 @@ import { whenShellReady } from './shell-ready';
 import type { Begin, GraphList, Problem } from './recovery';
 import type { Capability } from './capabilities';
 import type { Backend } from './graph';
-import type { CommitChanges, Picked, SyncDetails } from './model';
+import type {
+  CommitChanges,
+  ContactsStatus,
+  Picked,
+  SyncDetails,
+} from './model';
 
 /**
  * `invoke`, once the shell has finished starting: on Android the page can ask
@@ -76,6 +81,15 @@ export const tauriBackend: Backend = {
   },
   async allowDevice(device) {
     await invoke('allow_device', { device });
+  },
+  async contactsStatus() {
+    return await invoke<ContactsStatus>('contacts_status');
+  },
+  async contactsEnable(graph) {
+    return await invoke<ContactsStatus>('contacts_enable', { graph });
+  },
+  async contactsDisable() {
+    return await invoke<ContactsStatus>('contacts_disable');
   },
   /** How this device stands with the others, and why, arrives as an object. */
   async subscribeStatus(onStatus) {

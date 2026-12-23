@@ -1,7 +1,7 @@
 import { Replica } from './wasm/quiddity_wasm';
 import { wasmReady } from './wasm-ready';
 
-import type { Picked, SyncDetails, SyncState } from './model';
+import type { ContactsStatus, Picked, SyncDetails, SyncState } from './model';
 import type { Begin, GraphList, Recovery } from './recovery';
 import type { Capability } from './capabilities';
 import type { Backend } from './graph';
@@ -210,6 +210,11 @@ interface Remote {
   started: Begin[];
   /** Plays the shell telling the page how this device stands. */
   setStatus(status: SyncState, details?: Partial<SyncDetails>): void;
+  /** What the page asked of the phone's contacts, in order: `enable:<graph>` or
+   * `disable`. */
+  contacts: string[];
+  /** Plays the user removing the account in the system's settings. */
+  removeContacts(): void;
 }
 
 /** Files kept for the life of the page, by hash. The hash is SHA-256, not the
@@ -301,6 +306,43 @@ function startingReplica(): Replica {
 /** What `?firstrun` said, once the page has been asked. */
 let firstRun: string | false | undefined;
 
+/** What `?contacts` said when it was first asked for: the phone is the same one
+ * once the page has moved on from the address that said so. */
+let contactsAsked: string | null | undefined;
+
+function contactsQuery(): string | null {
+  if (contactsAsked === undefined) {
+    const query = new URLSearchParams(window.location.search);
+    contactsAsked = query.get('contacts');
+  }
+  return contactsAsked;
+}
+
+/** The name of the graph shown, which has none here without `?graphs`. */
+const shownGraph = () => library()?.current ?? 'Quiddity';
+
+/** The graph the made-up phone's contacts are of, once the page has said. */
+let contactsGraph: string | null | undefined;
+
+function contactsNow(): ContactsStatus {
+  const query = contactsQuery();
+  if (contactsGraph === undefined) {
+    contactsGraph = query === 'elsewhere' ? 'Another' : null;
+    if (query === 'revoked') {
+      contactsGraph = shownGraph();
+    }
+  }
+  const refused = query === 'denied' || query === 'revoked';
+  const enabled = contactsGraph !== null && !refused;
+  const allowed = enabled ? 'granted' : 'prompt';
+  return {
+    permission: refused ? 'denied' : allowed,
+    enabled,
+    graph: contactsGraph,
+    current: shownGraph(),
+  };
+}
+
 /** What `?damaged` said, once the page has been asked. */
 let damaged: string | false | undefined;
 
@@ -318,7 +360,16 @@ export const memoryBackend: Backend = {
   keeps: 'nothing',
   // Played by the page, so that they can be tried and tested outside the app.
   async capabilities() {
-    return new Set<Capability>(['pairing', 'files', 'change-contents']);
+    const offered = new Set<Capability>([
+      'pairing',
+      'files',
+      'change-contents',
+    ]);
+    // Asked as the page loads, while it still has the query.
+    if (contactsQuery() !== null) {
+      offered.add('contacts');
+    }
+    return offered;
   },
   async load() {
     // `?graphs` is read now, while the page still has it: the picker asks
@@ -432,6 +483,33 @@ export const memoryBackend: Backend = {
       throw new Error(`${JSON.stringify(device)} is not a device ID`);
     }
     remote().allowed.push(device);
+  },
+  // `?contacts` is a phone that has contacts to put the graph's in, and
+  // `?contacts=denied` one whose user won't allow it, and
+  // `?contacts=elsewhere` one that has another graph's, and
+  // `?contacts=revoked` one whose user has stopped allowing it, and
+  // `?contacts=silent` one that doesn't answer.
+  async contactsStatus() {
+    remote().removeContacts = () => {
+      contactsGraph = null;
+    };
+    if (contactsQuery() === 'silent') {
+      throw new Error("the phone's contacts didn't answer");
+    }
+    return contactsNow();
+  },
+  async contactsEnable(graph) {
+    remote().contacts.push(`enable:${graph}`);
+    if (contactsQuery() === 'denied') {
+      throw new Error("Quiddity wasn't allowed to use contacts");
+    }
+    contactsGraph = graph;
+    return contactsNow();
+  },
+  async contactsDisable() {
+    remote().contacts.push('disable');
+    contactsGraph = null;
+    return contactsNow();
   },
   // Nothing is shared outside the app: this device is alone, until a test
   // says otherwise.
@@ -559,6 +637,8 @@ function remote(): Remote {
     graphRequests: [],
     started: [],
     setStatus() {},
+    contacts: [],
+    removeContacts() {},
   };
   return w.__quiddityRemote;
 }
