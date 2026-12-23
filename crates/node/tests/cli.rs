@@ -380,12 +380,13 @@ fn a_graph_from_before_ids_is_given_one_by_identify() {
         None,
         "saving gives none"
     );
+    drop(store);
 
     let id = run(node(&dir).arg("identify"));
     assert!(id.starts_with("qgi_"), "{id}");
     assert_eq!(run(node(&dir).arg("identify")), id, "it is kept");
 
-    let loaded = store.load_to_read().unwrap();
+    let loaded = common::store(&dir).load_to_read().unwrap();
     assert_eq!(loaded.graph_id().unwrap().to_string(), id);
     let names = |graph: &Graph| {
         let mut names: Vec<_> = graph
@@ -407,8 +408,8 @@ fn a_graph_from_before_ids_is_given_one_by_identify() {
     );
 }
 
-/// `-g` can name the graph's file: it is made there, and is the only thing
-/// made, and the same name finds it again.
+/// `-g` can name the graph's file: it is made there, with only its lock
+/// beside it, and the same name finds it again.
 #[test]
 fn a_graph_can_be_named_by_its_file() {
     let tmp = tempfile::tempdir().unwrap();
@@ -423,7 +424,12 @@ fn a_graph_can_be_named_by_its_file() {
     let file = tmp.path().join("notes.quiddity");
     let id = run(node(&file).arg("init"));
     assert_eq!(run(node(&file).arg("id")), id);
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    let mut beside: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    beside.sort();
+    assert_eq!(beside, ["notes.quiddity", "notes.quiddity.lock"]);
 
     let out = tmp.path().join("snapshot.loro");
     run(node(&file).arg("snapshot").arg(&out));

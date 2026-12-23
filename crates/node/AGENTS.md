@@ -47,7 +47,7 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   compacting on every save would fold on every save. Tests that mean a fold call
   `write(graph, true)`; `save` decides by size, which tiny test graphs make
   unpredictable.
-  **One process edits a graph at a time**: `Store::load` takes an exclusive lock on `graph.quiddity.lock` and the store (all clones) holds it until dropped, failing with `StoreError::InUse` rather than waiting. Two processes would edit as the same node, so a merge can't tell their saves from one node's. Commands that only read use `load_to_read`, which takes none and must never be saved. Two `Store`s of one graph in one process conflict too, so a test drops the first.
+  **One process edits a graph at a time**: `Store::load` takes an exclusive lock on `graph.quiddity.lock` and the store (all clones) holds it until dropped, failing with `StoreError::InUse` rather than waiting. Two processes would edit as the same node, so a merge can't tell their saves from one node's. `Store::init` takes it too, and keeps it, so make and use a graph with one `Store`. Commands that only read use `load_to_read`, which takes none, writes nothing (it has a new node ID, not the file's) and must never be saved. Two `Store`s of one graph in one process conflict too, so a test drops the first.
   Saves are serialised in-process by the `durable` mutex shared by clones, and
   across processes by the file's lock (`BUSY` bounds the wait). **The file
   is untrusted input**: `open` checks `application_id`, `user_version` and that
