@@ -1,3 +1,4 @@
+import type { Needs } from './capabilities';
 import type { EntityId } from './model';
 
 /**
@@ -17,11 +18,25 @@ export interface View {
   open: EntityId[];
   /** On `/disambiguate/`, the link whose matches are listed, as written between its brackets. */
   link?: string | null;
-  /** Whether the right pane shows the graph around the main entity. */
-  pageGraph?: boolean;
-  /** Whether the right pane shows the audit log of the main entity. */
-  entityHistory?: boolean;
+  /** What the right pane shows about the main entity, above what is open. */
+  panes?: readonly Pane[];
 }
+
+/** Something the right pane can show about the main entity. */
+export type Pane = 'page-graph' | 'entity-history';
+
+/**
+ * The right pane's panes, in the order they are drawn and the More menu lists
+ * them. Each is open where the address says `<param>=1`.
+ */
+export const panes: readonly (Needs & {
+  pane: Pane;
+  title: string;
+  param: string;
+})[] = [
+  { pane: 'page-graph', title: 'Page Graph', param: 'pagegraph' },
+  { pane: 'entity-history', title: 'Entity History', param: 'history' },
+];
 
 /**
  * The names a published site has pages for. An entity with no page, such as
@@ -42,22 +57,11 @@ function decode(segment: string): string {
   }
 }
 
-/**
- * Every page of the app that isn't an entity's: the entrypoints, About and
- * Disambiguation. Each is a place the main pane can be, so each is a step in
- * its history.
- */
-const pages = () => [
-  ...entrypoints.map((e) => e.href as string),
-  ABOUT_PATH,
-  '/disambiguate/',
-];
-
 export function parseView(
   pathname: string,
   params: URLSearchParams,
   names?: Names | null,
-): View {
+): View & { panes: Pane[] } {
   const named = pathname.startsWith('/page/');
   const mainName = named
     ? decode(pathname.slice('/page/'.length).split('/')[0] ?? '')
@@ -75,15 +79,17 @@ export function parseView(
 
     .filter(Boolean)
     .map((value) => (names ? (names.id(value) ?? value) : value));
-  const path = pages().find((p) => pathname.startsWith(p.slice(0, -1))) ?? '/';
-  const link = path === '/disambiguate/' ? params.get('link') : null;
+  const path =
+    pages.find((p) => pathname.startsWith(p.href.slice(0, -1)))?.href ?? '/';
+  const link = path === DISAMBIGUATE_PATH ? params.get('link') : null;
   return {
     path,
     main,
     open: [...new Set(open)],
     link,
-    pageGraph: params.get('pagegraph') === '1',
-    entityHistory: params.get('history') === '1',
+    panes: panes
+      .filter(({ param }) => params.get(param) === '1')
+      .map(({ pane }) => pane),
   };
 }
 
@@ -103,17 +109,16 @@ function setOpen(
 }
 
 export function viewHref(
-  { path, main, open, link, pageGraph, entityHistory }: View,
+  { path, main, open, link, panes: shown = [] }: View,
   names?: Names | null,
 ): string {
   const params = new URLSearchParams();
-  if (main && pageGraph) {
-    params.set('pagegraph', '1');
+  for (const { pane, param } of panes) {
+    if (main && shown.includes(pane)) {
+      params.set(param, '1');
+    }
   }
-  if (main && entityHistory) {
-    params.set('history', '1');
-  }
-  if (!main && path === '/disambiguate/' && link) {
+  if (!main && path === DISAMBIGUATE_PATH && link) {
     params.set('link', link);
   }
   const mainName = main && names?.name(main);
@@ -128,31 +133,90 @@ export function viewHref(
   return `${main ? '/entity/' : path}${query}`;
 }
 
-/**
- * Fixed places in the app, as opposed to entities in the graph. The sidebar
- * lists the ones in it, the More menu has Settings, and the pages marked
- * `settings`, `stats` or `debugging` are reached from that page, under the
- * heading of that name. The app's Go menu
- * (`apps/app/src-tauri/src/menu.rs`) lists all of them, with these paths.
- */
-export const entrypoints = [
-  { title: 'Journals', href: '/journals/', in: 'sidebar' },
-  { title: 'All entities', href: '/all/', in: 'sidebar' },
-  { title: 'Graph', href: '/graph/', in: 'sidebar' },
-  { title: 'Settings', href: '/settings/', in: 'menu' },
-  { title: 'Devices', href: '/devices/', in: 'settings' },
-  { title: 'Graph counts', href: '/stats/', in: 'stats' },
-  { title: 'Virtual entities', href: '/virtual-entities/', in: 'stats' },
-  { title: 'Audit log', href: '/audit/', in: 'stats' },
-  { title: 'Sync', href: '/sync/', in: 'debugging' },
-  { title: 'Consistency check', href: '/check/', in: 'debugging' },
-] as const;
-
 /** The Settings page's path, as in `entrypoints` (the Mac's Preferences… opens it). */
 export const SETTINGS_PATH = '/settings/';
 
 /** The About page: not an entrypoint, but linked from Settings, and the desktop menu's About opens it. */
 export const ABOUT_PATH = '/about/';
+
+/** The page that lists what an ambiguous link matches (`View.link`). */
+export const DISAMBIGUATE_PATH = '/disambiguate/';
+
+/**
+ * A fixed place in the app, as opposed to an entity in the graph. `in` is where
+ * it is linked from: the sidebar, the More menu, the Settings page under one
+ * of its headings, which says what each page there is for, or only the links
+ * that need it.
+ */
+export type AppPage = Needs & { title: string; href: string } & (
+    | { in: 'sidebar' | 'menu' | 'links' }
+    | { in: 'settings' | 'stats' | 'debugging'; purpose: string }
+  );
+
+/**
+ * The pages that can be gone to from anywhere: by the app's Go menu
+ * (`apps/app/src-tauri/src/menu.rs`), which lists them all with these paths,
+ * and by a link in a block's text.
+ */
+export const entrypoints: readonly AppPage[] = [
+  { title: 'Journals', href: '/journals/', in: 'sidebar' },
+  { title: 'All entities', href: '/all/', in: 'sidebar' },
+  { title: 'Graph', href: '/graph/', in: 'sidebar' },
+  { title: 'Settings', href: '/settings/', in: 'menu' },
+  {
+    title: 'Devices',
+    href: '/devices/',
+    in: 'settings',
+    purpose: 'This device’s ID, and the devices it shares the graph with.',
+  },
+  {
+    title: 'Graph counts',
+    href: '/stats/',
+    in: 'stats',
+    purpose: 'How many blocks, entities, links and the rest the graph holds.',
+  },
+  {
+    title: 'Virtual entities',
+    href: '/virtual-entities/',
+    in: 'stats',
+    purpose: 'The names that are linked to but have no page, with how often.',
+  },
+  {
+    title: 'Audit log',
+    href: '/audit/',
+    in: 'stats',
+    purpose:
+      'What the retained history says each device changed, and to which entity, and what compaction has dropped.',
+  },
+  {
+    title: 'Sync',
+    href: '/sync/',
+    in: 'debugging',
+    purpose: 'How this device stands with the others, and the network log.',
+  },
+  {
+    title: 'Consistency check',
+    href: '/check/',
+    in: 'debugging',
+    purpose: 'Whether what Quiddity derives from the graph agrees with it.',
+  },
+];
+
+/**
+ * Every page of the app that isn't an entity's. Each is a place the main pane
+ * can be, so each is a step in its history. An address is recognised whether
+ * or not the page is offered here, so a link to it goes somewhere.
+ */
+export const pages: readonly AppPage[] = [
+  ...entrypoints,
+  {
+    title: 'About',
+    href: ABOUT_PATH,
+    in: 'settings',
+    purpose: 'What Quiddity is built from, and each part’s licence.',
+  },
+  { title: 'Disambiguation', href: DISAMBIGUATE_PATH, in: 'links' },
+];
 
 /** The pages a link in a block's text may name by path, as `[text](/graph/)`. */
 const APP_PAGES: string[] = entrypoints.map((e) => e.href);

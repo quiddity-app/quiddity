@@ -6,7 +6,13 @@ import { usePathname, useSearchParams } from 'next/navigation';
 
 import type { EntityId } from '@/lib/model';
 
-import { parseView, viewHref, type Names, type View } from '@/lib/nav';
+import {
+  parseView,
+  viewHref,
+  type Names,
+  type Pane,
+  type View,
+} from '@/lib/nav';
 import { useRead } from '@/lib/use-graph';
 
 /**
@@ -89,9 +95,13 @@ export function useView() {
     toClosed: (id: EntityId) =>
       href({ ...view, open: view.open.filter((o) => o !== id) }),
     toAllClosed: () => href({ ...view, open: [] }),
-    togglePageGraph: () => href({ ...view, pageGraph: !view.pageGraph }),
-    toggleEntityHistory: () =>
-      href({ ...view, entityHistory: !view.entityHistory }),
+    togglePane: (pane: Pane) =>
+      href({
+        ...view,
+        panes: view.panes.includes(pane)
+          ? view.panes.filter((p) => p !== pane)
+          : [...view.panes, pane],
+      }),
     toMainFromSide: (id: EntityId) =>
       href({ ...view, main: id, open: view.open.filter((o) => o !== id) }),
   } satisfies View & Record<string, unknown>;

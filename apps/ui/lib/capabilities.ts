@@ -17,6 +17,21 @@ export type Capability =
 
 export type Capabilities = ReadonlySet<Capability>;
 
+/** Something that is offered only where a capability is, if it names one. */
+export interface Needs {
+  needs?: Capability;
+}
+
+/** Those of `things` that can be offered with `capabilities`. */
+export function offered<T extends Needs>(
+  things: readonly T[],
+  capabilities: Capabilities,
+): T[] {
+  return things.filter(
+    ({ needs }) => needs === undefined || capabilities.has(needs),
+  );
+}
+
 /** What can be done before the backend has said, and if it can't be asked. */
 export const noCapabilities: Capabilities = new Set();
 
@@ -62,4 +77,9 @@ export function useCapabilities(): Capabilities {
     () => known,
     () => noCapabilities,
   );
+}
+
+/** Those of `things` that are offered here. */
+export function useOffered<T extends Needs>(things: readonly T[]): T[] {
+  return offered(things, useCapabilities());
 }
