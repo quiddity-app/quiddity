@@ -77,7 +77,7 @@ function File({ blob: asset }: Readonly<{ blob: BlobInfo }>) {
   const name = asset.name ?? asset.hash.slice(0, 12);
   const details = `${formatSize(asset.size)}, ${asset.mime}`;
 
-  if (!graph.canKeepFiles()) {
+  if (!graph.can('files')) {
     return (
       <p role="status">
         This build can’t show files. {name} is {details}.

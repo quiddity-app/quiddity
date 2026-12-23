@@ -14,6 +14,7 @@
 mod android;
 mod appearance;
 pub mod background;
+mod capabilities;
 mod companions;
 // The handshake is only begun on desktop, where a window can be closed.
 #[cfg_attr(
@@ -819,6 +820,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            capabilities::capabilities,
             startup_problem,
             recover,
             list_graphs,
@@ -840,7 +842,6 @@ pub fn run() {
             commit_changes,
             set_entity_open,
             flushed,
-            updates::updates_supported,
             updates::check_for_update,
             updates::install_update,
             mcp_settings,

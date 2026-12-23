@@ -3,6 +3,7 @@ import { Channel, invoke as invokeNow } from '@tauri-apps/api/core';
 import { whenShellReady } from './shell-ready';
 
 import type { Begin, GraphList, Problem } from './recovery';
+import type { Capability } from './capabilities';
 import type { Backend } from './graph';
 import type { CommitChanges, SyncDetails } from './model';
 
@@ -15,6 +16,9 @@ const invoke: typeof invokeNow = (command, args, options) =>
 
 /** The shell holds the graph on disk; bytes cross as raw IPC bodies. */
 export const tauriBackend: Backend = {
+  async capabilities() {
+    return new Set(await invoke<Capability[]>('capabilities'));
+  },
   async load() {
     return new Uint8Array(await invoke<ArrayBuffer>('load_graph'));
   },

@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
 
 import type { Problem, Recovery as How } from '@/lib/recovery';
+import type { Backend } from '@/lib/graph';
 
-import { chooseBackend, type Backend } from '@/lib/graph';
+import { chooseBackend } from '@/lib/backend';
 
 /**
  * Stands in for the graph when the app couldn't open the one on this device,

@@ -1,4 +1,5 @@
 import { placeAt, type Place } from './history';
+import { inApp } from './in-app';
 
 /**
  * Where the person was when the page last went out of sight, so that a page
@@ -77,8 +78,7 @@ export function decode(
  * `__quiddityResume`.
  */
 const resumes = () =>
-  typeof window !== 'undefined' &&
-  ('__TAURI_INTERNALS__' in window || '__quiddityResume' in window);
+  inApp() || (typeof window !== 'undefined' && '__quiddityResume' in window);
 
 function read(): string | null {
   try {

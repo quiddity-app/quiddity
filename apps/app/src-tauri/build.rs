@@ -6,6 +6,7 @@
 /// foreign script out.
 /// Keep this in step with `invoke_handler` in `src/lib.rs`.
 const COMMANDS: &[&str] = &[
+    "capabilities",
     "startup_problem",
     "recover",
     "list_graphs",
@@ -27,7 +28,6 @@ const COMMANDS: &[&str] = &[
     "commit_changes",
     "set_entity_open",
     "flushed",
-    "updates_supported",
     "check_for_update",
     "install_update",
     "mcp_settings",

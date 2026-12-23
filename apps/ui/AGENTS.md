@@ -42,7 +42,16 @@ the current entity in the middle, open secondaries on the right.
 - **Starting says what it is waiting for, and what failed.** `bootGraph` reports its two waits (the WASM engine, the snapshot from the shell) to `lib/boot-progress.ts`, which lives outside React so it outlives the tree failing. `StartupStatus` (in the root layout) names them after 1.5 seconds, and shows the failure with a reload button. `app/error.tsx` and `app/global-error.tsx` replace Next's default "This page couldn't load", which hid the reason. The page caches a failed start, so trying again reloads. Not covered by a page test yet: it needs a backend that stalls or fails.
 - **The shell can be asked before it is ready.** On Android the webview loads while the shell's `setup` is still opening the graph, so a command can arrive before `setup` has managed its state and is refused with "state not managed … You must call `.manage()`". `lib/backend-tauri.ts` calls the shell through `whenShellReady` (`lib/shell-ready.ts`), which repeats a call refused for that reason for up to a minute and passes anything else on. That refusal was the "This page couldn't load" after an upgrade. The slow part is `setup` itself (`Session::find`, `keep_blobs`, then `block_on(begin)`), unmeasured on a device.
 - **A push the shell doesn't answer in 15 seconds is taken as failed and retried** (`withTimeout`, `lib/timeout.ts`, in `Graph.flush`). Pushes are chained, so one that never returned (a webview the OS froze mid-call) would hold up every later edit for good while the cloud stayed green. Pushing again is safe: the shell imports what it has already. Not covered by a page test, since it would take the 15 seconds; `e2e/timeout.spec.ts` tests the timeout alone.
-- **Backends** (`backend-tauri.ts`, `backend-memory.ts`) are chosen at runtime.
+- **Whether a feature is offered is a `Capability`** (`lib/capabilities.ts`),
+  and nothing else decides it: not the platform, not whether the backend has a
+  method, not a flag in a feature's own settings. The backend is asked once
+  (`capabilities`; the shell's answer is `capabilities.rs`). A component with
+  the graph asks `graph.can(…)`, which has known since the graph loaded; one
+  without it (Settings) uses `useCapabilities()`, which is empty until the
+  backend has said. `inApp()` (`lib/in-app.ts`) is only for whether there is a
+  shell to talk to, about the window's title, say.
+- **Backends** (`backend-tauri.ts`, `backend-memory.ts`) are chosen at runtime
+  (`chooseBackend`, in `lib/backend.ts`).
   A backend may `subscribe` to what other devices change: the shell sends it
   on a channel and `Graph.receive` imports it and tells views at once, without
   pushing it back: `Replica.import` says what it brought, and `receive` moves
@@ -127,7 +136,7 @@ kept in `sessionStorage` over the reload, and records requests in
 
 `/devices/` (an entrypoint) is where another device is added. **A backend may
 have `deviceId` and `allowDevice`**, which only the Tauri backend does:
-`Graph.canPair()` says, and without it the page says it needs the app. The ID
+`Graph.can('pairing')` says, and without it the page says it needs the app. The ID
 is asked for once (`Graph.deviceId()` hands back the same promise, to `use`).
 The list of devices is the graph's own, from `graph.devices()`, so it updates
 as the shell's does. **Naming and removing a device are edits in the UI's own replica** (`graph.nameDevice`, `removeDevice`), pushed like any other, so they need no backend and work outside the app; a device's own row has no Remove, since it would list itself again on its next save. `allowDevice` rejects with the shell's reason (not an ID,
@@ -195,10 +204,10 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   sends one string on the `menu` event (`delete-entity`, `check-for-updates`, `about`, or `go:<path>` for an
   entrypoint; anything else is ignored), and the page tells the shell
   whether an entity is open (`set_entity_open`) so File ▸ Delete Entity is only
-  on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as Settings' button does; the item is shown once the shell has said it `updates_supported`, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
+  on then. `check-for-updates` (the app menu's Check for Updates…, macOS only) asks `lib/updates.ts` for a check, as Settings' button does; it does nothing where `updates` isn't a capability, and the notice in the header says what the check found. A browser has no menu, and both do nothing there. Go navigates as
   the sidebar's links do, so it drops the side pane.
-- **The MCP server's settings belong to the shell** (`lib/mcp-server.ts`, drawn on Settings by `components/mcp-server.tsx` once `mcp_settings` says `supported`, and only inside the app). The page holds none of them, including the key, and every change goes through `set_mcp_settings` or `regenerate_mcp_key`, which restart the server and return how it stands. The port is applied when its field loses focus, and `parsePort` refuses what a server couldn't use before the shell is asked (`docs/MCP server.md`). **Not run in a built app or browser**: only the model has a test.
-- **The release channel is the UI's setting** (`lib/update-channel.ts`, in localStorage, drawn on Settings by `components/update-channel.tsx` once `useUpdates().supported`), and `lib/updates.ts` says it with every `check_for_update`, so the shell holds none. **Without a choice it follows the installed version**: a pre-release (a `-` in it) is on `unstable`, because `stable` finds nothing until a production release exists. **`setUpdateChannel` waits for a check under way, then forgets what was found and checks again**, so an update from the channel the user left is never offered (`docs/Release channels.md`).
+- **The MCP server's settings belong to the shell** (`lib/mcp-server.ts`, drawn on Settings by `components/mcp-server.tsx` where `mcp-server` is a capability). The page holds none of them, including the key, and every change goes through `set_mcp_settings` or `regenerate_mcp_key`, which restart the server and return how it stands. The port is applied when its field loses focus, and `parsePort` refuses what a server couldn't use before the shell is asked (`docs/MCP server.md`). **Not run in a built app or browser**: only the model has a test.
+- **The release channel is the UI's setting** (`lib/update-channel.ts`, in localStorage, drawn on Settings by `components/update-channel.tsx` where `updates` is a capability), and `lib/updates.ts` says it with every `check_for_update`, so the shell holds none. **Without a choice it follows the installed version**: a pre-release (a `-` in it) is on `unstable`, because `stable` finds nothing until a production release exists. **`setUpdateChannel` waits for a check under way, then forgets what was found and checks again**, so an update from the channel the user left is never offered (`docs/Release channels.md`).
 
 ## Journal picker
 
@@ -291,7 +300,7 @@ refuses it. The memory backend plays such a device with `?blank`.
 Dropping or pasting a file on the main pane keeps it and adds it to the page as
 a blob block, with no page of its own.
 **A backend may have `putBlob` and `getBlob`**, which only the app does
-(`Graph.canKeepFiles()`): `Graph.keepFile` hands the bytes to the shell and
+(`Graph.can('files')`): `Graph.keepFile` hands the bytes to the shell and
 gets their hash back, and then `Graph.attachFile` adds the block as one edit.
 `useFileDrop` keeps a few files at once but attaches them in order. The UI
 never writes the `##blob` line: Rust does.

@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
 
 import type { Begin } from '@/lib/recovery';
+import type { Backend } from '@/lib/graph';
 
-import { chooseBackend, type Backend } from '@/lib/graph';
+import { chooseBackend } from '@/lib/backend';
 
 /**
  * The first thing a device with no graph shows: whether to start a graph of

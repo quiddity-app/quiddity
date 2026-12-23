@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { inApp } from '@/lib/in-app';
 import { titlebarOverlay } from '@/lib/titlebar';
 
 const subscribe = () => () => {};
@@ -19,7 +20,7 @@ const subscribe = () => () => {};
 export function TitlebarOverlay() {
   const overlay = useSyncExternalStore(
     subscribe,
-    () => titlebarOverlay(navigator.userAgent, '__TAURI_INTERNALS__' in window),
+    () => titlebarOverlay(navigator.userAgent, inApp()),
     () => false,
   );
   useEffect(() => {

@@ -36,8 +36,6 @@ export type McpStatus =
 
 /** The MCP server's settings and status, as the shell reports them. */
 export interface McpSettings {
-  /** Whether this app can serve at all: the desktop app can. */
-  supported: boolean;
   enabled: boolean;
   port: number;
   mode: McpMode;

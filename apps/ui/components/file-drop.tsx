@@ -45,7 +45,7 @@ export function useFileDrop(id: EntityId) {
   async function add(files: File[]) {
     setProblem(undefined);
     const graph = await bootGraph();
-    if (!graph.canKeepFiles()) {
+    if (!graph.can('files')) {
       setProblem('This build can’t keep files.');
       return;
     }

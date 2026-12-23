@@ -388,8 +388,6 @@ impl Task {
 /// What Settings shows of the server: what is chosen, and where it stands.
 #[derive(Debug, Serialize)]
 pub struct View {
-    /// Whether this build can serve at all: the desktop app can.
-    supported: bool,
     #[serde(flatten)]
     settings: Settings,
     status: Status,
@@ -419,7 +417,6 @@ impl Server {
 
     fn view(&self) -> Result<View, Error> {
         Ok(View {
-            supported: SUPPORTED,
             settings: self.config.get()?,
             status: self.status(),
         })
@@ -531,9 +528,6 @@ impl Companion for Server {
         })
     }
 }
-
-/// Whether this build can serve at all, which is whether Settings offers it.
-pub const SUPPORTED: bool = cfg!(desktop);
 
 #[cfg(test)]
 mod tests {

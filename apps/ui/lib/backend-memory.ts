@@ -3,6 +3,7 @@ import { wasmReady } from './wasm-ready';
 
 import type { SyncDetails, SyncState } from './model';
 import type { Begin, GraphList, Recovery } from './recovery';
+import type { Capability } from './capabilities';
 import type { Backend } from './graph';
 
 interface Seed {
@@ -281,6 +282,10 @@ let damaged: string | false | undefined;
 
 export const memoryBackend: Backend = {
   keeps: 'nothing',
+  // Played by the page, so that they can be tried and tested outside the app.
+  async capabilities() {
+    return new Set<Capability>(['pairing', 'files']);
+  },
   async load() {
     // `?graphs` is read now, while the page still has it: the picker asks
     // later, and by then `/` may have redirected and lost the query.

@@ -1,3 +1,5 @@
+import { inApp } from './in-app';
+
 /**
  * Saves what was typed when the app is about to close. The shell holds the
  * closing and sends `flush` (`apps/app/src-tauri/src/leaving.rs`); `save`
@@ -7,7 +9,7 @@
  * costs that delay, and not the edits. In a browser nothing asks.
  */
 export function listenForFlush(save: () => Promise<boolean>) {
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+  if (!inApp()) {
     return;
   }
   void Promise.all([

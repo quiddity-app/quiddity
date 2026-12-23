@@ -1,3 +1,4 @@
+import { inApp } from './in-app';
 import { ABOUT_PATH, entrypoints, SETTINGS_PATH } from './nav';
 
 /**
@@ -9,11 +10,6 @@ export type MenuCommand =
   | { kind: 'delete-entity' }
   | { kind: 'check-for-updates' }
   | { kind: 'go'; path: string };
-
-/** Whether the page is running inside the app, which has the menu. */
-function inApp(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
 
 /** Reads what the shell sent. Anything else, including a path that isn't an entrypoint, is ignored. */
 export function parseMenuCommand(payload: unknown): MenuCommand | null {
