@@ -9,14 +9,27 @@ import { bootGraph } from '@/lib/graph';
 /** How many files have their bytes being kept at once. */
 const KEEP_AHEAD = 4;
 
+/** The largest file that can be added. Its bytes are held whole, more than
+ * once, on their way to the shell and each time they are shown, on whichever
+ * device shows them. */
+const LARGEST_MB = 100;
+const LARGEST = LARGEST_MB * 1024 * 1024;
+
+/** Refuses a file that is too big before any of it is read. */
+function checkSize(file: File) {
+  if (file.size > LARGEST) {
+    throw new Error(`it is larger than ${LARGEST_MB} MB`);
+  }
+}
+
 const hasFiles = (data: DataTransfer | null) =>
   data?.types.includes('Files') === true;
 
 /**
  * Lets files be dropped or pasted onto a page: spread `handlers` on the
  * element that holds it. Each file becomes an entity of its own, linked at the
- * end of the page. `problem` is why the last one couldn't be added, if it
- * couldn't, for the page to show.
+ * end of the page. `problem` is which of the last ones couldn't be added and
+ * why, if any couldn't, for the page to show.
  *
  * The handlers are capture-phase and stop the event: a block's editor would
  * otherwise read a dropped file as text and put it in the block. Text, which
@@ -37,28 +50,34 @@ export function useFileDrop(id: EntityId) {
       return;
     }
     // The shell keeps the bytes of a few files at a time, while the blocks
-    // are added in the order the files came, stopping at the first that
-    // couldn't be kept. Not all at once: a big drop would be in memory whole.
+    // are added in the order the files came, leaving out any that couldn't
+    // be kept. Not all at once: a big drop would be in memory whole.
     const kept: Promise<string>[] = [];
     const keep = (upTo: number) => {
       while (kept.length <= Math.min(upTo, files.length - 1)) {
-        const keeping = graph.keepFile(files[kept.length]!);
-        // Its failure is reported when its turn comes, or not at all if an
-        // earlier file's came first.
+        const file = files[kept.length]!;
+        const keeping = (async () => {
+          checkSize(file);
+          return await graph.keepFile(file);
+        })();
+        // Its failure is reported when its turn comes.
         keeping.catch(() => {});
         kept.push(keeping);
       }
     };
+    const problems: string[] = [];
     for (const [i, file] of files.entries()) {
       keep(i + KEEP_AHEAD - 1);
       try {
         graph.attachFile(id, file, await kept[i]!);
       } catch (error) {
-        setProblem(
+        problems.push(
           `Couldn’t add ${file.name || 'the file'}: ${(error as Error).message}`,
         );
-        return;
       }
+    }
+    if (problems.length > 0) {
+      setProblem(problems.join('. '));
     }
   }
 

@@ -124,6 +124,34 @@ test('several files at once each get a block', async ({ page }) => {
   );
 });
 
+test('a file that is too big is refused, and the others are still added', async ({
+  page,
+}) => {
+  await openEntity(page, 'Reading list');
+  const dropped = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    for (const [name, size] of [
+      ['before.txt', 1],
+      ['huge.bin', 100 * 1024 * 1024 + 1],
+      ['after.txt', 1],
+    ] as const) {
+      data.items.add(new File([new Uint8Array(size)], name));
+    }
+    return data;
+  });
+  await heading(page).dispatchEvent('drop', { dataTransfer: dropped });
+
+  await expect(page.getByText(/add huge\.bin: it is larger/)).toBeVisible();
+  for (const name of ['before.txt', 'after.txt']) {
+    await expect(
+      article(page).getByRole('link', { name: `Download ${name}` }),
+    ).toBeVisible();
+  }
+  expect(await page.evaluate(() => window.__quiddityRemote?.kept.length)).toBe(
+    2,
+  );
+});
+
 test('adding a file is one undo step', async ({ page }) => {
   await openEntity(page, 'Reading list');
   await heading(page).dispatchEvent('drop', {
