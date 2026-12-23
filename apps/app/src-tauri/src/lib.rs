@@ -29,6 +29,7 @@ mod library;
 mod mcp_server;
 mod menu;
 mod multicast;
+mod pages;
 mod process;
 mod running;
 mod session;
@@ -47,6 +48,7 @@ use serde::Serialize;
 use companions::{Change, Companions};
 use leaving::Leaving;
 use library::{Graphs, Library};
+use pages::Pages;
 use running::Running;
 use session::{Error, Recovery, Session, Start};
 #[cfg(desktop)]
@@ -177,27 +179,30 @@ async fn recover(
 /// held across an await point, so a poisoned lock is the only way to fail
 /// here, and that is a bug worth crashing for.
 #[tauri::command]
-async fn load_graph(state: Shared<'_>) -> Result<Response, Error> {
+async fn load_graph(
+    state: Shared<'_>,
+    pages: State<'_, Pages>,
+    page: String,
+) -> Result<Response, Error> {
     let session = state.lock().expect("session lock poisoned");
+    pages.loaded(page, &session);
     Ok(Response::new(session.snapshot()?))
 }
 
 /// Updates from the UI's edits, as the request body. The `x-typed` header
 /// names the blocks they were typed in, comma separated, when that is all they
-/// are: those are held back from devices that can't see them.
+/// are: those are held back from devices that can't see them. The `x-page`
+/// header is what the page called itself to `load_graph`: they are edits to
+/// the graph it loaded, whichever is shown now (`pages.rs`).
 #[tauri::command]
-async fn push_updates(state: Shared<'_>, request: Request<'_>) -> Result<(), Error> {
+async fn push_updates(
+    state: Shared<'_>,
+    pages: State<'_, Pages>,
+    request: Request<'_>,
+) -> Result<(), Error> {
     let updates = body_bytes(request.body())?;
-    let typed: Vec<String> = request
-        .headers()
-        .get("x-typed")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(',').map(str::to_owned).collect())
-        .unwrap_or_default();
-    state
-        .lock()
-        .expect("session lock poisoned")
-        .apply(&updates, &typed)
+    let shown = state.lock().expect("session lock poisoned").clone();
+    pages.push(request.headers(), &updates, &shown)
 }
 
 /// The bytes the UI sent as a request body. They arrive raw where the webview
@@ -801,6 +806,7 @@ pub fn run() {
                 }
             };
             app.manage(Leaving::default());
+            app.manage(Pages::default());
             app.manage(Startup(Mutex::new(problem)));
             app.manage(FirstRun(Mutex::new(waiting)));
             // The other graphs sync too, whichever is in front. After the
