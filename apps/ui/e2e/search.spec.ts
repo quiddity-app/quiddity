@@ -233,3 +233,70 @@ test('Enter creates nothing unless creating was chosen', async ({ page }) => {
     page.locator('aside article').getByRole('heading', { name: 'Zanzibar' }),
   ).toBeVisible();
 });
+
+test('previous searches drop down from the box, to be searched for again', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const panel = page.getByRole('dialog', { name: 'Search' });
+  const box = page.getByRole('combobox');
+  const button = panel.getByRole('button', { name: 'Previous searches' });
+  const items = panel.getByRole('menuitem');
+  await openSearch(page);
+  await expect(button).toHaveCount(0);
+
+  // One ended by choosing a result, one by Escape, and one by Ctrl-K.
+  await box.fill('reading');
+  await panel.getByRole('option', { name: 'Reading list' }).click();
+  await expect(panel).toHaveCount(0);
+  await openSearch(page);
+  await box.fill('crdt');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await openSearch(page);
+  await box.fill('iroh');
+  await page.keyboard.press('Control+k');
+  await expect(panel).toHaveCount(0);
+
+  // They outlive the page. (Not a reload: the made-up graph's IDs, one of which
+  // is in the address, don't.)
+  await page.goto('/');
+  await openSearch(page);
+  await button.click();
+  await expect(items).toHaveText([
+    'iroh',
+    'crdt',
+    'reading',
+    'Clear previous searches',
+  ]);
+  // Escape closes the menu and not the panel.
+  await page.keyboard.press('Escape');
+  await expect(items).toHaveCount(0);
+  await expect(box).toBeFocused();
+
+  await page.keyboard.press('ArrowDown');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveValue('reading');
+  await expect(box).toBeFocused();
+  await expect(items).toHaveCount(0);
+  await expect(
+    panel.getByRole('option', { name: 'Reading list' }).first(),
+  ).toBeVisible();
+
+  // Searched for again, it is the newest, and is there once.
+  await page.keyboard.press('Escape');
+  await openSearch(page);
+  await button.click();
+  await expect(items).toHaveText([
+    'reading',
+    'iroh',
+    'crdt',
+    'Clear previous searches',
+  ]);
+  await items.last().click();
+  await expect(button).toHaveCount(0);
+  await expect(box).toBeFocused();
+});

@@ -741,6 +741,10 @@ The action strip above the main pane holds the search button; **Cmd/Ctrl-K**
   which is how the panel knows there are more, so **a larger limit must give the
   same hits and then more**: ties need a fixed order. Load more… is a row like any
   other to the arrow keys, and the first new hit takes its place.
+- **Previous searches** (`lib/searches.ts`) are in localStorage, as Recents
+  are, and recorded as the panel unmounts, so every way of closing it counts
+  (Ctrl-K closes it from outside). The menu hangs out of the dialog, so the
+  dialog mustn't clip, and focus goes back to the box when the menu closes.
 - **Create entity is not a hit**: it is a row of the panel's own, after the
   facets', and the highlight is never on it by default (`active` is `'create'`
   only once moved to). Results arrive after the keystroke, so a default would

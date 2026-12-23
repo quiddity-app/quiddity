@@ -1,12 +1,20 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
 import { useRouter } from 'next/navigation';
 
 import { noteFollowed } from './home';
 import { useView } from './use-view';
-import { Button, Kbd, sectionHeading } from './ui';
+import { useMenu } from './use-menu';
+import { Button, iconButtonClass, Kbd, sectionHeading } from './ui';
 
 import type { Facet, Hit } from '@/lib/search/facet';
 import type { EntityId } from '@/lib/model';
@@ -14,6 +22,7 @@ import type { EntityId } from '@/lib/model';
 import { text } from '@/lib/search/text';
 import { titles } from '@/lib/search/titles';
 import { useSearch } from '@/lib/search/use-search';
+import { clearSearches, recordSearch, useSearches } from '@/lib/searches';
 import { useGraph } from '@/lib/use-graph';
 
 /** The sections of the panel, in order. New kinds of search are added here. */
@@ -109,10 +118,92 @@ function Highlighted({ hit }: Readonly<{ hit: Hit }>) {
   return <>{parts}</>;
 }
 
+const previousItem =
+  'block w-full truncate rounded px-2 py-1 text-left text-sm hover:bg-surface-hover focus:bg-surface-hover coarse:py-3';
+
+/** What was searched for before, dropped down from the box to be searched for again. */
+function Previous({
+  open,
+  setOpen,
+  onChoose,
+}: Readonly<{
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  onChoose: (query: string) => void;
+}>) {
+  const searches = useSearches();
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const shown = open && searches.length > 0;
+  const close = useCallback(() => {
+    setOpen(false);
+  }, [setOpen]);
+  useMenu({ open: shown, close, button, menu });
+  if (searches.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={iconButtonClass}
+        aria-label="Previous searches"
+        title="Previous searches (Alt-↓)"
+        aria-haspopup="menu"
+        aria-expanded={shown}
+        aria-controls={shown ? id : undefined}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        ▾
+      </button>
+      {shown && (
+        <div
+          ref={menu}
+          id={id}
+          role="menu"
+          aria-label="Previous searches"
+          className="absolute inset-x-0 top-full max-h-[50vh] overflow-y-auto rounded-b-lg border border-border bg-surface p-2 shadow-overlay"
+        >
+          {searches.map((search) => (
+            <button
+              key={search}
+              type="button"
+              role="menuitem"
+              className={previousItem}
+              onClick={() => {
+                onChoose(search);
+                close();
+              }}
+            >
+              {search}
+            </button>
+          ))}
+          <button
+            type="button"
+            role="menuitem"
+            className={`${previousItem} mt-1 text-ink-muted`}
+            onClick={() => {
+              clearSearches();
+              close();
+            }}
+          >
+            Clear previous searches
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
   const router = useRouter();
   const view = useView();
   const [query, setQuery] = useState('');
+  const [previous, setPrevious] = useState(false);
   const graph = useGraph();
   // The row that is highlighted. The offer to create is only ever highlighted
   // by being chosen, never by default or by the rows above it going, so that
@@ -157,6 +248,32 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
     };
   }, []);
 
+  // Whichever way the panel closes, what was in it can be searched for again.
+  const latest = useRef(query);
+  useEffect(() => {
+    latest.current = query;
+  }, [query]);
+  useEffect(
+    () => () => {
+      recordSearch(latest.current);
+    },
+    [],
+  );
+
+  // The menu of previous searches takes the focus while it is open.
+  const hadMenu = useRef(false);
+  useEffect(() => {
+    if (hadMenu.current && !previous) {
+      input.current?.focus();
+    }
+    hadMenu.current = previous;
+  }, [previous]);
+
+  const search = (text: string) => {
+    setQuery(text);
+    setActive(0);
+  };
+
   const open = (entity: EntityId, side: boolean) => {
     // Not a link, so `Home` wouldn't know it was chosen before its redirect.
     noteFollowed();
@@ -199,9 +316,9 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'ArrowDown' && (e.altKey || query === '')) {
       e.preventDefault();
-      onClose();
+      setPrevious(true);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       move(e.key === 'ArrowDown' ? 1 : -1);
@@ -227,26 +344,36 @@ function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
         role="dialog"
         aria-modal="true"
         aria-label="Search"
-        className="relative flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-border bg-surface shadow-overlay"
+        // Not clipped, so the menu of previous searches can hang below it.
+        className="relative flex max-h-[70vh] w-full max-w-xl flex-col rounded-lg border border-border bg-surface shadow-overlay"
+        onKeyDown={(e) => {
+          // The menu of previous searches has its own Escape, and has used it.
+          if (e.key === 'Escape' && !e.defaultPrevented) {
+            e.preventDefault();
+            onClose();
+          }
+        }}
       >
-        <input
-          ref={input}
-          role="combobox"
-          aria-expanded
-          aria-controls={`${id}-results`}
-          aria-activedescendant={activeId}
-          aria-label="Search"
-          placeholder="Search"
-          autoComplete="off"
-          spellCheck={false}
-          onKeyDown={onKeyDown}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          className="w-full border-b border-border bg-transparent px-4 py-3 outline-none"
-        />
+        <div className="relative flex shrink-0 items-center border-b border-border pr-2">
+          <input
+            ref={input}
+            role="combobox"
+            aria-expanded
+            aria-controls={`${id}-results`}
+            aria-activedescendant={activeId}
+            aria-label="Search"
+            placeholder="Search"
+            autoComplete="off"
+            spellCheck={false}
+            onKeyDown={onKeyDown}
+            value={query}
+            onChange={(e) => {
+              search(e.target.value);
+            }}
+            className="min-w-0 flex-1 bg-transparent px-4 py-3 outline-none"
+          />
+          <Previous open={previous} setOpen={setPrevious} onChoose={search} />
+        </div>
         <div
           ref={list}
           id={`${id}-results`}
