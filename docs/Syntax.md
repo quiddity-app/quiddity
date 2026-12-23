@@ -27,7 +27,7 @@
 	- Quoted text also understands `\n` for a new line.
 - When `#` starts a tag
 	- At the start of a line, after whitespace or `(`, or straight after another tag, so `#a#b` is two. A `(value)` after a tag is ordinary text: `#key(value)` is the tag `key` followed by "(value)". Only a link's qualifiers take values.
-	- `# Heading`, `foo#bar` and a URL's fragment are not tags.
+	- `# Heading`, `foo#bar`, a URL's fragment and a Markdown link's, `[see](#heading)`, are not tags.
 	- A key of nothing but digits is not one either, so issue numbers like `#123` stay as text. `#fff` is a tag; we can live with that.
 	- A full stop at the end isn't part of a bare key: `see #todo.` is `todo`.
 	- Inside a link, `#` starts a qualifier instead, as [[Links]] describes.
@@ -40,5 +40,9 @@
 	- `##key:: value`, alone on a line, has a value written as a property line's: a link or a list needs no query syntax. `::` must be followed by a space or the end of the line, and a line with no value is `##key`. It has no parameter, and a line with a parameter has no value.
 	- `##key` or `##key(parameter)`, alone on a line. The parameter is kept as written and is usually a query ([[Queries]]); its parentheses balance, so it needs no escaping.
 	- A meta-property line is not prose: a `#key(value)` in its parameter is part of the query, not a tag of the block.
+- When brackets aren't a link or a reference
+	- `((x))` straight after a letter, a digit or `_` is a call in some code, `print((x))`, and stays text.
+	- A link's name can't hold another `[[`. In `[[a [[b]] c]]`, which Logseq reads as a link in a link, `[[b]]` is the link and the rest is text.
+	- A qualifier with a value that isn't finished, `[[Jane#type(person]]`, is a mistake, so none of it is a link. Where there is no value to be wrong, what looks like a qualifier but isn't is part of the name: `[[Learning #rust and more]]`.
 - Code spans and fenced code are opaque: nothing in them is a property, a link or a reference. A line such as ` ```x``` then ` closes its own run, so it is a code span and not the start of a fence. A fence in an entity's properties block is prose too: it can't start the block, and its lines are stray, so a `b:: 2` inside it isn't a property.
 - Anything malformed is plain text. Reading never fails. The parser is [[quiddity-syntax]], and the UI gets its answers through [[quiddity-view]], so there is only one.

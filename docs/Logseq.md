@@ -6,6 +6,9 @@ type:: prior art
 	- Logseq links to a day by its own name for it, `[[10th November 2026]]` (its `do MMMM yyyy` format), where a [[Journal]] here is named `2026-11-10`. So that such links don't point nowhere, the import gives the journal that name as an `alias`, for every day that something links to that way, in a link, a tag or a property value. The ordinal has to be right (`11st` isn't a day) and the case doesn't matter. Other date formats are not recognised.
 	- Logseq only makes a day's file once something is written on it, so a day that is linked to and has no file is made as a journal, with the alias. A day nothing links to by name gets no alias.
 	- Only an import without `quiddity.json` does this.
+- Some of what Logseq writes means something else here, and an import doesn't change it.
+	- A `#` in a link, `[[Learning #rust]]`, narrows it to the entity that has that tag. Write `[[Learning \#rust]]` for a name with a `#` in it. [[Links]]
+	- A link in a link, `[[a [[b]] c]]`, is only the inner one. [[Syntax]]
 - Namespaces
 	- Logseq makes `Places/Scotland` a child of `Places`, and writes the slash as `___` in the file name (`Places___Scotland.md`) unless the file has a `title::`. The import reads `___` back as `/`.
 	- Each namespaced page gets a `parent` property naming the page above it, so `Places/Scotland/Edinburgh` has `parent:: [[Places/Scotland]]`. A namespace with no page of its own is made, as Logseq does. A page that already writes a `parent` keeps it.
