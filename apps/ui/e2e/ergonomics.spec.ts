@@ -132,6 +132,17 @@ test.describe('the navigation drawer on a narrow screen', () => {
     await expect(page.getByRole('navigation')).toBeVisible();
   });
 
+  test('makes way for search, which can be typed in', async ({ page }) => {
+    const button = page.getByRole('button', { name: 'Open navigation' });
+    await button.press('Enter');
+    await expect(page.locator('[inert] main')).toHaveCount(1);
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('nav')).toBeHidden();
+    await expect(page.getByRole('combobox', { name: 'Search' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+  });
+
   test('leaves the page usable if the window grows past needing it', async ({
     page,
   }) => {
