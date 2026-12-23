@@ -97,6 +97,8 @@ export interface Backend {
   /** Begins the graph on a device that has none, as the user chose. Rejects
    * with the reason if it couldn't. */
   beginGraph?(how: Begin): Promise<void>;
+  /** Set where edits last only as long as the page, so that it can say so. */
+  keeps?: 'nothing';
   /** Whether this device is waiting for a graph from another device: it
    * chose to join, and none has arrived. */
   joining?(): Promise<boolean>;
@@ -539,9 +541,23 @@ export class Graph {
     this.replica.clearUndo();
   }
 
-  /** Records an edit. Typing notifies after a pause, so a view of the block
-   * being typed in isn't rebuilt per keystroke; structure notifies at once. */
+  private touched = false;
+
+  /** Whether there are edits that will be lost with the page, as nothing
+   * keeps them. */
+  losesEdits() {
+    return this.touched && this.backend.keeps === 'nothing';
+  }
+
+  /** Records an edit of the user's. */
   private edited<T>(result: T, typing = false, entitiesKept = false): T {
+    this.touched = true;
+    return this.changed(result, typing, entitiesKept);
+  }
+
+  /** Records a change. Typing notifies after a pause, so a view of the block
+   * being typed in isn't rebuilt per keystroke; structure notifies at once. */
+  private changed<T>(result: T, typing = false, entitiesKept = false): T {
     if (!typing) {
       this.structural = true;
     }
@@ -706,7 +722,7 @@ export class Graph {
     const before = this.replica.version();
     const page = this.replica.ensureJournal(day) as EntityRef;
     if (!sameBytes(before, this.replica.version())) {
-      this.edited(undefined);
+      this.changed(undefined);
     }
     return page;
   }

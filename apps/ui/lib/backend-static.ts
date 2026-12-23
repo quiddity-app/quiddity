@@ -5,6 +5,7 @@ import type { Backend } from './graph';
  * page and are gone on reload, as with the in-memory graph.
  */
 export const staticBackend: Backend = {
+  keeps: 'nothing',
   async load() {
     const url = `${process.env.NEXT_PUBLIC_QUIDDITY_BASE_PATH}/graph.loro`;
     const response = await fetch(url);
