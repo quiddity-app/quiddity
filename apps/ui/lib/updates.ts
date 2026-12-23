@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
+import { loadCapabilities } from './capabilities';
 import { chooseChannel, currentChannel, type Channel } from './update-channel';
 
 /** An update the app has found and can install. */
@@ -16,8 +17,6 @@ export interface Update {
 export type CheckStatus = 'idle' | 'checking' | 'current' | 'failed';
 
 export interface UpdateState {
-  /** Whether this app can update itself: the desktop app, and nothing else. */
-  supported: boolean;
   /** What the last check found, until a later one finds nothing. */
   update: Update | null;
   status: CheckStatus;
@@ -29,15 +28,10 @@ export type Invoke = <T>(
   args?: Record<string, unknown>,
 ) => Promise<T>;
 
-const initial: UpdateState = { supported: false, update: null, status: 'idle' };
+const initial: UpdateState = { update: null, status: 'idle' };
 
 /** How long "up to date" and "couldn't check" stay up before they clear. */
 export const NOTE_MS = 4000;
-
-/** Whether the page is inside the app, which a browser tab and the published site aren't. */
-function inApp(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
 
 async function tauriInvoke<T>(
   command: string,
@@ -59,7 +53,8 @@ export class Updates {
 
   constructor(
     private readonly invoke: Invoke,
-    private readonly available: () => boolean,
+    /** Whether the app can update itself: the desktop app, and nothing else. */
+    private readonly available: () => Promise<boolean>,
     /** Which releases to look at, asked afresh for each check. */
     private readonly channel: () => Promise<Channel> = currentChannel,
   ) {}
@@ -108,19 +103,12 @@ export class Updates {
   }
 
   private async run(manual: boolean) {
-    if (!this.available()) {
+    if (!(await this.available())) {
       return;
     }
     clearTimeout(this.clear);
     this.set({ status: manual ? 'checking' : 'idle' });
     try {
-      // Asked of the shell rather than guessed from the platform: Android is
-      // an app too, and can't replace itself.
-      if (!(await this.invoke<boolean>('updates_supported'))) {
-        this.set({ status: 'idle' });
-        return;
-      }
-      this.set({ supported: true });
       const update = await this.invoke<Update | null>('check_for_update', {
         channel: await this.channel(),
       });
@@ -137,7 +125,9 @@ export class Updates {
   }
 }
 
-const updates = new Updates(tauriInvoke, inApp);
+const updates = new Updates(tauriInvoke, async () =>
+  (await loadCapabilities()).has('updates'),
+);
 
 /** The page's update state, and what has been found. */
 export function useUpdates(): UpdateState {

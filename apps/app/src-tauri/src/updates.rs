@@ -58,13 +58,6 @@ impl Serialize for Error {
     }
 }
 
-/// Whether this app can update itself, which the UI asks before offering to
-/// check: the desktop app can, and a phone is updated some other way.
-#[tauri::command]
-pub fn updates_supported() -> bool {
-    cfg!(desktop)
-}
-
 /// The update the last check found, for [`install_update`] to install.
 #[cfg(desktop)]
 #[derive(Default)]
@@ -177,12 +170,6 @@ mod tests {
             workflow.contains(&format!("UNSTABLE_TAG: {tag}")),
             "release.yml doesn't publish the feed to the {tag} release"
         );
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn the_desktop_app_says_it_can_update() {
-        assert!(updates_supported());
     }
 
     #[cfg(desktop)]

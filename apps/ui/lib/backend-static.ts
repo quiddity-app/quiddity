@@ -1,3 +1,5 @@
+import { noCapabilities } from './capabilities';
+
 import type { Backend } from './graph';
 
 /**
@@ -6,6 +8,9 @@ import type { Backend } from './graph';
  */
 export const staticBackend: Backend = {
   keeps: 'nothing',
+  async capabilities() {
+    return noCapabilities;
+  },
   async load() {
     const url = `${process.env.NEXT_PUBLIC_QUIDDITY_BASE_PATH}/graph.loro`;
     const response = await fetch(url);

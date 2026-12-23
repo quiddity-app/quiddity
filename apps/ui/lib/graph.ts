@@ -5,6 +5,13 @@ import { trackBoot } from './boot-progress';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 import { listenForFlush } from './leaving';
+import { chooseBackend } from './backend';
+import {
+  loadCapabilities,
+  noCapabilities,
+  type Capabilities,
+  type Capability,
+} from './capabilities';
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
 import type {
@@ -36,6 +43,9 @@ import type {
 
 /** Where the graph lives: the Tauri shell, or memory for plain-browser dev. */
 export interface Backend {
+  /** What can be done here. A method that only some backends have is there if
+   * its capability is named. */
+  capabilities(): Promise<Capabilities>;
   load(): Promise<Uint8Array>;
   /** `typed` names the blocks the updates were typed in, when that is all
    * they are: the shell holds typing back from devices that can't see it. */
@@ -58,22 +68,21 @@ export interface Backend {
   /** Calls `onStatus` with how this device stands with the others, now and
    * each time that changes. Backends with nothing to sync with don't have it. */
   subscribeStatus?(onStatus: (details: SyncDetails) => void): Promise<void>;
-  /** This device's ID, for letting it in from another device. Only the app
-   * is a device that others can reach. */
+  /** This device's ID, for letting it in from another device (`pairing`). */
   deviceId?(): Promise<string>;
-  /** Lets another device in, given the ID it shows. Rejects with the reason
-   * if the ID is not one. */
+  /** Lets another device in, given the ID it shows (`pairing`). Rejects with
+   * the reason if the ID is not one. */
   allowDevice?(device: string): Promise<void>;
   /** Keeps a file's bytes and returns their hash, in hex, which is what the
-   * graph then refers to them by. Only the app keeps files. */
+   * graph then refers to them by (`files`). */
   putBlob?(bytes: Uint8Array): Promise<string>;
-  /** The bytes with this hash. Rejects if this device doesn't have them (yet):
+  /** The bytes with this hash (`files`). Rejects if this device doesn't have them (yet):
    * another device may have them, and they arrive when it is reached. */
   getBlob?(hash: string): Promise<Uint8Array>;
   /** What a commit changed, read from the blobs the shell keeps for it, so
    * it works where compaction has dropped the changes themselves. Rejects
-   * with the reason if this device doesn't have them (yet). Only the app
-   * keeps blobs. */
+   * with the reason if this device doesn't have them (yet)
+   * (`commit-contents`). */
   commitChanges?(key: string): Promise<CommitChanges>;
   /** Why the graph on this device couldn't be opened, if it couldn't. Only
    * the app has a graph on disk to fail to open. */
@@ -189,6 +198,7 @@ export class Graph {
   constructor(
     private replica: Replica,
     private backend: Backend,
+    private readonly capabilities: Capabilities,
   ) {
     this.pushed = replica.version();
   }
@@ -406,10 +416,8 @@ export class Graph {
     return this.edited(this.replica.removeDevice(id));
   }
 
-  /** Whether this build is a device others can reach, and so can pair. */
-  canPair = () =>
-    this.backend.deviceId !== undefined &&
-    this.backend.allowDevice !== undefined;
+  /** Whether `capability` is offered where this graph is. */
+  can = (capability: Capability) => this.capabilities.has(capability);
 
   private id: Promise<string> | undefined;
 
@@ -424,11 +432,6 @@ export class Graph {
       throw new Error(error instanceof Error ? error.message : String(error));
     }
   }
-
-  /** Whether this build keeps files: the app does. The published site and the
-   * made-up graph outside the app have nowhere to put the bytes. */
-  canKeepFiles = () =>
-    this.backend.putBlob !== undefined && this.backend.getBlob !== undefined;
 
   /** Hands a file's bytes to the shell to keep, and returns their hash. Files
    * can be kept at the same time: the page is only edited by `attachFile`.
@@ -467,10 +470,6 @@ export class Graph {
       throw new Error(error instanceof Error ? error.message : String(error));
     }
   }
-
-  /** Whether a commit's changes can be read: only where the shell keeps the
-   * blobs they are written to. */
-  canReadCommits = () => this.backend.commitChanges !== undefined;
 
   /** What a commit changed, from the shell. Rejects with a message the user
    * can read. */
@@ -872,18 +871,6 @@ export class Graph {
 
 let booted: Promise<Graph> | undefined;
 
-/** Where the graph lives: the app's shell, a published build, or memory. */
-export async function chooseBackend(): Promise<Backend> {
-  const inTauri = '__TAURI_INTERNALS__' in window;
-  if (process.env.NEXT_PUBLIC_QUIDDITY_STATIC_GRAPH) {
-    return (await import('./backend-static')).staticBackend;
-  }
-  if (inTauri) {
-    return (await import('./backend-tauri')).tauriBackend;
-  }
-  return (await import('./backend-memory')).memoryBackend;
-}
-
 /**
  * The replica a published build's export renders pages from: the snapshot it
  * is publishing, read from disk. Nothing is edited, listened for or saved, and
@@ -892,10 +879,15 @@ export async function chooseBackend(): Promise<Backend> {
 async function bootForExport(): Promise<Graph> {
   const { wasmBytes, snapshotBytes } = await import('./prerender');
   await init({ module_or_path: wasmBytes() });
-  return new Graph(new Replica(snapshotBytes()), {
-    load: async () => snapshotBytes(),
-    push: async () => {},
-  });
+  return new Graph(
+    new Replica(snapshotBytes()),
+    {
+      capabilities: async () => noCapabilities,
+      load: async () => snapshotBytes(),
+      push: async () => {},
+    },
+    noCapabilities,
+  );
 }
 
 /**
@@ -925,11 +917,12 @@ export function bootGraph(): Promise<Graph> {
         snapshot: await chosen.load(),
       })),
     );
-    const [, { backend, snapshot }] = await Promise.all([
+    const [, { backend, snapshot }, capabilities] = await Promise.all([
       trackBoot('Loading the engine', wasmReady()),
       loading,
+      loadCapabilities(),
     ]);
-    const graph = new Graph(new Replica(snapshot), backend);
+    const graph = new Graph(new Replica(snapshot), backend, capabilities);
     // Before today's page is made, so nothing that arrives is missed.
     graph.listen();
     backend

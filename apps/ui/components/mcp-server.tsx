@@ -6,6 +6,7 @@ import { Button, ErrorLine, Input, sectionTitle } from './ui';
 
 import type { Invoke } from '@/lib/updates';
 
+import { useCapabilities } from '@/lib/capabilities';
 import {
   chooseMcp,
   loadMcp,
@@ -36,11 +37,12 @@ function say(error: unknown): string {
 
 /**
  * The app's MCP server, for an AI assistant on this computer. It is the
- * desktop app's own, so it is drawn only where the shell says it can serve:
+ * desktop app's own, so it is drawn only where that is one of the capabilities:
  * nothing in a browser or on a phone. It is off until turned on, listens on
  * this computer only, and wants its key.
  */
 export function McpServer() {
+  const offered = useCapabilities().has('mcp-server');
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [port, setPort] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -78,12 +80,12 @@ export function McpServer() {
   };
 
   useEffect(() => {
-    if ('__TAURI_INTERNALS__' in window) {
+    if (offered) {
       load();
     }
-    // Once, when the page opens.
+    // Once, when the page opens and the server is known to be offered.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [offered]);
 
   /** Asks the shell for `call`, after the ones before it, and says what went wrong. */
   const enqueue = (call: () => Promise<McpSettings>, kept?: () => void) => {
@@ -131,7 +133,7 @@ export function McpServer() {
       </section>
     );
   }
-  if (!settings?.supported) {
+  if (settings === null) {
     return null;
   }
 

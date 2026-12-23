@@ -4,12 +4,13 @@ import { useEffect, useId, useState } from 'react';
 
 import { sectionTitle } from './ui';
 
+import { useCapabilities } from '@/lib/capabilities';
 import {
   channelChoices,
   currentChannel,
   type Channel,
 } from '@/lib/update-channel';
-import { setUpdateChannel, useUpdates } from '@/lib/updates';
+import { setUpdateChannel } from '@/lib/updates';
 
 /**
  * Which releases the app offers to install: stable ones only, or every
@@ -19,7 +20,7 @@ import { setUpdateChannel, useUpdates } from '@/lib/updates';
  * the header says what was found.
  */
 export function UpdateChannel() {
-  const { supported } = useUpdates();
+  const offered = useCapabilities().has('updates');
   const [channel, setChannel] = useState<Channel | null>(null);
   const name = useId();
 
@@ -27,7 +28,7 @@ export function UpdateChannel() {
     void currentChannel().then(setChannel);
   }, []);
 
-  if (!supported || channel === null) {
+  if (!offered || channel === null) {
     return null;
   }
   return (

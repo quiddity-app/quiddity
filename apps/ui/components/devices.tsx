@@ -210,7 +210,7 @@ function DeviceRow({
 function Listed() {
   const devices = useRead((g) => g.devices());
   const graph = useGraph();
-  const mine = graph.canPair() ? use(graph.deviceId()) : undefined;
+  const mine = graph.can('pairing') ? use(graph.deviceId()) : undefined;
   return (
     <section aria-labelledby="in-graph" className="mb-8">
       <h2 id="in-graph" className={sectionTitle}>
@@ -310,7 +310,7 @@ export function Add() {
 
 function Pairing() {
   const graph = useGraph();
-  if (!graph.canPair()) {
+  if (!graph.can('pairing')) {
     return (
       <p className="mb-8">
         Sharing this graph with other devices is only available in the app.

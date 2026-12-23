@@ -338,7 +338,7 @@ function CommitChangesView({ commit }: Readonly<{ commit: AuditCommit }>) {
   const graph = useGraph();
   const [read, setRead] = useState<Read>();
   const [shown, setShown] = useState(ROWS);
-  if (!graph.canReadCommits() || !commit.hasContent) {
+  if (!graph.can('commit-contents') || !commit.hasContent) {
     return null;
   }
   if (!read) {

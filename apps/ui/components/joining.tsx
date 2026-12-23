@@ -8,7 +8,7 @@ import { NetworkLog } from './network-log';
 import { states } from './sync-indicator';
 import { ErrorLine, pageTitle, sectionTitle } from './ui';
 
-import { chooseBackend } from '@/lib/graph';
+import { chooseBackend } from '@/lib/backend';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 /** What the device is doing while it waits, from the sync details. */

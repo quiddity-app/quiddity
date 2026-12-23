@@ -1,3 +1,5 @@
+import { inApp } from './in-app';
+
 /**
  * The version of the app the page is running in, as the shell reports it (a
  * release stamps it through Tauri's `--config`, see docs/Releases.md). The UI is
@@ -7,7 +9,7 @@
  * the page that shows it.
  */
 export async function appVersion(): Promise<string | null> {
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+  if (!inApp()) {
     return null;
   }
   try {

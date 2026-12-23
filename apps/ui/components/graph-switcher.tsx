@@ -16,8 +16,9 @@ import { Button, ErrorLine, Input } from './ui';
 
 import type { SyncState } from '@/lib/model';
 import type { GraphList } from '@/lib/recovery';
+import type { Backend } from '@/lib/graph';
 
-import { chooseBackend, type Backend } from '@/lib/graph';
+import { chooseBackend } from '@/lib/backend';
 import { forgetPlace } from '@/lib/last-place';
 import { useGraph } from '@/lib/use-graph';
 

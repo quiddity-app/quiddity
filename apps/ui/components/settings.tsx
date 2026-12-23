@@ -7,6 +7,7 @@ import { McpServer } from './mcp-server';
 import { Button, linkClass, Page, pageTitle, sectionTitle } from './ui';
 import { UpdateChannel } from './update-channel';
 
+import { useCapabilities } from '@/lib/capabilities';
 import { ABOUT_PATH, entrypoints } from '@/lib/nav';
 import { checkForUpdateNow, useUpdates } from '@/lib/updates';
 
@@ -85,8 +86,8 @@ export function Settings() {
  * check found.
  */
 function CheckForUpdates() {
-  const { supported, status } = useUpdates();
-  if (!supported) {
+  const { status } = useUpdates();
+  if (!useCapabilities().has('updates')) {
     return null;
   }
   return (

@@ -4,6 +4,10 @@ import { parseMenuCommand } from '../lib/menu';
 import { channelFor, type Channel } from '../lib/update-channel';
 import { NOTE_MS, Updates, type Invoke } from '../lib/updates';
 
+/** Whether the app can update itself. */
+const can = () => Promise.resolve(true);
+const cannot = () => Promise.resolve(false);
+
 const found = { version: '1.2.3', notes: null };
 
 /** A shell that answers each command from `answers`, and records what it was asked. */
@@ -31,13 +35,11 @@ function chosen(channel: Channel) {
 
 test('a manual check that finds nothing says so, then goes quiet', async () => {
   const { invoke } = shell({
-    updates_supported: true,
     check_for_update: null,
   });
-  const updates = new Updates(invoke, () => true, chosen('stable').read);
+  const updates = new Updates(invoke, can, chosen('stable').read);
   await updates.check(true);
   expect(updates.get()).toEqual({
-    supported: true,
     update: null,
     status: 'current',
   });
@@ -47,17 +49,16 @@ test('a manual check that finds nothing says so, then goes quiet', async () => {
 
 test('the check made when the app opens is quiet about nothing and failure', async () => {
   const quiet = new Updates(
-    shell({ updates_supported: true, check_for_update: null }).invoke,
-    () => true,
+    shell({ check_for_update: null }).invoke,
+    can,
     chosen('stable').read,
   );
   await quiet.check(false);
   expect(quiet.get().status).toBe('idle');
 
   const failing = new Updates(
-    shell({ updates_supported: true, check_for_update: new Error('offline') })
-      .invoke,
-    () => true,
+    shell({ check_for_update: new Error('offline') }).invoke,
+    can,
     chosen('stable').read,
   );
   await failing.check(false);
@@ -66,9 +67,8 @@ test('the check made when the app opens is quiet about nothing and failure', asy
 
 test('a manual check that fails says so', async () => {
   const updates = new Updates(
-    shell({ updates_supported: true, check_for_update: new Error('offline') })
-      .invoke,
-    () => true,
+    shell({ check_for_update: new Error('offline') }).invoke,
+    can,
     chosen('stable').read,
   );
   await updates.check(true);
@@ -77,12 +77,11 @@ test('a manual check that fails says so', async () => {
 
 test('an update that is found is kept, and a later check that finds none drops it', async () => {
   const answers: Record<string, unknown> = {
-    updates_supported: true,
     check_for_update: found,
   };
   const updates = new Updates(
     shell(answers).invoke,
-    () => true,
+    can,
     chosen('stable').read,
   );
   await updates.check(true);
@@ -94,39 +93,27 @@ test('an update that is found is kept, and a later check that finds none drops i
 
 test('a check under way is joined, not repeated', async () => {
   const { asked, invoke } = shell({
-    updates_supported: true,
     check_for_update: null,
   });
-  const updates = new Updates(invoke, () => true, chosen('stable').read);
+  const updates = new Updates(invoke, can, chosen('stable').read);
   await Promise.all([updates.check(true), updates.check(true)]);
   expect(asked.filter((c) => c === 'check_for_update')).toHaveLength(1);
 });
 
 test('where the app cannot update, nothing is offered', async () => {
-  const phone = shell({ updates_supported: false });
-  const updates = new Updates(phone.invoke, () => true, chosen('stable').read);
+  const { asked, invoke } = shell({});
+  const updates = new Updates(invoke, cannot, chosen('stable').read);
   await updates.check(true);
-  expect(updates.get()).toEqual({
-    supported: false,
-    update: null,
-    status: 'idle',
-  });
-  expect(phone.asked).toEqual(['updates_supported']);
-
-  const browser = shell({});
-  await new Updates(browser.invoke, () => false, chosen('stable').read).check(
-    true,
-  );
-  expect(browser.asked).toEqual([]);
+  expect(updates.get()).toEqual({ update: null, status: 'idle' });
+  expect(asked).toEqual([]);
 });
 
 test('a check says which channel to look at', async () => {
   const { choice, read } = chosen('unstable');
   const { channels, invoke } = shell({
-    updates_supported: true,
     check_for_update: null,
   });
-  const updates = new Updates(invoke, () => true, read);
+  const updates = new Updates(invoke, can, read);
   await updates.check(false);
   choice.channel = 'stable';
   await updates.check(false);
@@ -136,11 +123,10 @@ test('a check says which channel to look at', async () => {
 test('changing channel forgets what the old one found and looks again', async () => {
   const { choice, read } = chosen('unstable');
   const answers: Record<string, unknown> = {
-    updates_supported: true,
     check_for_update: found,
   };
   const { channels, invoke } = shell(answers);
-  const updates = new Updates(invoke, () => true, read);
+  const updates = new Updates(invoke, can, read);
   await updates.check(false);
   expect(updates.get().update).toEqual(found);
 
@@ -160,17 +146,14 @@ test('a change of channel waits for a check already asking the old one', async (
   const gate = new Promise<void>((done) => {
     release = done;
   });
-  const invoke: Invoke = async (command, args) => {
-    if (command === 'updates_supported') {
-      return true as never;
-    }
+  const invoke: Invoke = async (_command, args) => {
     asked.push(args?.channel);
     if (asked.length === 1) {
       await gate;
     }
     return found as never;
   };
-  const updates = new Updates(invoke, () => true, read);
+  const updates = new Updates(invoke, can, read);
   const under = updates.check(false);
   while (asked.length === 0) {
     await new Promise((done) => setTimeout(done, 0));

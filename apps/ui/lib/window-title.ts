@@ -1,3 +1,5 @@
+import { inApp } from './in-app';
+
 /**
  * Sets the app window's title. A webview doesn't take it from `document.title`,
  * so the shell's window is asked (it needs `core:window:allow-set-title`, in
@@ -5,7 +7,7 @@
  * and there is nothing more to do. A failure leaves the title as it was.
  */
 export function setWindowTitle(title: string) {
-  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+  if (!inApp()) {
     return;
   }
   void import('@tauri-apps/api/window')
