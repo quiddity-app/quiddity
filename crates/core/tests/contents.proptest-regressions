@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7835b15daf6ee1d70d161f289073674505accf75364f006ffd1889ea87ab0764 # shrinks to steps = [Edit(0, Create { parent: None, at: Index(0), text: "" }), Edit(1, Create { parent: None, at: Index(0), text: "aa:: b" }), Edit(1, Create { parent: Some(Index(0)), at: Index(0), text: "" }), Sync(1, 0), Edit(0, Create { parent: None, at: Index(12297829382473034411), text: "a::" }), Sync(2, 1), Edit(1, SetText { block: Index(0), text: "(:\ta" }), Edit(1, Create { parent: None, at: Index(6148914691236517206), text: "" }), Edit(2, Move { block: Index(6148914691236517206), parent: None, at: Index(0) }), Edit(2, Delete { block: Index(0) }), Edit(0, Create { parent: Some(Index(4611686018427387904)), at: Index(0), text: "" })]

@@ -504,6 +504,41 @@ export type CommitChange =
   | { kind: 'removed'; block: string; entity: string; text: string }
   | { kind: 'edited'; block: string; entity: string; from: string; to: string };
 
+/** An entity a change was in, by its name now, or its name then if it has gone. */
+export interface EntityThen {
+  id: EntityId;
+  title: string;
+  live: boolean;
+}
+
+/** Where a block was. `parent` is null for an entity. */
+export interface PlaceThen {
+  entity: EntityThen;
+  parent: { id: string; text: string } | null;
+}
+
+/** What a change did to one block. */
+export interface BlockChanged {
+  block: string;
+  /** The entity it was in after the change, or before it if it was removed. */
+  entity: EntityThen;
+  change:
+    | { kind: 'added'; text: string }
+    | { kind: 'removed'; text: string }
+    | { kind: 'edited'; from: string; to: string }
+    | { kind: 'moved'; text: string; from: PlaceThen; to: PlaceThen }
+    | { kind: 'trashed'; text: string }
+    | { kind: 'restored'; text: string };
+}
+
+/** What a retained change did, in document order and cut short at a limit. */
+export interface ChangeContents {
+  changes: BlockChanged[];
+  total: number;
+  /** How many more were in other entities, when one was asked about. */
+  elsewhere: number;
+}
+
 /** What one node (a replica that edited) did, and what has been lost of it. */
 export interface AuditNode {
   /** The node's ID, as a string. */

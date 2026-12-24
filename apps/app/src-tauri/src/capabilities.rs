@@ -15,6 +15,9 @@ pub enum Capability {
     Pairing,
     /// The bytes of files are kept, and can be read back.
     Files,
+    /// What a change did can be read from the history kept. The UI's own replica
+    /// answers, but a published site has the same one and isn't offered it.
+    ChangeContents,
     /// What a commit changed can be read after compaction.
     CommitContents,
     /// The app can replace itself with a newer version.
@@ -27,9 +30,9 @@ pub enum Capability {
 /// not a place to serve an assistant from.
 #[tauri::command]
 pub fn capabilities() -> Vec<Capability> {
-    use Capability::{CommitContents, Files, McpServer, Pairing, Updates};
+    use Capability::{ChangeContents, CommitContents, Files, McpServer, Pairing, Updates};
 
-    let mut offered = vec![Pairing, Files, CommitContents];
+    let mut offered = vec![Pairing, Files, ChangeContents, CommitContents];
     if cfg!(desktop) {
         offered.extend([Updates, McpServer]);
     }
@@ -47,7 +50,7 @@ mod tests {
         let json = serde_json::to_string(&capabilities()).unwrap();
         assert_eq!(
             json,
-            r#"["pairing","files","commit-contents","updates","mcp-server"]"#
+            r#"["pairing","files","change-contents","commit-contents","updates","mcp-server"]"#
         );
     }
 }

@@ -9,6 +9,7 @@
 	- `ink` for content, `ink-secondary` for secondary text and icons on any ground, `ink-muted` for hints, and only on `surface`: on the other grounds it is under 4.5:1 for contrast. What can be drawn on more than one ground, such as a chip or a link in a properties block, takes `ink-secondary`. A browser test looks for muted text on any other ground.
 - Colour is rare
 	- `link`, `danger`, `flag-text` and `flag-ring`, and the five `sync-*` dots, which are always paired with a label so that colour is never the only signal. [[Sync status]]
+	- `surface-added` and `surface-removed` are the grounds of text that came and went, in the [[Audit log]], where it is also underlined, struck through or said to be so.
 - Borders, not shadows
 	- `border` is the hairline between panes, cards and rows. `border-control` is the edge of a control that needs one.
 - The shared pieces are in `apps/ui/components/ui.tsx`

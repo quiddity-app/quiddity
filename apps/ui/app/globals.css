@@ -18,6 +18,8 @@
   --link: #0369a1; /* sky 700 */
   --focus-ring: var(--link); /* 3:1 or better on every ground, in both themes */
   --danger: #b91c1c; /* red 700 */
+  --surface-added: #dcfce7; /* green 100 */
+  --surface-removed: #fee2e2; /* red 100 */
   --flag-text: #b45309; /* amber 700 */
   --flag-ring: #f59e0b; /* amber 500 */
   --border: #e2e8f0; /* slate 200 */
@@ -74,6 +76,8 @@
     --ink-muted: #94a3b8; /* slate 400 */
     --link: #7dd3fc; /* sky 300 */
     --danger: #fca5a5; /* red 300 */
+    --surface-added: #14532d; /* green 900 */
+    --surface-removed: #7f1d1d; /* red 900 */
     --flag-text: #fcd34d; /* amber 300 */
     --flag-ring: #fbbf24; /* amber 400 */
     --border: #334155; /* slate 700 */
@@ -130,6 +134,8 @@
   --color-surface-pane: var(--surface-pane);
   --color-surface-properties: var(--surface-properties);
   --color-surface-hover: var(--surface-hover);
+  --color-surface-added: var(--surface-added);
+  --color-surface-removed: var(--surface-removed);
   --color-ink: var(--ink);
   --color-ink-secondary: var(--ink-secondary);
   --color-ink-muted: var(--ink-muted);

@@ -17,7 +17,8 @@ test('entity history lists the edits made to the page, and closes', async ({
   await openEntity(page, 'Quiddity');
   await page.locator('main article > ul').getByText('Local-first').click();
   await page.keyboard.press('End');
-  await page.keyboard.type(' and audited');
+  // In one go: what is typed across the turn of a second is two changes.
+  await page.keyboard.insertText(' and audited');
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'More' }).click();
@@ -28,6 +29,20 @@ test('entity history lists the edits made to the page, and closes', async ({
   );
   await expect(pane.getByRole('listitem')).not.toHaveCount(0);
   await expect(pane).toContainText(/\d+ edits? by/);
+
+  // The newest is the edit just made, and is to this page alone.
+  const newest = pane.getByRole('listitem').first();
+  await newest.getByRole('button', { name: 'Show changes' }).click();
+  await expect(newest.getByRole('insertion')).toHaveText(' and audited');
+  // The oldest made the whole graph, of which only this page is shown.
+  const oldest = pane.locator('div > ul > li').filter({
+    hasText: 'with blocks created',
+  });
+  await oldest.last().getByRole('button', { name: 'Show changes' }).click();
+  await expect(oldest.last()).toContainText('Added');
+  await expect(oldest.last()).toContainText(
+    /\d+ blocks changed in other entities\./,
+  );
 
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Hide Entity History' }).click();
