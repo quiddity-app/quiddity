@@ -145,3 +145,30 @@ fn a_publishable_snapshot_has_nothing_from_the_trash() -> Result<()> {
     assert_eq!(graph.trashed()?.len(), 1, "and it is still in the original");
     Ok(())
 }
+
+/// A journal goes to the trash with the copies merged into it, and emptying the
+/// trash takes them together. Whichever of them comes first, it all goes.
+#[test]
+fn a_journal_in_the_trash_with_its_copies_can_be_published() -> Result<()> {
+    let graph = graph(&["Page"])?;
+    let day = "2026-10-26".parse().unwrap();
+    let copies = ["zqxjone", "wvkptwo", "bfghthree"].map(|text| {
+        let copy = quiddity_core::create_journal(&graph, day).unwrap();
+        graph.create_block(Some(copy), None, text).unwrap();
+        copy
+    });
+    let index = quiddity_core::Index::build(&graph)?;
+    let kept = index.canonical(copies[0]);
+    graph.trash(&index, &[kept].into(), None)?;
+    graph.commit();
+    // The order the trash is read in differs each time.
+    for _ in 0..16 {
+        let published = graph.publishable_snapshot()?;
+        for text in ["zqxjone", "wvkptwo", "bfghthree"] {
+            let mut windows = published.windows(text.len());
+            assert!(!windows.any(|w| w == text.as_bytes()));
+        }
+        assert_eq!(Graph::from_snapshot(&published)?.blocks().len(), 1);
+    }
+    Ok(())
+}
