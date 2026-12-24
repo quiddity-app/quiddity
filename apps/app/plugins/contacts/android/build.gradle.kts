@@ -85,7 +85,7 @@ val junitVersion = "4.13.2"
 val robolectricVersion = "4.18.1"
 val androidxTestVersion = "1.7.0"
 // Tauri's, whose calls take a mapper.
-val jacksonVersion = "2.15.3"
+val jacksonVersion = "2.23.1"
 
 dependencies {
     implementation(project(":tauri-android"))
