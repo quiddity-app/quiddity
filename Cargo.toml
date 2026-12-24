@@ -53,6 +53,12 @@ incremental = false
 [profile.ci.package."*"]
 debug = false
 
+# One unit, not 16. Which unit a function lands in decides what is inlined into
+# it, and a change anywhere in the crate can move it, so counting instructions
+# would blame a change for code it never touched (`docs/Benchmarks.md`).
+[profile.bench]
+codegen-units = 1
+
 # Lints are `warn` here so that editing isn't blocked by an unused variable;
 # `mise run lint` and CI pass `-D warnings`, which makes every one an error.
 [workspace.lints.rust]
