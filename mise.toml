@@ -9,7 +9,7 @@ pnpm = { version = "12.30.1", lazy = true }
 jj = { version = "0.48.0", lazy = true }
 pinact = { version = "5.0.2", lazy = true }
 # Must match the wasm-bindgen crate, which crates/wasm pins.
-"cargo:wasm-bindgen-cli" = "0.2.130"
+"cargo:wasm-bindgen-cli" = "0.2.131"
 # What CI and the testing in AGENTS.md run. cargo-binstall makes mise fetch
 # these prebuilt rather than compile them.
 cargo-binstall = "1.31.0"
