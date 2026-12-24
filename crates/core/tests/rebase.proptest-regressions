@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f35b1db67509d2e20a9e0b8d3267746d77dbf510eb677ae305d5ee546b42533c # shrinks to history = [Create { parent: None, at: Index(0), text: "" }, Create { parent: Some(Index(0)), at: Index(817484), text: " w:u#):\r\t\t(:" }], edits = [Create { parent: Some(Index(9451879269320129865)), at: Index(10383225534347492581), text: " " }, Create { parent: Some(Index(6815305297171889779)), at: Index(3295939006076965046), text: "dodov:: qd" }, Delete { block: Index(2809959291093823973) }, SetText { block: Index(11672244513885882302), text: "  " }, Create { parent: None, at: Index(12717749658176004959), text: "d::" }, Delete { block: Index(2690624118647809120) }, SetText { block: Index(15633297399482395770), text: "j[l\tr`])#(:]-[t)" }]

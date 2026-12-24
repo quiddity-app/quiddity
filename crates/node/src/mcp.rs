@@ -696,16 +696,19 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Editable only. Delete a page and all its blocks. Links to it are left \
-                       as they are and point at nothing.",
+        description = "Editable only. Delete a page and all its blocks, by putting it in the \
+                       trash, where the user can put it back. Links to it are left as they \
+                       are and point at nothing.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn delete_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
         let (graph, index) = self.write()?;
         let entity = page(&index, &args.name)?;
-        graph.delete_block(entity).map_err(failure)?;
+        graph
+            .trash(&index, &BTreeSet::from([entity]), Some(Timestamp::now()))
+            .map_err(failure)?;
         self.wrote();
-        Ok(format!("Deleted the page {}.", args.name.trim()))
+        Ok(format!("Put the page {} in the trash.", args.name.trim()))
     }
 }
 
@@ -726,7 +729,7 @@ fn inner_block(graph: &Graph, id: &str) -> Result<BlockId, Failure> {
         .trim()
         .parse()
         .map_err(|_| format!("{id:?} is not a block ID: `list_blocks` shows them"))?;
-    if !graph.contains(block) {
+    if !graph.contains(block) || graph.is_trashed(block) {
         return Err(format!("there is no block {id}: `list_blocks` shows them"));
     }
     if graph.parent(block).is_none() {

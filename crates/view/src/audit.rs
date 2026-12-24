@@ -157,7 +157,7 @@ impl View {
         AuditEntity {
             id: r.id,
             title: r.title,
-            live: self.graph.contains(e.entity),
+            live: self.graph.contains(e.entity) && !self.graph.is_trashed(e.entity),
             edits: e.edits,
             nodes: e.nodes.iter().map(|n| n.get().to_string()).collect(),
             first: when(e.first),
@@ -413,6 +413,17 @@ mod tests {
         let row = history.entity.unwrap();
         assert_eq!((row.id, row.edits, row.live), (id, 6, true));
         assert_eq!(history.nodes.len(), 6);
+    }
+
+    #[test]
+    fn an_entity_in_the_trash_is_not_live() {
+        let v = view_with(|g| {
+            g.create_block(None, None, "Page").unwrap();
+        });
+        let id = v.entities().unwrap()[0].id.clone();
+        v.delete_entities(std::slice::from_ref(&id), jiff::Timestamp::UNIX_EPOCH)
+            .unwrap();
+        assert!(!v.entity_audit(&id).unwrap().entity.unwrap().live);
     }
 
     #[test]

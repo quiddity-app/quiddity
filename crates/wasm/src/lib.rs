@@ -7,6 +7,7 @@
 //! are strings and offsets are UTF-16 code units, which is what JavaScript and
 //! `CodeMirror` count in.
 
+use jiff::Timestamp;
 use quiddity_core::{Graph, Version};
 use quiddity_view::{Error, View};
 use serde::Serialize;
@@ -179,7 +180,7 @@ impl Replica {
         reason = "a JavaScript date is a whole number of milliseconds well within i64"
     )]
     pub fn list_device(&self, id: &str, seen_ms: f64) -> Result<(), JsError> {
-        let seen = jiff::Timestamp::from_millisecond(seen_ms as i64)
+        let seen = Timestamp::from_millisecond(seen_ms as i64)
             .map_err(|e| JsError::new(&e.to_string()))?;
         Ok(self.view.list_device(id, seen)?)
     }
@@ -380,11 +381,30 @@ impl Replica {
         Ok(self.view.rename_entity(id, name)?)
     }
 
-    /// Deletes entities and everything in them, as one undo step. Returns how
-    /// many went.
+    /// Puts entities in the trash with everything in them, as one undo step.
+    /// `now` is `Date.now()`. Returns how many went.
     #[wasm_bindgen(js_name = deleteEntities)]
-    pub fn delete_entities(&self, ids: Vec<String>) -> Result<usize, JsError> {
-        Ok(self.view.delete_entities(&ids)?)
+    pub fn delete_entities(&self, ids: Vec<String>, now: f64) -> Result<usize, JsError> {
+        #[expect(clippy::cast_possible_truncation, reason = "whole milliseconds")]
+        let now = Timestamp::from_millisecond(now as i64)?;
+        Ok(self.view.delete_entities(&ids, now)?)
+    }
+
+    /// What is in the trash (`TrashItem[]`), the latest deleted first.
+    pub fn trash(&self) -> Result<JsValue, JsError> {
+        js(&self.view.trash()?)
+    }
+
+    /// Takes entities out of the trash. Returns how many were there.
+    #[wasm_bindgen(js_name = restoreEntities)]
+    pub fn restore_entities(&self, ids: Vec<String>) -> Result<usize, JsError> {
+        Ok(self.view.restore_entities(&ids)?)
+    }
+
+    /// Deletes entities in the trash for good. Returns how many went.
+    #[wasm_bindgen(js_name = purgeEntities)]
+    pub fn purge_entities(&self, ids: Vec<String>) -> Result<usize, JsError> {
+        Ok(self.view.purge_entities(&ids)?)
     }
 
     /// The entity a link goes to, made first if there is none. `key` is the

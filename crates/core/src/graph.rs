@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard};
@@ -13,6 +13,7 @@ use loro::{
 };
 
 use crate::syntax::nfc;
+use crate::trash::is_trash;
 use crate::{Error, NodeId, Result};
 
 pub(crate) const BLOCKS: &str = "blocks";
@@ -541,6 +542,16 @@ impl Graph {
             .iter()
         {
             blocks.extend(self.block_with_text(container));
+            // Put in the trash or taken out of it.
+            if let Diff::Map(map) = diff
+                && is_trash(container)
+            {
+                blocks.extend(
+                    map.updated
+                        .keys()
+                        .filter_map(|id| id.parse::<BlockId>().ok()),
+                );
+            }
             let Diff::Tree(tree) = diff else {
                 continue;
             };
@@ -557,7 +568,7 @@ impl Graph {
         }
         Ok(blocks
             .into_iter()
-            .filter(|&block| self.contains(block))
+            .filter(|&block| self.contains(block) && !self.is_trashed(block))
             .map(|block| self.entity_of(block))
             .collect())
     }
@@ -601,8 +612,18 @@ impl Graph {
         self.doc.get_tree(BLOCKS)
     }
 
-    /// The root blocks, which are the graph's entities, in order.
+    /// The root blocks, which are the graph's entities, in order, apart from
+    /// those in the trash.
     pub fn roots(&self) -> Vec<BlockId> {
+        let trashed = self.trashed_roots();
+        let mut roots = self.all_roots();
+        roots.retain(|root| !trashed.contains(root));
+        roots
+    }
+
+    /// The root blocks, those in the trash included: what an index among them
+    /// counts.
+    pub(crate) fn all_roots(&self) -> Vec<BlockId> {
         self.children_of(TreeParentId::Root)
     }
 
@@ -628,7 +649,8 @@ impl Graph {
         }
     }
 
-    /// Whether the block exists and hasn't been deleted.
+    /// Whether the block exists and hasn't been deleted. One in the trash is
+    /// still here: see [`Graph::is_trashed`].
     pub fn contains(&self, id: BlockId) -> bool {
         let tree = self.tree();
         tree.contains(id.0) && !tree.is_node_deleted(&id.0).unwrap_or(true)
@@ -649,7 +671,7 @@ impl Graph {
     /// order, as [`Graph::blocks`] and [`Graph::text`] would give them, but
     /// reading the tree once rather than asking for each block in turn, which
     /// costs several times as much. Whole-graph work (the index, the list of
-    /// entities, search) uses this.
+    /// entities, search) uses this, so what is in the trash is left out.
     pub fn scan(&self) -> Result<Vec<Scanned>> {
         self.scan_reusing(&mut HashMap::new())
     }
@@ -659,7 +681,23 @@ impl Graph {
     /// time goes. The caller says which texts are still true.
     pub fn scan_reusing(&self, known: &mut HashMap<BlockId, String>) -> Result<Vec<Scanned>> {
         let tree = self.tree();
-        let nodes = tree.get_nodes(false);
+        let mut nodes = tree.get_nodes(false);
+        // Before any text is read, so that what is in the trash costs little.
+        let mut hidden: HashSet<TreeID> = HashSet::new();
+        let mut unvisited: Vec<TreeID> = self.trashed_roots().into_iter().map(|b| b.0).collect();
+        if !unvisited.is_empty() {
+            let mut under: HashMap<TreeID, Vec<TreeID>> = HashMap::new();
+            for node in &nodes {
+                if let TreeParentId::Node(parent) = node.parent {
+                    under.entry(parent).or_default().push(node.id);
+                }
+            }
+            while let Some(id) = unvisited.pop() {
+                hidden.insert(id);
+                unvisited.extend(under.remove(&id).unwrap_or_default());
+            }
+            nodes.retain(|node| !hidden.contains(&node.id));
+        }
         // Texts are read in the order Loro stores the nodes in, which is much
         // faster than document order.
         let mut texts = Vec::with_capacity(nodes.len());
@@ -811,7 +849,9 @@ impl Graph {
         Ok(())
     }
 
-    /// Deletes a block and its children.
+    /// Deletes a block and its children, for good. What another device adds
+    /// under it without knowing is lost, so an entity goes to the trash
+    /// instead: see [`Graph::trash`].
     pub fn delete_block(&self, id: BlockId) -> Result<()> {
         self.check(id)?;
         self.tree().delete(id.0)?;

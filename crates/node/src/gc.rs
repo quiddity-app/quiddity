@@ -169,10 +169,13 @@ pub struct Collected {
 
 /// The hashes the graph refers to. A `##blob` line that can't be read as a
 /// whole still counts for the hash it begins with: a damaged line is a reason
-/// to look, not to delete.
-fn referenced(index: &Index) -> BTreeSet<Hash> {
+/// to look, not to delete. What is in the trash counts, since putting it back
+/// is no use without its files.
+fn referenced(graph: &Graph) -> Result<BTreeSet<Hash>, quiddity_core::Error> {
     let mut hashes = BTreeSet::new();
-    for parameter in index.blob_lines() {
+    let index = Index::build(graph)?;
+    let trashed = graph.trashed_blob_lines()?;
+    for parameter in index.blob_lines().chain(trashed.iter().map(String::as_str)) {
         let first = parameter.split(',').next().unwrap_or("");
         // `Hash` reads lower-case hex only, and a 64-character name only as
         // hex, so a line written in capitals is lowered first, and a name of
@@ -184,7 +187,7 @@ fn referenced(index: &Index) -> BTreeSet<Hash> {
             hashes.insert(hash);
         }
     }
-    hashes
+    Ok(hashes)
 }
 
 /// The blobs history's contents are in: the manifest of each commit that has
@@ -238,7 +241,7 @@ pub async fn collect(
 ) -> Result<Collected, CollectError> {
     let blobs = Blobs::open(graph_dir)?;
     let stored = blobs.stored().await?;
-    let mut referenced = referenced(&Index::build(graph)?);
+    let mut referenced = referenced(graph)?;
     let previous = Store::file_only(graph_dir).previous()?;
     let graphs: Vec<&Graph> = std::iter::once(graph).chain(previous.as_ref()).collect();
     referenced.extend(kept_by_history(&graphs, &blobs).await?);

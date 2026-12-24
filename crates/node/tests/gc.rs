@@ -582,6 +582,24 @@ async fn a_damaged_blob_line_still_protects_its_file() {
     let _ = w.dropped_entity;
 }
 
+/// A page in the trash can be put back, so its files have to be there still.
+#[tokio::test]
+async fn a_file_named_in_the_trash_is_kept() {
+    let w = World::new().await;
+    let entity = w.graph.create_block(None, None, "deleted").unwrap();
+    w.graph
+        .create_block(Some(entity), None, &format!("##blob({})", w.dropped))
+        .unwrap();
+    let index = Index::build(&w.graph).unwrap();
+    w.graph.trash(&index, &[entity].into(), None).unwrap();
+    w.graph.commit();
+    w.collect(t0(), DAY, false).await;
+    w.everyone_stores(t0() + DAY * 2);
+    let report = w.collect(t0() + DAY * 2, DAY, false).await;
+    assert_eq!(report.removed, BTreeSet::new());
+    assert_eq!(w.stored().await.len(), 2);
+}
+
 /// The hash in a damaged line protects its file however it is written. `Hash`
 /// reads only lower-case hex, and a `##blob` line may have it in capitals.
 #[tokio::test]

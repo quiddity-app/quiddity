@@ -120,3 +120,28 @@ fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
     assert_eq!(graph.commits().len(), 0, "folded stays folded");
     Ok(())
 }
+
+/// What was deleted isn't published, though the graph can still put it back.
+#[test]
+fn a_publishable_snapshot_has_nothing_from_the_trash() -> Result<()> {
+    let graph = graph(&["Page", "zqxjhidden"])?;
+    let secret = graph.roots()[1];
+    graph.create_block(Some(secret), None, "wvkpbury")?;
+    let index = quiddity_core::Index::build(&graph)?;
+    graph.trash(&index, &[secret].into(), Some(Timestamp::UNIX_EPOCH))?;
+    graph.commit();
+    // Neither shares a run of letters with anything, or it would be stored
+    // compressed and not found.
+    let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    let published = graph.publishable_snapshot()?;
+    for text in ["zqxjhidden", "wvkpbury"] {
+        assert!(holds(&graph.snapshot()?, text), "or the next says nothing");
+        assert!(!holds(&published, text));
+    }
+    let read = Graph::from_snapshot(&published)?;
+    assert!(!read.contains(secret));
+    assert!(read.trashed()?.is_empty());
+    assert_eq!(page_names(&read).unwrap(), ["Page"]);
+    assert_eq!(graph.trashed()?.len(), 1, "and it is still in the original");
+    Ok(())
+}

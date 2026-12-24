@@ -13,6 +13,7 @@ use std::num::NonZeroUsize;
 use jiff::Timestamp;
 use loro::{ContainerType, ID};
 
+use crate::trash::is_trash;
 use crate::{BlockId, Commit, CommitKey, Graph, NodeId, Result, Session, Version};
 
 /// What a change did that history cares about.
@@ -133,7 +134,8 @@ impl Graph {
         let mut blocks = BTreeSet::new();
         let mut structure = false;
         for container in self.doc().get_changed_containers_in(id, len) {
-            if container.container_type() == ContainerType::Tree {
+            // An entity put in the trash, or taken out, is one made or deleted.
+            if container.container_type() == ContainerType::Tree || is_trash(&container) {
                 structure = true;
             } else if let Some(block) = self.block_with_text(&container) {
                 blocks.insert(block);

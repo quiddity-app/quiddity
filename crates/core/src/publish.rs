@@ -47,11 +47,13 @@ impl Graph {
     /// an entry in these maps is a mergeable child map, which Loro keeps at an
     /// ID worked out from its key after the key is deleted, so anyone who
     /// knows a device's ID could read its name back from what is published:
-    /// each child is emptied before the key goes.
+    /// each child is emptied before the key goes. What is in the trash is
+    /// emptied and deleted likewise: it was deleted, so it isn't content.
     /// What is published can be read as a replica, but not brought up to date
     /// with anything.
     pub fn publishable_snapshot(&self) -> crate::Result<Vec<u8>> {
         let copy = Graph::from_snapshot(&self.snapshot()?)?;
+        copy.empty_trash()?;
         for (name, read_as) in roots(copy.doc()) {
             // Reading the document shows one container for each name, and
             // hides any of another kind, which would be published unseen.

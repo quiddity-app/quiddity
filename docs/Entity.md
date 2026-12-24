@@ -22,5 +22,5 @@ alias:: [page, properties block]
 	- Writing a `[[link]]` to one that doesn't exist yet, and leaving the block, makes it. So does following such a link. [[Links to nowhere]]
 	- Today's journal is made when the app starts.
 	- Importing Markdown makes one per file. [[Export and import]]
-- Every entity is listed in [[All entities]], where they can be deleted, and drawn in the [[Graph view]].
+- Every entity is listed in [[All entities]], where they can be deleted (to the [[Trash]]), and drawn in the [[Graph view]].
 - Favourites: an entity with `favourite:: true` is listed on the left. [[favourite]]

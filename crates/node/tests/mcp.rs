@@ -652,6 +652,13 @@ async fn deleting_a_page_removes_it() {
             .named("Alice")
             .is_empty()
     );
+    let trashed = peer.graph().trashed().unwrap();
+    assert_eq!(trashed.len(), 1);
+    assert_eq!(trashed[0].name, "Alice");
+    assert!(trashed[0].at.is_some());
+    let inside = peer.graph().children(trashed[0].entity)[0].to_string();
+    let args = object!({ "id": inside, "text": "y" });
+    refused(&client, "edit_block", args.into()).await;
     refused(&client, "delete_page", object!({ "name": "Alice" }).into()).await;
     assert!(!Index::build(peer.graph()).unwrap().named("Jane").is_empty());
 }

@@ -17,7 +17,7 @@ alias:: merging
 - What it means elsewhere
 	- A link from a merged copy counts as a link from the one it was merged into, in [[All entities]] and the [[Graph view]].
 	- Exports leave out copies that have been fully merged: those whose properties block, `##` lines included, holds nothing the kept copy lacks, `##id` lines included, and which have no other blocks. Importing the same export twice makes two of everything except journals, which merge. [[Export and import]]
-	- Deleting a journal deletes the copies merged into it, or they would take its place.
+	- Deleting a journal puts the copies merged into it in the [[Trash]] with it, or they would take its place.
 - Property entities are not merged as duplicates: two with one name are ambiguous, and neither defines the property until one is renamed or removed. [[Properties]]
 - Other entities may share a name: that is allowed, since an [[Entity]] is identified by its name and properties together. Offering to merge them in the UI is planned, not built.
 - The code is `merge_duplicates` in [[quiddity-core]].

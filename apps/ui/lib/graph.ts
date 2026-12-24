@@ -659,9 +659,9 @@ export class Graph {
     return this.edited(this.replica.renameEntity(id, name));
   }
 
-  /** Deletes entities and everything in them, as one undo step. */
+  /** Puts entities in the trash with everything in them, as one undo step. */
   deleteEntities(ids: string[]) {
-    return this.edited(this.replica.deleteEntities(ids));
+    return this.edited(this.replica.deleteEntities(ids, Date.now()));
   }
 
   /** The entity a link goes to, made first if there is none. `key` is the
