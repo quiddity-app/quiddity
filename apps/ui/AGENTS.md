@@ -345,6 +345,14 @@ never writes the `##blob` line: Rust does.
   is drawn, with the destination slow, to hold the race open, and
   `e2e/search.spec.ts` does the same for a search result.
 - **Every page is a `Place`** (`lib/history.ts`): `parseView` knows each app page's path (`entrypoints`, About, Disambiguation), and a place carries `link` for the disambiguation page, so going back to it has something to show. A page missing from `parseView` isn't recorded, and Back skips it. `back` and `forward` take a `usable` test (`HistoryKeys` asks whether the entity still exists) and step over places that fail it. A new kind of page goes in `parseView`'s list, and a new thing a page needs in its URL goes in `Place`.
+- **Anything that stands over the page calls `useBack(open, close)`**
+  (`components/use-back.ts`; `useMenu` does it for a menu), or Android's back
+  gesture moves the page underneath instead of closing it. `lib/back.ts` is the
+  pile, with `PlaceHistory` at the bottom, and listens to the shell only while
+  there is something to do. **In the Android app `pushState` is
+  `replaceState`**, so the webview's own history stays empty and a gesture
+  nobody listens for leaves the app. A test plays the shell with
+  `__quiddityBackGesture` (`e2e/back-gesture.spec.ts`).
 - **The main pane's scroll position is remembered per place** (`ScrollRestore`,
   `lib/scroll-memory.ts`), because `main` scrolls rather than the window, so the
   browser has nothing to restore. A place is `path` and `main`, as in

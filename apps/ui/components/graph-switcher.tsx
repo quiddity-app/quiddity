@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useBack } from './use-back';
 import { useMenu } from './use-menu';
 import { states } from './sync-indicator';
 import { Button, ErrorLine, Input } from './ui';
@@ -297,6 +298,7 @@ function NewGraph({
   const heading = useId();
   const field = useId();
 
+  useBack(true, onCancel);
   // The dialog is modal, so Escape is heard wherever the focus is in it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

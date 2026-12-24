@@ -1,14 +1,16 @@
 'use client';
 
-import { useState, type ComponentType } from 'react';
+import { useState, useSyncExternalStore, type ComponentType } from 'react';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 import { Region, Skeleton } from './boundary';
 import { EntityBody, EntityTitle } from './entity-view';
 import { EntityHistory } from './entity-history';
 import { PageGraph } from './page-graph';
 import { SideSearch } from './side-search';
+import { useBack } from './use-back';
 import { useView } from './use-view';
 import { ErrorLine, iconButtonClass, paneHeading } from './ui';
 
@@ -81,13 +83,37 @@ const drawn: Record<Pane, ComponentType<{ id: EntityId }>> = {
   'entity-history': EntityHistory,
 };
 
+/** Where the right pane covers the main one: below Tailwind's `lg` (`Shell`). */
+const OVERLAID = '(width < 64rem)';
+
+function subscribeOverlaid(changed: () => void) {
+  const query = window.matchMedia(OVERLAID);
+  query.addEventListener('change', changed);
+  return () => {
+    query.removeEventListener('change', changed);
+  };
+}
+
 export function RightPane() {
-  const { main, open, panes: asked, search, toAllClosed } = useView();
+  const router = useRouter();
+  const view = useView();
+  const { main, open, panes: asked, search, toAllClosed } = view;
   const offered = useOffered(panes);
   const shown =
     main === null ? [] : offered.filter(({ pane }) => asked.includes(pane));
   const searching = search !== null && search !== undefined;
-  if (open.length === 0 && shown.length === 0 && !searching) {
+  const empty = open.length === 0 && shown.length === 0 && !searching;
+  const overlaid = useSyncExternalStore(
+    subscribeOverlaid,
+    () => window.matchMedia(OVERLAID).matches,
+    () => false,
+  );
+  // Over the page it is one thing to close, whatever is in it. Beside the page
+  // it isn't in the way, and stays as it is when the main pane steps back.
+  useBack(overlaid && !empty, () => {
+    router.replace(view.href({ ...view, open: [], panes: [], search: null }));
+  });
+  if (empty) {
     return null;
   }
   return (

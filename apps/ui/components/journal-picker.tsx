@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 
 import { Region } from './boundary';
 import { noteFollowed } from './home';
+import { useBack } from './use-back';
 import { useView } from './use-view';
 import { Input, iconButtonClass } from './ui';
 
@@ -446,6 +447,10 @@ function Toggle() {
   // The panel is gone while the margin has the calendar and back when it
   // doesn't, with `open` unchanged, so what shows it is a dependency too.
   const shown = open && place !== null && !roomy;
+  useBack(shown, () => {
+    setOpen(false);
+    button.current?.focus();
+  });
   useLayoutEffect(() => {
     const el = panel.current;
     if (!shown || !el) {

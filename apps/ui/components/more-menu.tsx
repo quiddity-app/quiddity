@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { noteFollowed } from './home';
+import { useBack } from './use-back';
 import { useMenu } from './use-menu';
 import { useView } from './use-view';
 import { Button, iconButtonClass } from './ui';
@@ -203,6 +204,7 @@ function ConfirmDelete({
 }>) {
   const { title } = useRead((g) => g.entity(entity));
   const heading = useId();
+  useBack(true, onCancel);
   // The dialog is modal, so Escape cancels wherever focus has got to.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

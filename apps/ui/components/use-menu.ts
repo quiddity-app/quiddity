@@ -1,9 +1,11 @@
 import { useEffect, type RefObject } from 'react';
 
+import { useBack } from './use-back';
+
 /**
  * What a dropdown menu does with the keyboard and the pointer while it is
  * open: focus goes to `first` (or the first item), the arrow keys wrap round
- * the items, Escape closes it and returns to its button, Tab or a press
+ * the items, Escape (or back) closes it and returns to its button, Tab or a press
  * elsewhere closes it.
  */
 export function useMenu({
@@ -23,6 +25,10 @@ export function useMenu({
   /** A selector for the item to focus on opening, if one is better than the first. */
   first?: string;
 }>) {
+  useBack(open, () => {
+    close();
+    button.current?.focus();
+  });
   useEffect(() => {
     if (!open) {
       return;
