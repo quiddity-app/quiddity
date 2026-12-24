@@ -3,7 +3,7 @@
 import Link from 'next/link';
 
 import { count, nodeName, time } from './audit';
-import { ShowChanges } from './block-changes';
+import { ShowEvent } from './block-changes';
 import { Region, Skeleton } from './boundary';
 import { useView } from './use-view';
 import { iconButtonClass, paneHeading } from './ui';
@@ -45,7 +45,7 @@ function History({ id }: Readonly<{ id: EntityId }>) {
               {event.structure
                 ? ', with blocks created, moved or deleted'
                 : ''}{' '}
-              <ShowChanges event={event} only={id} />
+              <ShowEvent event={event} only={id} />
             </li>
           ))}
         </ul>
@@ -85,7 +85,9 @@ export function EntityHistory({ id }: Readonly<{ id: EntityId }>) {
             </p>
           )}
         >
-          <History id={id} />
+          {/* Another entity shares changes with this one, but not what they did
+              to it, so changes left open here aren't left open there. */}
+          <History key={id} id={id} />
         </Region>
       </div>
     </section>

@@ -388,73 +388,107 @@ async fn a_commit_with_a_chunk_missing_is_written_again() {
     assert!(store.read_content(digest).await.is_ok());
 }
 
-/// What changed between two commits' contents is read from the blobs alone:
-/// added, edited and removed blocks, and a first commit adds everything.
+/// A commit's changes are told an entity at a time, each by the name it had
+/// then, and a first commit adds everything.
 #[tokio::test]
-async fn changes_between_contents_are_read_from_the_blobs() {
-    use quiddity_node::history_blobs::BlockChange;
+async fn a_commit_says_what_it_did_to_each_entity() {
+    use quiddity_core::Session;
+    use quiddity_node::history_blobs::{BlockChange, commit_changes};
 
     let (_dir, blobs) = blobs();
     let graph = Graph::new_as(NodeId::new(1));
     let page = graph.create_block(None, None, "Page").unwrap();
+    let doomed = graph.create_block(None, None, " Doomed \nmore").unwrap();
     let gone = graph.create_block(Some(page), None, "gone").unwrap();
     let edited = graph.create_block(Some(page), None, "before").unwrap();
+    let still = graph.create_block(None, None, "Still").unwrap();
     graph.commit();
-    let first = blobs
-        .put_content(&Content::of(&graph).unwrap())
-        .await
-        .unwrap();
+    let mut keys = Vec::new();
+    let mut commit = |session| {
+        let now = "2026-10-01T00:00:00Z".parse().unwrap();
+        let cut = graph.cut_commits(NodeId::new(1), session, now).unwrap();
+        for c in &cut {
+            graph.record_commit(c).unwrap();
+        }
+        keys.push(cut.last().unwrap().key);
+        // Only the last of them is left, so the next is measured from it.
+        let folded: Vec<_> = cut.iter().rev().skip(1).map(|c| c.key).collect();
+        graph.fold_commits(&folded).unwrap();
+    };
+    commit(Session::Begins);
+    graph.set_text(page, "Page renamed").unwrap();
     graph.set_text(edited, "after").unwrap();
     graph.delete_block(gone).unwrap();
+    graph.delete_block(doomed).unwrap();
     let added = graph.create_block(Some(page), None, "new").unwrap();
     graph.commit();
-    let second = blobs
-        .put_content(&Content::of(&graph).unwrap())
+    commit(Session::Continues);
+    write_contents(&graph, &blobs, &graph.commits())
         .await
         .unwrap();
 
-    let all = blobs.changes_between(None, first).await.unwrap();
-    assert_eq!(all.len(), 3);
+    let first = commit_changes(&graph, &blobs, keys[0]).await.unwrap();
+    assert_eq!(first.from, None);
+    assert_eq!(first.changes.len(), 5);
     assert!(
-        all.iter()
-            .all(|(_, c)| matches!(c, BlockChange::Added { entity, .. } if *entity == page))
+        first
+            .changes
+            .iter()
+            .all(|(_, c)| matches!(c, BlockChange::Added { .. }))
     );
+    assert_eq!(first.names[&page], "Page");
+    assert_eq!(first.names[&still], "Still");
 
-    let changes: std::collections::BTreeMap<_, _> = blobs
-        .changes_between(Some(first), second)
-        .await
-        .unwrap()
-        .into_iter()
-        .collect();
-    assert_eq!(changes.len(), 3, "the page itself didn't change");
+    let second = commit_changes(&graph, &blobs, keys[1]).await.unwrap();
+    assert_eq!(second.from, Some(keys[0]));
+    let text = String::from;
     assert_eq!(
-        changes[&edited],
-        BlockChange::Edited {
-            entity: page,
-            from: "before".into(),
-            to: "after".into()
-        }
+        second.changes,
+        [
+            (
+                page,
+                BlockChange::Edited {
+                    entity: page,
+                    from: text("Page"),
+                    to: text("Page renamed"),
+                }
+            ),
+            (
+                gone,
+                BlockChange::Removed {
+                    entity: page,
+                    text: text("gone"),
+                }
+            ),
+            (
+                edited,
+                BlockChange::Edited {
+                    entity: page,
+                    from: text("before"),
+                    to: text("after"),
+                }
+            ),
+            (
+                added,
+                BlockChange::Added {
+                    entity: page,
+                    text: text("new"),
+                }
+            ),
+            (
+                doomed,
+                BlockChange::Removed {
+                    entity: doomed,
+                    text: text(" Doomed \nmore"),
+                }
+            ),
+        ],
+        "an entity at a time, though the deleted one was made before the blocks"
     );
     assert_eq!(
-        changes[&gone],
-        BlockChange::Removed {
-            entity: page,
-            text: "gone".into()
-        }
-    );
-    assert_eq!(
-        changes[&added],
-        BlockChange::Added {
-            entity: page,
-            text: "new".into()
-        }
-    );
-    assert!(
-        blobs
-            .changes_between(Some(first), first)
-            .await
-            .unwrap()
-            .is_empty()
+        second.names.into_iter().collect::<Vec<_>>(),
+        [(page, text("Page renamed")), (doomed, text("Doomed"))],
+        "only those it touched"
     );
 }
 
@@ -578,6 +612,7 @@ fn the_report_tags_each_kind_of_change() {
     let b = graph.create_block(None, None, "b").unwrap();
     let report = CommitChangesReport::from(CommitChanges {
         from: None,
+        names: [(a, "new".to_owned())].into(),
         changes: vec![
             (
                 a,
@@ -596,6 +631,7 @@ fn the_report_tags_each_kind_of_change() {
         ],
     });
     assert_eq!(report.from, None);
+    assert_eq!(report.names, [(a.to_string(), "new".to_owned())].into());
     assert_eq!(
         report.changes,
         [
