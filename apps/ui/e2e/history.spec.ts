@@ -68,6 +68,47 @@ test("opening and closing a card isn't a step, so forward still works after one"
   await expect(heading(page, 'Loro')).toBeVisible();
 });
 
+test('back pressed the moment a page appears goes back one page, not two', async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  // Pressed from the page itself, as soon as the heading is there: a key sent
+  // from here nearly always arrives too late to be early.
+  await page.evaluate(() => {
+    const watcher = new MutationObserver(() => {
+      if (document.querySelector('main h1')?.textContent === 'Loro') {
+        watcher.disconnect();
+        document.body.dataset.pressed = '';
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'ArrowLeft',
+            altKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    });
+    watcher.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+  });
+  await page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'Loro' })
+    .first()
+    .click();
+  // The page is still the first one until the link has been followed.
+  await expect(page.locator('body[data-pressed]')).toBeAttached();
+  await expect(heading(page, 'Quiddity')).toBeVisible();
+  // It had left: the page it went back from is the one ahead.
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(heading(page, 'Loro')).toBeVisible();
+});
+
 test("in an editor the keys stay with the editor and don't leave the page", async ({
   page,
 }) => {

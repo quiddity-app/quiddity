@@ -386,7 +386,9 @@ never writes the `##blob` line: Rust does.
   at module level, is seeded with where the page was opened (`placeOpened`), and
   `ScrollRestore` hears the pane's scrolling from the first (a capture listener
   on `document`, since `scroll` doesn't bubble). Anything new that remembers
-  places must do the same. A test of a race like this passes alone and fails
+  places must do the same, and must note a new place in a layout effect: an
+  ordinary one runs a moment after the page is drawn, and Back pressed in
+  between skipped a page. A test of a race like this passes alone and fails
   about one run in ten under CPU load: use `--repeat-each` with busy loops
   running.
 - Reading the URL suspends, so each pane, and each secondary within the right

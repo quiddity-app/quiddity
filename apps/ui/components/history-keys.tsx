@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { useRouter } from 'next/navigation';
 
@@ -62,8 +62,11 @@ export function HistoryKeys() {
 
   // Whatever the main pane shows is recorded, however it got there: a link,
   // search, or the browser's own back button. `/` only redirects to home.
+  // It is recorded as the page is drawn: an ordinary effect runs a moment
+  // later, and Back pressed before then would step from the page before,
+  // skipping one.
   const { path, main, link } = view;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (path === '/' && !main) {
       return;
     }
