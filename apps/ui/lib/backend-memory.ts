@@ -370,7 +370,7 @@ export const memoryBackend: Backend = {
     const offered = new Set<Capability>([
       'pairing',
       'files',
-      'change-contents',
+      'audit-log',
       'rejoin',
     ]);
     // Asked as the page loads, while it still has the query.

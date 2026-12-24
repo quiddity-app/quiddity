@@ -273,8 +273,8 @@ A page per function, linked from Settings under Stats and Debugging
 `graph.check()`.
 
 - **A change opens on what it did** (`ShowEvent`, `components/block-changes.tsx`,
-  on the audit page and in Entity history), where `change-contents` is a
-  capability. A commit opens the same way (`ShowCommit`): both give
+  on the audit page and in Entity history), where `audit-log` is a
+  capability: a published site offers neither (`docs/Audit log.md`). A commit opens the same way (`ShowCommit`): both give
   `ShowChanges` something to `load`. `Graph.changeContents` isn't a cached read: it goes back through
   history in this thread, so it is asked for once, on opening, after "Reading…"
   has been drawn. Don't call it for a list.

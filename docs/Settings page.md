@@ -3,8 +3,8 @@
 - **Updates** is the other setting: which [[Release channels]] the app follows, Stable or Unstable. It is drawn only in the desktop app, since a browser and a phone have no in-app update, and it is kept on this device. [[Updates]]
 - **MCP server** is the desktop app's own server for an AI assistant: on or off, the port, what it may do (read only, add, edit properties or edit) and its API key, with a link to make a new one. Drawn only in the desktop app, and kept on this device. [[MCP server]]
 - Under **The app** each page is a link with a line saying what it is for: **Devices** and **About**. **Check for Updates** is a button there too, in the desktop app only, and asks for a new version. [[Updates]]
-- **Stats** and **Debugging** are sections of their own, each with a link for every function: **Graph counts**, **Virtual entities** and **Audit log**, then **Sync** and **Consistency check**. [[Stats and debug]]
+- **Stats** and **Debugging** are sections of their own, each with a link for every function: **Graph counts**, **Virtual entities** and **Audit log**, then **Sync** and **Consistency check**. The audit log isn't there on a published site ([[Static build]]). [[Stats and debug]]
 	- Devices and the pages of Stats and Debugging are still entrypoints, so a link written in a page's text, the Mac's Go menu and the sync pop-up reach them directly. [[Links]]
-- It needs no graph, so like the [[About page]] it is drawn when the site is built and is there at once. The Updates section and the other formats links may use are the exceptions: Updates appears once the app has said it can update, and the formats once the graph has loaded in the browser.
+- It needs no graph, so like the [[About page]] it is drawn when the site is built and is there at once. The Updates section, the link to the audit log and the other formats links may use are the exceptions: the first two appear once the app has said what it can do, and the formats once the graph has loaded in the browser.
 - On macOS the Go menu has **Settings** after the Graph, and the app menu has **Preferences…** (Cmd-,), which opens the same page. [[Menus]]
 - [[Developer guide]]

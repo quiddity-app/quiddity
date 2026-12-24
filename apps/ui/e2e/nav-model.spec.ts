@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { staticBackend } from '../lib/backend-static';
 import { offered } from '../lib/capabilities';
 import { pages, panes, parseView, viewHref } from '../lib/nav';
 
@@ -13,6 +14,18 @@ test('what needs a capability is offered only where there is one', () => {
     offered(things, capabilities).map((t) => t.title);
   expect(titles(new Set())).toEqual(['anywhere']);
   expect(titles(new Set(['files']))).toEqual(['anywhere', 'files']);
+});
+
+test('a published site offers nothing of who edited it', async () => {
+  const capabilities = await staticBackend.capabilities();
+  const titles = [...pages, ...panes].map((t) => t.title);
+  const there = new Set(
+    offered([...pages, ...panes], capabilities).map((t) => t.title),
+  );
+  expect(titles.filter((t) => !there.has(t))).toEqual([
+    'Audit log',
+    'Entity History',
+  ]);
 });
 
 test('every page is recognised at its address', () => {

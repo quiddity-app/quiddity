@@ -15,9 +15,10 @@ pub enum Capability {
     Pairing,
     /// The bytes of files are kept, and can be read back.
     Files,
-    /// What a change did can be read from the history kept. The UI's own replica
-    /// answers, but a published site has the same one and isn't offered it.
-    ChangeContents,
+    /// The history this device holds is shown, and what each change in it did.
+    /// The UI's own replica answers, but a published site has one too and isn't
+    /// offered it.
+    AuditLog,
     /// What a commit changed can be read after compaction.
     CommitContents,
     /// A device the others have left behind can start again from their graph
@@ -36,10 +37,10 @@ pub enum Capability {
 #[tauri::command]
 pub fn capabilities() -> Vec<Capability> {
     use Capability::{
-        ChangeContents, CommitContents, Contacts, Files, McpServer, Pairing, Rejoin, Updates,
+        AuditLog, CommitContents, Contacts, Files, McpServer, Pairing, Rejoin, Updates,
     };
 
-    let mut offered = vec![Pairing, Files, ChangeContents, CommitContents, Rejoin];
+    let mut offered = vec![Pairing, Files, AuditLog, CommitContents, Rejoin];
     if cfg!(desktop) {
         offered.extend([Updates, McpServer]);
     }
@@ -60,7 +61,7 @@ mod tests {
         let json = serde_json::to_string(&capabilities()).unwrap();
         assert_eq!(
             json,
-            r#"["pairing","files","change-contents","commit-contents","rejoin","updates","mcp-server"]"#
+            r#"["pairing","files","audit-log","commit-contents","rejoin","updates","mcp-server"]"#
         );
     }
 }
