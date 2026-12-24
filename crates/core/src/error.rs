@@ -22,6 +22,10 @@ pub enum Error {
     BeforeHistory,
     #[error("those updates can't be applied here: this replica lacks what they were made on")]
     NotApplied,
+    #[error("that is a replica of another graph")]
+    AnotherGraph,
+    #[error("this replica isn't behind the others' history: it can sync with them as it is")]
+    NotBehind,
     #[error("this graph already has an ID")]
     GraphIdExists,
     #[error("a blank replica has no graph to give an ID to")]
