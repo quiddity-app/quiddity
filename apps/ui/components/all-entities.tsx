@@ -12,6 +12,8 @@ import {
 import { Region, Skeleton } from './boundary';
 import { EntityLink } from './entity-link';
 import { Button, ErrorLine, Input, linkClass, Page, pageTitle } from './ui';
+import { WhatBreaks } from './what-breaks';
+import { When } from './when';
 
 import type { Summary } from '@/lib/model';
 
@@ -32,19 +34,6 @@ const columns: { key: Column; label: string; numeric: boolean }[] = [
   { key: 'created', label: 'Created', numeric: false },
   { key: 'modified', label: 'Last modified', numeric: false },
 ];
-
-const when = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-
-function When({ seconds }: Readonly<{ seconds: number | null }>) {
-  if (seconds === null) {
-    return null;
-  }
-  const date = new Date(seconds * 1000);
-  return <time dateTime={date.toISOString()}>{when.format(date)}</time>;
-}
 
 // For the tags, which the core doesn't order: the reader's locale, with
 // numbers compared by value. Titles don't use it, since `Intl.Collator` can't
@@ -187,8 +176,8 @@ function List({
           {selected.length === 1
             ? `“${selected[0]?.title}”`
             : `${selected.length} entities`}{' '}
-          and everything in {them}? Links to {them} will point nowhere. Undo
-          brings {them} back.
+          and everything in {them}?{' '}
+          <WhatBreaks ids={selected.map((r) => r.id)} />
         </p>
         <Button
           variant="danger"

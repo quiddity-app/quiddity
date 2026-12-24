@@ -3,10 +3,10 @@
 //! qualifiers makes its entity when followed, or when a block that has just
 //! gained it is saved.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use quiddity_core::syntax::{Link, PropertyStyle, parse_block};
-use quiddity_core::{BlockId, Resolution};
+use quiddity_core::{BlockId, Index, Resolution};
 
 use crate::query::link_key;
 use crate::{Error, Result, View};
@@ -44,6 +44,23 @@ pub(crate) fn parse_link_key(key: &str) -> Result<Link> {
 }
 
 impl View {
+    /// Whether a link or tag in `block` matches some of `ids` and nothing else.
+    pub(crate) fn links_only_to(
+        &self,
+        index: &Index,
+        block: BlockId,
+        ids: &BTreeSet<BlockId>,
+    ) -> Result<bool> {
+        let text = self.graph.text(block)?;
+        Ok(links_in(&text)
+            .iter()
+            .any(|(_, link)| match index.resolve(link) {
+                Resolution::Unique(id) => ids.contains(&id),
+                Resolution::Ambiguous(found) => found.iter().all(|id| ids.contains(id)),
+                Resolution::Missing => false,
+            }))
+    }
+
     /// The entity a link goes to. `key` is the text between the brackets, as
     /// [`crate::Entity::links`] has it. A name nobody has made goes to its
     /// virtual entity, which is made by being written to, not by being

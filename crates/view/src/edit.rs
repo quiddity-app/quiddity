@@ -280,22 +280,28 @@ impl View {
     /// is when, for the trash to say. Returns how many entities went.
     pub fn delete_entities(&self, ids: &[String], now: Timestamp) -> Result<usize> {
         self.structural();
-        // A name nobody has made has nothing to delete: it stays while
-        // anything links to it, as a deleted entity's links go nowhere.
-        let mut targets = BTreeSet::new();
+        let targets = self.deletable(ids)?;
+        let deleted = self.graph.trash(&*self.index()?, &targets, Some(now));
+        self.edited(deleted.map(|()| targets.len()).map_err(Error::from))
+    }
+
+    /// Those of `ids` there is something to delete of. A name nobody has made
+    /// has nothing: it stays while anything links to it, as a deleted
+    /// entity's links go nowhere.
+    pub(crate) fn deletable(&self, ids: &[String]) -> Result<BTreeSet<BlockId>> {
+        let mut found = BTreeSet::new();
         for id in ids {
             match self.named(id)? {
                 Some(crate::virtual_entity::Named::Virtual(_)) => {}
                 Some(crate::virtual_entity::Named::Real(entity)) => {
-                    targets.insert(entity);
+                    found.insert(entity);
                 }
                 None => {
-                    targets.insert(self.entity_id(id)?);
+                    found.insert(self.entity_id(id)?);
                 }
             }
         }
-        let deleted = self.graph.trash(&*self.index()?, &targets, Some(now));
-        self.edited(deleted.map(|()| targets.len()).map_err(Error::from))
+        Ok(found)
     }
 
     /// Takes entities out of the trash, as one undo step. Returns how many

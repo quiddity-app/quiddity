@@ -169,6 +169,7 @@ export const entrypoints: readonly AppPage[] = [
   { title: 'All entities', href: '/all/', in: 'sidebar' },
   { title: 'Graph', href: '/graph/', in: 'sidebar' },
   { title: 'Settings', href: '/settings/', in: 'menu' },
+  { title: 'Trash', href: '/trash/', in: 'menu' },
   {
     title: 'Devices',
     href: '/devices/',

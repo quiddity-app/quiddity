@@ -84,6 +84,7 @@ test('the pane showing the address it opened at is not a second visit', () => {
 test('every page of the app is a place, not only the sidebar ones', () => {
   for (const path of [
     '/settings/',
+    '/trash/',
     '/virtual-entities/',
     '/devices/',
     '/stats/',

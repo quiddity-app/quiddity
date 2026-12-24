@@ -168,7 +168,7 @@ check both, and that the colours differ.
 
 ## More menu
 
-`components/more-menu.tsx`, right of search in the action strip: Settings
+`components/more-menu.tsx`, right of search in the action strip: Settings and Trash
 (the entrypoints with `in: "menu"` in `lib/nav.ts`, the one list the sidebar and the
 app's Go menu share) and Delete Entity for the main pane's entity
 (`docs/Menus.md`). **`/settings/` (`components/settings.tsx`) is the
@@ -194,6 +194,10 @@ graph and is drawn at export time, as About is. About is a plain link to `/about
   **Confirming navigates away first and deletes once `main` has left the
   entity** (`leaving`): deleting under the main pane would have `graph.entity` fail
   and the page flashes its error boundary.
+- **`WhatBreaks` says what a deletion does to the rest of the graph**, in both
+  questions (here and All entities), from `graph.dependents(ids)`. `Trash`
+  (`components/trash.tsx`) lists what was deleted. **What it asks about is a set
+  of IDs, filtered by the rows still there**, as All entities' selection is.
 - **Show Page Graph** toggles the `page-graph` pane (`View.panes`, `pagegraph=1` in the URL), which
   `RightPane` draws above the open cards as `PageGraph` for `main`. **It draws
   with the graph view's `draw` and `persist: false`**, so it neither restores nor

@@ -23,6 +23,7 @@ import type {
   SyncDetails,
   Entity,
   EntityId,
+  Dependents,
   EntityRef,
   Merged,
   PastedText,
@@ -38,6 +39,7 @@ import type {
   CommitChanges,
   EntityHistoryLog,
   Summary,
+  TrashItem,
   TitleHit,
 } from './model';
 
@@ -269,6 +271,13 @@ export class Graph {
     this.read<EntityRef[]>('entities', () => this.replica.entities());
   summaries = () =>
     this.read<Summary[]>('summaries', () => this.replica.summaries());
+  /** What is in the trash, the latest deleted first. */
+  trash = () => this.read<TrashItem[]>('trash', () => this.replica.trash());
+  /** What in the rest of the graph depends on these entities. */
+  dependents = (ids: readonly EntityId[]) =>
+    this.read<Dependents>(`dependents:${JSON.stringify(ids)}`, () =>
+      this.replica.dependents([...ids]),
+    );
   /** The formats besides its name that a journal's day may be written in to
    * link to it: a setting of the graph. */
   journalAliases = () =>
@@ -662,6 +671,16 @@ export class Graph {
   /** Puts entities in the trash with everything in them, as one undo step. */
   deleteEntities(ids: string[]) {
     return this.edited(this.replica.deleteEntities(ids, Date.now()));
+  }
+
+  /** Takes entities out of the trash, as one undo step. */
+  restoreEntities(ids: string[]) {
+    return this.edited(this.replica.restoreEntities(ids));
+  }
+
+  /** Deletes entities in the trash for good, as one undo step. */
+  purgeEntities(ids: string[]) {
+    return this.edited(this.replica.purgeEntities(ids));
   }
 
   /** The entity a link goes to, made first if there is none. `key` is the

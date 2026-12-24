@@ -390,6 +390,11 @@ impl Replica {
         Ok(self.view.delete_entities(&ids, now)?)
     }
 
+    /// What in the rest of the graph depends on these entities (`Dependents`).
+    pub fn dependents(&self, ids: Vec<String>) -> Result<JsValue, JsError> {
+        js(&self.view.dependents(&ids)?)
+    }
+
     /// What is in the trash (`TrashItem[]`), the latest deleted first.
     pub fn trash(&self) -> Result<JsValue, JsError> {
         js(&self.view.trash()?)

@@ -10,6 +10,7 @@ import { useBack } from './use-back';
 import { useMenu } from './use-menu';
 import { useView } from './use-view';
 import { Button, iconButtonClass } from './ui';
+import { WhatBreaks } from './what-breaks';
 
 import type { EntityId } from '@/lib/model';
 
@@ -24,7 +25,7 @@ const itemClass =
 
 /**
  * The three-dot menu to the right of search: the entrypoints that aren't in
- * the sidebar (Settings, which leads to About, Devices and the rest) and
+ * the sidebar (Settings, which leads to About, Devices and the rest, and Trash) and
  * what can be done to the entity in the main pane. Deleting
  * asks first, and is also what Delete Entity in the app's File menu does, so
  * the native menu's commands are heard here too.
@@ -234,8 +235,7 @@ function ConfirmDelete({
         className="relative w-full max-w-md rounded-lg border border-border bg-surface p-4 shadow-overlay"
       >
         <p id={heading} className="mb-4">
-          Delete “{title}” and everything in it? Links to it will point nowhere.
-          Undo brings it back.
+          Delete “{title}” and everything in it? <WhatBreaks ids={[entity]} />
         </p>
         <div className="flex justify-end gap-2">
           <Button autoFocus onClick={onCancel}>
