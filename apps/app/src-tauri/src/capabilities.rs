@@ -20,6 +20,9 @@ pub enum Capability {
     ChangeContents,
     /// What a commit changed can be read after compaction.
     CommitContents,
+    /// A device the others have left behind can start again from their graph
+    /// and keep its edits.
+    Rejoin,
     /// The app can replace itself with a newer version.
     Updates,
     /// The app can serve the graph to an assistant.
@@ -33,10 +36,10 @@ pub enum Capability {
 #[tauri::command]
 pub fn capabilities() -> Vec<Capability> {
     use Capability::{
-        ChangeContents, CommitContents, Contacts, Files, McpServer, Pairing, Updates,
+        ChangeContents, CommitContents, Contacts, Files, McpServer, Pairing, Rejoin, Updates,
     };
 
-    let mut offered = vec![Pairing, Files, ChangeContents, CommitContents];
+    let mut offered = vec![Pairing, Files, ChangeContents, CommitContents, Rejoin];
     if cfg!(desktop) {
         offered.extend([Updates, McpServer]);
     }
@@ -57,7 +60,7 @@ mod tests {
         let json = serde_json::to_string(&capabilities()).unwrap();
         assert_eq!(
             json,
-            r#"["pairing","files","change-contents","commit-contents","updates","mcp-server"]"#
+            r#"["pairing","files","change-contents","commit-contents","rejoin","updates","mcp-server"]"#
         );
     }
 }

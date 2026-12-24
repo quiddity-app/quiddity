@@ -10,6 +10,8 @@ import { chooseBackend } from './backend';
  * - `files`: the bytes of files are kept, and can be read back.
  * - `change-contents`: what a change did can be read from the history kept.
  * - `commit-contents`: what a commit changed can be read after compaction.
+ * - `rejoin`: a device the others have left behind can start again from their
+ *   graph and keep its edits.
  * - `updates`: the app can replace itself with a newer version.
  * - `mcp-server`: the app can serve the graph to an assistant.
  * - `contacts`: the system has contacts, which a graph's can be kept in.
@@ -19,6 +21,7 @@ export type Capability =
   | 'files'
   | 'change-contents'
   | 'commit-contents'
+  | 'rejoin'
   | 'updates'
   | 'mcp-server'
   | 'contacts';

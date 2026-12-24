@@ -17,6 +17,7 @@
     "allow-list-graphs",
     "allow-switch-graph",
     "allow-create-graph",
+    "allow-rejoin-graph",
     "allow-first-run",
     "allow-start-graph",
     "allow-is-joining",

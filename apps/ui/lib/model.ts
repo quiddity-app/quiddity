@@ -69,6 +69,21 @@ export interface RefusedDevice {
   reason: RefusalReason;
 }
 
+/** What starting again from another device's graph did. */
+export interface Rejoined {
+  /** Blocks the others never received, made again. */
+  made: number;
+  /** Blocks whose text was merged with what the others had made of it. */
+  merged: number;
+  /** Blocks that couldn't be put where this device had moved them. */
+  unplaced: number;
+  /** Whether some edits may have been missed, because this device was put
+   * back to an earlier state. */
+  uncertain: boolean;
+  /** Where the graph as it was is, as Markdown. */
+  copy: string;
+}
+
 /** One thing the network did: a connection made, refused or ended. */
 export interface SyncEvent {
   /** Milliseconds since the Unix epoch. */

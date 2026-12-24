@@ -35,12 +35,12 @@ mod pages;
 mod phone;
 mod private_file;
 mod process;
+mod rejoining;
 mod running;
 mod session;
 mod updates;
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +54,7 @@ use device_settings::DeviceSettings;
 use leaving::Leaving;
 use library::{Graphs, Library};
 use pages::Pages;
+use rejoining::Net;
 use running::Running;
 use session::{Error, Recovery, Session, Start};
 #[cfg(desktop)]
@@ -630,6 +631,34 @@ async fn create_graph(
     .await
 }
 
+/// Starts again from the graph `device` holds, for a graph that the others have
+/// left behind, keeping what this device changed meanwhile. The page must start
+/// over afterwards: what it holds is the old graph, and edits to that are
+/// refused. If it can't be done, the graph goes on as it was.
+#[tauri::command]
+async fn rejoin_graph(
+    state: Shared<'_>,
+    running: State<'_, Running>,
+    library: State<'_, Library>,
+    companions: State<'_, Companions>,
+    device: String,
+) -> Result<session::Rejoined, Error> {
+    let from = device.parse().map_err(|_| Error::NotADevice(device))?;
+    // A background run must not take the graph up between the two.
+    let _opening = process::opening().await;
+    let change = companions.change().await;
+    // Whatever edits the graph beside the page stops first, so that nothing is
+    // written to it once it has been read.
+    change.stop().await;
+    let old = state.lock().expect("session lock poisoned").clone();
+    let copy = library.copy_of(old.store().dir(), jiff::Timestamp::now());
+    let (session, result) = rejoining::rejoin(old, &running, from, &Net::from_env(), copy).await;
+    start_network(&session, &running);
+    let session = shown(session, &running, &change).await;
+    *state.lock().expect("session lock poisoned") = session;
+    result
+}
+
 /// Puts the session on the network, and keeps it saved as other devices
 /// change it. `QUIDDITY_NO_SYNC` leaves it off, and `QUIDDITY_LOCAL` (an
 /// address) keeps it to that address, with no relays or lookup: for trying
@@ -645,17 +674,7 @@ fn start_network(session: &Session, running: &Running) {
         );
         return;
     }
-    let local = std::env::var("QUIDDITY_LOCAL")
-        .ok()
-        .and_then(|address| address.parse().ok());
-    // Where some devices are, for where there is no lookup to find them.
-    let known = match std::env::var("QUIDDITY_PEERS") {
-        Ok(text) => quiddity_node::known_addresses(&text).unwrap_or_else(|e| {
-            warn!(error = %e, "ignoring QUIDDITY_PEERS");
-            HashMap::default()
-        }),
-        Err(_) => HashMap::default(),
-    };
+    let Net { local, known } = Net::from_env();
     let (peer, store) = (session.peer().clone(), session.store().clone());
     // A desktop app counts as on mains even when it is on its battery, and a
     // phone as asleep even when it is charging: the build says, not the power.
@@ -937,6 +956,7 @@ pub fn run() {
             list_graphs,
             switch_graph,
             create_graph,
+            rejoin_graph,
             first_run,
             start_graph,
             is_joining,

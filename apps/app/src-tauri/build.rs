@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "list_graphs",
     "switch_graph",
     "create_graph",
+    "rejoin_graph",
     "first_run",
     "start_graph",
     "is_joining",

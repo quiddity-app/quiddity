@@ -10,7 +10,8 @@ import {
 
 import Link from 'next/link';
 
-import { linkClass } from './ui';
+import { Rejoin } from './rejoin';
+import { Button, linkClass } from './ui';
 import { useBack } from './use-back';
 
 import type {
@@ -74,7 +75,7 @@ export const states: Record<
 /** What each refusal means for the person, and what to do about it. */
 export const refusals: Record<RefusalReason, string> = {
   behind:
-    "This device is behind the history the others have kept, usually because it was away while they tidied up, or was restored from an older copy. It can't catch up, so its edits since can't be merged automatically. Export anything you want to keep, then start again from another device's snapshot.",
+    "This device is behind the history the others have kept, usually because it was away while they tidied up, or was restored from an older copy. It can't catch up as it is, and has to start again from another device's graph.",
   'peer-behind':
     "That device is behind this one's history, and needs to start again from a snapshot. Nothing is wrong here.",
   'other-graph':
@@ -118,7 +119,15 @@ export function DeviceLabel({
  * lists, and whether typing is being held back. Shared by the pop-up and the
  * Stats and debug page.
  */
-export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
+export function SyncFacts({
+  details,
+  onRejoin,
+}: Readonly<{
+  details: SyncDetails;
+  /** Asks to start again from a device that this one is behind. Without it
+   * there is no button to. */
+  onRejoin?: (device: string) => void;
+}>) {
   const { connected, listed, held, watching, saveProblem, refused } = details;
   const devices = useRead((g) => g.devices());
   // The devices the graph lists that this one isn't talking to: who it
@@ -184,6 +193,16 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
                   <span className="block text-ink-secondary">
                     {refusals[reason]}
                   </span>
+                  {reason === 'behind' && onRejoin ? (
+                    <Button
+                      className="my-1"
+                      onClick={() => {
+                        onRejoin(device);
+                      }}
+                    >
+                      Start again from this device…
+                    </Button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -221,6 +240,7 @@ export function SyncIndicator() {
     graph.getPushProblem,
   );
   const [open, setOpen] = useState(false);
+  const [rejoining, setRejoining] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -335,7 +355,17 @@ export function SyncIndicator() {
             {label}
           </p>
           <p className="mb-3 text-ink-secondary">{about}</p>
-          <SyncFacts details={details} />
+          <SyncFacts
+            details={details}
+            onRejoin={
+              graph.can('rejoin')
+                ? (device) => {
+                    setOpen(false);
+                    setRejoining(device);
+                  }
+                : undefined
+            }
+          />
           <p className="mt-3">
             <Link
               href="/devices/"
@@ -348,6 +378,15 @@ export function SyncIndicator() {
             </Link>
           </p>
         </div>
+      )}
+      {rejoining !== null && (
+        <Rejoin
+          device={rejoining}
+          onClose={() => {
+            setRejoining(null);
+            button.current?.focus();
+          }}
+        />
       )}
     </div>
   );

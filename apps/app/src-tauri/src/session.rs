@@ -8,11 +8,13 @@
 //! tested on its own; `lib.rs` exposes it as commands.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use iroh::EndpointAddr;
 use jiff::Timestamp;
-use quiddity_core::{Graph, Version};
+use quiddity_core::{Changes, Graph, Version};
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::picks::{Choice, Picks};
@@ -135,6 +137,12 @@ pub enum Error {
     NotItsGraph,
     #[error("this app was told which graph to open, so it has only that one")]
     OneGraph,
+    #[error("{0}")]
+    Rejoin(#[from] quiddity_node::rejoin::Error),
+    #[error("couldn't use the network: {0}")]
+    Network(String),
+    #[error("{0:?} is not a device's ID")]
+    NotADevice(String),
     #[error("contacts: {0}")]
     Contacts(String),
 }
@@ -158,6 +166,22 @@ pub enum Recovery {
     /// Start a new graph of its own, which is not the same graph as the
     /// other devices' and won't merge with it.
     Fresh,
+}
+
+/// What starting again from another device's graph did, for the page to say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rejoined {
+    /// Blocks the others never received, made again.
+    pub made: usize,
+    /// Blocks whose text was merged with what the others had made of it.
+    pub merged: usize,
+    /// Blocks that couldn't be put where this device had moved them.
+    pub unplaced: usize,
+    /// Whether some edits may have been missed, because this device was put
+    /// back to an earlier state.
+    pub uncertain: bool,
+    /// Where the graph as it was is, as Markdown.
+    pub copy: PathBuf,
 }
 
 /// How to begin on a device that has no graph yet.
@@ -270,6 +294,45 @@ impl Session {
         store.set_aside()?;
         let graph = store.init(how == Recovery::Blank)?;
         Self::from_graph(store, graph)
+    }
+
+    /// Starts again from the graph the device at `from` holds, keeping what
+    /// this one changed that the others never received, and returns the session
+    /// to go on with. See [`quiddity_node::rejoin`]. The graph as it was is
+    /// written to `copy` first.
+    ///
+    /// The peer must be off the network, since this takes its endpoint's key
+    /// (with `local`, bound to that address). This session is then of a graph
+    /// that has been replaced, and can't be saved; if this fails, it is as it
+    /// was.
+    pub async fn rejoin(
+        &self,
+        from: EndpointAddr,
+        local: Option<SocketAddr>,
+        copy: PathBuf,
+    ) -> Result<(Self, Rejoined), Error> {
+        let endpoint = quiddity_node::bind(self.store.key()?, local)
+            .await
+            .map_err(|e| Error::Network(e.to_string()))?;
+        let graph = self.peer.graph();
+        let result =
+            quiddity_node::rejoin::rejoin(&self.store, graph, &endpoint, from, &copy).await;
+        endpoint.close().await;
+        let (store, done) = result?;
+        let graph = store.load()?;
+        let session = Self::from_graph(store, graph)?;
+        // The same file's, which is open already.
+        if let Some(blobs) = self.peer.blobs() {
+            session.peer.set_blobs(blobs);
+        }
+        let rejoined = Rejoined {
+            made: done.rebased.renamed.len(),
+            merged: done.rebased.merged.len(),
+            unplaced: done.rebased.unplaced.len(),
+            uncertain: done.changes == Changes::Uncertain,
+            copy,
+        };
+        Ok((session, rejoined))
     }
 
     /// Opens the store for the bytes of the graph's binaries and has the peer

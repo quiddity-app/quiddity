@@ -502,7 +502,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   a second at 38,000 blocks, so writing every commit cut would be far too much;
   the commits tidy leaves are the ones to write.
 - **`rejoin` replaces the graph under the store** (`rejoin.rs`,
-  `Store::replace`): nothing else may be editing or saving it meanwhile, so a
-  caller stops its `save_on_change` and lets go of its peer first. The new graph
+  `Store::replace`), which returns the store to go on with. The old one and its
+  clones then refuse to save (`StoreError::Replaced`), so a save of the old graph
+  can't land on the new one, but an edit made to it meanwhile is lost: stop what
+  edits first. The new graph
   must not take the old one's node ID: the others hold fewer of its edits, and
   new ones would be given the same names.

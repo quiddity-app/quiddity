@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rejoin-graph"
+description = "Enables the rejoin_graph command without any pre-configured scope."
+commands.allow = ["rejoin_graph"]
+
+[[permission]]
+identifier = "deny-rejoin-graph"
+description = "Denies the rejoin_graph command without any pre-configured scope."
+commands.deny = ["rejoin_graph"]

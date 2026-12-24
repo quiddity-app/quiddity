@@ -9,6 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use quiddity_core::syntax::natural_cmp;
 use serde::Serialize;
 
@@ -21,6 +22,9 @@ const DEFAULT: &str = "Quiddity";
 const GRAPHS: &str = "graphs";
 /// Where the graph made before there could be several was.
 const LEGACY: &str = "graph";
+/// Where a graph is written as Markdown before it is replaced, in the data
+/// directory.
+const COPIES: &str = "copies";
 /// Which graph is open, by name, in the data directory.
 const CURRENT: &str = "current-graph";
 /// A name this long is a mistake, and a path with it in may be too long.
@@ -62,6 +66,16 @@ impl Library {
     #[must_use]
     pub fn dir(&self, name: &str) -> PathBuf {
         self.graphs().join(name)
+    }
+
+    /// Where to write a copy, as Markdown, of the graph in `dir` as it is at
+    /// `at`: a directory for each, which isn't made here.
+    #[must_use]
+    pub fn copy_of(&self, dir: &Path, at: Timestamp) -> PathBuf {
+        let when = at.strftime("%Y-%m-%d %H%M%S");
+        self.root
+            .join(COPIES)
+            .join(format!("{} {when}", self.listed_as(dir)))
     }
 
     /// The name `dir` is listed under: its whole name where it is one of the
@@ -349,6 +363,20 @@ mod tests {
             BTreeMap::from([("a".to_owned(), "synced"), ("b".to_owned(), "behind")])
         );
         assert_eq!(graphs.current, "b");
+    }
+
+    #[test]
+    fn a_copy_says_which_graph_it_is_of_and_when_and_is_not_a_graph() {
+        let (root, library) = library();
+        let at = "2026-12-24T22:05:09Z".parse().unwrap();
+        let copy = library.copy_of(&library.dir("Work.v2"), at);
+        assert_eq!(
+            copy,
+            root.path().join("copies").join("Work.v2 2026-12-24 220509")
+        );
+        fs::create_dir_all(library.dir("Work.v2")).unwrap();
+        fs::create_dir_all(copy).unwrap();
+        assert_eq!(library.names().unwrap(), ["Work.v2"]);
     }
 
     #[test]

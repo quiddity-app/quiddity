@@ -1,7 +1,13 @@
 import { Replica } from './wasm/quiddity_wasm';
 import { wasmReady } from './wasm-ready';
 
-import type { ContactsStatus, Picked, SyncDetails, SyncState } from './model';
+import type {
+  ContactsStatus,
+  Picked,
+  Rejoined,
+  SyncDetails,
+  SyncState,
+} from './model';
 import type { Begin, GraphList, Recovery } from './recovery';
 import type { Capability } from './capabilities';
 import type { Backend } from './graph';
@@ -203,8 +209,11 @@ interface Remote {
   allowed: string[];
   /** How the page asked to go on from a graph that wouldn't open. */
   recovered: Recovery[];
-  /** What the page asked of the shell about graphs: `switch:<name>`, `new:<name>`
-   * or `sync:<name>`. */
+  /** What starting again from another device does: what came of it, or why it
+   * couldn't be done. */
+  rejoin: Rejoined | string;
+  /** What the page asked of the shell about graphs: `switch:<name>`, `new:<name>`,
+   * `sync:<name>` or `rejoin:<device>`. */
   graphRequests: string[];
   /** How the page asked to begin, on a device with no graph. */
   started: Begin[];
@@ -362,6 +371,7 @@ export const memoryBackend: Backend = {
       'pairing',
       'files',
       'change-contents',
+      'rejoin',
     ]);
     // Asked as the page loads, while it still has the query.
     if (contactsQuery() !== null) {
@@ -473,6 +483,14 @@ export const memoryBackend: Backend = {
   },
   // A made-up device, and the shell's check that an ID is one (a 32-byte key
   // in hex), so the screen can be tried and tested outside the app.
+  async rejoin(device) {
+    const { rejoin } = remote();
+    remote().graphRequests.push(`rejoin:${device}`);
+    if (typeof rejoin === 'string') {
+      throw new TypeError(rejoin);
+    }
+    return rejoin;
+  },
   async deviceId() {
     return 'f00d'.repeat(16);
   },
@@ -633,6 +651,13 @@ function remote(): Remote {
     allowed: [],
     recovered: [],
     graphRequests: [],
+    rejoin: {
+      made: 2,
+      merged: 1,
+      unplaced: 0,
+      uncertain: false,
+      copy: '/home/someone/copies/Quiddity 2026-12-24 220509',
+    },
     started: [],
     setStatus() {},
     contacts: [],

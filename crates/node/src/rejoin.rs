@@ -36,15 +36,16 @@ pub enum Error {
 /// text typed into a block they have deleted. If anything fails before the
 /// store is written, the graph is as it was.
 ///
-/// Nothing else may be editing `stranded` or saving to `store`: an edit made
-/// after this reads it is only in memory, and is lost.
+/// Returns the store that has the result, to load it from. `store` and its
+/// clones save nothing more ([`StoreError::Replaced`]). Nothing should be
+/// editing `stranded` meanwhile: an edit made after this reads it is lost.
 pub async fn rejoin(
     store: &Store,
     stranded: &Graph,
     endpoint: &Endpoint,
     from: EndpointAddr,
     copy: &Path,
-) -> Result<Rejoined, Error> {
+) -> Result<(Store, Rejoined), Error> {
     // As this device, which the other lists, but with nothing: so it is sent a
     // snapshot, as a device that is joining is.
     let fresh = Peer::new(
@@ -57,12 +58,12 @@ pub async fn rejoin(
     // As commits of this device's, before anything else can be recorded.
     fresh.record_history(&[])?;
     export_dir(stranded, copy)?;
-    store.replace(fresh.graph())?;
+    let store = store.replace(fresh.graph())?;
     info!(
         made = done.rebased.renamed.len(),
         merged = done.rebased.merged.len(),
         unplaced = done.rebased.unplaced.len(),
         "started again from another device's graph"
     );
-    Ok(done)
+    Ok((store, done))
 }

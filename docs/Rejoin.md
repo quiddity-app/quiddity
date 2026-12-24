@@ -1,9 +1,10 @@
 alias:: [rejoining, stranded]
 
 - How a device that was away too long starts again from the others' graph and keeps what it changed. The others drop the history a device would need once it is too far behind, and from then on each refuses to sync with the other: the device is *stranded*. [[Compaction]] [[Sync status]]
-- Built for the headless node, as `quiddity-node rejoin PEER COPY`. The app has no button for it yet. [[quiddity-node]]
+- In the app: when the sync indicator says that this device is behind another, its details have a **Start again from this device…** button. It says what will happen, asks, and then says what came of it. The page then loads the graph again. [[Sync status]]
+- On a headless node: `quiddity-node rejoin PEER COPY`, with the node stopped. [[quiddity-node]]
 - What happens
-	- **The graph as it stands is written to `COPY` as Markdown first**, a directory that must be new or empty. Its files stay in the graph's file. [[Export and import]]
+	- **The graph as it stands is written to `COPY` as Markdown first**, a directory that must be new or empty. The app makes one for each time, under `copies/` in its data directory, and says where it is. There is no way to open it from the app, so on a phone it is only of use to someone who can get at the app's files. Its files stay in the graph's file. [[Export and import]]
 	- The device is sent the other's graph, as a device that is joining is, and what it had changed that the others never received is made again on top.
 		- Pages and blocks it made are made again, as new blocks. An `##id` line goes with its block, so references by it still work.
 		- Text it changed is changed. Where the others changed the same text too, the two are merged as if they had been typed at once.
@@ -21,6 +22,7 @@ alias:: [rejoining, stranded]
 - How it works
 	- `Graph::rejoin` in [[quiddity-core]] compares the device's graph with the last state it had in common with the others, and replays the difference with `Graph::rebase`. [[History]]
 	- That state is the one both versions include, for each node the fewer of the two counts. The device can rebuild it from its own op log, which it keeps back to what every device it still waits for has stored. So nothing has to be fetched but the other's snapshot, and **neither the sync protocol nor the graph's format changed for this**: the other device can be of a version that has never heard of rejoining.
-	- `rejoin` in [[quiddity-node]] connects as this device with a blank replica, which is what has the other send a snapshot. `Store::replace` then puts the result in the graph's file. The device keeps its key, so the others still list it, but takes a new node ID, since the edits are made again and the old ones exist nowhere else. The graph it replaces stays in the file as the previous generation until the next time the snapshot is rewritten. [[Storage]] [[Identity]]
+	- `rejoin` in [[quiddity-node]] connects as this device with a blank replica, which is what has the other send a snapshot. `Store::replace` then puts the result in the graph's file. The device keeps its key, so the others still list it, but takes a new node ID, since the edits are made again and the old ones exist nowhere else. The store it was called on, and its clones, refuse to save from then on, so that a save of the old graph that was already under way can't land on the new one. The graph it replaces stays in the file as the previous generation until the next time the snapshot is rewritten. [[Storage]] [[Identity]]
+	- In [[The shell]], `rejoin_graph` stops the companions, and `rejoining.rs` takes the graph off the network, since a device has one endpoint for each graph, and has `Session::rejoin` do the rest. The command shows the session that comes back. If it fails, the old session goes back on the network.
 	- Two devices that were away together don't make each other's blocks twice: the rebase records which block it made for which.
 	- **A restored backup** is behind too, and edits made since it was restored have the same names as the ones it lost. The others then hold more of the device's own edits than it does, which is how this is noticed, and `rejoin` says that some may be missing and to compare with the copy.

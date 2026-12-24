@@ -24,7 +24,7 @@ use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -289,6 +289,10 @@ pub struct Store {
     /// holder, not two.
     lock: Arc<Mutex<Option<(PathBuf, fs::File)>>>,
     contents: Contents,
+    /// Set once another graph has been put in this one's place
+    /// ([`Store::replace`]), after which this store and its clones save
+    /// nothing: what they would save is the graph that was replaced.
+    replaced: Arc<AtomicBool>,
 }
 
 impl Store {
@@ -299,6 +303,7 @@ impl Store {
             durable: Arc::default(),
             lock: Arc::default(),
             contents: Contents::Ignored,
+            replaced: Arc::default(),
         }
     }
 
@@ -572,21 +577,38 @@ impl Store {
     /// onto (see [`crate::rejoin`]). The device edits as `graph`'s node from
     /// now on, its key and its files stay, and the graph it replaces is kept as
     /// the previous generation.
-    pub(crate) fn replace(&self, graph: &Graph) -> Result<(), StoreError> {
+    ///
+    /// Returns the store to save `graph` with. This one and its clones refuse to
+    /// save from then on ([`StoreError::Replaced`]), so that a save of the old
+    /// graph that was already on its way can't undo this.
+    pub(crate) fn replace(&self, graph: &Graph) -> Result<Self, StoreError> {
+        // Held throughout, so that no save of the old graph is under way.
+        let _saving = self.durable();
+        // A new one, since the file holds nothing of this graph yet, but under
+        // the lock this one took.
+        let mut store =
+            Self::new(self.dir.clone(), self.keyring.clone()).with_contents(self.contents);
+        store.lock = Arc::clone(&self.lock);
         // First, since a new node ID on the old graph does no harm if the rest
         // fails, and the old one on the new graph would.
-        self.set_node_id(&mut self.open()?, graph.node_id())?;
-        // What the file is known to hold is none of this graph.
-        *self.durable() = Version::default();
-        self.write(graph, true)?;
-        // Again, to say that this device has stored what was just written.
-        self.save(graph)
+        store.set_node_id(&mut store.open()?, graph.node_id())?;
+        store.write(graph, true)?;
+        self.replaced.store(true, Ordering::Relaxed);
+        // Again, to say that this device has stored what was just written. The
+        // next save says it if this one can't.
+        if let Err(e) = store.save(graph) {
+            warn!(error = %e, "couldn't record what this device has stored");
+        }
+        Ok(store)
     }
 
     /// [`Store::save`], or with `fold` the snapshot written afresh whatever the
     /// log's size: for tests, which want to say which they are checking.
     fn write(&self, graph: &Graph, fold: bool) -> Result<(), StoreError> {
         let mut durable = self.durable();
+        if self.replaced.load(Ordering::Relaxed) {
+            return Err(StoreError::Replaced);
+        }
         let mut db = self.open()?;
         if !graph.retired_node_ids().is_empty() {
             self.keep_node_id(&mut db, graph.node_id())?;
@@ -2149,6 +2171,31 @@ mod tests {
 
     /// Without a previous generation a bad snapshot is an error, not an
     /// empty graph.
+    /// A save of the old graph that was on its way when it was replaced must
+    /// not land on the new one.
+    #[test]
+    fn a_replaced_graph_is_saved_no_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        store.init(false).unwrap();
+        let old = store.load().unwrap();
+        old.create_block(None, None, "Old").unwrap();
+        let saver = store.clone();
+
+        let new = Graph::new();
+        new.create_block(None, None, "New").unwrap();
+        let renewed = store.replace(&new).unwrap();
+        for store in [&store, &saver] {
+            assert!(matches!(store.save(&old), Err(StoreError::Replaced)));
+        }
+        new.create_block(None, None, "Newer").unwrap();
+        renewed.save(&new).unwrap();
+        // Loaded as the graph that was put there, under the lock already held.
+        let loaded = renewed.load().unwrap();
+        assert_eq!(loaded.version(), new.version());
+        assert_eq!(loaded.node_id(), new.node_id());
+    }
+
     #[test]
     fn a_bad_snapshot_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();

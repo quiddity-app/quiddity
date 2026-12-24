@@ -35,6 +35,7 @@ import type {
   KeySuggestion,
   LinkChoice,
   Reference,
+  Rejoined,
   Use,
   ValueHit,
   Start,
@@ -124,6 +125,11 @@ export interface Backend {
    * be filled from another device that has the graph. Rejects with the reason
    * if the name won't do. */
   createGraph?(name: string, sync: boolean): Promise<void>;
+  /** Starts again from the graph `device` holds, keeping what was changed here
+   * that the others never received (`rejoin`). The page must start over
+   * afterwards, as for `switchGraph`. Rejects with the reason, having changed
+   * nothing, if it couldn't. */
+  rejoin?(device: string): Promise<Rejoined>;
   /** Whether this device has no graph yet, and is waiting to be told to start
    * one or to join another device's. Only the app has a graph to lack. */
   firstRun?(): Promise<boolean>;
