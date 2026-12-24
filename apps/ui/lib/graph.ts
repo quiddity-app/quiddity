@@ -435,7 +435,9 @@ export class Graph {
     try {
       await this.backend.allowDevice!(device);
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : String(error));
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
     }
   }
 
@@ -448,7 +450,9 @@ export class Graph {
         new Uint8Array(await file.arrayBuffer()),
       );
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : String(error));
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
     }
   }
 
@@ -473,7 +477,9 @@ export class Graph {
     try {
       return await this.backend.getBlob!(hash);
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : String(error));
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
     }
   }
 
@@ -483,7 +489,9 @@ export class Graph {
     try {
       return await this.backend.commitChanges!(key);
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : String(error));
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
     }
   }
 

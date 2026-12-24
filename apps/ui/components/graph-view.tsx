@@ -614,7 +614,7 @@ export function draw(
         : null;
     const shift = held ? panned(held) : null;
     let how = 'direct';
-    let drawn = 0;
+    let drawn: number;
     if (held?.x === view.x && held.y === view.y) {
       how = 'cached';
     } else if (still >= STILL_PAINTS || (held && !shift)) {
