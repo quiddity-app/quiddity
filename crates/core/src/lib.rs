@@ -73,4 +73,4 @@ pub use quiddity_syntax as syntax;
 pub use rebase::Rebased;
 pub use settings::{Home, Settings};
 pub use tidy::{Rules, tidy};
-pub use trash::Trashed;
+pub use trash::{Origin, Trashed};

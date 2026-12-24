@@ -6,19 +6,23 @@
 //! What it wrote arrives in the marked entity, and [`Trashed::changed`] says
 //! that something did. Only [`Graph::purge`] removes the blocks.
 //!
+//! A single block is removed at once, and so is a purged entity. What another
+//! device put under one without knowing is found by [`Graph::rescue`], which
+//! makes an entity in the trash of it.
+//!
 //! The marks are in a map of their own, from the entity's ID, so that an
 //! entity's text is the same before and after. [`Graph::scan`] and
 //! [`Graph::roots`] leave out what is marked, so nothing built on them (the
 //! index, exports, search) sees it. What must see it asks for it:
 //! [`Graph::trashed_blob_lines`] keeps its files from being collected.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
-use loro::{ContainerID, LoroValue, ValueOrContainer};
+use loro::{Container, ContainerID, Frontiers, LoroValue, TreeID, TreeParentId, ValueOrContainer};
 
 use crate::content::chunks;
-use crate::graph::Scanned;
+use crate::graph::{BLOCKS, Scanned, TEXT};
 use crate::{Asset, BlockId, Graph, Index, Result};
 
 /// The map in the document from the ID of an entity in the trash to its mark.
@@ -39,6 +43,19 @@ pub struct Trashed {
     /// Whether it, or a duplicate that went with it, isn't as it was when it
     /// was deleted: another device was still writing in it.
     pub changed: bool,
+    /// How it came to be here.
+    pub origin: Origin,
+}
+
+/// How something came to be in the trash.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Somebody deleted it.
+    #[default]
+    Deleted,
+    /// It was written on one device under what another had deleted
+    /// ([`Graph::rescue`]).
+    Rescued,
 }
 
 /// What is written of a deletion. Every part is optional to read: an entity
@@ -51,6 +68,7 @@ struct Mark {
     was: Option<String>,
     /// The entity it was a duplicate of, which it goes and comes back with.
     with: Option<BlockId>,
+    origin: Origin,
 }
 
 impl Mark {
@@ -69,6 +87,10 @@ impl Mark {
             },
             was: text("was"),
             with: text("with").and_then(|id| id.parse().ok()),
+            origin: match fields.get("rescued") {
+                Some(LoroValue::Bool(true)) => Origin::Rescued,
+                _ => Origin::Deleted,
+            },
         }
     }
 
@@ -83,12 +105,10 @@ impl Mark {
         if let Some(with) = self.with {
             fields.push(("with".to_owned(), with.to_string().into()));
         }
-        LoroValue::Map(
-            fields
-                .into_iter()
-                .collect::<std::collections::HashMap<_, _>>()
-                .into(),
-        )
+        if self.origin == Origin::Rescued {
+            fields.push(("rescued".to_owned(), true.into()));
+        }
+        LoroValue::Map(fields.into_iter().collect::<HashMap<_, _>>().into())
     }
 }
 
@@ -122,15 +142,104 @@ impl Graph {
         at: Option<Timestamp>,
         with: Option<BlockId>,
     ) -> Result<()> {
+        self.put(
+            entity,
+            Mark {
+                at,
+                with,
+                ..Mark::default()
+            },
+        )
+    }
+
+    /// Writes an entity's mark, with its blocks as they are now.
+    fn put(&self, entity: BlockId, mark: Mark) -> Result<()> {
         let mark = Mark {
-            at,
             was: Some(self.hash_of(entity)?),
-            with,
+            ..mark
         };
         self.doc()
             .get_map(TRASH)
             .insert(&entity.to_string(), mark.write())?;
         Ok(())
+    }
+
+    /// Finds what was put under a block by a device that didn't know the block
+    /// had been deleted, and makes each piece an entity in the trash. Returns
+    /// how many there were.
+    ///
+    /// Two devices that both do this make the same change, so it needs no
+    /// agreement on which of them does. What was typed into a deleted block
+    /// itself isn't found: only blocks made or moved under it are.
+    pub fn rescue(&self, now: Timestamp) -> Result<usize> {
+        let tree = self.doc().get_tree(BLOCKS);
+        let nodes = tree.get_nodes(true);
+        let mut under: HashMap<TreeID, Vec<TreeID>> = HashMap::new();
+        for node in &nodes {
+            if let TreeParentId::Node(parent) = node.parent {
+                under.entry(parent).or_default().push(node.id);
+            }
+        }
+        let mut late = Vec::new();
+        for node in &nodes {
+            if node.parent != TreeParentId::Deleted {
+                continue;
+            }
+            let Some(children) = under.get(&node.id) else {
+                continue;
+            };
+            // Everything the deleting device had seen. Compaction drops the
+            // deletion once every device it waits for has seen it, and one it
+            // doesn't wait for can't have its changes applied here, so then
+            // nothing is late.
+            let Some(seen) = tree
+                .get_last_move_id(&node.id)
+                .and_then(|deletion| self.doc().frontiers_to_vv(&Frontiers::from(deletion)))
+            else {
+                continue;
+            };
+            let mut unvisited = children.clone();
+            while let Some(id) = unvisited.pop() {
+                match tree.get_last_move_id(&id) {
+                    // It goes with what is under it.
+                    Some(put_there) if !seen.includes_id(put_there) => late.push(id),
+                    _ => unvisited.extend(under.get(&id).into_iter().flatten()),
+                }
+            }
+        }
+        // An empty block is what a device had just begun, or had thought better
+        // of. It is found yet if something is written in it.
+        late.retain(|&id| self.says_something(id, &under));
+        // The same order everywhere.
+        late.sort();
+        for &id in &late {
+            tree.mov(id, TreeParentId::Root)?;
+            self.put(
+                BlockId(id),
+                Mark {
+                    at: Some(now),
+                    origin: Origin::Rescued,
+                    ..Mark::default()
+                },
+            )?;
+        }
+        Ok(late.len())
+    }
+
+    /// Whether a block, or any below it in `under`, has text. It is asked of
+    /// blocks that aren't live, which [`Graph::text`] refuses.
+    fn says_something(&self, id: TreeID, under: &HashMap<TreeID, Vec<TreeID>>) -> bool {
+        let text = self
+            .doc()
+            .get_tree(BLOCKS)
+            .get_meta(id)
+            .map(|m| m.get(TEXT));
+        let blank = matches!(
+            text,
+            Ok(Some(ValueOrContainer::Container(Container::Text(text)))) if text.is_empty()
+        );
+        let mut below = under.get(&id).into_iter().flatten();
+        !blank || below.any(|&b| self.says_something(b, under))
     }
 
     /// Takes an entity out of the trash, with the duplicates that went with
@@ -200,6 +309,7 @@ impl Graph {
                         name: self.entity_name(entity)?,
                         at: mark.at,
                         changed: false,
+                        origin: mark.origin,
                     },
                 );
             }

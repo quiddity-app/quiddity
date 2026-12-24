@@ -181,6 +181,28 @@ async fn merges_reach_connected_devices() {
     }
 }
 
+/// Tidying finds what was written under a block that another device deleted,
+/// and says that something moved so that it is sent on and saved.
+#[tokio::test]
+async fn tidying_rescues_what_was_written_under_a_deleted_block() {
+    let graph = Graph::new();
+    let page = graph.create_block(None, None, "Page").unwrap();
+    let block = graph.create_block(Some(page), None, "block").unwrap();
+    graph.commit();
+    let other = Graph::from_snapshot(&graph.snapshot().unwrap()).unwrap();
+    let late = other.create_block(Some(block), None, "late").unwrap();
+    other.commit();
+    graph.delete_block(block).unwrap();
+    graph.commit();
+    graph
+        .import(&other.updates_since(&graph.version()).unwrap())
+        .unwrap();
+    let peer = Peer::new(graph, Allowed::Any, id("node"));
+    assert!(peer.tidy().unwrap());
+    assert_eq!(peer.graph().trashed().unwrap()[0].entity, late);
+    assert!(!peer.tidy().unwrap(), "and then there's nothing to do");
+}
+
 /// A device whose edits rest on history its peer has dropped (one that was
 /// evicted) is told so, rather than that the connection went.
 #[tokio::test]

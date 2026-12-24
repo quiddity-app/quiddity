@@ -1562,7 +1562,8 @@ impl Peer {
     }
 
     /// Merges duplicate entities, and joins the properties blocks of one
-    /// entity, that were made on different devices, and sends the merge on to
+    /// entity, that were made on different devices, and puts in the trash what
+    /// one wrote under a block another had deleted. Sends the changes on to
     /// connected devices. Returns whether anything moved.
     fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
@@ -1573,13 +1574,14 @@ impl Peer {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let mine = graph.nodes_of(self.device());
+            let rescued = graph.rescue(Timestamp::now())?;
             let joined = join_properties_blocks(graph, &graph.scan()?, &mine, |block| {
                 self.open(&block.to_string())
             })?;
-            joined + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
+            rescued + joined + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
         };
         if moved {
-            debug!("merged duplicates");
+            debug!("merged duplicates or rescued blocks");
             self.changed();
         }
         Ok(moved)

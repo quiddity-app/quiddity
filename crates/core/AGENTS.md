@@ -244,6 +244,10 @@ checks it. A property entity may be: the alias keeps its key.
   `children` don't look, so anything given a block's ID from outside checks
   `is_trashed`. An index among the roots, as `move_block` takes, counts the
   marked ones: use `all_roots`. Only `purge` calls `delete_block` on a root.
+- **`rescue` compares versions, not times**: a block under a deleted one is
+  late if the deletion's own change (`get_last_move_id`) hadn't seen the
+  block's last move. Children of a deleted block aren't deleted themselves in
+  Loro, so `parent == Deleted` alone doesn't tell the two apart.
 - **Duplicates are never deleted.** Entities with the same identity
   (journals, by date) are merged into the one
   with the lowest ID by moving their content. A device that hasn't synced
