@@ -371,6 +371,15 @@ function Commits({ log }: Readonly<{ log: AuditLog }>) {
 }
 
 function Log() {
+  const graph = useGraph();
+  return graph.can('audit-log') ? (
+    <Report />
+  ) : (
+    <p>The history of a graph is only shown in the app.</p>
+  );
+}
+
+function Report() {
   const log = useRead((g) => g.audit());
   return (
     <>

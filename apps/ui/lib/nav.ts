@@ -37,7 +37,12 @@ export const panes: readonly (Needs & {
   param: string;
 })[] = [
   { pane: 'page-graph', title: 'Page Graph', param: 'pagegraph' },
-  { pane: 'entity-history', title: 'Entity History', param: 'history' },
+  {
+    pane: 'entity-history',
+    title: 'Entity History',
+    param: 'history',
+    needs: 'audit-log',
+  },
 ];
 
 /**
@@ -192,6 +197,7 @@ export const entrypoints: readonly AppPage[] = [
     title: 'Audit log',
     href: '/audit/',
     in: 'stats',
+    needs: 'audit-log',
     purpose:
       'What the retained history says each device changed, and to which entity, and what compaction has dropped.',
   },

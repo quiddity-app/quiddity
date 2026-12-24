@@ -8,7 +8,7 @@ import { chooseBackend } from './backend';
  *
  * - `pairing`: this is a device, with an ID, that can let others in.
  * - `files`: the bytes of files are kept, and can be read back.
- * - `change-contents`: what a change did can be read from the history kept.
+ * - `audit-log`: the history this device holds is shown, and what each change did.
  * - `commit-contents`: what a commit changed can be read after compaction.
  * - `rejoin`: a device the others have left behind can start again from their
  *   graph and keep its edits.
@@ -19,7 +19,7 @@ import { chooseBackend } from './backend';
 export type Capability =
   | 'pairing'
   | 'files'
-  | 'change-contents'
+  | 'audit-log'
   | 'commit-contents'
   | 'rejoin'
   | 'updates'

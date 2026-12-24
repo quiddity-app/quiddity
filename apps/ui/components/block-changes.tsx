@@ -283,18 +283,18 @@ export function ShowChanges({
   );
 }
 
-/** What a change in the op log did, where that is offered. */
+/** What a change in the op log did. */
 export function ShowEvent({
   event,
   only,
 }: Readonly<{ event: AuditEvent; only?: EntityId }>) {
   const graph = useGraph();
-  return graph.can('change-contents') ? (
+  return (
     <ShowChanges
       only={only}
       load={async () => ({
         contents: await graph.changeContents(event, only),
       })}
     />
-  ) : null;
+  );
 }
