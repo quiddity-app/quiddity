@@ -201,6 +201,25 @@ export interface Summary extends EntityRef {
   journal: boolean;
 }
 
+/** An entity in the trash. */
+export interface TrashItem extends EntityRef {
+  /** When it was deleted, in seconds since the Unix epoch, if that is known. */
+  deleted: number | null;
+  /** Whether another device has changed it since. */
+  changed: boolean;
+}
+
+/** What in the rest of the graph depends on some entities. */
+export interface Dependents {
+  /** How many of them there is something to delete of: a name that is only
+   * linked to has nothing. */
+  entities: number;
+  /** Blocks in other entities with a link or a tag that will go nowhere. */
+  links: number;
+  /** Other entities with a property that one of them defines. */
+  properties: number;
+}
+
 /** Numbers about the graph, for the Stats and debug page. */
 export interface Stats {
   /** Every block, entities' root blocks included. */

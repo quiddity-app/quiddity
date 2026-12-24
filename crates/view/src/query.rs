@@ -60,6 +60,21 @@ pub struct Node {
     pub empty: bool,
 }
 
+/// What in the rest of the graph depends on some entities, for the question
+/// before they are deleted.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Dependents {
+    /// How many of them there is something to delete of: a name that is only
+    /// linked to has nothing.
+    pub entities: usize,
+    /// Blocks in other entities with a link or a tag that will go nowhere. One
+    /// that also matches an entity that stays will go there.
+    pub links: usize,
+    /// Other entities with a property that one of them defines. A tag is a
+    /// link, so isn't counted here.
+    pub properties: usize,
+}
+
 /// An entity in the trash.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -562,6 +577,38 @@ impl View {
             .title_keys
             .borrow_mut()
             .sort(refs, |e| &e.title, |e| &e.id))
+    }
+
+    /// What outside `ids` depends on them. Links between them don't count.
+    pub fn dependents(&self, ids: &[String]) -> Result<Dependents> {
+        let index = self.index()?;
+        let ids = self.deletable(ids)?;
+        let outside = |entity: BlockId| !ids.contains(&index.canonical(entity));
+        let mut links = BTreeSet::new();
+        for link in ids.iter().flat_map(|&id| index.backlinks(id)) {
+            if index.entity_of(link.source).is_some_and(outside)
+                && (!link.ambiguous || self.links_only_to(&index, link.source, &ids)?)
+            {
+                links.insert(link.source);
+            }
+        }
+        let properties = index
+            .entities()
+            .filter(|entity| {
+                outside(entity.id)
+                    && entity.properties.iter().any(|p| {
+                        p.style == PropertyStyle::Line
+                            && index
+                                .property_entity(&p.key)
+                                .is_some_and(|property| ids.contains(&property))
+                    })
+            })
+            .count();
+        Ok(Dependents {
+            entities: ids.len(),
+            links: links.len(),
+            properties,
+        })
     }
 
     /// What is in the trash, the latest deleted first.

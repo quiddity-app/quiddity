@@ -3550,6 +3550,72 @@ mod deleting_entities {
     }
 
     #[test]
+    fn what_depends_on_an_entity_is_counted_once_and_only_outside_it() {
+        let v = view_with(|g| {
+            let [a, b, c, _] = ["A", "B", "C", "Lonely"].map(|n| g.create_entity(n, &[]).unwrap());
+            note(g, a, "a page of its own [[A]] and [[B]]");
+            note(g, b, "born:: 1\nalso:: 2");
+            note(g, b, "both [[A]] and [[C]]");
+            note(g, b, "#A");
+            note(g, c, "born:: 2\n#A");
+            let born = g.create_entity("born", &[]).unwrap();
+            note(g, born, "alias:: also\nborn:: itself");
+        });
+        let uses = |names: &[&str]| {
+            let ids: Vec<_> = names.iter().map(|n| id_of(&v, n)).collect();
+            let uses = v.dependents(&ids).unwrap();
+            (uses.links, uses.properties)
+        };
+        assert_eq!(uses(&["A"]), (3, 0), "a tag is a link, not a property");
+        assert_eq!(uses(&["C"]), (1, 0));
+        assert_eq!(
+            uses(&["A", "C"]),
+            (2, 0),
+            "a block that links to both is one, and C's own tag goes with it"
+        );
+        assert_eq!(uses(&["A", "B"]).0, 1, "links between them go with them");
+        assert_eq!(uses(&["Lonely"]), (0, 0));
+        assert_eq!(
+            uses(&["born"]).1,
+            2,
+            "an entity with two of its names is one"
+        );
+        assert_eq!(uses(&["born", "C"]).1, 1);
+    }
+
+    /// A link that several entities match goes to whichever is left.
+    #[test]
+    fn a_link_counts_only_if_nothing_it_matches_will_be_left() {
+        let mut ids = Vec::new();
+        let v = view_with(|g| {
+            let twins = [(); 2].map(|()| g.create_entity("Twin", &[]).unwrap());
+            let other = g.create_entity("Other", &[]).unwrap();
+            let from = g.create_entity("From", &[]).unwrap();
+            note(g, from, "to [[Twin]]");
+            note(g, from, "to [[Twin]] and [[Other]]");
+            note(g, from, "to [[Twin]] and [[Nobody]]");
+            ids = [twins[0], twins[1], other]
+                .map(|id| id.to_string())
+                .to_vec();
+        });
+        let links = |ids: &[String]| v.dependents(ids).unwrap().links;
+        assert_eq!(links(&ids[..1]), 0, "the other twin is left");
+        assert_eq!(links(&ids[..2]), 3);
+        assert_eq!(links(&[ids[0].clone(), ids[2].clone()]), 1, "for Other's");
+    }
+
+    #[test]
+    fn a_name_nobody_has_made_is_nothing_to_delete() {
+        let v = view_with(|g| {
+            let a = g.create_entity("A", &[]).unwrap();
+            note(g, a, "[[Nobody]]");
+        });
+        let ids = [id_of(&v, "A"), id_of(&v, "Nobody")];
+        assert_eq!(v.dependents(&ids[1..]).unwrap().entities, 0);
+        assert_eq!(v.dependents(&ids).unwrap().entities, 1);
+    }
+
+    #[test]
     fn a_deleted_entity_is_listed_in_the_trash_and_can_be_put_back() {
         let v = three();
         let [a, b] = [id_of(&v, "A"), id_of(&v, "B")];

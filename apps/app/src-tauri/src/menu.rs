@@ -18,11 +18,12 @@ use tracing::warn;
 /// The Go menu: each entrypoint's title and path. The paths are those in
 /// `entrypoints` in `apps/ui/lib/nav.ts`, which a test holds this to.
 #[cfg(any(target_os = "macos", test))]
-const GO: [(&str, &str); 10] = [
+const GO: [(&str, &str); 11] = [
     ("Journals", "/journals/"),
     ("All Entities", "/all/"),
     ("Graph", "/graph/"),
     ("Settings", "/settings/"),
+    ("Trash", "/trash/"),
     ("Devices", "/devices/"),
     ("Graph Counts", "/stats/"),
     ("Virtual Entities", "/virtual-entities/"),

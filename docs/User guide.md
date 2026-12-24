@@ -21,7 +21,7 @@ favourite:: true
 	- [[Block references]]: `((id))`.
 	- [[Renaming]], and the [[alias]] it leaves behind.
 	- [[Undo]]: across the whole graph.
-	- [[Trash]]: where a deleted entity goes.
+	- [[Trash]]: where a deleted entity goes, and how to put it back.
 	- [[Syntax]]: all of it on one page.
 - Finding things
 	- [[Search]]: Cmd/Ctrl-K, by [[Title matching]] and [[Text search]].

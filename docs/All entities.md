@@ -15,7 +15,7 @@
 	- Titles are in [[Natural order]], so `Note 2` comes before `Note 10`: sorting by title keeps the order the core lists them in, or reverses it. Tags are compared as the text shown, numbers by value, in the reader's language.
 - Selecting and deleting
 	- Each row has a checkbox, and the one in the header selects every row, or clears them.
-	- Deleting asks first, in the page. It does not use `window.confirm`, which the desktop app's webview can't be relied on to show. Changing the selection withdraws the question, so what you confirm is what you were asked about.
+	- Deleting asks first, in the page. It does not use `window.confirm`, which the desktop app's webview can't be relied on to show. Changing the selection withdraws the question, so what you confirm is what you were asked about. The question says what else in the graph depends on what is going. [[Trash]]
 	- Deletion is one step of undo, however many entities go. [[Undo]]
 	- An entity goes to the [[Trash]] with everything in it. Links to it stay in the text of other blocks, and become links to nowhere, as if it had never been made. [[Links to nowhere]]
 	- A journal goes with any duplicates merged into it, since otherwise the twin would appear in its place.
