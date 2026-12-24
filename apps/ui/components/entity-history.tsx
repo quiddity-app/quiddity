@@ -3,6 +3,7 @@
 import Link from 'next/link';
 
 import { count, nodeName, time } from './audit';
+import { ShowChanges } from './block-changes';
 import { Region, Skeleton } from './boundary';
 import { useView } from './use-view';
 import { iconButtonClass, paneHeading } from './ui';
@@ -36,12 +37,15 @@ function History({ id }: Readonly<{ id: EntityId }>) {
         <ul>
           {log.events.map((event) => (
             <li
-              key={`${event.node}:${event.counter}`}
+              key={`${event.node}:${event.counter}:${event.ops}`}
               className="border-b border-border py-1 coarse:py-3"
             >
               <span className="text-ink-secondary">{time(event.at)}</span>{' '}
               {names.get(event.node) ?? event.node}
-              {event.structure ? ', with blocks created, moved or deleted' : ''}
+              {event.structure
+                ? ', with blocks created, moved or deleted'
+                : ''}{' '}
+              <ShowChanges event={event} only={id} />
             </li>
           ))}
         </ul>

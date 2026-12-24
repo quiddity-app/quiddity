@@ -16,6 +16,7 @@ mod check;
 mod consistency;
 pub mod contact;
 mod content;
+mod contents;
 mod cut;
 mod day;
 mod devices;
@@ -50,6 +51,7 @@ pub use audit::{Audit, CommitAudit, EntityAudit, EntityHistory, Event, NodeAudit
 pub use check::{Flag, PropertyAt};
 pub use consistency::{Finding, check_consistency};
 pub use content::{Chunk, ChunkBlock, Content, Digest};
+pub use contents::{BlockChange, BlockThen, ChangedBlock, Place};
 pub use day::{Day, NotADay};
 pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;

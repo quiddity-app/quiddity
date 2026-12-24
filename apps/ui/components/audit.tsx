@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 
+import { ShowChanges } from './block-changes';
 import { Region, Skeleton } from './boundary';
 import { EntityLink } from './entity-link';
 import {
@@ -251,7 +252,7 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
           <ul>
             {log.events.slice(0, shown).map((event) => (
               <li
-                key={`${event.node}:${event.counter}`}
+                key={`${event.node}:${event.counter}:${event.ops}`}
                 className="border-b border-border py-1 coarse:py-3"
               >
                 <span className="text-ink-secondary">{time(event.at)}</span>{' '}
@@ -273,7 +274,8 @@ function Recent({ log }: Readonly<{ log: AuditLog }>) {
                   </>
                 ) : (
                   'created, moved or deleted blocks'
-                )}
+                )}{' '}
+                <ShowChanges event={event} />
               </li>
             ))}
           </ul>

@@ -318,7 +318,7 @@ export const memoryBackend: Backend = {
   keeps: 'nothing',
   // Played by the page, so that they can be tried and tested outside the app.
   async capabilities() {
-    return new Set<Capability>(['pairing', 'files']);
+    return new Set<Capability>(['pairing', 'files', 'change-contents']);
   },
   async load() {
     // `?graphs` is read now, while the page still has it: the picker asks

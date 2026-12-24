@@ -8,12 +8,18 @@ import { chooseBackend } from './backend';
  *
  * - `pairing`: this is a device, with an ID, that can let others in.
  * - `files`: the bytes of files are kept, and can be read back.
+ * - `change-contents`: what a change did can be read from the history kept.
  * - `commit-contents`: what a commit changed can be read after compaction.
  * - `updates`: the app can replace itself with a newer version.
  * - `mcp-server`: the app can serve the graph to an assistant.
  */
 export type Capability =
-  'pairing' | 'files' | 'commit-contents' | 'updates' | 'mcp-server';
+  | 'pairing'
+  | 'files'
+  | 'change-contents'
+  | 'commit-contents'
+  | 'updates'
+  | 'mcp-server';
 
 export type Capabilities = ReadonlySet<Capability>;
 

@@ -167,6 +167,21 @@ impl Replica {
         js(&self.view.entity_audit(id)?)
     }
 
+    /// What one retained change did, block by block, or only what it did in the
+    /// entity `only`.
+    #[wasm_bindgen(js_name = changeContents)]
+    pub fn change_contents(
+        &self,
+        node: &str,
+        counter: i32,
+        ops: usize,
+        only: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        js(&self
+            .view
+            .change_contents(node, counter, ops, only.as_deref())?)
+    }
+
     /// The devices the graph lists, most recently seen first.
     pub fn devices(&self) -> Result<JsValue, JsError> {
         js(&self.view.devices())

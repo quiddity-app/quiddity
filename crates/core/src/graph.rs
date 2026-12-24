@@ -18,7 +18,7 @@ use crate::{Error, NodeId, Result};
 
 pub(crate) const BLOCKS: &str = "blocks";
 pub(crate) const GRAPH: &str = "graph";
-const TEXT: &str = "text";
+pub(crate) const TEXT: &str = "text";
 /// Entity ID to when it was made and last changed, as seconds since the epoch
 /// separated by a space: dates that were set rather than recorded.
 pub(crate) const DATES: &str = "dates";

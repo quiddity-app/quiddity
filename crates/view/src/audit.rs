@@ -6,7 +6,8 @@
 //! name a person gave it.
 
 use quiddity_core::{
-    Audit, BlockId, CommitAudit, Device, EntityAudit, EntityHistory, Event, NodeAudit, Session,
+    Audit, BlockChange, BlockId, BlockThen, ChangedBlock, CommitAudit, Device, EntityAudit,
+    EntityHistory, Event, NodeAudit, NodeId, Place, Session,
 };
 use serde::Serialize;
 
@@ -119,7 +120,180 @@ pub struct EntityHistoryLog {
     pub commits: Vec<AuditCommit>,
 }
 
+/// How many blocks [`View::change_contents`] lists: an import is one change that
+/// makes tens of thousands.
+pub const CONTENTS_LIMIT: usize = 500;
+
+/// What one retained change did: a row of [`AuditLog::events`], opened.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeContents {
+    /// In document order, at most [`CONTENTS_LIMIT`].
+    pub changes: Vec<BlockChanged>,
+    /// How many there are in all.
+    pub total: usize,
+    /// How many more were in other entities, if one was asked about.
+    pub elsewhere: usize,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockChanged {
+    pub block: String,
+    pub entity: EntityThen,
+    pub change: Changed,
+}
+
+/// An entity a change was in, by the name it has now, or the one it had then if
+/// it has gone.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityThen {
+    pub id: String,
+    pub title: String,
+    pub live: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Changed {
+    Added {
+        text: String,
+    },
+    Removed {
+        text: String,
+    },
+    Edited {
+        from: String,
+        to: String,
+    },
+    Moved {
+        text: String,
+        from: PlaceThen,
+        to: PlaceThen,
+    },
+    Trashed {
+        text: String,
+    },
+    Restored {
+        text: String,
+    },
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceThen {
+    pub entity: EntityThen,
+    /// The block it was under, or `None` for an entity.
+    pub parent: Option<ParentThen>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ParentThen {
+    pub id: String,
+    pub text: String,
+}
+
 impl View {
+    /// What a change did, named as an [`AuditEvent`] names it, or only what it
+    /// did in one entity: to its blocks, to those that were in it then, and to
+    /// those that left it.
+    ///
+    /// This goes back through history, so it can take a second for an old
+    /// change to a big graph: ask when someone opens one.
+    pub fn change_contents(
+        &self,
+        node: &str,
+        counter: i32,
+        ops: usize,
+        only: Option<&str>,
+    ) -> Result<ChangeContents> {
+        self.contents_listing(node, counter, ops, only, CONTENTS_LIMIT)
+    }
+
+    fn contents_listing(
+        &self,
+        node: &str,
+        counter: i32,
+        ops: usize,
+        only: Option<&str>,
+        limit: usize,
+    ) -> Result<ChangeContents> {
+        let node = node
+            .parse()
+            .map(NodeId::new)
+            .map_err(|_| Error::NotANode(node.to_owned()))?;
+        let only = only
+            .map(|id| {
+                id.parse::<BlockId>()
+                    .map_err(|_| Error::NotAnEntity(id.to_owned()))
+            })
+            .transpose()?;
+        let mut changes = self.graph.change_contents(node, counter, ops)?;
+        let all = changes.len();
+        if let Some(entity) = only {
+            changes.retain(|c| self.concerns(c, entity));
+        }
+        Ok(ChangeContents {
+            total: changes.len(),
+            elsewhere: all - changes.len(),
+            changes: changes
+                .into_iter()
+                .take(limit)
+                .map(|c| self.block_changed(c))
+                .collect(),
+        })
+    }
+
+    fn concerns(&self, changed: &ChangedBlock, entity: BlockId) -> bool {
+        changed.entity.id == entity
+            || matches!(&changed.change, BlockChange::Moved { from, .. } if from.entity.id == entity)
+            || self.graph.entity_of(changed.block) == entity
+    }
+
+    fn block_changed(&self, changed: ChangedBlock) -> BlockChanged {
+        BlockChanged {
+            block: changed.block.to_string(),
+            entity: self.entity_then(&changed.entity),
+            change: match changed.change {
+                BlockChange::Added { text } => Changed::Added { text },
+                BlockChange::Removed { text } => Changed::Removed { text },
+                BlockChange::Edited { from, to } => Changed::Edited { from, to },
+                BlockChange::Moved { text, from, to } => Changed::Moved {
+                    text,
+                    from: self.place_then(from),
+                    to: self.place_then(to),
+                },
+                BlockChange::Trashed { text } => Changed::Trashed { text },
+                BlockChange::Restored { text } => Changed::Restored { text },
+            },
+        }
+    }
+
+    fn entity_then(&self, then: &BlockThen) -> EntityThen {
+        // One in the trash still has a name, but no page to link to.
+        let now = self
+            .entity_ref(then.id)
+            .ok()
+            .filter(|_| !self.graph.is_trashed(then.id));
+        EntityThen {
+            id: then.id.to_string(),
+            live: now.is_some(),
+            title: now.map_or_else(|| first_line(&then.text), |e| e.title),
+        }
+    }
+
+    fn place_then(&self, place: Place) -> PlaceThen {
+        PlaceThen {
+            entity: self.entity_then(&place.entity),
+            parent: place.parent.map(|p| ParentThen {
+                id: p.id.to_string(),
+                text: p.text,
+            }),
+        }
+    }
+
     /// The retained history of one entity.
     pub fn entity_audit(&self, id: &str) -> Result<EntityHistoryLog> {
         let id: BlockId = id.parse().map_err(|_| Error::NotAnEntity(id.to_owned()))?;
@@ -229,6 +403,11 @@ impl View {
     }
 }
 
+/// What an entity with this text is called.
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_owned()
+}
+
 fn when(t: Option<jiff::Timestamp>) -> Option<String> {
     t.map(|t| t.to_string())
 }
@@ -262,6 +441,8 @@ fn audit_node(devices: &[Device], n: NodeAudit) -> AuditNode {
 mod tests {
     use quiddity_core::{Graph, NodeId, Version};
 
+    use super::{AuditEvent, BlockChanged, Changed, EntityThen, ParentThen, PlaceThen};
+    use crate::View;
     use crate::tests::view_with;
 
     #[test]
@@ -415,6 +596,207 @@ mod tests {
         assert_eq!(history.nodes.len(), 6);
     }
 
+    /// A page renamed, one deleted and a block taken from one to the other, in
+    /// one change that another node then follows with a deletion.
+    fn view_of_a_busy_change() -> (View, AuditEvent, [String; 3]) {
+        let mut ids = Vec::new();
+        let v = view_with(|g| {
+            let kept = g.create_block(None, None, "Kept").unwrap();
+            let gone = g.create_block(None, None, " Gone \nmore").unwrap();
+            let moved = g.create_block(Some(gone), None, "moved").unwrap();
+            g.commit();
+            let mut last = Graph::from_snapshot(&g.snapshot().unwrap()).unwrap();
+            for edit in [
+                &(|g: &Graph| {
+                    g.set_text(kept, "Kept on").unwrap();
+                    g.move_block(moved, Some(kept), None).unwrap();
+                    g.create_block(Some(gone), None, "new").unwrap();
+                }) as &dyn Fn(&Graph),
+                &|g: &Graph| g.delete_block(gone).unwrap(),
+            ] {
+                last = Graph::from_snapshot(&last.snapshot().unwrap()).unwrap();
+                let node = 1000 + last.version().nodes().len() as u64;
+                last.set_node_id(NodeId::new(node)).unwrap();
+                edit(&last);
+                last.commit();
+            }
+            g.import(&last.updates_since(&g.version()).unwrap())
+                .unwrap();
+            ids = [kept, gone, moved].map(|b| b.to_string()).to_vec();
+        });
+        let events = v.audit().unwrap().events;
+        let busy = events
+            .into_iter()
+            .find(|e| {
+                v.change_contents(&e.node, e.counter, e.ops, None)
+                    .unwrap()
+                    .total
+                    == 3
+            })
+            .expect("the change that did three things");
+        (v, busy, ids.try_into().unwrap())
+    }
+
+    /// A change opens on what it did, naming entities as they are now, or were
+    /// then if they have gone.
+    #[test]
+    fn a_change_says_what_it_did() {
+        let (v, e, [kept, gone, moved]) = view_of_a_busy_change();
+        let read = v.change_contents(&e.node, e.counter, e.ops, None).unwrap();
+        assert_eq!((read.total, read.elsewhere), (3, 0));
+        let kept_then = || EntityThen {
+            id: kept.clone(),
+            title: "Kept on".to_owned(),
+            live: true,
+        };
+        let gone_then = || EntityThen {
+            id: gone.clone(),
+            title: "Gone".to_owned(),
+            live: false,
+        };
+        let [renamed, taken, new] = read.changes.as_slice() else {
+            panic!("{read:?}");
+        };
+        assert_eq!(
+            renamed,
+            &BlockChanged {
+                block: kept.clone(),
+                entity: kept_then(),
+                change: Changed::Edited {
+                    from: "Kept".to_owned(),
+                    to: "Kept on".to_owned(),
+                },
+            }
+        );
+        assert_eq!(
+            taken,
+            &BlockChanged {
+                block: moved.clone(),
+                entity: kept_then(),
+                change: Changed::Moved {
+                    text: "moved".to_owned(),
+                    from: PlaceThen {
+                        entity: gone_then(),
+                        parent: Some(ParentThen {
+                            id: gone.clone(),
+                            text: " Gone \nmore".to_owned(),
+                        }),
+                    },
+                    to: PlaceThen {
+                        entity: kept_then(),
+                        parent: Some(ParentThen {
+                            id: kept.clone(),
+                            text: "Kept on".to_owned(),
+                        }),
+                    },
+                },
+            }
+        );
+        assert_eq!(new.entity, gone_then());
+        assert_eq!(
+            new.change,
+            Changed::Added {
+                text: "new".to_owned()
+            }
+        );
+    }
+
+    /// Asked about one entity, it says only what was done there, and how much
+    /// was done elsewhere. A block that moved concerns both ends.
+    #[test]
+    fn a_change_can_be_read_for_one_entity() {
+        let (v, e, [kept, gone, _]) = view_of_a_busy_change();
+        let read = |only: &str| {
+            let read = v
+                .change_contents(&e.node, e.counter, e.ops, Some(only))
+                .unwrap();
+            let kinds: Vec<_> = read
+                .changes
+                .iter()
+                .map(|c| match c.change {
+                    Changed::Added { .. } => "added",
+                    Changed::Removed { .. } => "removed",
+                    Changed::Edited { .. } => "edited",
+                    Changed::Moved { .. } => "moved",
+                    Changed::Trashed { .. } => "trashed",
+                    Changed::Restored { .. } => "restored",
+                })
+                .collect();
+            assert_eq!(kinds.len(), read.total);
+            (kinds, read.elsewhere)
+        };
+        assert_eq!(read(&kept), (vec!["edited", "moved"], 1));
+        assert_eq!(read(&gone), (vec!["moved", "added"], 1));
+        assert_eq!(read("9@9"), (vec![], 3));
+    }
+
+    /// The audit log counts an edit for the entity its block is in now, so a
+    /// block that has moved since is still found from there.
+    #[test]
+    fn a_change_to_a_block_that_has_since_moved_is_read_for_where_it_is() {
+        let mut page = None;
+        let v = view_with(|g| {
+            let first = g.create_block(None, None, "First").unwrap();
+            let block = g.create_block(Some(first), None, "block").unwrap();
+            let second = g.create_block(None, None, "Second").unwrap();
+            g.commit();
+            let other = Graph::from_snapshot(&g.snapshot().unwrap()).unwrap();
+            other.set_node_id(NodeId::new(1001)).unwrap();
+            other.move_block(block, Some(second), None).unwrap();
+            other.commit();
+            g.import(&other.updates_since(&g.version()).unwrap())
+                .unwrap();
+            page = Some(second.to_string());
+        });
+        let events = v.audit().unwrap().events;
+        let made = events.iter().find(|e| e.node != "1001").unwrap();
+        let read = v
+            .change_contents(&made.node, made.counter, made.ops, page.as_deref())
+            .unwrap();
+        assert_eq!((read.total, read.elsewhere), (2, 1), "it, and its new page");
+    }
+
+    /// A page in the trash is still in the graph, but not to be linked to.
+    #[test]
+    fn deleting_a_page_and_undoing_it_are_each_read() {
+        let v = view_with(|g| {
+            g.create_block(None, None, "Page").unwrap();
+        });
+        let id = v.entities().unwrap()[0].id.clone();
+        let newest = || {
+            let log = v.audit().unwrap();
+            let e = &log.events[0];
+            let mut read = v.change_contents(&e.node, e.counter, e.ops, None).unwrap();
+            assert_eq!(read.total, 1);
+            read.changes.remove(0)
+        };
+        let text = "Page".to_owned();
+        // A node's changes within a second are one, so each edit has its own.
+        v.graph.set_node_id(NodeId::new(1001)).unwrap();
+        v.delete_entities(std::slice::from_ref(&id), jiff::Timestamp::UNIX_EPOCH)
+            .unwrap();
+        let deleted = newest();
+        assert_eq!(deleted.change, Changed::Trashed { text: text.clone() });
+        assert_eq!(
+            (deleted.entity.title.as_str(), deleted.entity.live),
+            ("Page", false)
+        );
+        v.graph.set_node_id(NodeId::new(1002)).unwrap();
+        v.restore_entities(std::slice::from_ref(&id)).unwrap();
+        let restored = newest();
+        assert_eq!(restored.change, Changed::Restored { text });
+        assert!(restored.entity.live);
+    }
+
+    #[test]
+    fn a_long_change_is_cut_short() {
+        let (v, e, _) = view_of_a_busy_change();
+        let read = v
+            .contents_listing(&e.node, e.counter, e.ops, None, 2)
+            .unwrap();
+        assert_eq!((read.changes.len(), read.total), (2, 3));
+    }
+
     #[test]
     fn an_entity_in_the_trash_is_not_live() {
         let v = view_with(|g| {
@@ -430,5 +812,13 @@ mod tests {
     fn something_that_is_not_an_entity_id_is_refused() {
         let v = view_with(|_| {});
         assert!(v.entity_audit("not an id").is_err());
+        assert!(matches!(
+            v.change_contents("1", 0, 1, Some("not an id")),
+            Err(crate::Error::NotAnEntity(_))
+        ));
+        assert!(matches!(
+            v.change_contents("not a node", 0, 1, None),
+            Err(crate::Error::NotANode(_))
+        ));
     }
 }

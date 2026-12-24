@@ -28,7 +28,8 @@ use quiddity_core::{BlockId, Graph, Index, ReadCache, Reading, Scanned, Settings
 
 pub use actions::{KeySuggestion, LinkChoice};
 pub use audit::{
-    AuditCommit, AuditEntity, AuditEvent, AuditLog, AuditNode, EVENT_LIMIT, EntityHistoryLog,
+    AuditCommit, AuditEntity, AuditEvent, AuditLog, AuditNode, BlockChanged, CONTENTS_LIMIT,
+    ChangeContents, Changed, EVENT_LIMIT, EntityHistoryLog, EntityThen, ParentThen, PlaceThen,
 };
 pub use completion::{KeyHit, ValueHit};
 pub use edit::{Merged, PastedText, classify_paste};
@@ -50,6 +51,8 @@ pub enum Error {
     NotABlock(String),
     #[error("{0:?} is not an entity")]
     NotAnEntity(String),
+    #[error("{0:?} is not a node")]
+    NotANode(String),
     #[error("{0:?} is identified by its name or date, so it can't be renamed")]
     NotRenamable(String),
     #[error("{0:?} is not a date")]

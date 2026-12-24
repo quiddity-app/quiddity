@@ -37,7 +37,9 @@ import type {
   ValueHit,
   Start,
   Stats,
+  AuditEvent,
   AuditLog,
+  ChangeContents,
   CommitChanges,
   EntityHistoryLog,
   Summary,
@@ -310,6 +312,25 @@ export class Graph {
   /** What the retained history says about one entity, all of its changes. */
   entityAudit = (id: EntityId) =>
     this.read<EntityHistoryLog>(`ea:${id}`, () => this.replica.entityAudit(id));
+  /** What a change did, or only what it did in the entity `only`. It isn't
+   * kept: someone opens a change now and then, and it is theirs to hold. The
+   * work is done in this thread, and can take a second for an old change to a
+   * big graph, so it waits for what the page has to say about that to be drawn. */
+  async changeContents(
+    { node, counter, ops }: AuditEvent,
+    only?: EntityId,
+  ): Promise<ChangeContents> {
+    await new Promise((drawn) => {
+      requestAnimationFrame(() => setTimeout(drawn));
+    });
+    return this.replica.changeContents(
+      node,
+      counter,
+      ops,
+      only,
+    ) as ChangeContents;
+  }
+
   connections = () =>
     this.read<Connections>('connections', () => this.replica.connections());
   favourites = () =>
