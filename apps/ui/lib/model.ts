@@ -500,6 +500,8 @@ export interface CommitChanges {
   /** The commit it was measured from, if it has one before it. */
   from: string | null;
   changes: CommitChange[];
+  /** What each entity in `changes` was called then, by ID. */
+  names: Record<EntityId, string>;
 }
 
 export type CommitChange =

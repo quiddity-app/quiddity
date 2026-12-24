@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { EntityLink } from './entity-link';
 import { Button, ErrorLine, textLinkClass } from './ui';
@@ -169,15 +169,19 @@ function byEntity(changes: BlockChanged[]): BlockChanged[][] {
 function BlockChanges({
   contents,
   only,
-}: Readonly<{ contents: ChangeContents; only: EntityId | undefined }>) {
+  note,
+}: Readonly<{
+  contents: ChangeContents;
+  only: EntityId | undefined;
+  note: ReactNode;
+}>) {
   const [shown, setShown] = useState(ROWS);
   const { changes, total, elsewhere } = contents;
   return (
     <div className="mt-1 border-l-2 border-border pl-3">
+      {note ? <p className="text-ink-secondary">{note}</p> : null}
       {total + elsewhere === 0 ? (
-        <p className="text-ink-secondary">
-          Nothing was different afterwards: what it did, it also undid.
-        </p>
+        <p className="text-ink-secondary">No block was different afterwards.</p>
       ) : null}
       {byEntity(changes.slice(0, shown)).map((group) => (
         <div key={`${group[0]!.block}:${group[0]!.change.kind}`}>
@@ -220,27 +224,29 @@ type Read =
   | { state: 'closed' }
   | { state: 'loading' }
   | { state: 'failed'; reason: string }
-  | { state: 'read'; contents: ChangeContents };
+  | { state: 'read'; answer: ChangesRead };
+
+/** What a change did, and anything there is to say of how that was measured. */
+export interface ChangesRead {
+  contents: ChangeContents;
+  note?: ReactNode;
+}
 
 /**
- * A button that opens what a retained change did, or only what it did in the
- * entity `only`. It is read when it is opened, since that goes back through
- * history, and what it did doesn't change, so an edit doesn't read it again.
+ * A button that opens what a change did, which `load` reads: all of it, or
+ * only what it did in the entity `only`. It is read when it is opened, since
+ * that is slow for an old one, and what a change did doesn't change, so an edit
+ * doesn't read it again. Whether it can be read here is for the caller to ask.
  */
 export function ShowChanges({
-  event,
+  load,
   only,
-}: Readonly<{ event: AuditEvent; only?: EntityId }>) {
-  const graph = useGraph();
+}: Readonly<{ load: () => Promise<ChangesRead>; only?: EntityId }>) {
   const [read, setRead] = useState<Read>({ state: 'closed' });
-  if (!graph.can('change-contents')) {
-    return null;
-  }
   const open = async () => {
     setRead({ state: 'loading' });
     try {
-      const contents = await graph.changeContents(event, only);
-      setRead({ state: 'read', contents });
+      setRead({ state: 'read', answer: await load() });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       setRead({ state: 'failed', reason });
@@ -267,8 +273,28 @@ export function ShowChanges({
       ) : null}
       {read.state === 'failed' ? <ErrorLine>{read.reason}</ErrorLine> : null}
       {read.state === 'read' ? (
-        <BlockChanges contents={read.contents} only={only} />
+        <BlockChanges
+          contents={read.answer.contents}
+          note={read.answer.note}
+          only={only}
+        />
       ) : null}
     </>
   );
+}
+
+/** What a change in the op log did, where that is offered. */
+export function ShowEvent({
+  event,
+  only,
+}: Readonly<{ event: AuditEvent; only?: EntityId }>) {
+  const graph = useGraph();
+  return graph.can('change-contents') ? (
+    <ShowChanges
+      only={only}
+      load={async () => ({
+        contents: await graph.changeContents(event, only),
+      })}
+    />
+  ) : null;
 }

@@ -1,4 +1,5 @@
 import init, { Replica, mergeVersions } from './wasm/quiddity_wasm';
+import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
@@ -565,11 +566,29 @@ export class Graph {
     }
   }
 
-  /** What a commit changed, from the shell. Rejects with a message the user
-   * can read. */
-  async commitChanges(key: string): Promise<CommitChanges> {
+  /** What an entity that isn't in `entities` is called: one merged into another
+   * isn't listed, but its ID still leads to the page it is part of. */
+  private titleUnlisted(id: EntityId): string | undefined {
     try {
-      return await this.backend.commitChanges!(key);
+      return (this.replica.entity(id) as Entity).title;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** What a commit changed, from the shell, and the commit that was measured
+   * from. Rejects with a message the user can read. */
+  async commitChanges(
+    key: string,
+  ): Promise<{ from: string | null; contents: ChangeContents }> {
+    try {
+      const read = await this.backend.commitChanges!(key);
+      const listed = new Map(this.entities().map((e) => [e.id, e.title]));
+      const contents = commitContents(
+        read,
+        (id) => listed.get(id) ?? this.titleUnlisted(id),
+      );
+      return { from: read.from, contents };
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error), {
         cause: error,

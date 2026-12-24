@@ -12,7 +12,7 @@
 //! tidies history, since rebuilding a commit's state costs about a second on
 //! a graph of tens of thousands of blocks and its manifest lists every entity.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use quiddity_core::{
     BlockId, Chunk, ChunkBlock, Commit, CommitKey, Content, Digest, Error, Graph, Scanned, parents,
@@ -45,6 +45,17 @@ pub enum BlockChange {
     },
 }
 
+impl BlockChange {
+    /// The entity the block was in: after the change, unless it was removed.
+    fn entity(&self) -> BlockId {
+        match self {
+            Self::Added { entity, .. }
+            | Self::Removed { entity, .. }
+            | Self::Edited { entity, .. } => *entity,
+        }
+    }
+}
+
 /// What went wrong reading what a commit changed.
 #[derive(Debug, thiserror::Error)]
 pub enum CommitChangesError {
@@ -69,6 +80,9 @@ pub struct CommitChanges {
     /// commit before it, so that it adds everything it holds.
     pub from: Option<CommitKey>,
     pub changes: Vec<(BlockId, BlockChange)>,
+    /// What each entity in `changes` was called then: it may since have been
+    /// deleted, and then nothing else says.
+    pub names: BTreeMap<BlockId, String>,
 }
 
 /// [`CommitChanges`] as the UI reads it: IDs as strings, and each change
@@ -79,6 +93,8 @@ pub struct CommitChangesReport {
     /// The commit it was measured from, as [`CommitKey`] writes it.
     pub from: Option<String>,
     pub changes: Vec<ChangeReport>,
+    /// What each entity was called then, by ID.
+    pub names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -106,6 +122,11 @@ impl From<CommitChanges> for CommitChangesReport {
     fn from(read: CommitChanges) -> Self {
         Self {
             from: read.from.map(|k| k.to_string()),
+            names: read
+                .names
+                .into_iter()
+                .map(|(id, name)| (id.to_string(), name))
+                .collect(),
             changes: read
                 .changes
                 .into_iter()
@@ -162,8 +183,76 @@ pub async fn commit_changes(
             .ok_or(CommitChangesError::NoContent(wanted))
     };
     let before = from.map(content_of).transpose()?;
-    let changes = blobs.changes_between(before, content_of(key)?).await?;
-    Ok(CommitChanges { from, changes })
+    let after = blobs.read_content(content_of(key)?).await?;
+    let before = match before {
+        Some(digest) => blobs.read_content(digest).await?,
+        None => Vec::new(),
+    };
+    let changes = compare(&before, &after);
+    // The later name is the one to have, so the later content goes last.
+    let mut names: BTreeMap<BlockId, String> = before
+        .iter()
+        .chain(&after)
+        .filter_map(|e| Some((e.entity, name_of(&e.blocks.first()?.text))))
+        .collect();
+    let touched: BTreeSet<BlockId> = changes.iter().map(|(_, c)| c.entity()).collect();
+    names.retain(|entity, _| touched.contains(entity));
+    Ok(CommitChanges {
+        from,
+        changes,
+        names,
+    })
+}
+
+/// What an entity whose own block has this text is called.
+fn name_of(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_owned()
+}
+
+/// What changed from one content to another, an entity at a time, in the order
+/// of their IDs and then of the blocks'.
+fn compare(before: &[EntityContent], after: &[EntityContent]) -> Vec<(BlockId, BlockChange)> {
+    fn texts(content: &[EntityContent]) -> BTreeMap<BlockId, (BlockId, &str)> {
+        content
+            .iter()
+            .flat_map(|e| e.blocks.iter().map(|b| (b.id, (e.entity, b.text.as_str()))))
+            .collect()
+    }
+    let (before, after) = (texts(before), texts(after));
+    let mut changes = Vec::new();
+    for (id, &(entity, text)) in &after {
+        match before.get(id) {
+            None => changes.push((
+                *id,
+                BlockChange::Added {
+                    entity,
+                    text: text.to_owned(),
+                },
+            )),
+            Some(&(_, was)) if was != text => changes.push((
+                *id,
+                BlockChange::Edited {
+                    entity,
+                    from: was.to_owned(),
+                    to: text.to_owned(),
+                },
+            )),
+            Some(_) => {}
+        }
+    }
+    for (id, &(entity, text)) in &before {
+        if !after.contains_key(id) {
+            changes.push((
+                *id,
+                BlockChange::Removed {
+                    entity,
+                    text: text.to_owned(),
+                },
+            ));
+        }
+    }
+    changes.sort_by_key(|(id, change)| (change.entity(), *id));
+    changes
 }
 
 /// One entity's blocks, as a commit's content holds them.
@@ -201,66 +290,6 @@ impl Blobs {
             });
         }
         Ok(entities)
-    }
-
-    /// What changed from `before` to `after`, block by block, in block ID
-    /// order, read from the blobs alone, so that it works for a commit whose op
-    /// log has been compacted away. `before` is the content of the commit's
-    /// parent in its lane, or `None` for a lane's first commit, which then adds
-    /// everything it holds.
-    pub async fn changes_between(
-        &self,
-        before: Option<Digest>,
-        after: Digest,
-    ) -> Result<Vec<(BlockId, BlockChange)>, BlobError> {
-        let texts = |content: Vec<EntityContent>| -> BTreeMap<BlockId, (BlockId, String)> {
-            content
-                .into_iter()
-                .flat_map(|e| {
-                    let entity = e.entity;
-                    e.blocks.into_iter().map(move |b| (b.id, (entity, b.text)))
-                })
-                .collect()
-        };
-        let before = match before {
-            Some(digest) => texts(self.read_content(digest).await?),
-            None => BTreeMap::new(),
-        };
-        let after = texts(self.read_content(after).await?);
-        let mut changes = Vec::new();
-        for (id, (entity, text)) in &after {
-            match before.get(id) {
-                None => changes.push((
-                    *id,
-                    BlockChange::Added {
-                        entity: *entity,
-                        text: text.clone(),
-                    },
-                )),
-                Some((_, was)) if was != text => changes.push((
-                    *id,
-                    BlockChange::Edited {
-                        entity: *entity,
-                        from: was.clone(),
-                        to: text.clone(),
-                    },
-                )),
-                Some(_) => {}
-            }
-        }
-        for (id, (entity, text)) in &before {
-            if !after.contains_key(id) {
-                changes.push((
-                    *id,
-                    BlockChange::Removed {
-                        entity: *entity,
-                        text: text.clone(),
-                    },
-                ));
-            }
-        }
-        changes.sort_by_key(|(id, _)| *id);
-        Ok(changes)
     }
 
     /// The blocks of the content with this digest, as a scan of the graph

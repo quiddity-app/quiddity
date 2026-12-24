@@ -48,3 +48,30 @@ test('entity history lists the edits made to the page, and closes', async ({
   await page.getByRole('menuitem', { name: 'Hide Entity History' }).click();
   await expect(pane).toHaveCount(0);
 });
+
+test('changes left open are not carried over to another entity', async ({
+  page,
+}) => {
+  await openEntity(page, 'Quiddity');
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Show Entity History' }).click();
+  // The change that made the whole graph is in the history of every entity.
+  const oldest = page
+    .getByRole('region', { name: 'Entity history' })
+    .locator('div > ul > li')
+    .filter({ hasText: 'with blocks created' })
+    .last();
+  await oldest.getByRole('button', { name: 'Show changes' }).click();
+  await expect(oldest).toContainText('Local-first');
+
+  await page
+    .locator('main article')
+    .getByRole('link', { name: 'Loro', exact: true })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Loro');
+  await expect(
+    oldest.getByRole('button', { name: 'Show changes' }),
+  ).toBeVisible();
+  await expect(oldest).not.toContainText('Local-first');
+});
