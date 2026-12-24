@@ -115,3 +115,14 @@ test('places that are not usable are stepped over in both directions', () => {
   // Nothing usable behind leaves it where it was.
   expect(history.back()).toEqual(at('c'));
 });
+
+test('says whether there is anywhere to go back to', () => {
+  const history = new PlaceHistory();
+  expect(history.canGoBack()).toBe(false);
+  history.visit(at('a'));
+  expect(history.canGoBack()).toBe(false);
+  history.visit(at('b'));
+  expect(history.canGoBack()).toBe(true);
+  expect(history.canGoBack((place) => place.main !== 'a')).toBe(false);
+  expect(history.current).toEqual(at('b'));
+});

@@ -8,12 +8,14 @@ import { useView } from './use-view';
 
 import type { Graph } from '@/lib/graph';
 
+import { backChanged, setPages } from '@/lib/back';
 import { useGraph } from '@/lib/use-graph';
 import { PlaceHistory, placeOpened, type Place } from '@/lib/history';
 
 /**
  * Back and forward through the main pane: Alt-Left and Alt-Right, or
- * Cmd/Ctrl-[ and Cmd/Ctrl-]. Both do the same thing. Only the main pane moves;
+ * Cmd/Ctrl-[ and Cmd/Ctrl-]. Both do the same thing, and so does Android's back
+ * gesture once nothing is open over the page (`lib/back.ts`). Only the main pane moves;
  * the side panel stays as it is, and opening or closing a card isn't a step
  * (`lib/history.ts`).
  *
@@ -69,6 +71,8 @@ export function HistoryKeys() {
   }, [path, main, link]);
 
   useEffect(() => {
+    // An entity that has been deleted since is skipped, not shown as an error.
+    const usable = (place: Place) => exists(graph, place);
     const go = (place: Place | undefined) => {
       if (!place) {
         return;
@@ -89,12 +93,27 @@ export function HistoryKeys() {
       }
       e.preventDefault();
       e.stopPropagation();
-      // An entity that has been deleted since is skipped, not shown as an error.
-      const usable = (place: Place) => exists(graph, place);
       go(back ? history.back(usable) : history.forward(usable));
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    const unset = setPages({
+      can: () => history.canGoBack(usable),
+      go: () => {
+        // The gesture takes no focus, as a tap on a link does, so what is being
+        // edited is let go of here, which keeps it.
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        go(history.back(usable));
+      },
+    });
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      unset();
+    };
   }, [router, graph]);
+
+  // After the place is recorded, above.
+  useEffect(backChanged, [path, main, link]);
   return null;
 }

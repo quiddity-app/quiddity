@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 
 import { noteFollowed } from './home';
 import { SearchBox } from './search-box';
+import { useBack } from './use-back';
 import { useView } from './use-view';
 import { Button, iconButtonClass, Kbd } from './ui';
 
@@ -60,6 +61,7 @@ export function Search() {
 
 /** The panel: a search over the page, gone once something in it is chosen. */
 function Panel({ onClose }: Readonly<{ onClose: () => void }>) {
+  useBack(true, onClose);
   const router = useRouter();
   const view = useView();
   const [query, setQuery] = useState('');

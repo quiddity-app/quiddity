@@ -11,6 +11,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import { iconButtonClass } from './ui';
+import { useBack } from './use-back';
 
 /** Where the left pane stops being a drawer: Tailwind's `md`. */
 const WIDE = '(min-width: 48rem)';
@@ -26,6 +27,9 @@ function useDrawer() {
   const [open, setOpen] = useState(false);
   const drawer = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  useBack(open, () => {
+    setOpen(false);
+  });
   useEffect(() => {
     if (!open) {
       return;

@@ -105,12 +105,13 @@ export class PlaceHistory {
    * come back (an undo of a deletion).
    */
   back(usable: Usable = () => true): Place | undefined {
-    for (let to = this.at - 1; to >= 0; to--) {
-      if (usable(this.places[to]!)) {
-        return this.step(to);
-      }
-    }
-    return undefined;
+    const to = this.before(usable);
+    return to === -1 ? undefined : this.step(to);
+  }
+
+  /** Whether `back` would go anywhere. */
+  canGoBack(usable: Usable = () => true): boolean {
+    return this.before(usable) !== -1;
   }
 
   /** Steps forward as `back` steps back, or returns `undefined` at the end. */
@@ -121,6 +122,13 @@ export class PlaceHistory {
       }
     }
     return undefined;
+  }
+
+  /** The nearest usable place before this one, or -1. */
+  private before(usable: Usable): number {
+    return this.places
+      .slice(0, Math.max(this.at, 0))
+      .findLastIndex((p) => usable(p));
   }
 
   private step(to: number): Place {

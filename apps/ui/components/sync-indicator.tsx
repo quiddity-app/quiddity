@@ -11,6 +11,7 @@ import {
 import Link from 'next/link';
 
 import { linkClass } from './ui';
+import { useBack } from './use-back';
 
 import type {
   Device,
@@ -224,6 +225,10 @@ export function SyncIndicator() {
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
 
+  useBack(open, () => {
+    setOpen(false);
+    button.current?.focus();
+  });
   useEffect(() => {
     if (!open) {
       return;
