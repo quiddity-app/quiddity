@@ -34,7 +34,8 @@ export default tseslint.config(
   andrewaylett.configs.recommendedWithReact,
   {
     settings: {
-      react: { version: 'detect' },
+      // Named, as `detect` calls a method that ESLint 10 no longer has.
+      react: { version: '19.2' },
       'import/resolver': { node: true },
     },
     rules: {

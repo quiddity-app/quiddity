@@ -40,7 +40,7 @@
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/eslintrc": "3.3.7",
-    "@eslint/js": "9.39.5",
+    "@eslint/js": "10.0.1",
     "@next/eslint-plugin-next": "16.5.3",
     "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
@@ -56,7 +56,7 @@
     "@typescript-eslint/eslint-plugin": "8.76.0",
     "@typescript-eslint/parser": "8.76.0",
     "@typescript-eslint/utils": "8.76.0",
-    "eslint": "9.39.5",
+    "eslint": "10.17.0",
     "eslint-config-andrewaylett": "7.0.0",
     "eslint-config-prettier": "10.2.0",
     "eslint-import-resolver-typescript": "4.4.6",
