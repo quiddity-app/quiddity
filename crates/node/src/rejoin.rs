@@ -1,0 +1,68 @@
+//! Starting again from another device's graph, for a device that is behind the
+//! history the others have kept, without losing what it changed meanwhile. See
+//! [Compaction](../../docs/Compaction.md).
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
+
+use iroh::{Endpoint, EndpointAddr};
+use quiddity_core::files::export_dir;
+use quiddity_core::{Graph, Rejoined};
+use tracing::info;
+
+use crate::store::Store;
+use crate::{Allowed, Peer, StoreError};
+
+/// How long the other device may be quiet before it is taken to have sent all
+/// it has.
+const QUIET: Duration = Duration::from_secs(2);
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Sync(#[from] crate::Error),
+    #[error(transparent)]
+    Graph(#[from] quiddity_core::Error),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// Replaces the graph in `store`, which is `stranded`, with the one the device
+/// at `from` holds and what `stranded` changed that the others never received.
+///
+/// `stranded` is written to `copy` as Markdown first, a directory that must be
+/// new or empty: some edits have nowhere to go in the others' graph, such as
+/// text typed into a block they have deleted. If anything fails before the
+/// store is written, the graph is as it was.
+///
+/// Nothing else may be editing `stranded` or saving to `store`: an edit made
+/// after this reads it is only in memory, and is lost.
+pub async fn rejoin(
+    store: &Store,
+    stranded: &Graph,
+    endpoint: &Endpoint,
+    from: EndpointAddr,
+    copy: &Path,
+) -> Result<Rejoined, Error> {
+    // As this device, which the other lists, but with nothing: so it is sent a
+    // snapshot, as a device that is joining is.
+    let fresh = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([from.id])),
+        endpoint.id().to_string(),
+    );
+    fresh.connect(endpoint, from, Some(QUIET)).await?;
+    let done = fresh.graph().rejoin(stranded)?;
+    // As commits of this device's, before anything else can be recorded.
+    fresh.record_history(&[])?;
+    export_dir(stranded, copy)?;
+    store.replace(fresh.graph())?;
+    info!(
+        made = done.rebased.renamed.len(),
+        merged = done.rebased.merged.len(),
+        unplaced = done.rebased.unplaced.len(),
+        "started again from another device's graph"
+    );
+    Ok(done)
+}

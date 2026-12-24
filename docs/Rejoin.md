@@ -1,0 +1,26 @@
+alias:: [rejoining, stranded]
+
+- How a device that was away too long starts again from the others' graph and keeps what it changed. The others drop the history a device would need once it is too far behind, and from then on each refuses to sync with the other: the device is *stranded*. [[Compaction]] [[Sync status]]
+- Built for the headless node, as `quiddity-node rejoin PEER COPY`. The app has no button for it yet. [[quiddity-node]]
+- What happens
+	- **The graph as it stands is written to `COPY` as Markdown first**, a directory that must be new or empty. Its files stay in the graph's file. [[Export and import]]
+	- The device is sent the other's graph, as a device that is joining is, and what it had changed that the others never received is made again on top.
+		- Pages and blocks it made are made again, as new blocks. An `##id` line goes with its block, so references by it still work.
+		- Text it changed is changed. Where the others changed the same text too, the two are merged as if they had been typed at once.
+		- Pages it deleted go to the [[Trash]], and blocks it deleted are deleted, unless the others have put something under them.
+		- Blocks it moved are moved, unless the others moved them too, or the place has gone.
+	- What it made again is sent when it next syncs, like any other edit.
+	- **If anything goes wrong before the end, the graph is as it was.**
+- What it can't keep, which is what the copy is for
+	- What was typed into a block that the others have since deleted.
+	- The order of blocks that were only shuffled among the same parent's children.
+	- What isn't in a block: changes to [[Graph settings]], and pages that were already in this device's trash.
+- When it can't be done
+	- The device can sync after all, or the other holds a different graph. It says so, and changes nothing.
+	- This device made so many changes while it was away that it dropped the history it shared with the others as well. Then there is nothing to compare with. Export the graph, start a blank one, and import what is wanted.
+- How it works
+	- `Graph::rejoin` in [[quiddity-core]] compares the device's graph with the last state it had in common with the others, and replays the difference with `Graph::rebase`. [[History]]
+	- That state is the one both versions include, for each node the fewer of the two counts. The device can rebuild it from its own op log, which it keeps back to what every device it still waits for has stored. So nothing has to be fetched but the other's snapshot, and **neither the sync protocol nor the graph's format changed for this**: the other device can be of a version that has never heard of rejoining.
+	- `rejoin` in [[quiddity-node]] connects as this device with a blank replica, which is what has the other send a snapshot. `Store::replace` then puts the result in the graph's file. The device keeps its key, so the others still list it, but takes a new node ID, since the edits are made again and the old ones exist nowhere else. The graph it replaces stays in the file as the previous generation until the next time the snapshot is rewritten. [[Storage]] [[Identity]]
+	- Two devices that were away together don't make each other's blocks twice: the rebase records which block it made for which.
+	- **A restored backup** is behind too, and edits made since it was restored have the same names as the ones it lost. The others then hold more of the device's own edits than it does, which is how this is noticed, and `rejoin` says that some may be missing and to compare with the copy.

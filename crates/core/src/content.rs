@@ -107,6 +107,12 @@ impl Graph {
     /// [`Error::BeforeHistory`], which is why a commit's content is written
     /// down before the history it needs is dropped.
     pub fn content_at(&self, version: &Version) -> Result<Content> {
+        Content::of(&self.at(version)?)
+    }
+
+    /// A replica of the graph as it was at `version`, with no history from
+    /// before it. The same limits apply as to [`Graph::content_at`].
+    pub(crate) fn at(&self, version: &Version) -> Result<Graph> {
         self.commit();
         if !self.version().includes(version) {
             return Err(Error::NotApplied);
@@ -118,7 +124,7 @@ impl Graph {
         let state = self
             .doc()
             .export(ExportMode::state_only(Some(&frontiers)))?;
-        Content::of(&Graph::from_snapshot(&state)?)
+        Graph::from_snapshot(&state)
     }
 }
 

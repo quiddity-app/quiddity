@@ -565,6 +565,22 @@ impl Store {
         self.write(graph, false)
     }
 
+    /// Puts `graph` in place of the one the file holds, which it didn't come
+    /// from: a fresh replica that a stranded device's edits have been replayed
+    /// onto (see [`crate::rejoin`]). The device edits as `graph`'s node from
+    /// now on, its key and its files stay, and the graph it replaces is kept as
+    /// the previous generation.
+    pub(crate) fn replace(&self, graph: &Graph) -> Result<(), StoreError> {
+        // First, since a new node ID on the old graph does no harm if the rest
+        // fails, and the old one on the new graph would.
+        self.set_node_id(&mut self.open()?, graph.node_id())?;
+        // What the file is known to hold is none of this graph.
+        *self.durable() = Version::default();
+        self.write(graph, true)?;
+        // Again, to say that this device has stored what was just written.
+        self.save(graph)
+    }
+
     /// [`Store::save`], or with `fold` the snapshot written afresh whatever the
     /// log's size: for tests, which want to say which they are checking.
     fn write(&self, graph: &Graph, fold: bool) -> Result<(), StoreError> {
@@ -811,13 +827,20 @@ impl Store {
     /// load the old one and clash again. Sealed as any other, and recorded as
     /// being here.
     fn keep_node_id(&self, db: &mut Connection, node: NodeId) -> Result<(), StoreError> {
+        self.set_node_id(db, node)?;
+        warn!(%node, "this replica gave up its node ID: another replica edits as it");
+        Ok(())
+    }
+
+    /// Has this replica edit as `node` from the next time it is loaded, and
+    /// records it as being here.
+    fn set_node_id(&self, db: &mut Connection, node: NodeId) -> Result<(), StoreError> {
         let mask = self.keyring.key()?.node_mask(&salt_in(db)?);
         db.execute(
             "INSERT INTO node (id, sealed) VALUES (1, ?1)
              ON CONFLICT (id) DO UPDATE SET sealed = excluded.sealed",
             params![node.seal(&mask).to_bytes().as_slice()],
         )?;
-        warn!(%node, "this replica gave up its node ID: another replica edits as it");
         if let Ok(here) = fs::canonicalize(&self.dir)
             && let Err(e) = Places::new(self.keyring.dir()).record(node, &here)
         {

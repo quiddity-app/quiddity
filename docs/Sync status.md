@@ -7,7 +7,7 @@
 	- **Refused**: none is connected, and a device has told this one, or been told, that it won't sync, in a way waiting won't mend. It comes before alone, connecting and offline, because "offline" would send the person to wait. (red, a darker red than offline)
 		- Why, per device, in `SyncDetails::refused`, and shown in the pop-up with what to do: **behind** (this device is behind the history the others have kept: it was away while they compacted, or was restored from an older copy, so it has to start again from a snapshot, saving what it wants to keep first), **peer-behind** (the other device is the stranded one), **other-graph** (a different graph, which isn't merged) and **twin** (a copy that kept this device's ID and has gone on). [[Compaction]] [[Copied graphs]]
 		- It is set when a connection ends in one of those refusals, whoever dialled, logged at `warn!`, and cleared when that device connects.
-		- Not built: a way to rejoin from a snapshot that keeps this device's edits (planned for 0.2.0, see [[Compaction]]).
+		- A headless node that is behind can start again and keep its edits with `quiddity-node rejoin`. The app has no button for that yet. [[Rejoin]]
 		- A refused device is dialled again only after the longest wait (a day), or when the network changes or the app restarts. It isn't given up on, as what mends it may be done on the other device, which may be one that waits to be dialled.
 	- **Behind**: connected, but this device is missing something a peer is known to have, or has typing held back that its peers do not have yet. (yellow)
 	- **Present**: connected and nothing outstanding, and another device has a block open. (blue)

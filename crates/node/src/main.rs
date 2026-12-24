@@ -16,13 +16,14 @@ use quiddity_core::files::{
     MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
 };
 use quiddity_core::outline::PageTimes;
-use quiddity_core::{AvailabilityTier, Graph, Index, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Changes, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::mcp::{self, Access};
 use quiddity_node::picks::Picks;
+use quiddity_node::rejoin;
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, NetError, Peer, allow_device};
 use tracing::{debug, error, info, warn};
@@ -172,6 +173,22 @@ enum Command {
     /// Sync with another device until neither has anything more to send.
     Sync {
         peer: EndpointId,
+        /// The peer's address, if it can't be found by its ID.
+        #[arg(long)]
+        addr: Option<SocketAddr>,
+        #[command(flatten)]
+        net: Net,
+    },
+    /// Start again from another device's graph, keeping this device's edits:
+    /// for a device that is refused because it is behind the history the others
+    /// have kept. What it changed that they never received is made again on top
+    /// of theirs, and is sent when it next syncs. The node must not be serving.
+    Rejoin {
+        /// The device to start again from.
+        peer: EndpointId,
+        /// Where to write the graph as it is now, as Markdown, before it is
+        /// replaced: a new or empty directory.
+        copy: PathBuf,
         /// The peer's address, if it can't be found by its ID.
         #[arg(long)]
         addr: Option<SocketAddr>,
@@ -605,6 +622,12 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             addr,
             net,
         } => sync(store, id, addr, net).await?,
+        Command::Rejoin {
+            peer: id,
+            copy,
+            addr,
+            net,
+        } => start_again(store, id, addr, &copy, net).await?,
     }
     Ok(())
 }
@@ -1037,17 +1060,49 @@ async fn sync(
     );
     peer.set_picks(Arc::new(Picks::open(store, peer.device())));
     let endpoint = net.endpoint(store).await?;
-    let mut target = EndpointAddr::new(id);
-    if let Some(addr) = addr {
-        target = target.with_ip_addr(addr);
-    }
-    peer.connect(&endpoint, target, Some(Duration::from_secs(2)))
+    peer.connect(&endpoint, address(id, addr), Some(Duration::from_secs(2)))
         .await?;
     let graph = peer.graph();
     peer.tidy()?;
     store.save(graph)?;
     endpoint.close().await;
     println!("synced");
+    Ok(())
+}
+
+/// Where the device `id` is: at `addr`, or wherever its ID is found.
+fn address(id: EndpointId, addr: Option<SocketAddr>) -> EndpointAddr {
+    let target = EndpointAddr::new(id);
+    match addr {
+        Some(addr) => target.with_ip_addr(addr),
+        None => target,
+    }
+}
+
+async fn start_again(
+    store: &Store,
+    id: EndpointId,
+    addr: Option<SocketAddr>,
+    copy: &Path,
+    net: Net,
+) -> anyhow::Result<()> {
+    let stranded = store.load()?;
+    let endpoint = net.endpoint(store).await?;
+    let result = rejoin::rejoin(store, &stranded, &endpoint, address(id, addr), copy).await;
+    endpoint.close().await;
+    let done = result?;
+    println!(
+        "rejoined: {} blocks made again, {} merged with others' edits, {} left where the others have them",
+        done.rebased.renamed.len(),
+        done.rebased.merged.len(),
+        done.rebased.unplaced.len()
+    );
+    if done.changes == Changes::Uncertain {
+        println!(
+            "this looks like a restored backup, so edits made since it was restored may be missing: compare it with {}",
+            copy.display()
+        );
+    }
     Ok(())
 }
 

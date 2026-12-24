@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod picks;
 pub mod places;
 mod recorder;
+pub mod rejoin;
 pub mod store;
 mod tidier;
 mod tiers;
