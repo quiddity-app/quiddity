@@ -85,6 +85,9 @@ pub struct TrashItem {
     pub deleted: Option<i64>,
     /// Whether another device has changed it since.
     pub changed: bool,
+    /// Whether nobody deleted it: it was written on one device under what
+    /// another had deleted.
+    pub rescued: bool,
 }
 
 /// One row of the list of every entity.
@@ -622,6 +625,7 @@ impl View {
                 title: item.name,
                 deleted: item.at.map(Timestamp::as_second),
                 changed: item.changed,
+                rescued: item.origin == quiddity_core::Origin::Rescued,
             })
             .collect())
     }

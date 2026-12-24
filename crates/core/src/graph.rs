@@ -18,7 +18,7 @@ use crate::{Error, NodeId, Result};
 
 pub(crate) const BLOCKS: &str = "blocks";
 pub(crate) const GRAPH: &str = "graph";
-const TEXT: &str = "text";
+pub(crate) const TEXT: &str = "text";
 /// Entity ID to when it was made and last changed, as seconds since the epoch
 /// separated by a space: dates that were set rather than recorded.
 pub(crate) const DATES: &str = "dates";
@@ -32,7 +32,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 /// This is internal to a graph and doesn't survive export and import; a block
 /// that others refer to with `((…))` gets an `id` property instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlockId(TreeID);
+pub struct BlockId(pub(crate) TreeID);
 
 impl BlockId {
     /// The ID with this node and counter: the other way from [`BlockId::parts`].
@@ -851,7 +851,8 @@ impl Graph {
 
     /// Deletes a block and its children, for good. What another device adds
     /// under it without knowing is lost, so an entity goes to the trash
-    /// instead: see [`Graph::trash`].
+    /// instead: see [`Graph::trash`]. [`Graph::rescue`] finds whole blocks that
+    /// another device put under it.
     pub fn delete_block(&self, id: BlockId) -> Result<()> {
         self.check(id)?;
         self.tree().delete(id.0)?;

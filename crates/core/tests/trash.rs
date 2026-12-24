@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use proptest::collection::vec;
 use proptest::prelude::*;
-use quiddity_core::{BlockId, Graph, Index, NodeId, create_journal};
+use quiddity_core::{BlockId, Graph, Index, NodeId, Origin, create_journal};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(seconds).unwrap()
@@ -256,4 +256,121 @@ fn files_named_in_the_trash_are_listed() {
     assert!(here.trashed_blob_lines().unwrap().is_empty());
     trash(&here, &[page], at(5));
     assert_eq!(here.trashed_blob_lines().unwrap(), ["abc"]);
+}
+
+/// What is in the trash as text, with how it got there.
+fn outline(graph: &Graph) -> Vec<(common::Tree, Origin)> {
+    graph
+        .trashed()
+        .unwrap()
+        .into_iter()
+        .map(|t| (tree(graph, t.entity), t.origin))
+        .collect()
+}
+
+/// A block is deleted here while a device that doesn't know writes under it,
+/// and under a block below it: both pieces are found, once, on both devices.
+#[test]
+fn blocks_written_under_a_deleted_block_are_rescued() {
+    let (here, there, page, block) = pair();
+    let below = here.create_block(Some(block), None, "below").unwrap();
+    sync(&here, &there).unwrap();
+    here.delete_block(block).unwrap();
+    let late = there.create_block(Some(block), None, "late").unwrap();
+    there.create_block(Some(late), None, "more").unwrap();
+    let deeper = there.create_block(Some(below), None, "deeper").unwrap();
+    sync(&here, &there).unwrap();
+    assert!(here.trashed().unwrap().is_empty());
+
+    assert_eq!(here.rescue(at(1)).unwrap(), 2);
+    assert_eq!(there.rescue(at(2)).unwrap(), 2);
+    sync(&here, &there).unwrap();
+    for graph in [&here, &there] {
+        assert_eq!(graph.rescue(at(3)).unwrap(), 0, "each is found once");
+        assert_eq!(graph.children(page), []);
+        assert!(!graph.contains(below), "what was deleted stays deleted");
+        let mut found: Vec<_> = outline(graph);
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            found,
+            [
+                (tree(graph, deeper), Origin::Rescued),
+                (tree(graph, late), Origin::Rescued),
+            ]
+        );
+        assert_eq!(found[1].0.children.len(), 1, "with what is under it");
+        assert!(graph.trashed().unwrap().iter().all(|t| !t.changed));
+    }
+    here.restore(late).unwrap();
+    assert!(here.roots().contains(&late));
+}
+
+/// A block that was moved there is as lost as one that was made there.
+#[test]
+fn a_block_moved_under_a_deleted_one_is_rescued() {
+    let (here, there, page, block) = pair();
+    let moved = here.create_block(Some(page), None, "moved").unwrap();
+    sync(&here, &there).unwrap();
+    here.delete_block(block).unwrap();
+    there.move_block(moved, Some(block), None).unwrap();
+    sync(&here, &there).unwrap();
+    assert_eq!(here.rescue(at(1)).unwrap(), 1);
+    assert_eq!(only(&here).0, moved);
+}
+
+/// The last way to lose what another device wrote in a page: it had been
+/// deleted for good.
+#[test]
+fn blocks_written_in_a_purged_page_are_rescued() {
+    let (here, there, page, _) = pair();
+    trash(&here, &[page], at(1));
+    here.purge(page).unwrap();
+    let late = there.create_block(Some(page), None, "late").unwrap();
+    sync(&here, &there).unwrap();
+    assert_eq!(there.rescue(at(2)).unwrap(), 1);
+    assert_eq!(only(&there).0, late);
+}
+
+/// An empty block is what a device had just begun: there is nothing to lose.
+#[test]
+fn an_empty_block_is_rescued_only_for_what_is_under_it() {
+    let (here, there, _, block) = pair();
+    here.delete_block(block).unwrap();
+    there.create_block(Some(block), None, "").unwrap();
+    sync(&here, &there).unwrap();
+    assert_eq!(here.rescue(at(1)).unwrap(), 0);
+
+    let (here, there, _, block) = pair();
+    here.delete_block(block).unwrap();
+    let empty = there.create_block(Some(block), None, "").unwrap();
+    there.create_block(Some(empty), None, "late").unwrap();
+    sync(&here, &there).unwrap();
+    assert_eq!(here.rescue(at(1)).unwrap(), 1);
+    assert_eq!(only(&here).0, empty);
+}
+
+/// After compaction the deletion is no longer in the history to compare with.
+#[test]
+fn nothing_is_rescued_from_a_deletion_that_was_compacted_away() {
+    let (here, _, _, block) = pair();
+    here.create_block(Some(block), None, "below").unwrap();
+    here.delete_block(block).unwrap();
+    here.commit();
+    let compacted = here.shallow_snapshot(&here.version()).unwrap();
+    let after = Graph::from_snapshot(&compacted).unwrap();
+    assert_eq!(after.rescue(at(1)).unwrap(), 0);
+}
+
+proptest! {
+    /// On one device nothing is late, whatever is deleted.
+    #[test]
+    fn what_one_device_deletes_stays_deleted(ops in vec(op(), 0..40)) {
+        let graph = Graph::new();
+        for op in &ops {
+            apply(&graph, op);
+        }
+        let before = graph.scan().unwrap();
+        prop_assert_eq!(graph.rescue(at(1)).unwrap(), 0);
+        prop_assert_eq!(graph.scan().unwrap(), before);
+    }
 }

@@ -207,6 +207,9 @@ export interface TrashItem extends EntityRef {
   deleted: number | null;
   /** Whether another device has changed it since. */
   changed: boolean;
+  /** Whether nobody deleted it: it was written on one device under what
+   * another had deleted. `deleted` is then when it was found. */
+  rescued: boolean;
 }
 
 /** What in the rest of the graph depends on some entities. */

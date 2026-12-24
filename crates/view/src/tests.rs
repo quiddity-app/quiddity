@@ -3644,6 +3644,27 @@ mod deleting_entities {
     }
 
     #[test]
+    fn what_was_rescued_is_told_from_what_was_deleted() {
+        let v = three();
+        let a = id_of(&v, "A");
+        v.delete_entities(&[a], Timestamp::UNIX_EPOCH).unwrap();
+        assert!(!v.trash().unwrap()[0].rescued);
+        let g = v.graph();
+        let page = g.roots()[0];
+        let there = Graph::from_snapshot(&g.snapshot().unwrap()).unwrap();
+        there.create_block(Some(page), None, "late").unwrap();
+        there.commit();
+        g.delete_block(page).unwrap();
+        g.commit();
+        g.import(&there.updates_since(&g.version()).unwrap())
+            .unwrap();
+        g.rescue(Timestamp::from_second(1).unwrap()).unwrap();
+        g.commit();
+        let trash = v.trash().unwrap();
+        assert_eq!((trash[0].title.as_str(), trash[0].rescued), ("late", true));
+    }
+
+    #[test]
     fn only_what_is_in_the_trash_is_deleted_for_good() {
         let v = three();
         let [a, b] = [id_of(&v, "A"), id_of(&v, "B")];
