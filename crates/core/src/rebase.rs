@@ -79,10 +79,11 @@ impl Graph {
     /// - A block `ours` created is created again, under the same parent (or
     ///   the nearest of its ancestors that is still here, or as a root), as a
     ///   new block: [`Rebased::renamed`] says which is which.
-    /// - A block `ours` deleted is deleted if it is still here, unless this
-    ///   graph has put a block `ours` kept or made under it: the deletion
-    ///   would take that with it, so it isn't made, and [`Rebased::renamed`]
-    ///   always names blocks that are here.
+    /// - A block `ours` deleted is deleted if it is still here, or put in the
+    ///   trash if it is an entity, unless this graph has put a block `ours`
+    ///   kept or made under it: the deletion would take that with it, so it
+    ///   isn't made, and [`Rebased::renamed`] always names blocks that are
+    ///   here.
     /// - A block `ours` moved to another parent is moved there, unless this
     ///   graph has moved it too, which wins.
     /// - Text `ours` changed is changed here too. If this graph changed the
@@ -206,7 +207,16 @@ impl Graph {
                 && self.contains(was.id)
                 && !self.holds_any(was.id, |b| made.contains(&b) || ours_by.contains_key(&b))
             {
-                self.delete_block(was.id)?;
+                // An entity goes to the trash, as it does when it is deleted,
+                // and the blocks in it after it stay there.
+                if self.is_trashed(was.id) {
+                    continue;
+                }
+                if self.parent(was.id).is_none() {
+                    self.mark(was.id, None, None)?;
+                } else {
+                    self.delete_block(was.id)?;
+                }
             }
         }
         Ok(done)
@@ -378,7 +388,7 @@ impl Graph {
         before: Option<BlockId>,
         index: usize,
     ) -> usize {
-        let mut siblings = parent.map_or_else(|| self.roots(), |p| self.children(p));
+        let mut siblings = parent.map_or_else(|| self.all_roots(), |p| self.children(p));
         siblings.retain(|&s| s != block);
         before
             .and_then(|b| siblings.iter().position(|&s| s == b))

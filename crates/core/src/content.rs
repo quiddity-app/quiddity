@@ -125,37 +125,8 @@ impl Graph {
 impl Content {
     /// The graph as it is now, including anything not yet committed.
     pub fn of(graph: &Graph) -> Result<Self> {
-        // Depth is worked out from parents, since a scan is in document order
-        // and a block's parent always comes before it.
-        let mut chunks: Vec<(BlockId, Vec<u8>)> = Vec::new();
-        let mut path: Vec<BlockId> = Vec::new();
-        for block in graph.scan()? {
-            match block.parent {
-                None => {
-                    path.clear();
-                    chunks.push((block.id, CHUNK_TAG.to_vec()));
-                }
-                Some(parent) => {
-                    // The block is a child of something on the path to the
-                    // previous block, which it replaces from there down.
-                    let depth = path.iter().rposition(|&p| p == parent).map_or(0, |d| d + 1);
-                    path.truncate(depth);
-                }
-            }
-            path.push(block.id);
-            if let Some((_, bytes)) = chunks.last_mut() {
-                write_block(bytes, block.id, path.len() - 1, &block.text);
-            }
-        }
         Ok(Self {
-            chunks: chunks
-                .into_iter()
-                .map(|(entity, bytes)| Chunk {
-                    entity,
-                    hash: digest(&bytes),
-                    bytes,
-                })
-                .collect(),
+            chunks: chunks(graph.scan()?),
         })
     }
 
@@ -183,6 +154,40 @@ impl Content {
     pub fn hash(&self) -> Digest {
         digest(&self.manifest())
     }
+}
+
+/// The chunks of `blocks`, which are whole entities as a scan has them.
+pub(crate) fn chunks(blocks: Vec<Scanned>) -> Vec<Chunk> {
+    // Depth is worked out from parents, since a scan is in document order
+    // and a block's parent always comes before it.
+    let mut chunks: Vec<(BlockId, Vec<u8>)> = Vec::new();
+    let mut path: Vec<BlockId> = Vec::new();
+    for block in blocks {
+        match block.parent {
+            None => {
+                path.clear();
+                chunks.push((block.id, CHUNK_TAG.to_vec()));
+            }
+            Some(parent) => {
+                // The block is a child of something on the path to the
+                // previous block, which it replaces from there down.
+                let depth = path.iter().rposition(|&p| p == parent).map_or(0, |d| d + 1);
+                path.truncate(depth);
+            }
+        }
+        path.push(block.id);
+        if let Some((_, bytes)) = chunks.last_mut() {
+            write_block(bytes, block.id, path.len() - 1, &block.text);
+        }
+    }
+    chunks
+        .into_iter()
+        .map(|(entity, bytes)| Chunk {
+            entity,
+            hash: digest(&bytes),
+            bytes,
+        })
+        .collect()
 }
 
 fn write_block(out: &mut Vec<u8>, id: BlockId, depth: usize, text: &str) {

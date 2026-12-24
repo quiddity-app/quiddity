@@ -2248,11 +2248,15 @@ mod nowhere {
         let (v, _page, _) = linking();
         let real = v.create_entity("Real").unwrap();
         assert_eq!(
-            v.delete_entities(&["~new york".to_owned(), real]).unwrap(),
+            v.delete_entities(&["~new york".to_owned(), real], Timestamp::UNIX_EPOCH)
+                .unwrap(),
             1
         );
         assert_eq!(names(&v), ["New York", "Page", "urgent"]);
-        assert!(v.delete_entities(&["~nobody".to_owned()]).is_err());
+        assert!(
+            v.delete_entities(&["~nobody".to_owned()], Timestamp::UNIX_EPOCH)
+                .is_err()
+        );
     }
 
     /// Saving makes nothing for a link without qualifiers.
@@ -3479,10 +3483,10 @@ mod deleting_entities {
     fn the_chosen_entities_go_and_the_rest_stay() {
         let v = three();
         let gone = [id_of(&v, "A"), id_of(&v, "C")];
-        assert_eq!(v.delete_entities(&gone).unwrap(), 2);
+        assert_eq!(v.delete_entities(&gone, Timestamp::UNIX_EPOCH).unwrap(), 2);
         assert_eq!(names(&v), ["B"]);
         assert!(v.entity(&gone[0]).is_err(), "and the entity is no more");
-        assert_eq!(v.delete_entities(&[]).unwrap(), 0);
+        assert_eq!(v.delete_entities(&[], Timestamp::UNIX_EPOCH).unwrap(), 0);
     }
 
     #[test]
@@ -3490,7 +3494,7 @@ mod deleting_entities {
         let (v, page, ids) = page(&["x"]);
         for bad in [ids[0].clone(), "junk".to_owned()] {
             assert!(matches!(
-                v.delete_entities(&[page.clone(), bad]),
+                v.delete_entities(&[page.clone(), bad], Timestamp::UNIX_EPOCH),
                 Err(Error::NotAnEntity(_))
             ));
         }
@@ -3505,14 +3509,18 @@ mod deleting_entities {
     fn deleting_the_same_entity_twice_counts_it_once() {
         let v = three();
         let a = id_of(&v, "A");
-        assert_eq!(v.delete_entities(&[a.clone(), a]).unwrap(), 1);
+        assert_eq!(
+            v.delete_entities(&[a.clone(), a], Timestamp::UNIX_EPOCH)
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
     fn one_undo_brings_them_all_back() {
         let v = three();
         let gone = [id_of(&v, "A"), id_of(&v, "B")];
-        v.delete_entities(&gone).unwrap();
+        v.delete_entities(&gone, Timestamp::UNIX_EPOCH).unwrap();
         assert!(v.undo().unwrap());
         assert_eq!(names(&v), ["A", "B", "C"]);
         let a = id_of(&v, "A");
@@ -3533,12 +3541,53 @@ mod deleting_entities {
             quiddity_core::create_journal(g, day).unwrap();
         });
         let day = id_of(&v, "2026-10-26");
-        assert_eq!(v.delete_entities(&[day]).unwrap(), 1);
+        assert_eq!(v.delete_entities(&[day], Timestamp::UNIX_EPOCH).unwrap(), 1);
         assert_eq!(
             names(&v),
             Vec::<String>::new(),
             "or the twin would show instead"
         );
+    }
+
+    #[test]
+    fn a_deleted_entity_is_listed_in_the_trash_and_can_be_put_back() {
+        let v = three();
+        let [a, b] = [id_of(&v, "A"), id_of(&v, "B")];
+        let block = v.entity(&a).unwrap().blocks[0].id.clone();
+        let when = Timestamp::from_second(7).unwrap();
+        v.delete_entities(&[a.clone(), b.clone()], when).unwrap();
+        let trash = v.trash().unwrap();
+        assert_eq!(trash.len(), 2);
+        let item = trash.iter().find(|item| item.id == a).unwrap();
+        assert_eq!((item.title.as_str(), item.deleted), ("A", Some(7)));
+        assert!(!item.changed);
+        assert!(
+            v.splice_text(&block, 0, 0, "more").is_err(),
+            "nothing in the trash is edited"
+        );
+
+        assert_eq!(v.restore_entities(&[a.clone(), a.clone()]).unwrap(), 1);
+        assert_eq!(names(&v), ["A", "C"]);
+        assert_eq!(texts(&v.entity(&a).unwrap().blocks), ["text"]);
+        assert_eq!(
+            v.restore_entities(&[a]).unwrap(),
+            0,
+            "one already back isn't counted"
+        );
+        assert!(v.restore_entities(&["junk".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn only_what_is_in_the_trash_is_deleted_for_good() {
+        let v = three();
+        let [a, b] = [id_of(&v, "A"), id_of(&v, "B")];
+        v.delete_entities(std::slice::from_ref(&a), Timestamp::UNIX_EPOCH)
+            .unwrap();
+        assert_eq!(v.purge_entities(&[a, b]).unwrap(), 1);
+        assert_eq!(names(&v), ["B", "C"]);
+        assert!(v.trash().unwrap().is_empty());
+        assert!(v.undo().unwrap(), "undo is the last way back");
+        assert_eq!(v.trash().unwrap().len(), 1);
     }
 }
 

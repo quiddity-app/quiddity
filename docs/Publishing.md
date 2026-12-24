@@ -9,6 +9,7 @@
 	- It uses author times, since rebase-merging rewrites committer times, and follows renames. A touch is any commit that changes the file, including a rename or a reformat.
 	- It needs the whole history: Pages and the docs job in CI check out with `fetch-depth: 0`. In a shallow clone it writes nothing, with a warning, and the pages have no Created date. One `git log` over the history takes a fraction of a second at this size, and grows with the history.
 	- Files without history, such as journals written by `scripts/journals.mjs` and not yet committed, have no Created date, since the times Loro records are not published.
+- What is in the graph's [[Trash]] is not published, nor any of its text.
 - `scripts/check-export.mjs` checks the export: each name has a page whose own heading and title are in its HTML. CI runs it on pull requests, Pages before it deploys, and `mise run docs` locally. [[Testing]]
 - Without `QUIDDITY_STATIC_GRAPH` the build is the one the desktop app embeds, unchanged.
 - To build it yourself, run `mise run docs`; the site lands in `apps/ui/out`.

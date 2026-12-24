@@ -60,6 +60,18 @@ pub struct Node {
     pub empty: bool,
 }
 
+/// An entity in the trash.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashItem {
+    pub id: String,
+    pub title: String,
+    /// When it was deleted, in seconds since the epoch, if that is known.
+    pub deleted: Option<i64>,
+    /// Whether another device has changed it since.
+    pub changed: bool,
+}
+
 /// One row of the list of every entity.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -514,7 +526,8 @@ impl View {
     pub(crate) fn entity_id(&self, id: &str) -> Result<BlockId> {
         let bad = || Error::NotAnEntity(id.to_owned());
         let id: BlockId = id.parse().map_err(|_| bad())?;
-        if !self.graph.contains(id) || self.graph.parent(id).is_some() {
+        if !self.graph.contains(id) || self.graph.parent(id).is_some() || self.graph.is_trashed(id)
+        {
             return Err(bad());
         }
         Ok(self.index()?.canonical(id))
@@ -549,6 +562,21 @@ impl View {
             .title_keys
             .borrow_mut()
             .sort(refs, |e| &e.title, |e| &e.id))
+    }
+
+    /// What is in the trash, the latest deleted first.
+    pub fn trash(&self) -> Result<Vec<TrashItem>> {
+        Ok(self
+            .graph
+            .trashed()?
+            .into_iter()
+            .map(|item| TrashItem {
+                id: item.entity.to_string(),
+                title: item.name,
+                deleted: item.at.map(Timestamp::as_second),
+                changed: item.changed,
+            })
+            .collect())
     }
 
     /// Every entity with what is needed to choose between them, in the order

@@ -450,3 +450,17 @@ fn a_block_made_under_a_stand_in_parent_goes_under_it_when_it_comes_back() {
     theirs.rebase(&base, &now).unwrap();
     assert_eq!(theirs.parent(new), Some(block));
 }
+
+/// An entity deleted while away can be put back, like any other.
+#[test]
+fn an_entity_ours_deleted_goes_to_the_trash() {
+    let (ours, theirs, [page, ..]) = three_blocks();
+    let base = ours.scan().unwrap();
+    let index = quiddity_core::Index::build(&ours).unwrap();
+    ours.trash(&index, &[page].into(), None).unwrap();
+    theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
+    assert!(!theirs.roots().contains(&page));
+    assert_eq!(theirs.trashed().unwrap()[0].entity, page);
+    assert!(theirs.restore(page).unwrap());
+    assert_eq!(theirs.scan().unwrap(), base);
+}

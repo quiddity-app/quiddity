@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use jiff::Timestamp;
 use quiddity_core::outline::{Indent, Outline, OutlineBlock, format_outline, parse_outline};
 use quiddity_core::ref_id;
 use quiddity_core::syntax::{is_properties_block, parse_block};
@@ -272,12 +273,12 @@ impl View {
         self.edited(renamed.map_err(Error::from))
     }
 
-    /// Deletes entities and everything in them, as one undo step. Nothing is
-    /// deleted if any of `ids` isn't an entity. A journal or property entity
-    /// goes with any duplicates merged into it, or one of them would take its
-    /// place. Links to a deleted entity are left in the text and point nowhere.
-    /// Returns how many entities went.
-    pub fn delete_entities(&self, ids: &[String]) -> Result<usize> {
+    /// Puts entities in the trash with everything in them, as one undo step.
+    /// Nothing is deleted if any of `ids` isn't an entity. A journal goes with
+    /// any duplicates merged into it, or one of them would take its place.
+    /// Links to a deleted entity are left in the text and point nowhere. `now`
+    /// is when, for the trash to say. Returns how many entities went.
+    pub fn delete_entities(&self, ids: &[String], now: Timestamp) -> Result<usize> {
         self.structural();
         // A name nobody has made has nothing to delete: it stays while
         // anything links to it, as a deleted entity's links go nowhere.
@@ -293,18 +294,38 @@ impl View {
                 }
             }
         }
-        let doomed: Vec<_> = {
-            let index = self.index()?;
-            self.graph
-                .roots()
-                .into_iter()
-                .filter(|&root| targets.contains(&index.canonical(root)))
-                .collect()
-        };
-        let deleted = doomed
-            .into_iter()
-            .try_for_each(|root| self.graph.delete_block(root));
+        let deleted = self.graph.trash(&*self.index()?, &targets, Some(now));
         self.edited(deleted.map(|()| targets.len()).map_err(Error::from))
+    }
+
+    /// Takes entities out of the trash, as one undo step. Returns how many
+    /// were there to take.
+    pub fn restore_entities(&self, ids: &[String]) -> Result<usize> {
+        self.in_trash(ids, |id| self.graph.restore(id))
+    }
+
+    /// Deletes entities in the trash for good, as one undo step: undo is the
+    /// last way back. One that isn't in the trash, having just been restored
+    /// on another device, is left alone. Returns how many went.
+    pub fn purge_entities(&self, ids: &[String]) -> Result<usize> {
+        self.in_trash(ids, |id| self.graph.purge(id))
+    }
+
+    /// Does `each` to every one of `ids`, and counts those it did something to.
+    fn in_trash(
+        &self,
+        ids: &[String],
+        each: impl Fn(BlockId) -> quiddity_core::Result<bool>,
+    ) -> Result<usize> {
+        self.structural();
+        let ids = ids
+            .iter()
+            .map(|id| id.parse().map_err(|_| Error::NotAnEntity(id.clone())))
+            .collect::<Result<BTreeSet<BlockId>>>()?;
+        let done = ids
+            .into_iter()
+            .try_fold(0, |n, id| Ok(n + usize::from(each(id)?)));
+        self.edited(done)
     }
 
     /// Splits a block at `at` (UTF-16 units): the text after it moves to a new

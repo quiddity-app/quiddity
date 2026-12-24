@@ -43,6 +43,7 @@ pub mod schema;
 mod settings;
 pub mod tags;
 mod tidy;
+mod trash;
 
 pub use asset::{Asset, AssetError, KEY as BLOB_KEY};
 pub use audit::{Audit, CommitAudit, EntityAudit, EntityHistory, Event, NodeAudit};
@@ -70,3 +71,4 @@ pub use quiddity_syntax as syntax;
 pub use rebase::Rebased;
 pub use settings::{Home, Settings};
 pub use tidy::{Rules, tidy};
+pub use trash::Trashed;

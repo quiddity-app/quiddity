@@ -238,6 +238,12 @@ checks it. A property entity may be: the alias keeps its key.
   side. `create_blob` adds one.
 - **`move_block`'s index is the final position**, so within the same parent
   it counts the siblings other than the block itself.
+- **Deleting an entity marks it** (`trash.rs`), in the `trash` map, for the
+  same reason duplicates stay (below). `roots`, `blocks` and `scan` leave
+  out what is marked, so the index does too; `contains`, `text` and
+  `children` don't look, so anything given a block's ID from outside checks
+  `is_trashed`. An index among the roots, as `move_block` takes, counts the
+  marked ones: use `all_roots`. Only `purge` calls `delete_block` on a root.
 - **Duplicates are never deleted.** Entities with the same identity
   (journals, by date) are merged into the one
   with the lowest ID by moving their content. A device that hasn't synced

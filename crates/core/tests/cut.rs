@@ -205,3 +205,19 @@ fn what_others_recorded_is_not_ours() {
     assert!(x.recorded_count(x.node_id()) > 0);
     assert_eq!(y.recorded_count(y.node_id()), 0);
 }
+
+/// Putting a page in the trash is an edit like any other, of no one block.
+#[test]
+fn a_deletion_is_a_commit() {
+    let (x, _, [page, ..]) = pair();
+    let node = x.node_id();
+    for commit in x.cut_commits(node, Session::Begins, now()).unwrap() {
+        x.record_commit(&commit).unwrap();
+    }
+    let index = quiddity_core::Index::build(&x).unwrap();
+    x.trash(&index, &[page].into(), Some(now())).unwrap();
+    x.commit();
+    let commits = x.cut_commits(node, Session::Continues, now()).unwrap();
+    assert_eq!(commits.len(), 1);
+    assert!(commits[0].block.is_none() && commits[0].entity.is_none());
+}

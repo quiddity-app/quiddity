@@ -37,7 +37,7 @@ pub use meta::{INVERSE_LIMIT, Inherited, Inverse, InverseNode};
 pub use picked::Picked;
 pub use query::{
     BlobInfo, Block, Connections, DeviceInfo, Edge, Entity, EntityRef, LinkTarget, Node, Property,
-    PropertyValue, Reference, ResolvedLink, Start, Summary,
+    PropertyValue, Reference, ResolvedLink, Start, Summary, TrashItem,
 };
 pub use search::{HitProperty, Match, TitleHit, fuzzy_match};
 pub use stats::{Check, Outcome, Problem, Stats, VirtualStat};
@@ -415,7 +415,7 @@ impl View {
     fn block_id(&self, id: &str) -> Result<BlockId> {
         let bad = || Error::NotABlock(id.to_owned());
         let block: BlockId = id.parse().map_err(|_| bad())?;
-        if self.graph.contains(block) {
+        if self.graph.contains(block) && !self.graph.is_trashed(block) {
             Ok(block)
         } else {
             Err(bad())

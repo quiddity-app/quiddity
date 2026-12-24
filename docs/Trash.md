@@ -1,0 +1,21 @@
+- Where a deleted [[Entity]] goes, so that it can be put back.
+- What it does
+	- Deleting an entity takes it out of everything: its page, [[Search]], [[All entities]], the [[Graph view]], exports and the published site. Links to it stay in the text and go nowhere. [[Links to nowhere]]
+	- Putting it back makes all of that as it was, on every device. The links find it again by its name.
+	- Deleting it for good, from the trash, removes its blocks. [[Undo]] can still bring those back while the app is open, and nothing can after that.
+	- Nothing leaves the trash by itself, however old it is.
+	- A [[Journal]] goes and comes back with the copies merged into it. [[Duplicates]]
+- Why it isn't simply removed
+	- What another device adds under a deleted block is lost, without a word to anyone. A phone that was offline when a page was deleted on the laptop may have been writing in that page all day.
+	- So a deletion only marks the page, and what the phone wrote arrives in the marked page. The trash knows that a page isn't as it was when it was deleted (`changed`), which is the sign to look before deleting it for good.
+	- What is written in a page after it has been deleted for good on another device is still lost.
+- How it works
+	- A map in the graph's document, `trash`, has an entry for each entity in it: when it was deleted, a hash of its blocks as they were, and which entity it went with if it was a merged copy. The entity's own blocks aren't touched. An entry that can't be read still counts. [[Loro]]
+	- `Graph::scan` and `Graph::roots` in [[quiddity-core]] leave out what has an entry, and everything else is built on those.
+	- If one device deletes an entity again while another puts it back, the later of the two wins.
+	- Files that a page in the trash shows are kept, since the page is no use without them. [[Binaries]]
+	- Nothing in the trash is published: it is emptied, not only hidden, in the copy a site is built from. [[Publishing]]
+	- A device still on 0.1.0 doesn't know of the trash. It goes on showing a page that is in it.
+- Not built
+	- A page to see the trash and put things back from. The view has `trash`, `restore_entities` and `purge_entities` for it. Until then only [[Undo]] brings a page back.
+	- The same for single blocks: deleting a [[Block]] removes it and what is under it at once.
