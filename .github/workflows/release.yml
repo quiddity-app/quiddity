@@ -305,18 +305,33 @@ jobs:
         # After init: `tauri icon` writes into the generated project only once
         # it exists, and init writes Tauri's placeholder icons.
         pnpm tauri icon src-tauri/icons/source/app-icon.json
-    - name: Build the APK
+    # One APK for every ABI and then one for each, which Tauri can't do in one
+    # run. The universal one is first because it waits for every ABI's library
+    # before packaging any: a split build packages one while Gradle is still
+    # linking the others into the folder it reads.
+    - name: Build the APKs
       working-directory: apps/app
       run: |
         export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-        pnpm tauri android build --apk --ci \
-          --config "{\"version\":\"$SEMVER\",\"build\":{\"beforeBuildCommand\":null}}"
-    - name: Collect the unsigned APK
+        config="{\"version\":\"$SEMVER\",\"build\":{\"beforeBuildCommand\":null}}"
+        pnpm tauri android build --apk --ci --config "$config"
+        pnpm tauri android build --apk --split-per-abi --ci --config "$config"
+    # Named for the architecture as packslip spells it, or for none if the APK
+    # has them all. The `packslip` job lists the same names.
+    - name: Collect the unsigned APKs
       run: |
-        unsigned=$(find apps/app/src-tauri/gen/android -name '*-unsigned.apk' | head -n 1)
-        test -n "$unsigned"
         mkdir -p dist
-        cp "$unsigned" "dist/quiddity-$SEMVER-android-unsigned.apk"
+        collect() {
+          local flavour=$1 suffix=$2
+          cp "apps/app/src-tauri/gen/android/app/build/outputs/apk/$flavour/release/app-$flavour-release-unsigned.apk" \
+            "dist/quiddity-$SEMVER-android$suffix-unsigned.apk"
+        }
+        collect universal ""
+        collect arm64 -aarch64
+        collect arm -armv7
+        collect x86 -i686
+        collect x86_64 -x86_64
+        ls -l dist
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unsigned-android
@@ -377,7 +392,7 @@ jobs:
     # Unlike a local build, a release must be signed with the real key: one
     # signed with a throwaway key can't be updated in place, and a release
     # can't be taken back.
-    - name: Sign the APK
+    - name: Sign the APKs
       env:
         KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -387,15 +402,25 @@ jobs:
           echo "::error::Set the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS in the release environment: a release APK needs the real signing key"
           exit 1
         fi
-        unsigned=dist/quiddity-$SEMVER-android-unsigned.apk
-        test -f "$unsigned"
+        shopt -s nullglob
+        apks=(dist/*-unsigned.apk)
+        # One for each of the four ABIs, and the universal one.
+        if [ "${#apks[@]}" -ne 5 ]; then
+          echo "::error::Expected 5 APKs to sign, found ${#apks[@]}"
+          exit 1
+        fi
         apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
         keystore=$RUNNER_TEMP/release.jks
         echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
-        "$apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
-          --ks-key-alias "$KEY_ALIAS" --out "dist/quiddity-$SEMVER-android.apk" "$unsigned"
-        "$apksigner" verify "dist/quiddity-$SEMVER-android.apk"
-        rm -f "$keystore" "$unsigned" "$unsigned.idsig" "dist/quiddity-$SEMVER-android.apk.idsig"
+        # All with the one key, so that Android lets any replace any other.
+        for unsigned in "${apks[@]}"; do
+          signed=${unsigned%-unsigned.apk}.apk
+          "$apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" --out "$signed" "$unsigned"
+          "$apksigner" verify "$signed"
+          rm -f "$unsigned" "$signed.idsig"
+        done
+        rm -f "$keystore"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: release
@@ -472,7 +497,7 @@ jobs:
     # Signing is kept apart from the permission to change the release. The
     # archives are fetched from the release, so what is signed is what was
     # published.
-    needs: assets
+    needs: [version, assets]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -480,16 +505,43 @@ jobs:
       id-token: write # Sign with the workflow's identity.
       attestations: write
     steps:
+    # What the action's inputs can't say of the APKs: that they hold no
+    # `quiddity-node`, which `bin` says of every artifact without a list of its
+    # own, and that the universal one runs on any architecture. packslip has no
+    # `apk` format of its own yet, so it is named here too; only a client that
+    # installs APKs will choose one.
+    - name: Fetch and describe the APKs
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ github.event.release.tag_name }}
+        SEMVER: ${{ needs.version.outputs.semver }}
+      run: |
+        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'quiddity-*.apk' --dir apk
+        describe() {
+          local suffix=$1 arch=$2
+          printf '[[artifact]]\npath = "%s"\nos = "android"\narch = "%s"\nformat = "apk"\nbin = []\n\n' \
+            "apk/quiddity-$SEMVER-android$suffix.apk" "$arch"
+        }
+        {
+          describe "" any
+          for arch in aarch64 armv7 i686 x86_64; do
+            describe "-$arch" "$arch"
+          done
+        } | tee release.toml
     - uses: jdx/packslip@0143771ed20a611e46ce3df90b8a60655a75af0b # v1.12.2
       id: packslip
       with:
-        # Only the node is an archive of a binary. The installers are not
-        # something packslip installs, and the APK is not a tool. The musl builds
+        # The node's archives, and the APKs for a client that installs those.
+        # The desktop installers are not something packslip installs. The musl builds
         # are included, so that the Home Assistant app can verify them against the
         # signed manifest; packslip records a Linux archive's libc, so a client
         # choosing by platform can tell them from the glibc builds.
         download: quiddity-node-*.tar.gz quiddity-node-*.zip
         bin: quiddity-node
+        # `release.toml` describes these. They are named here as well so that
+        # the action links their provenance as it does the archives'.
+        artifacts: apk/*.apk
+        manifest: release.toml
         upload: false
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
