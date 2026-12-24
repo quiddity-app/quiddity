@@ -10,6 +10,7 @@ import type {
   CommitChanges,
   ContactsStatus,
   Picked,
+  Rejoined,
   SyncDetails,
 } from './model';
 
@@ -51,6 +52,9 @@ export const tauriBackend: Backend = {
   },
   async createGraph(name, sync) {
     await invoke('create_graph', { name, sync });
+  },
+  async rejoin(device) {
+    return await invoke<Rejoined>('rejoin_graph', { device });
   },
   async firstRun() {
     return await invoke<boolean>('first_run');

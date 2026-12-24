@@ -40,6 +40,7 @@ favourite:: true
 	- [[Graph settings]]: where the app opens, set by a `quiddity.toml`.
 	- [[Add a device]]: share the graph with another computer, or with a node that keeps a copy.
 	- [[MCP server]]: let an AI assistant read your graph and add to it, through the node, or from the desktop app's Settings.
+	- [[Rejoin]]: how a device that was away too long starts again from another and keeps its edits.
 	- [[Recovery]]: what to do if the app can't open the graph on a device.
 	- How syncing works is described for developers under [[Sync]].
 - [[Updates]]: the desktop app offers a new release when it opens, and [[Release channels]] say whether that includes pre-releases.

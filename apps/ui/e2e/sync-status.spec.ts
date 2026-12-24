@@ -82,6 +82,63 @@ test('a refusal says which device and what to do about it', async ({
   await expect(details).toContainText('start again from another device');
 });
 
+test('a device left behind can start again from the other, and is told what came of it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const indicator = page.getByRole('button', { name: /^Sync:/ });
+  await expect(indicator).toBeVisible();
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('refused', {
+      refused: [
+        { device: 'one-that-kept-going', reason: 'behind' },
+        { device: 'one-behind-this', reason: 'peer-behind' },
+      ],
+    });
+    window.__quiddityRemote!.rejoin = 'timed out making the connection';
+  });
+  await indicator.click();
+  // Only from the device that is ahead: the other is the one to start again.
+  const start = page.getByRole('button', { name: 'Start again from this' });
+  await expect(start).toHaveCount(1);
+  await start.click();
+  const ask = page.getByRole('dialog', { name: 'Start again from the other' });
+  await expect(ask).toContainText('can’t be carried over');
+
+  // It couldn't: nothing has changed, and it can be tried again.
+  await ask.getByRole('button', { name: 'Start again' }).click();
+  await expect(ask).toContainText(
+    'Nothing was changed: timed out making the connection',
+  );
+  await page.evaluate(() => {
+    window.__quiddityRemote!.rejoin = {
+      made: 2,
+      merged: 1,
+      unplaced: 0,
+      uncertain: true,
+      copy: '/copies/Quiddity',
+    };
+  });
+  await ask.getByRole('button', { name: 'Start again' }).click();
+  const done = page.getByRole('dialog', { name: 'Started again' });
+  await expect(done).toContainText('2 blocks made here were added to it.');
+  await expect(done).toContainText('Text in 1 block had changed');
+  await expect(done).toContainText('may be missing');
+  await expect(done).toContainText('/copies/Quiddity');
+  expect(
+    await page.evaluate(() => window.__quiddityRemote!.graphRequests),
+  ).toEqual(['rejoin:one-that-kept-going', 'rejoin:one-that-kept-going']);
+
+  // The page holds the old graph, so going on loads it again.
+  await done.getByRole('button', { name: 'Continue' }).click();
+  await expect(done).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__quiddityRemote?.graphRequests.length),
+    )
+    .toBe(0);
+});
+
 test('pressing it shows the details, and a way to the Devices page', async ({
   page,
 }) => {

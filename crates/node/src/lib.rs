@@ -169,6 +169,10 @@ pub enum StoreError {
     /// would edit as the same node, and one's changes would shadow the other's.
     #[error("{} is open in another process: stop that first, as only one may edit a graph at a time", .0.display())]
     InUse(PathBuf),
+    /// The graph was replaced by one that others hold and this device's edits
+    /// (see [`rejoin`]), and this is an edit to the old one.
+    #[error("this graph has been replaced: open it again to edit it")]
+    Replaced,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     /// This device's key is there but isn't one: it is never replaced.

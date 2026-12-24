@@ -5,6 +5,8 @@ import {
   type Page,
 } from '@playwright/test';
 
+import type { Rejoined } from '../lib/model';
+
 /**
  * A test that fails if the page logs an error, which the UI shouldn't.
  *
@@ -76,6 +78,9 @@ declare global {
       recovered: string[];
       /** What the page asked of the shell about graphs. */
       graphRequests: string[];
+      /** What starting again from another device does: what came of it, or why
+       * it couldn't be done. */
+      rejoin: Rejoined | string;
       /** How the page asked to begin, on a device with no graph. */
       started: string[];
       /** Plays the shell telling the page how this device stands. */

@@ -1090,7 +1090,7 @@ async fn start_again(
     let endpoint = net.endpoint(store).await?;
     let result = rejoin::rejoin(store, &stranded, &endpoint, address(id, addr), copy).await;
     endpoint.close().await;
-    let done = result?;
+    let (_, done) = result?;
     println!(
         "rejoined: {} blocks made again, {} merged with others' edits, {} left where the others have them",
         done.rebased.renamed.len(),

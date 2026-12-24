@@ -83,13 +83,27 @@ impl Running {
         {
             task.abort();
         }
-        if let Some(stop) = tasks.stop {
-            // A network that has already ended has nothing to stop.
-            let _ = stop.send(());
-        }
-        if let Some(network) = tasks.network {
-            drop(network.await);
-        }
+        close(tasks.stop, tasks.network).await;
+    }
+
+    /// Takes the graph off the network, and waits for that to be done. The
+    /// page still hears how the graph stands.
+    pub async fn stop_network(&self) {
+        let (stop, network) = {
+            let mut tasks = self.tasks();
+            (tasks.stop.take(), tasks.network.take())
+        };
+        close(stop, network).await;
+    }
+}
+
+async fn close(stop: Option<oneshot::Sender<()>>, network: Option<JoinHandle<()>>) {
+    if let Some(stop) = stop {
+        // A network that has already ended has nothing to stop.
+        let _ = stop.send(());
+    }
+    if let Some(network) = network {
+        drop(network.await);
     }
 }
 
@@ -185,6 +199,26 @@ mod tests {
         again.tasks().network = Some(ends);
         again.stop().await;
         assert!(again.tasks().stop.is_none());
+    }
+
+    /// The page still hears how the graph stands while it is off the network.
+    #[tokio::test]
+    async fn only_the_network_is_stopped_for_a_graph_that_stays_shown() {
+        let running = Running::default();
+        let (status, mut status_dropped) = forever();
+        let (stop, stopped) = oneshot::channel();
+        let (ending, mut ended) = oneshot::channel::<()>();
+        running.tasks().status = Some(status);
+        running.tasks().stop = Some(stop);
+        running.tasks().network = Some(tauri::async_runtime::spawn(async move {
+            let _ending = ending;
+            let _ = stopped.await;
+        }));
+        running.stop_network().await;
+        assert_eq!(ended.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(status_dropped.try_recv(), Err(TryRecvError::Empty));
+        // One that is off the network already has nothing to stop.
+        running.stop_network().await;
     }
 
     #[tokio::test]
