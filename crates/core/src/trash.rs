@@ -158,10 +158,14 @@ impl Graph {
     /// Deletes everything in the trash and its text, for a copy of the graph
     /// that is to be published.
     pub(crate) fn empty_trash(&self) -> Result<()> {
-        for entity in self.trashed_roots() {
+        let trashed = self.trashed_roots();
+        for &entity in &trashed {
             for block in self.under(entity)? {
                 self.set_text(block.id, "")?;
             }
+        }
+        // Only once every text has gone, since one can take others with it.
+        for entity in trashed {
             self.purge(entity)?;
         }
         Ok(())
