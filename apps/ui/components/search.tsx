@@ -30,7 +30,7 @@ export function Search() {
       }
     };
     // Captured, so an editor that is focused can't take the key first.
-    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKey, { capture: true });
     return () => {
       window.removeEventListener('keydown', onKey, true);
     };

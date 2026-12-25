@@ -98,7 +98,7 @@ export function HistoryKeys() {
       e.stopPropagation();
       go(back ? history.back(usable) : history.forward(usable));
     };
-    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKey, { capture: true });
     const unset = setPages({
       can: () => history.canGoBack(usable),
       go: () => {

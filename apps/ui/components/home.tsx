@@ -45,7 +45,7 @@ if (typeof document !== 'undefined') {
         followed = true;
       }
     },
-    true,
+    { capture: true },
   );
 }
 

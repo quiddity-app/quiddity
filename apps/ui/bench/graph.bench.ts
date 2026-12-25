@@ -16,7 +16,7 @@ const sizes = (process.env.BENCH_PAGES ?? '1000,3000').split(',').map(Number);
 for (const size of sizes) {
   // The backend quietly falls back to the small seeded graph outside this
   // range, which would be timed under the wrong name.
-  if (!Number.isInteger(size) || size < 1 || size > 10_000) {
+  if (!Number.isSafeInteger(size) || size < 1 || size > 10_000) {
     throw new Error(
       `BENCH_PAGES wants whole numbers from 1 to 10000, separated by commas: got ${size}`,
     );
@@ -259,7 +259,7 @@ async function nodesOnScreen(page: Page): Promise<[number, number][]> {
 /** The zoom the graph is at, from the canvas's `data-view`. */
 const scale = async (page: Page) =>
   Number(
-    (await page.locator('canvas').getAttribute('data-view'))!.split(',')[2],
+    (await page.locator('canvas').getAttribute('data-view'))!.split(',', 3)[2],
   );
 
 for (const pages of sizes) {

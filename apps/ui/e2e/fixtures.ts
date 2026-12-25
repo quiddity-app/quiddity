@@ -18,7 +18,7 @@ export const test = base.extend<{ page: Page; allowedErrors: RegExp[] }>({
   page: async ({ page, allowedErrors }, use) => {
     const errors: string[] = [];
     const record = (text: string) => {
-      if (!allowedErrors.some((allowed) => allowed.test(text))) {
+      if (allowedErrors.every((allowed) => !allowed.test(text))) {
         errors.push(text);
       }
     };

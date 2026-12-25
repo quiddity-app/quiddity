@@ -32,6 +32,8 @@ if (graph) {
   );
   // Next reads this in the processes that prerender, which have the variable
   // only if it is set here.
+  // Next hands the build only what is in the environment.
+  // eslint-disable-next-line unicorn/no-top-level-side-effects
   process.env.QUIDDITY_STATIC_NAMES = namesFile;
   names = readFileSync(namesFile, 'utf8').split('\n').filter(Boolean);
 }

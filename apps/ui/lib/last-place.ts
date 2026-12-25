@@ -60,7 +60,7 @@ export function decode(
     !Number.isFinite(top) ||
     top < 0 ||
     // Not from the future (a clock put back), and not stale.
-    !(now - at >= 0 && now - at <= RESUME_MS)
+    !(now >= at && now - at <= RESUME_MS)
   ) {
     return undefined;
   }

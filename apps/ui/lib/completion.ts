@@ -123,7 +123,7 @@ interface Scan {
 
 /** What one character decides: the link's end, that there is no link, or
  * (`'next'`) nothing yet. */
-type Step = { to: number; nameEnd: number } | null | 'next';
+type Step = 'next' | { to: number; nameEnd: number } | null;
 
 function scanStep(line: string, to: number, c: string, scan: Scan): Step {
   if (scan.quoted) {
@@ -845,9 +845,9 @@ export function completion(options: Completion): Extension {
       }
       return {
         'aria-controls': listId,
-        ...(open.selected === null
-          ? {}
-          : { 'aria-activedescendant': `${listId}-${open.selected}` }),
+        ...(open.selected !== null && {
+          'aria-activedescendant': `${listId}-${open.selected}`,
+        }),
       };
     }),
     popupTheme('.cm-tooltip.cm-completions'),

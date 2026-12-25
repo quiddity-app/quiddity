@@ -113,9 +113,9 @@ export function formatDay(day: string, format: string): string | null {
 export function chosenDayFormat(): string {
   try {
     const stored = localStorage.getItem(KEY);
-    return stored !== null && stored.trim() !== ''
-      ? stored
-      : DEFAULT_DAY_FORMAT;
+    return stored === null || stored.trim() === ''
+      ? DEFAULT_DAY_FORMAT
+      : stored;
   } catch (error) {
     console.info("Couldn't read the day format", error);
     return DEFAULT_DAY_FORMAT;

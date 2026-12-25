@@ -97,6 +97,58 @@ export default tseslint.config(
       'unicorn/prefer-code-point': 'off',
       // Tauri's `Channel` takes `onmessage` and isn't an `EventTarget`.
       'unicorn/prefer-add-event-listener': 'off',
+      // Doc comments are TSDoc: `/** … */` on one line where it fits, and
+      // ` * ` before each line where it doesn't, which is what editors write.
+      'unicorn/single-line-block-comment-style': 'off',
+      'unicorn/no-asterisk-prefix-in-documentation-comments': 'off',
+      // `args`, `deps` and `i` are the names React and TypeScript use, and
+      // a boolean such as `manual` or `available` reads well without `is`.
+      'unicorn/name-replacements': 'off',
+      'unicorn/consistent-boolean-name': 'off',
+      // Modules keep caches, listeners and timers of their own, which exist
+      // to be assigned from their functions.
+      'unicorn/no-top-level-assignment-in-function': 'off',
+      // Effects and event handlers can't be `async`, so they chain promises.
+      'unicorn/prefer-await': 'off',
+      // How conditions, returns, loops, calls and class members are best
+      // laid out depends on what is being said, not on which is shortest or
+      // nests least.
+      'unicorn/prefer-early-return': 'off',
+      'unicorn/prefer-continue': 'off',
+      'unicorn/prefer-combined-guards': 'off',
+      'unicorn/prefer-simple-condition-first': 'off',
+      'unicorn/prefer-ternary': 'off',
+      'unicorn/prefer-minimal-ternary': 'off',
+      'unicorn/max-nested-calls': 'off',
+      'unicorn/no-declarations-before-early-exit': 'off',
+      'unicorn/prefer-smaller-scope': 'off',
+      'unicorn/no-unreadable-for-of-expression': 'off',
+      'unicorn/no-duplicate-loops': 'off',
+      'unicorn/no-return-array-push': 'off',
+      'unicorn/consistent-class-member-order': 'off',
+      // These want what older webviews the app runs in may not have: iterator
+      // helpers and `Promise.withResolvers`.
+      'unicorn/prefer-iterator-to-array': 'off',
+      'unicorn/prefer-promise-with-resolvers': 'off',
+      // Nor `Set.prototype.isSubsetOf` and its like.
+      'unicorn/prefer-set-methods': 'off',
+      // `globalThis.visualViewport` is `undefined` where there is none, as is
+      // `Worker` in Node: the bare name would throw.
+      'unicorn/no-unnecessary-global-this': 'off',
+      // A `flatMap` that keeps or drops each value says so with arrays.
+      'unicorn/no-unnecessary-array-flat-map': 'off',
+      // `Number('16px')` is `NaN`: `parseFloat` is what reads a CSS length.
+      'unicorn/prefer-number-coercion': 'off',
+      // `.then(done, failed)` doesn't send what `done` throws to `failed`,
+      // as `.catch(failed)` would.
+      'unicorn/prefer-then-catch': 'off',
+      // Truthiness and `in` are asked of an index or a key on purpose.
+      'unicorn/no-computed-property-existence-check': 'off',
+      // It asks for defaults in places where there is nothing to fall back to.
+      'unicorn/prefer-default-parameters': 'off',
+      // The default order, by UTF-16 code unit, is what is wanted of the
+      // strings that are sorted without a comparator.
+      'unicorn/require-array-sort-compare': 'off',
       // `read<T>` is a cast at the cache's one door.
       '@typescript-eslint/no-unnecessary-type-parameters': 'off',
       '@typescript-eslint/consistent-type-imports': [
@@ -119,6 +171,10 @@ export default tseslint.config(
       // Playwright's fixtures take a callback called `use`, which isn't a hook.
       'react-hooks/rules-of-hooks': 'off',
       'unicorn/no-unreadable-array-destructuring': 'off',
+      // A test leaves what it has seen on the page's `window`, to read back.
+      'unicorn/no-global-object-property-assignment': 'off',
+      // Helpers say what a test passes them, even when it never varies.
+      'unicorn/no-unnecessary-parameters': 'off',
     },
   },
   {
