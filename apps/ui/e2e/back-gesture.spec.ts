@@ -42,6 +42,49 @@ const follow = (page: Page, name: string) =>
 
 const phone = { width: 400, height: 800 };
 
+/**
+ * Narrows the window to a phone's, and waits for the page to have heard. The
+ * size has changed before the page is told that a media query has, and until
+ * then the side pane isn't over the page for back to close.
+ */
+async function shrink(page: Page) {
+  // Asked after the page has asked, so answered after it too.
+  const heard = await page.evaluateHandle(() => {
+    const narrow = window.matchMedia('(width < 64rem)');
+    return {
+      told: new Promise((resolve) => {
+        narrow.addEventListener('change', resolve, { once: true });
+      }),
+    };
+  });
+  await page.setViewportSize(phone);
+  await heard.evaluate(async ({ told }) => {
+    await told;
+  });
+}
+
+/**
+ * Presses back in the moment something matching `selector` is drawn. What it
+ * returns waits for that to have happened.
+ */
+async function backOnceDrawn(page: Page, selector: string) {
+  const pressing = await page.evaluateHandle(
+    (selector) => ({
+      pressed: new Promise<void>((resolve) => {
+        new MutationObserver((_, observer) => {
+          if (document.querySelector(selector)) {
+            observer.disconnect();
+            window.pressBack?.();
+            resolve();
+          }
+        }).observe(document, { childList: true, subtree: true });
+      }),
+    }),
+    selector,
+  );
+  return () => pressing.evaluate(({ pressed }) => pressed);
+}
+
 test('back steps through the pages, then leaves the app', async ({ page }) => {
   await page.goto('/all/');
   const entries = await page.evaluate(() => window.history.length);
@@ -113,7 +156,7 @@ test('back closes the side pane where it covers the page, and only there', async
   await expect(heading(page, 'Quiddity')).toBeVisible();
   await expect(page).toHaveURL(/open=/);
 
-  await page.setViewportSize(phone);
+  await shrink(page);
   await back(page);
   await expect(page).not.toHaveURL(/open=/);
   await expect(heading(page, 'Quiddity')).toBeVisible();
@@ -123,6 +166,23 @@ test('back closes the side pane where it covers the page, and only there', async
   await page.getByRole('button', { name: /side/ }).click();
   await expect(page).toHaveURL(/search=/);
   await back(page);
+  await expect(page).not.toHaveURL(/search=/);
+  await expect(heading(page, 'Quiddity')).toBeVisible();
+});
+
+test('back closes what has only just been drawn, and not the page under it', async ({
+  page,
+}) => {
+  await page.setViewportSize(phone);
+  await openEntity(page, 'Quiddity');
+  await expect.poll(() => listening(page)).toBe(true);
+  await openSearch(page);
+  const pressed = await backOnceDrawn(
+    page,
+    '[aria-label="Search at the side"]',
+  );
+  await page.getByRole('button', { name: /side/ }).click();
+  await pressed();
   await expect(page).not.toHaveURL(/search=/);
   await expect(heading(page, 'Quiddity')).toBeVisible();
 });
