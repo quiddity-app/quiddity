@@ -14,19 +14,19 @@
 	- How many other entities have a property that it defines, whose type and the rest of its schema go with it. [[Properties]]
 	- `View::dependents` in [[quiddity-view]] counts both.
 - Why it isn't simply removed
-	- What another device adds under a deleted block is lost, without a word to anyone. A phone that was offline when a page was deleted on the laptop may have been writing in that page all day.
+	- What another device adds under a deleted block goes nowhere, and can only be found again piece by piece (below). A phone that was offline when a page was deleted on the laptop may have been writing in that page all day.
 	- So a deletion only marks the page, and what the phone wrote arrives in the marked page. The trash knows that a page isn't as it was when it was deleted (`changed`), which is the sign to put it back and look before deleting it for good.
 - What was written under something that has gone
-	- Deleting a single [[Block]] removes it at once, and so does deleting a page for good. If another device had put blocks under it without knowing, they are found after the next sync and put in the trash, each piece on its own with what is under it. The Trash page says how they came to be there.
+	- Deleting a single [[Block]] removes it at once, and so does deleting a page for good. If another device had put blocks under it, or typed in it or in a block under it, without knowing, they are found after the next sync and put in the trash, each piece on its own with what is under it. The Trash page says how they came to be there.
 	- Putting one back makes a page of it, since the block it was under has gone.
-	- What was typed into the deleted block itself is still lost: only blocks made or moved under it are found.
+	- A block that was typed in comes back as it is after the typing, with the text it had when it was deleted and whatever was deleted along with it from under it. Taking text out of a deleted block isn't a reason to bring it back.
 - How it works
 	- A map in the graph's document, `trash`, has an entry for each entity in it: when it was deleted, a hash of its blocks as they were, and which entity it went with if it was a merged copy. The entity's own blocks aren't touched. An entry that can't be read still counts. [[Loro]]
 	- `Graph::scan` and `Graph::roots` in [[quiddity-core]] leave out what has an entry, and everything else is built on those.
 	- If one device deletes an entity again while another puts it back, the later of the two wins.
 	- Files that a page in the trash shows are kept, since the page is no use without them. [[Binaries]]
 	- Nothing in the trash is published: it is emptied, not only hidden, in the copy a site is built from. [[Publishing]]
-	- `Graph::rescue` finds a block whose last move the deletion hadn't seen: [[Loro]] keeps deleted blocks, and says which change deleted each. It runs in `Peer::tidy`, where [[Duplicates]] are merged. Two devices that both do it make the same change. A deletion that [[Compaction]] has dropped is skipped: every device it waits for had seen it. One too far behind to be waited for can't have its changes applied here at all, so there is nothing to find. Blocks with no text are left.
+	- `Graph::rescue` finds a block whose last move the deletion hadn't seen, or that has a character it hadn't: [[Loro]] keeps deleted blocks, and says which change deleted each and which wrote each character. It runs in `Peer::tidy`, where [[Duplicates]] are merged. Two devices that both do it make the same change. A deletion that [[Compaction]] has dropped is skipped: every device it waits for had seen it. One too far behind to be waited for can't have its changes applied here at all, so there is nothing to find. Blocks with no text are left.
 	- A device still on 0.1.0 doesn't know of the trash. It goes on showing a page that is in it.
 - Not built
 	- Reading a page that is in the trash, or seeing what has changed in it, without putting it back.

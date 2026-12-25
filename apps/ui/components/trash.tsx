@@ -84,7 +84,7 @@ function List() {
                   <div className="break-words">{item.title}</div>
                   <div className="text-ink-secondary">
                     {item.rescued
-                      ? 'Written on one device under something deleted on another. Found '
+                      ? 'Written on one device in something deleted on another. Found '
                       : 'Deleted '}
                     <When seconds={item.deleted} />
                     {item.changed ? '. Changed since on another device' : ''}
