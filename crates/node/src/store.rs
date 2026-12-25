@@ -1580,8 +1580,8 @@ mod tests {
 
     /// A phone drops the changes behind a commit whose content isn't here if a
     /// desktop or server has it, and only then: not on another phone's word, nor
-    /// on that of a device that hasn't said what it is or hasn't stored the
-    /// commit, nor before its content is recorded. A desktop leaves it to nobody.
+    /// on that of a device that hasn't said what it is, hasn't stored the commit
+    /// or doesn't say it holds it, nor before its content is recorded. A desktop leaves it to nobody.
     #[test]
     fn a_phone_leaves_old_history_to_a_device_that_keeps_it() {
         use quiddity_core::AvailabilityTier::{Always, Mains, Phone};
@@ -1594,13 +1594,15 @@ mod tests {
         enum Other {
             HasStored,
             IsBehind,
+            HasNotSaid,
         }
         use Content::{Recorded, Unwritten};
-        use Other::{HasStored, IsBehind};
+        use Other::{HasNotSaid, HasStored, IsBehind};
         for (own, other, stored, content, dropped) in [
             (Phone, Some(Mains), HasStored, Recorded, true),
             (Phone, Some(Always), HasStored, Recorded, true),
             (Phone, Some(Mains), IsBehind, Recorded, false),
+            (Phone, Some(Mains), HasNotSaid, Recorded, false),
             (Phone, Some(Mains), HasStored, Unwritten, false),
             (Phone, Some(Phone), HasStored, Recorded, false),
             (Phone, None, HasStored, Recorded, false),
@@ -1631,7 +1633,7 @@ mod tests {
             graph.set_text(block, "two").unwrap();
             graph.commit();
             let version = match stored {
-                HasStored => graph.version(),
+                HasStored | HasNotSaid => graph.version(),
                 IsBehind => before,
             };
             graph
@@ -1639,6 +1641,10 @@ mod tests {
                 .unwrap();
             if let Some(tier) = other {
                 graph.record_tier("other", tier).unwrap();
+            }
+            if stored != HasNotSaid {
+                let held = graph.version();
+                graph.record_held("other", Some(&held)).unwrap();
             }
             // A device that is behind holds compaction back by itself, so ask
             // what the contents allow rather than what the save did.

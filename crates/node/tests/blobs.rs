@@ -221,6 +221,61 @@ async fn only_a_phone_or_an_mcp_server_leaves_history_until_it_is_opened() {
     }
 }
 
+/// A desktop that joins a graph whose old history has been compacted away says
+/// that it holds that history once it has fetched it, and not before; an MCP
+/// server that fetches none never says so.
+#[tokio::test]
+async fn a_new_desktop_says_it_holds_history_once_it_has_fetched_it() {
+    let (home_dir, guest_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, home_server, _) = device(Graph::new(), home_dir.path()).await;
+    let [manifest, _] = make_history(&home).await;
+    let version = home.graph().version();
+    let compacted =
+        || Graph::from_snapshot(&home.graph().shallow_snapshot(&version).unwrap()).unwrap();
+    let held = |peer: &Peer| {
+        let mut devices = peer.graph().devices().into_iter();
+        devices.find(|d| d.id == peer.device()).unwrap().held
+    };
+    let listed = |peer: &Peer| {
+        let (version, now) = (peer.graph().version(), jiff::Timestamp::now());
+        peer.graph()
+            .record_stored_at(peer.device(), &version, now)
+            .unwrap();
+    };
+
+    let (guest, guest_server, guest_blobs) = device(compacted(), guest_dir.path()).await;
+    listed(&guest);
+    guest.set_tier(AvailabilityTier::Mains);
+    let server_dir = tempfile::tempdir().unwrap();
+    let (server, server_server, _) = device(compacted(), server_dir.path()).await;
+    listed(&server);
+    server.set_tier(AvailabilityTier::McpServer);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(held(&guest), None, "nobody to fetch it from yet");
+
+    join(&server, &server_server, &home, &home_server);
+    join(&guest, &guest_server, &home, &home_server);
+    let said = async {
+        while held(&guest).is_none() {
+            // Any change has it look again, rather than wait to retry.
+            guest.changed();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), said)
+        .await
+        .expect("it never said it held history");
+    assert!(guest_blobs.has(manifest).await.unwrap());
+    for commit in guest.graph().commits() {
+        assert!(held(&guest).unwrap().includes(&commit.version));
+    }
+    assert_eq!(held(&server), None);
+
+    for server in [server_server, guest_server, home_server] {
+        server.shutdown().await.unwrap();
+    }
+}
+
 /// A phone gets a commit's content when somebody opens it, and only what it
 /// takes to say what changed; with nobody to ask, it says so.
 #[tokio::test]

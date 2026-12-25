@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use events::{Events, Level};
+use history_blobs::Claim;
 pub use history_blobs::{
     BlockChange, ChangeReport, CommitChanges, CommitChangesError, CommitChangesReport,
     EntityContent, Written, commit_changes,
@@ -605,11 +606,42 @@ impl Peer {
         let Some(tier) = self.tiering().own else {
             return Ok(false);
         };
-        let recorded = self.graph().record_tier(self.device(), tier)?;
+        let mut recorded = self.graph().record_tier(self.device(), tier)?;
+        // It may drop from now on what it said it held, and mustn't be taken at
+        // its word if it goes back to a tier that keeps everything.
+        if !history_blobs::keeps_all_history(tier) {
+            recorded |= self.graph().record_held(self.device(), None)?;
+        }
         if recorded {
             self.changed();
         }
         Ok(recorded)
+    }
+
+    /// Records in the graph how much of history this device holds, if it is one
+    /// that keeps it all and what the graph says is out of date, and sends the
+    /// edit on. Phones drop their own history on the strength of it. It is for
+    /// after [`Peer::missing_blobs`], which finds which contents are whole.
+    fn record_held(&self, blobs: &blobs::Blobs) -> Result<(), quiddity_core::Error> {
+        let own = self.tiering().own;
+        if !own.is_some_and(history_blobs::keeps_all_history) {
+            return Ok(());
+        }
+        let claim = {
+            let whole = blobs.whole_manifests();
+            history_blobs::claim(self.graph(), self.device(), |content| {
+                whole.contains(&history_blobs::hash_of(content))
+            })
+        };
+        let recorded = match claim {
+            Claim::Stands => false,
+            Claim::Now(held) => self.graph().record_held(self.device(), Some(&held))?,
+            Claim::Withdrawn => self.graph().record_held(self.device(), None)?,
+        };
+        if recorded {
+            self.changed();
+        }
+        Ok(())
     }
 
     /// Records, for each device it is connected to, what this device knows
@@ -1160,9 +1192,9 @@ impl Peer {
 
     /// The hashes the graph names that `blobs` doesn't have and this device is
     /// to fetch without being asked: its files' bytes and history's contents,
-    /// or on a phone or a short-lived MCP server the files alone, since old history is a good deal to
-    /// download for something seldom looked at. There it is fetched when it is
-    /// opened: see [`Peer::commit_changes`].
+    /// or on a phone or a short-lived MCP server the files alone, since old
+    /// history is a good deal to download for something seldom looked at. There
+    /// it is fetched when it is opened: see [`Peer::commit_changes`].
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
         let mut wanted = BTreeSet::new();
         let mut unreadable = Vec::new();
@@ -1243,6 +1275,9 @@ impl Peer {
         let mut reported = HashSet::new();
         loop {
             let missing = self.missing_blobs(blobs).await;
+            if let Err(e) = self.record_held(blobs) {
+                warn!(error = %e, "couldn't record how much of history is here");
+            }
             for hash in &missing {
                 for device in self.connected_devices() {
                     match fetch_from(endpoint, blobs, address(device), *hash).await {
@@ -2922,6 +2957,8 @@ mod tests {
                 .record_stored_at(device, &peer.graph().version(), Timestamp::now())
                 .unwrap();
         }
+        let held = peer.graph().version();
+        peer.graph().record_held("desktop", Some(&held)).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let blobs = blobs::Blobs::open(dir.path()).unwrap();
         peer.set_blobs(blobs.clone());
@@ -3075,6 +3112,28 @@ mod tests {
             Some(AvailabilityTier::Mains)
         );
         assert!(!peer.record_tier()?, "once is enough");
+        Ok(())
+    }
+
+    /// A device that becomes an MCP server takes back what it said it held of
+    /// history, and one that goes on keeping everything doesn't.
+    #[test]
+    fn a_tier_that_doesnt_keep_history_takes_back_what_was_held() -> Result<(), quiddity_core::Error>
+    {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        peer.graph().record_stored("me", Timestamp::now())?;
+        let held = peer.graph().version();
+        peer.graph().record_held("me", Some(&held))?;
+        peer.set_tier(AvailabilityTier::Always);
+        assert_eq!(peer.graph().devices()[0].held.as_ref(), Some(&held));
+
+        peer.tiering().own = Some(AvailabilityTier::McpServer);
+        assert!(peer.record_tier()?, "both the tier and what is held change");
+        assert_eq!(peer.graph().devices()[0].held, None);
+        assert!(!peer.record_tier()?);
+        peer.graph().record_held("me", Some(&held))?;
+        assert!(peer.record_tier()?, "what is held alone changes");
+        assert_eq!(peer.graph().devices()[0].held, None);
         Ok(())
     }
 

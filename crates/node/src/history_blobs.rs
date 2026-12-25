@@ -411,8 +411,8 @@ impl Blobs {
 }
 
 /// Whether a device of this tier downloads all of history's contents, and so
-/// can be relied on to have them, rather than only what is opened. Every tier
-/// is named, so that adding one means deciding.
+/// can be relied on for those it says it holds, rather than only what is
+/// opened. Every tier is named, so that adding one means deciding.
 pub(crate) fn keeps_all_history(tier: AvailabilityTier) -> bool {
     match tier {
         // An MCP server lasts only as long as an assistant's session: too short
@@ -423,7 +423,8 @@ pub(crate) fn keeps_all_history(tier: AvailabilityTier) -> bool {
 }
 
 /// What `device` can leave the keeping of history's contents to: the version
-/// each desktop or server in the graph's device list has stored, if `device` is
+/// up to which each desktop or server in the graph's device list says it holds
+/// them, as far as it has stored, if `device` is
 /// a phone, or an MCP server that lasts as long as its session. Those download
 /// all of history, or keep the op log until they have, and these don't have to.
 /// For any other device it is empty, and so it is where there are only these: with nobody to leave it to, each keeps its own.
@@ -437,14 +438,57 @@ pub(crate) fn keepers(graph: &Graph, device: &str) -> Vec<Version> {
     devices
         .into_iter()
         .filter(|d| d.tier.is_some_and(keeps_all_history))
-        .map(|d| d.stored)
+        .filter_map(|d| Some(d.held?.meet(&d.stored)))
         .collect()
 }
 
 /// Whether `commit`'s content is safe without this device: some device has
-/// written it, and one of the `keepers` has stored the commit.
+/// written it, and one of the `keepers` holds it.
 pub(crate) fn kept_elsewhere(commit: &Commit, keepers: &[Version]) -> bool {
     commit.content.is_some() && keepers.iter().any(|v| v.includes(&commit.version))
+}
+
+/// What a device that keeps all of history should change in what the graph says
+/// it holds.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Claim {
+    /// It is right as it is.
+    Stands,
+    /// It holds everything up to this version.
+    Now(Version),
+    /// It lacks something it said it held.
+    Withdrawn,
+}
+
+/// Whether what `device` says it holds is still right, given `here`: whether
+/// the content with this hash is whole on this device. A commit is held if its
+/// content is, or if the op log reaches back to it, since a save keeps those
+/// changes until the content is here.
+///
+/// A device that has only just joined, or that was an MCP server until now, may
+/// have neither for old commits until it has fetched them. Commits with no
+/// content yet don't matter, since nobody drops one that hasn't.
+pub(crate) fn claim(graph: &Graph, device: &str, here: impl Fn(Digest) -> bool) -> Claim {
+    // Before the commits are read, so that it never covers one that wasn't.
+    let now = graph.version();
+    let said = graph
+        .devices()
+        .into_iter()
+        .find(|d| d.id == device)
+        .and_then(|d| d.held);
+    let covered = |c: &Commit| said.as_ref().is_some_and(|v| v.includes(&c.version));
+    let mut commits = graph.commits();
+    commits.retain(|c| c.content.is_some());
+    let (held, lacking): (Vec<_>, Vec<_>) = commits
+        .iter()
+        .partition(|c| graph.can_update(&c.version) || c.content.is_some_and(&here));
+    if lacking.iter().any(|c| covered(c)) {
+        Claim::Withdrawn
+    } else if lacking.is_empty() && !held.iter().all(|c| covered(c)) {
+        Claim::Now(now)
+    } else {
+        Claim::Stands
+    }
 }
 
 /// What [`write_contents`] did.
@@ -534,4 +578,67 @@ async fn holds_all(blobs: &Blobs, digest: Digest) -> Result<bool, BlobError> {
     }
     blobs.whole_manifests().insert(hash);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::Timestamp;
+    use quiddity_core::Session;
+
+    use super::*;
+
+    /// A graph of one commit, listing `me`, and the content of the commit.
+    fn one_commit() -> (Graph, Commit, Digest) {
+        let graph = Graph::new();
+        graph.create_block(None, None, "one").unwrap();
+        graph.commit();
+        let commit = graph
+            .cut_commits(graph.node_id(), Session::Begins, Timestamp::now())
+            .unwrap()
+            .remove(0);
+        graph.record_commit(&commit).unwrap();
+        graph.record_stored("me", Timestamp::now()).unwrap();
+        let content = graph.content_at(&commit.version).unwrap().hash();
+        (graph, commit, content)
+    }
+
+    /// The same graph with no history from before now, as a device gets it that
+    /// joins one that has been compacted.
+    fn compacted(graph: &Graph) -> Graph {
+        Graph::from_snapshot(&graph.shallow_snapshot(&graph.version()).unwrap()).unwrap()
+    }
+
+    /// The changes that made a commit are as good as its content, since they
+    /// are kept until the content is here. It is said once.
+    #[test]
+    fn a_device_holds_what_it_can_rebuild() {
+        let (graph, commit, content) = one_commit();
+        assert_eq!(claim(&graph, "me", |_| false), Claim::Stands, "no content");
+
+        graph.record_content(commit.key, content).unwrap();
+        let now = graph.version();
+        assert_eq!(claim(&graph, "me", |_| false), Claim::Now(now.clone()));
+        graph.record_held("me", Some(&now)).unwrap();
+        assert_eq!(claim(&graph, "me", |_| false), Claim::Stands);
+    }
+
+    /// A device that joined after compaction holds nothing until it has fetched
+    /// it, and takes back a claim that turns out to be wrong.
+    #[test]
+    fn a_device_that_joined_late_holds_only_what_it_has_fetched() {
+        let (graph, commit, content) = one_commit();
+        let unwritten = compacted(&graph);
+        assert_eq!(claim(&unwritten, "me", |_| false), Claim::Stands);
+
+        graph.record_content(commit.key, content).unwrap();
+        let late = compacted(&graph);
+        let fetched = |hash| hash == content;
+        assert_eq!(claim(&late, "me", |_| false), Claim::Stands);
+        let now = late.version();
+        assert_eq!(claim(&late, "me", fetched), Claim::Now(now.clone()));
+
+        late.record_held("me", Some(&now)).unwrap();
+        assert_eq!(claim(&late, "me", fetched), Claim::Stands);
+        assert_eq!(claim(&late, "me", |_| false), Claim::Withdrawn);
+    }
 }
