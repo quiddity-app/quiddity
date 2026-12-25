@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use iroh::EndpointId;
 use iroh::endpoint::Connection;
@@ -67,6 +68,10 @@ impl BlobError {
 #[derive(Debug, Clone)]
 pub struct Blobs {
     store: SqliteBlobs,
+    /// The manifests of [History](../../docs/History.md) found to be here with
+    /// every chunk they list. A manifest never changes and only
+    /// [`Blobs::delete`] takes a blob away, so one that was whole still is.
+    whole: Arc<Mutex<HashSet<Hash>>>,
 }
 
 impl Blobs {
@@ -76,7 +81,10 @@ impl Blobs {
     pub fn open(graph_dir: &Path) -> Result<Self, BlobError> {
         let graph = Store::file_only(graph_dir);
         let store = blob_store::open(&graph).map_err(BlobError::store)?;
-        Ok(Self { store })
+        Ok(Self {
+            store,
+            whole: Arc::default(),
+        })
     }
 
     /// Keeps `bytes` and returns their hash. Putting the same bytes again
@@ -242,7 +250,14 @@ impl Blobs {
     /// an error, and neither is naming the empty blob, which is always there.
     pub async fn delete(&self, doomed: &BTreeSet<Hash>) -> Result<(), BlobError> {
         let doomed = doomed.iter().copied().collect();
-        self.store.delete(doomed).await.map_err(BlobError::store)
+        let deleted = self.store.delete(doomed).await.map_err(BlobError::store);
+        self.whole_manifests().clear();
+        deleted
+    }
+
+    /// The manifests known to be whole: see `whole`.
+    pub(crate) fn whole_manifests(&self) -> MutexGuard<'_, HashSet<Hash>> {
+        self.whole.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stops the store's background tasks, once everything is written.

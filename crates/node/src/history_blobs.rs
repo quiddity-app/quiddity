@@ -517,7 +517,11 @@ pub async fn write_contents(
 /// manifest that can't be read counts as not held, so that the commit is
 /// written again rather than one bad blob stopping the rest of the batch.
 async fn holds_all(blobs: &Blobs, digest: Digest) -> Result<bool, BlobError> {
-    let manifest = blobs.get(hash_of(digest)).await?;
+    let hash = hash_of(digest);
+    if blobs.whole_manifests().contains(&hash) {
+        return Ok(true);
+    }
+    let manifest = blobs.get(hash).await?;
     let Ok(chunks) = Content::read_manifest(&manifest) else {
         return Ok(false);
     };
@@ -526,5 +530,6 @@ async fn holds_all(blobs: &Blobs, digest: Digest) -> Result<bool, BlobError> {
             return Ok(false);
         }
     }
+    blobs.whole_manifests().insert(hash);
     Ok(true)
 }

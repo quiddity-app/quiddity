@@ -1160,6 +1160,7 @@ impl Peer {
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
         let mut wanted = BTreeSet::new();
         let mut unreadable = Vec::new();
+        let mut read = Vec::new();
         if let Ok(index) = Index::build(self.graph()) {
             wanted.extend(
                 index
@@ -1176,15 +1177,21 @@ impl Peer {
         // A fetched manifest names the chunks to request on the next pass.
         for digest in commits.into_iter().filter_map(|c| c.content) {
             let manifest = history_blobs::hash_of(digest);
+            // Reading one costs a good deal in a big graph, and this is asked
+            // at every change, so one found whole isn't read again.
+            if blobs.whole_manifests().contains(&manifest) {
+                continue;
+            }
             wanted.insert(manifest);
             match blobs.get(manifest).await {
                 Ok(bytes) => {
                     if let Ok(entries) = quiddity_core::Content::read_manifest(&bytes) {
-                        wanted.extend(
-                            entries
-                                .into_iter()
-                                .map(|(_, chunk)| history_blobs::hash_of(chunk)),
-                        );
+                        let chunks: Vec<_> = entries
+                            .into_iter()
+                            .map(|(_, chunk)| history_blobs::hash_of(chunk))
+                            .collect();
+                        wanted.extend(&chunks);
+                        read.push((manifest, chunks));
                     }
                 }
                 // Absent is reported below. A read that failed for another
@@ -1196,9 +1203,20 @@ impl Peer {
             }
         }
         let mut missing = Vec::new();
+        // What couldn't be looked for isn't asked for, but isn't here either.
+        let mut absent = HashSet::new();
         for hash in wanted {
-            if unreadable.contains(&hash) || !blobs.has(hash).await.unwrap_or(true) {
+            let here = blobs.has(hash).await;
+            if !matches!(here, Ok(true)) {
+                absent.insert(hash);
+            }
+            if unreadable.contains(&hash) || matches!(here, Ok(false)) {
                 missing.push(hash);
+            }
+        }
+        for (manifest, chunks) in read {
+            if chunks.iter().all(|chunk| !absent.contains(chunk)) {
+                blobs.whole_manifests().insert(manifest);
             }
         }
         missing
