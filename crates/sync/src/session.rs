@@ -48,6 +48,8 @@ pub struct Session {
     device: String,
     /// The peer's device ID, once its hello has arrived.
     peer: Option<String>,
+    /// The graph the peer's hello said it holds, if it knew.
+    graph: Option<GraphId>,
     state: State,
     /// Everything the peer is known to have: what it said it had, plus
     /// everything sent to it or received from it since.
@@ -59,6 +61,7 @@ impl Session {
         Self {
             device: device.into(),
             peer: None,
+            graph: None,
             state: State::Starting,
             theirs: Version::default(),
         }
@@ -115,19 +118,14 @@ impl Session {
                 version,
             } => {
                 self.peer = Some(device.clone());
+                self.graph = theirs;
                 let readable = |s: Option<i64>| s.is_none_or(|s| s == SCHEMA_VERSION);
                 if !readable(schema) || !readable(graph.schema_version()) {
                     debug!(%device, ?schema, "refusing a peer with another schema");
                     self.state = State::Incompatible { theirs: schema };
                     return Ok(Vec::new());
                 }
-                // A replica that doesn't know its graph's ID (a blank one, or
-                // one from before graphs had them) takes the peer's word.
-                if let (Some(ours), Some(theirs)) = (graph.graph_id(), theirs)
-                    && ours != theirs
-                {
-                    debug!(%device, %theirs, "refusing a peer with another graph");
-                    self.state = State::OtherGraph { theirs };
+                if self.is_of_another_graph(graph) {
                     return Ok(Vec::new());
                 }
                 let ours = graph.version();
@@ -162,6 +160,10 @@ impl Session {
             Message::Updates(_) | Message::Snapshot(_) if self.state != State::Syncing => {
                 Ok(Vec::new())
             }
+            // This replica may have been given another graph since the hello.
+            Message::Updates(_) | Message::Snapshot(_) if self.is_of_another_graph(graph) => {
+                Ok(Vec::new())
+            }
             Message::Updates(updates) => {
                 debug!(bytes = updates.len(), "importing updates");
                 graph.import(&updates)?;
@@ -187,6 +189,26 @@ impl Session {
         }
     }
 
+    /// Whether the peer holds another graph than this replica does now, which
+    /// ends the exchange if so.
+    ///
+    /// The hello alone can't say: a blank replica has no graph then, and may
+    /// have several peers. The first to send makes its graph this replica's,
+    /// and every other peer has to be asked again whether it has the same one.
+    ///
+    /// A replica that doesn't know its graph's ID (a blank one, or one from
+    /// before graphs had them) takes the peer's word, and the peer its.
+    fn is_of_another_graph(&mut self, graph: &Graph) -> bool {
+        match (graph.graph_id(), self.graph) {
+            (Some(ours), Some(theirs)) if ours != theirs => {
+                debug!(peer = self.peer, %theirs, "refusing a peer with another graph");
+                self.state = State::OtherGraph { theirs };
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// What the peer is missing, if anything: updates, or a snapshot if
     /// this replica can't bring the peer up to date with updates (a blank
     /// peer, or one this replica has compacted past since the hello). Call
@@ -199,7 +221,7 @@ impl Session {
     /// a newcomer that nobody else will list: it would hold nothing back from
     /// a device compacting history.
     pub fn flush(&mut self, graph: &Graph, now: Timestamp) -> Result<Option<Message>, Error> {
-        if self.state != State::Syncing {
+        if self.state != State::Syncing || self.is_of_another_graph(graph) {
             return Ok(None);
         }
         if self.theirs == Version::default()
@@ -306,21 +328,57 @@ mod tests {
         Ok(())
     }
 
+    /// A blank replica meets two peers that hold different graphs, and takes
+    /// the first's. It neither takes the second's, which would merge the two and
+    /// their device lists, nor gives the second the first's.
+    #[test]
+    fn a_blank_replica_given_one_graph_refuses_another_from_an_earlier_hello() -> Result<(), Error>
+    {
+        let graphs = [Graph::new(), Graph::new()];
+        for graph in &graphs {
+            graph.create_block(None, None, "a page")?;
+            graph.commit();
+        }
+        let theirs = graphs[1].graph_id().unwrap();
+        for second_sends in [true, false] {
+            let replica = Graph::blank();
+            let mut sessions = [Session::new("us"), Session::new("us")];
+            for (session, graph) in sessions.iter_mut().zip(&graphs) {
+                session.receive(&replica, hello(graph.schema_version(), graph), now())?;
+                assert_eq!(session.state(), &State::Syncing);
+            }
+            let everything = |graph: &Graph| graph.updates_since(&Version::default());
+            let [first, second] = &mut sessions;
+            first.receive(&replica, Message::Updates(everything(&graphs[0])?), now())?;
+            assert_eq!(first.state(), &State::Syncing);
+            assert_eq!(replica.graph_id(), graphs[0].graph_id());
+            let version = replica.version();
+            if second_sends {
+                second.receive(&replica, Message::Updates(everything(&graphs[1])?), now())?;
+            } else {
+                assert!(second.flush(&replica, now())?.is_none());
+            }
+            assert_eq!(second.state(), &State::OtherGraph { theirs });
+            assert_eq!(replica.version(), version);
+        }
+        Ok(())
+    }
+
     /// Only a peer that has nothing is vouched for when sending: one that has
     /// something has recorded itself, or been vouched for by whoever gave it
     /// its content.
     #[test]
     fn a_peer_with_content_is_not_vouched_for_by_sending() -> Result<(), Error> {
-        let (relay, peer) = (Graph::blank(), Graph::new());
-        peer.create_block(None, None, "theirs")?;
-        peer.commit();
+        let origin = Graph::new();
+        origin.create_block(None, None, "ours")?;
+        origin.commit();
+        let (relay, peer) = (Graph::blank(), Graph::from_snapshot(&origin.snapshot()?)?);
+        origin.create_block(None, None, "later")?;
+        origin.commit();
         let mut session = Session::new("relay");
         session.receive(&relay, hello(peer.schema_version(), &peer), now())?;
         assert_eq!(session.state(), &State::Syncing);
 
-        let origin = Graph::new();
-        origin.create_block(None, None, "ours")?;
-        origin.commit();
         relay.import(&origin.snapshot()?)?;
         assert!(session.flush(&relay, now())?.is_some());
         assert!(relay.devices().is_empty());
