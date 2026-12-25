@@ -198,14 +198,14 @@ export function SearchBox({
   const creating = offersCreate && active === 'create';
   const chosen = active === 'create' ? 0 : active;
   const current = creating ? flat.length : Math.min(chosen, flat.length - 1);
-  const createId = `${id}-create`;
+  const newId = `${id}-create`;
   // A hit's has its key after a second dash, so no hit can have this one's.
   const optionId = ({ facet, hit }: Row) =>
     hit ? `${id}-${facet.id}-${hit.key}` : `${id}-${facet.id}`;
 
   const row = flat[current];
   const highlighted = row && optionId(row);
-  const activeId = creating ? createId : highlighted;
+  const activeId = creating ? newId : highlighted;
 
   // The menu of previous searches takes the focus while it is open.
   const hadMenu = useRef(false);
@@ -352,7 +352,7 @@ export function SearchBox({
         {offersCreate && (
           <div className="border-t border-border px-2 py-2">
             <div
-              id={createId}
+              id={newId}
               role="option"
               aria-selected={creating}
               onMouseDown={(e) => {

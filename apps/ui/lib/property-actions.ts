@@ -39,7 +39,7 @@ export function propertyActions(source: PropertySuggestions): ActionProvider {
         // and a line added now would be no property, or a repeat.
         if (
           !source.active() ||
-          !source.suggest(ALL).some((s) => s.key === suggestion.key)
+          source.suggest(ALL).every((s) => s.key !== suggestion.key)
         ) {
           return;
         }

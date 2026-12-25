@@ -72,7 +72,7 @@ test('the page has an icon, and it loads', async ({
     .first()
     .getAttribute('href');
   expect(href, 'an icon link').toBeTruthy();
-  const response = await request.get(new URL(href!, baseURL).toString());
+  const response = await request.get(new URL(href!, baseURL).href);
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-type']).toContain('svg');
 });

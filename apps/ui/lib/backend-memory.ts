@@ -113,7 +113,7 @@ function crowded(count: number): Replica {
     // mulberry32: small, and the same sequence on every machine.
     state = (state + 0x6d_2b_79_f5) >>> 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
   // Every end of every link so far, so a pick from it is a pick by degree.
@@ -263,16 +263,14 @@ function library(): GraphList | null {
     return {
       ...graphs,
       switchable: true,
-      ...(behind === null
-        ? {}
-        : {
-            sync: Object.fromEntries(
-              graphs.all.map((name) => [
-                name,
-                name === behind ? 'behind' : 'synced',
-              ]),
-            ),
-          }),
+      ...(behind !== null && {
+        sync: Object.fromEntries(
+          graphs.all.map((name) => [
+            name,
+            name === behind ? 'behind' : 'synced',
+          ]),
+        ),
+      }),
     };
   } catch {
     return null;
@@ -298,7 +296,7 @@ function startingReplica(): Replica {
   );
   // A link can name any size, so there is a limit: it is a way to look at a
   // big graph, not to hang the page.
-  return Number.isInteger(count) && count > 0 && count <= MAX_CROWDED
+  return Number.isSafeInteger(count) && count > 0 && count <= MAX_CROWDED
     ? crowded(count)
     : seeded();
 }

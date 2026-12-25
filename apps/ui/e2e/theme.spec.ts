@@ -110,7 +110,6 @@ test("the graph is painted in the theme's colour for a node", async ({
           ).data;
         const pixels = Array.from({ length: 9 }, (_, i) =>
           // A plain array: a typed array is never `toEqual` to one.
-          // eslint-disable-next-line unicorn/no-useless-spread
           [...window.slice(i * 4, i * 4 + 4)],
         );
         return (

@@ -79,7 +79,7 @@ async function steady(page: Page) {
 }
 
 const view = async (page: Page) => {
-  const [x = Number.NaN, y = Number.NaN, k = Number.NaN] = (
+  const [x = NaN, y = NaN, k = NaN] = (
     (await canvas(page).getAttribute('data-view')) ?? ''
   )
     .split(',')
@@ -291,7 +291,7 @@ test("dragging a node moves it, and doesn't open it", async ({ page }) => {
   await page.mouse.move(box.x + was.x + 80, box.y + was.y + 60, { steps: 8 });
   // The node stays where it was grabbed, relative to the pointer: it doesn't
   // jump on the first move. (`data-grabbed` is where the drag has it.)
-  const [gx = Number.NaN, gy = Number.NaN] = (
+  const [gx = NaN, gy = NaN] = (
     (await canvas(page).getAttribute('data-grabbed')) ?? ''
   )
     .split(',')

@@ -66,7 +66,7 @@ export function parseView(
 ): View & { panes: Pane[] } {
   const named = pathname.startsWith('/page/');
   const mainName = named
-    ? decode(pathname.slice('/page/'.length).split('/')[0] ?? '')
+    ? decode(pathname.slice('/page/'.length).split('/', 1)[0] ?? '')
     : null;
   let main: string | null = null;
   if (pathname.startsWith('/entity')) {

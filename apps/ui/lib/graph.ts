@@ -333,7 +333,7 @@ export class Graph {
     only?: EntityId,
   ): Promise<ChangeContents> {
     await new Promise((drawn) => {
-      requestAnimationFrame(() => setTimeout(drawn));
+      requestAnimationFrame(() => setTimeout(drawn, 0));
     });
     return this.replica.changeContents(
       node,

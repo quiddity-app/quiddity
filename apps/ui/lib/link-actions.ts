@@ -57,8 +57,9 @@ export function linkActions(source: LinkSource): ActionProvider {
         try {
           const now = source.choices(key);
           if (
-            !now.some(
-              (c) => c.link === choice.link && c.entity.id === choice.entity.id,
+            now.every(
+              (c) =>
+                !(c.link === choice.link && c.entity.id === choice.entity.id),
             )
           ) {
             return;

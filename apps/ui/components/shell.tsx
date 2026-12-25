@@ -74,7 +74,7 @@ function useDrawer() {
         });
       }
     };
-    window.addEventListener('keydown', onShortcut, true);
+    window.addEventListener('keydown', onShortcut, { capture: true });
     return () => {
       window.removeEventListener('keydown', onShortcut, true);
     };

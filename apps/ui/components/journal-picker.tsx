@@ -112,7 +112,7 @@ function Calendar({
     }
     moved.current = false;
     grid.current
-      ?.querySelector<HTMLElement>(`[data-day="${reachable}"]`)
+      ?.querySelector<HTMLElement>(`[data-day="${CSS.escape(reachable)}"]`)
       ?.focus();
   }, [reachable, month]);
 
@@ -466,6 +466,8 @@ function Toggle() {
       el.style.translate = `${over - (over > 0 ? 0 : under)}px`;
     };
     keep();
+    // The viewport is what is watched, which no element's size stands for.
+    // eslint-disable-next-line unicorn/prefer-observer-apis
     window.addEventListener('resize', keep);
     return () => {
       window.removeEventListener('resize', keep);

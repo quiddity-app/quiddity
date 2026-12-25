@@ -65,7 +65,7 @@ test('Escape, an empty name and the same name change nothing', async ({
     page.getByRole('heading', { name: 'Loro', level: 1 }),
   ).toBeVisible();
 
-  await rename(page, '   ');
+  await rename(page, ' '.repeat(3));
   await expect(
     page.getByRole('heading', { name: 'Loro', level: 1 }),
   ).toBeVisible();

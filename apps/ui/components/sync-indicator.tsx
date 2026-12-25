@@ -125,7 +125,7 @@ export function SyncFacts({ details }: Readonly<{ details: SyncDetails }>) {
   // expected to reach, which matters once a connection can fall back to
   // another device.
   const missing = devices.filter(
-    (d) => d.id !== details.device && !connected.some((c) => c.device === d.id),
+    (d) => d.id !== details.device && connected.every((c) => c.device !== d.id),
   );
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">

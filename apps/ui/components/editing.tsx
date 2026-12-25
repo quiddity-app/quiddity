@@ -72,6 +72,9 @@ function AddProperties() {
 }
 
 /** "1 block" or "3 blocks". */
+/** Makes an announcement differ from the last, so that it is read again. */
+const NO_BREAK_SPACE = '\u{A0}';
+
 const plural = (n: number) => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 
 /** An entity's blocks, which can be edited in place. */
@@ -130,7 +133,10 @@ export function EditableOutline({
       let text = `${plural(ids.length)} selected`;
       if (ids.length === 1) {
         try {
-          const first = graph.blockText(ids[0]!).split('\n')[0]!.slice(0, 80);
+          const first = graph
+            .blockText(ids[0]!)
+            .split('\n', 1)[0]!
+            .slice(0, 80);
           if (first !== '') {
             text += `: ${first}`;
           }
@@ -272,9 +278,8 @@ export function EditableOutline({
       {extent === 'whole' && (
         <>
           <AddBlock empty={blocks.length === 0} />
-          {!blocks.some((b) => b.propertiesBlock) && blocks[0]?.text !== '' && (
-            <AddProperties />
-          )}
+          {blocks.every((b) => !b.propertiesBlock) &&
+            blocks[0]?.text !== '' && <AddProperties />}
         </>
       )}
       <div
@@ -284,7 +289,7 @@ export function EditableOutline({
         className="sr-only"
       >
         {announcement.text}
-        {announcement.count % 2 === 0 ? '' : '\u00A0'}
+        {announcement.count % 2 === 0 ? '' : NO_BREAK_SPACE}
       </div>
     </EditingContext.Provider>
   );
@@ -306,7 +311,7 @@ function blockOf(target: EventTarget | null, scope: string): string | null {
  */
 function blockAtHeight(scope: string, y: number): string | null {
   const rows = document.querySelectorAll<HTMLElement>(
-    `[data-block-id][data-outline="${scope}"]`,
+    `[data-block-id][data-outline="${CSS.escape(scope)}"]`,
   );
   // Rows are in reading order, so their tops only increase: a binary search
   // reads the layout of a few rows rather than of every one above the pointer,
@@ -376,7 +381,7 @@ function moveBlocks(
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLElement>(
-          `[data-block-id="${own}"][data-outline="${scope}"] > div > [data-block-text]`,
+          `[data-block-id="${CSS.escape(own!)}"][data-outline="${CSS.escape(scope)}"] > div > [data-block-text]`,
         )
         ?.focus(),
     );
@@ -526,7 +531,7 @@ function dragSelection(scope: string, live: Live, setSelection: SetSelection) {
       });
       setTimeout(() => {
         window.removeEventListener('click', swallow, true);
-      });
+      }, 0);
     }
     drag = null;
   };
@@ -673,8 +678,8 @@ function selectionHandlers(
   document.addEventListener('copy', onClipboard);
   document.addEventListener('cut', onClipboard);
   document.addEventListener('paste', onClipboard);
-  document.addEventListener('keydown', onKey, true);
-  document.addEventListener('pointerdown', drag.down, true);
+  document.addEventListener('keydown', onKey, { capture: true });
+  document.addEventListener('pointerdown', drag.down, { capture: true });
   document.addEventListener('pointermove', drag.move);
   document.addEventListener('pointerup', drag.end);
   document.addEventListener('pointercancel', drag.end);

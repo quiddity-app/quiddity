@@ -158,11 +158,13 @@ test('a command naming something that is not an entity changes nothing', () => {
   const layout = new Layout(() => {});
   layout.set(1, chain(3), 'cold');
   // What a message could carry, whatever the types say.
-  for (const index of ['__proto__', 'constructor', -1, 1.5, 3, Number.NaN]) {
+  for (const index of ['__proto__', 'constructor', -1, 1.5, 3, NaN]) {
     layout.grab(index as number, 1, 2);
     layout.drop(index as number);
   }
   // `bodies['__proto__']` is `Array.prototype`, and a grab sets `fx` on it.
+  // What a write through `__proto__` would have left on every array.
+  // eslint-disable-next-line unicorn/no-nonstandard-builtin-properties
   expect(([] as unknown as { fx?: number }).fx).toBeUndefined();
   expect(layout.size).toBe(3);
 });

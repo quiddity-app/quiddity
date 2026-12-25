@@ -138,7 +138,7 @@ test("in an editor the keys stay with the editor and don't leave the page", asyn
           w.taken.push(e.defaultPrevented);
         }
       },
-      true,
+      { capture: true },
     );
   });
   for (const key of [
