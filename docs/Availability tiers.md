@@ -1,14 +1,15 @@
 - Who dials whom, so that devices that are usually awake are the ones everything meets at. Each device says how available it is, and dials the most available devices it can find, and none below its own. [[Device list]]
 - The tiers
-	- From most to least available: always on (a headless `quiddity-node`), on mains (a desktop or laptop), on battery, and a phone.
-	- A device's tier is the one its build says, and doesn't follow the power. The headless node is always on, the desktop app is on mains even when it is on its battery, and the Android app is a phone, charging or not: a phone on a charger is asleep and can't be dialled all the same. Battery is in the enum for when a build can tell; nothing sets it yet.
-	- It is `AvailabilityTier` in `quiddity-core`, ordered, so a more available tier compares greater. It is stored as a name (`always`, `mains`, `battery`, `phone`), so that adding a tier later is not a migration, and a name this build doesn't know reads as no tier.
+	- From most to least available: always on (a headless `quiddity-node`), on mains (a desktop or laptop), on battery, an [[MCP server]] over standard input and output, and a phone.
+	- A device's tier is the one the program it runs says, and doesn't follow the power. The headless node is always on, the desktop app is on mains even when it is on its battery, and the Android app is a phone, charging or not: a phone on a charger is asleep and can't be dialled all the same. Battery is in the enum for when a build can tell; nothing sets it yet.
+	- `quiddity-node mcp` is awake only while the assistant that started it is, so others don't count on it as they do an always-on node. Desktops and always-on nodes never dial it: it dials them. A phone dials it only when it can reach none of those. With `--http` it runs until it is stopped, so it counts as always on, and the MCP server in the desktop app is part of the app, which is on mains.
+	- It is `AvailabilityTier` in `quiddity-core`, ordered, so a more available tier compares greater. It is stored as a name (`always`, `mains`, `battery`, `mcp`, `phone`), so that adding a tier is not a migration, and a name this build doesn't know reads as no tier. A version from before the `mcp` tier therefore dials an MCP server as if it were always on, as it did when such a server said that it was.
 - Where it is kept
 	- Beside the device's record in the graph's device list, as `tier`, so every device learns every other's. Each device writes only its own, so entries never conflict. [[Device list]] [[Compaction]]
 	- `Peer::set_tier` says what it is, and `save_on_change` records it after each save, since a device is listed by saving. It writes only when what is there differs, so it adds nothing to the history on later saves.
-	- It lags like anything that syncs: a device that is away says nothing of a change. That doesn't matter while the tier is fixed for the build.
+	- It lags like anything that syncs: a device that is away says nothing of a change. A device's tier changes only when it is started as something else, such as `serve` on a graph that `mcp` had, and until the others hear of it they dial it as what it was.
 - What else it decides
-	- A phone doesn't download the contents of old [[History]] until someone opens them, and leaves the keeping of them to the devices that aren't phones. [[Blob transfer]]
+	- A phone doesn't download the contents of old [[History]] until someone opens them, and leaves the keeping of them to desktops and always-on nodes. An MCP server over standard input and output does the same: it isn't up for long enough to fetch them all, or for others to rely on it to have them. [[Blob transfer]]
 - Who is dialled
 	- A device dials every device in the highest tier it knows of, and only moves down to the next tier once none in a tier could be reached, until it has tried its own. It never dials a tier below its own, since those devices dial it.
 	- So most of the time everyone only dials the always-on nodes, which, their own tier being the first they try, dial each other. With none online, the desktops meet each other and the phones dial them. With only one tier online, that tier dials itself, so it still syncs.
@@ -24,5 +25,5 @@
 	- `Peer::dial_listed` keeps what they read: the tier each wanted device is dialled as, and the devices that couldn't be reached. Each device still has its own task with its own delay, which waits its turn (`wait_for_turn`) before its first attempt of each round.
 - Not built
 	- Dialling a device below our own tier when others say it is online. They are left to dial in, as before.
-	- A tier that follows the power: a laptop moving between mains and battery, and a device that moves tier starting the tiers again. The tier is fixed for the build, so it never moves.
+	- A tier that follows the power: a laptop moving between mains and battery, and a device that moves tier starting the tiers again. The tier is fixed for as long as the program runs.
 	- Hearing a device's tier in the handshake, so that a change reaches the others without a sync of the graph.

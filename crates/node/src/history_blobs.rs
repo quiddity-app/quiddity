@@ -415,16 +415,18 @@ impl Blobs {
 /// is named, so that adding one means deciding.
 pub(crate) fn keeps_all_history(tier: AvailabilityTier) -> bool {
     match tier {
-        AvailabilityTier::Phone => false,
+        // An MCP server lasts only as long as an assistant's session: too short
+        // to be relied on, or to spend downloading what nobody has opened.
+        AvailabilityTier::Phone | AvailabilityTier::McpServer => false,
         AvailabilityTier::Battery | AvailabilityTier::Mains | AvailabilityTier::Always => true,
     }
 }
 
 /// What `device` can leave the keeping of history's contents to: the version
 /// each desktop or server in the graph's device list has stored, if `device` is
-/// a phone. Those download all of history, or keep the op log until they have,
-/// and a phone doesn't have to. For any other device it is empty, and so it is
-/// where there are only phones: with nobody to leave it to, each keeps its own.
+/// a phone, or an MCP server that lasts as long as its session. Those download
+/// all of history, or keep the op log until they have, and these don't have to.
+/// For any other device it is empty, and so it is where there are only these: with nobody to leave it to, each keeps its own.
 /// A device that hasn't said what it is may be a phone, so isn't counted.
 pub(crate) fn keepers(graph: &Graph, device: &str) -> Vec<Version> {
     let devices = graph.devices();

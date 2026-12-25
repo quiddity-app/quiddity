@@ -573,13 +573,15 @@ impl Peer {
         bump(&self.inner.redial_resets);
     }
 
-    /// Which tier this device is in, for as long as the build it runs in
-    /// says: a headless node is [`AvailabilityTier::Always`], a desktop app
-    /// is [`AvailabilityTier::Mains`], a phone [`AvailabilityTier::Phone`]. It
-    /// is recorded in the graph, so other devices can tell, and it decides who
-    /// this one dials: the highest tier it can reach, only down to its own,
-    /// every device of a tier at once, and the next tier down only once none of
-    /// them could be reached (see [`Peer::dial_listed`]).
+    /// Which tier this device is in, for as long as it runs: a headless node
+    /// is [`AvailabilityTier::Always`], a desktop app
+    /// [`AvailabilityTier::Mains`], a node an assistant started over standard
+    /// input and output [`AvailabilityTier::McpServer`], a phone
+    /// [`AvailabilityTier::Phone`]. It is recorded in the graph, so other
+    /// devices can tell, and it decides who this one dials: the highest tier it
+    /// can reach, only down to its own, every device of a tier at once, and the
+    /// next tier down only once none of them could be reached (see
+    /// [`Peer::dial_listed`]).
     ///
     /// A device that is never told is taken to be in the highest tier, which is
     /// to say that it dials only the highest, and devices that haven't said
@@ -1158,7 +1160,7 @@ impl Peer {
 
     /// The hashes the graph names that `blobs` doesn't have and this device is
     /// to fetch without being asked: its files' bytes and history's contents,
-    /// or on a phone the files alone, since old history is a good deal to
+    /// or on a phone or a short-lived MCP server the files alone, since old history is a good deal to
     /// download for something seldom looked at. There it is fetched when it is
     /// opened: see [`Peer::commit_changes`].
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {

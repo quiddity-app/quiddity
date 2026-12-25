@@ -206,8 +206,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   a device that connects, says hello and closes (behind, or another graph)
   would otherwise be dialled in a loop. Never hold the `presence` and `tiering`
   locks together (`may_dial` copies the links first). The device's tier is set
-  by whoever starts the peer (`set_tier`: the CLI says `Always`, the app
-  `Mains`, or `Phone` on mobile), recorded by `record_tier` after each save
+  by whoever starts the peer (`set_tier`: the CLI says `Always`, or `McpServer`
+  for `mcp` over stdio, the app `Mains`, or `Phone` on mobile), recorded by `record_tier` after each save
   (a device is listed by its first save) and only when it differs, so it adds
   nothing to the history. A `Peer` never told a tier dials as `Always`, which
   with no tiers recorded anywhere is the old behaviour: everyone.
@@ -337,7 +337,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   connected to it. Don't conclude "addressing" from a failed fetch in a
   test: `connection lost` was the gate refusing.
 - **A phone fetches no history unasked.** `missing_blobs` leaves history's
-  contents out when `set_tier` said `Phone`, so call it before `serve`.
+  contents out when `set_tier` said `Phone` or `McpServer`
+  (`history_blobs::keeps_all_history`), so call it before `serve`.
   `commit_changes` asks for what it lacks (`history_blobs::lacking`: the two
   manifests, then only the chunks they don't share) through a channel to
   `answer_asks`, which runs beside `fetch_blobs` in the same task, so it ends
@@ -429,7 +430,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file, and any commit with no content recorded (`local_content_point`): history
   from there on stays in the file, which is larger for it, and the debug log says
   where it compacted. A hash in a synced record alone does not release history,
-  since it can arrive before its bytes. **A phone is the exception**: a commit
+  since it can arrive before its bytes. **A phone, or an MCP server over stdio, is the
+  exception**: a commit
   whose hash is recorded and that a desktop or server in the device list has
   stored (`history_blobs::keepers`, `kept_elsewhere`) doesn't hold it back, nor
   does the writer write it. That device has the bytes, or keeps the op log until

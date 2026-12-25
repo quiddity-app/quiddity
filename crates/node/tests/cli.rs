@@ -9,6 +9,8 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use quiddity_core::AvailabilityTier;
+
 fn node(graph: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_quiddity-node"));
     command
@@ -568,9 +570,18 @@ fn exported_page(graph: &Path, name: &str) -> String {
     fs::read_to_string(out.join(format!("entities/{name}.md"))).unwrap()
 }
 
+/// The tier the device that keeps `graph` says it is in, once the node is gone.
+fn recorded_tier(graph: &Path) -> Option<AvailabilityTier> {
+    let store = common::store(graph);
+    let me = store.key().unwrap().public().to_string();
+    let devices = store.load_to_read().unwrap().devices();
+    devices.into_iter().find(|d| d.id == me).unwrap().tier
+}
+
 /// What `mcp` must get right to be usable by a client: standard output holds
 /// the protocol and nothing else, an edit made through it is saved by the time
 /// the process has gone, and closing standard input is how it is told to stop.
+/// It lasts only as long as its client, and tells the other devices so.
 #[test]
 fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
     let tmp = tempfile::tempdir().unwrap();
@@ -583,6 +594,7 @@ fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
     drop(client.stdin.take());
     assert!(client.process.wait().unwrap().success());
     assert!(exported_page(&graph, "From an assistant").contains("- Hello"));
+    assert_eq!(recorded_tier(&graph), Some(AvailabilityTier::McpServer));
 }
 
 /// A client that stops a server by signal, rather than by closing its input,
@@ -657,7 +669,7 @@ fn post_to(addr: &str, path: &str, host: &str, body: &str) -> String {
 
 /// `--http` serves MCP on a socket and keeps standard output for the one line
 /// that says where, answers a client, refuses a `Host` it wasn't told of, and
-/// stops cleanly on a signal.
+/// stops cleanly on a signal. It is as available as `serve` is.
 #[cfg(unix)]
 #[test]
 fn mcp_serves_http_when_asked() {
@@ -703,6 +715,7 @@ fn mcp_serves_http_when_asked() {
             .success()
     );
     assert!(process.wait().unwrap().success());
+    assert_eq!(recorded_tier(&graph), Some(AvailabilityTier::Always));
 }
 
 /// With several `--graph`s, each is served at a path of its name, and any other

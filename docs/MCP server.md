@@ -4,6 +4,7 @@ alias:: [MCP, quiddity-node mcp]
 - Using it
 	- Point an MCP client at the command: `quiddity-node --graph ~/notes mcp`. In a client that takes a JSON configuration, that is `{"command": "quiddity-node", "args": ["--graph", "/home/me/notes", "mcp"]}`.
 	- It is a node, as `serve` is: it syncs with the devices that may connect (`--allow`, `--allow-any`, or the ones the graph lists, see [[Device list]]), and what the assistant writes reaches the others like any edit. Unlike `serve`, having nobody to talk to is not an error. `--local ADDR` turns off relays and address lookup, as it does for `serve`, but still listens on `ADDR`: `--local 127.0.0.1:0` is loopback only, a LAN address is not.
+	- Other devices don't count on it being there, since it goes when the client does: it is below a desktop and above a phone in the [[Availability tiers]]. With `--http` it is taken to be always on, as `serve` is.
 	- It ends when the client closes its end, or on Ctrl-C or SIGTERM, and saves before it goes.
 	- Only one process may have a graph at a time, so it can't run beside `serve` on the same graph: it is the node, with an assistant attached.
 	- Standard output is the protocol and nothing else. The log goes to standard error; `-v` raises it.
