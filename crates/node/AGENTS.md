@@ -330,7 +330,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   is refused with `permission`. `Peer::set_blobs` is what turns it on in
   `serve`; without a store nothing is offered or fetched. `fetch_blobs`
   looks at what `missing_blobs` says on a graph change, a connection
-  change and every 30 s while anything is missing; it connects by ID, which
+  change and every 30 s while anything is missing (a history manifest found
+  whole isn't read again until `Blobs::delete` is called, as it can't change:
+  `Blobs::whole`); it connects by ID, which
   works on localhost because iroh keeps the address of a device that
   connected to it. Don't conclude "addressing" from a failed fetch in a
   test: `connection lost` was the gate refusing.

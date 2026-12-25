@@ -271,6 +271,50 @@ async fn a_manifest_that_cannot_be_read_stays_wanted() {
     assert_eq!(peer.missing_blobs(&store).await, [hash(state.hash())]);
 }
 
+/// Every manifest is asked about at every change, and in a big graph reading
+/// them all is slow, so one that was whole isn't read again, whichever of the
+/// fetcher and the writer found it so. A closed store can't be read, which
+/// shows it.
+#[tokio::test]
+async fn a_manifest_found_whole_is_not_read_again() {
+    for by in ["the fetcher", "the writer"] {
+        let (_dir, store) = blobs();
+        let (peer, states) = recorded(1);
+        let commit = peer.graph().commits().remove(0);
+        let digest = store.put_content(&states[0]).await.unwrap();
+        peer.graph().record_content(commit.key, digest).unwrap();
+        if by == "the fetcher" {
+            assert!(peer.missing_blobs(&store).await.is_empty());
+        } else {
+            let commits = peer.graph().commits();
+            let done = write_contents(peer.graph(), &store, &commits).await;
+            assert_eq!(done.unwrap().kept, 1);
+        }
+        store.shutdown().await.unwrap();
+        assert!(peer.missing_blobs(&store).await.is_empty(), "{by}");
+    }
+}
+
+/// Finding it whole is forgotten when something is deleted, and never said of
+/// one that lacks a chunk.
+#[tokio::test]
+async fn a_chunk_deleted_since_is_missed() {
+    let (_dir, store) = blobs();
+    let (peer, states) = recorded(1);
+    let commit = peer.graph().commits().remove(0);
+    let digest = store.put_content(&states[0]).await.unwrap();
+    peer.graph().record_content(commit.key, digest).unwrap();
+    assert!(peer.missing_blobs(&store).await.is_empty());
+    let chunk = hash(states[0].chunks()[0].hash());
+    store.delete(&BTreeSet::from([chunk])).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(peer.missing_blobs(&store).await, [chunk]);
+    }
+    let commits = peer.graph().commits();
+    let done = write_contents(peer.graph(), &store, &commits).await;
+    assert_eq!(done.unwrap().written, 1, "the writer misses it too");
+}
+
 /// What `write_contents` says it did, for each way a commit can stand.
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {
