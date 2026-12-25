@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lacking-blobs"
+description = "Enables the lacking_blobs command without any pre-configured scope."
+commands.allow = ["lacking_blobs"]
+
+[[permission]]
+identifier = "deny-lacking-blobs"
+description = "Denies the lacking_blobs command without any pre-configured scope."
+commands.deny = ["lacking_blobs"]

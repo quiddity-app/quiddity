@@ -41,6 +41,12 @@ impl BlockId {
         Self(TreeID::new(node, counter))
     }
 
+    /// The node that made the block.
+    #[must_use]
+    pub fn node(self) -> NodeId {
+        NodeId::new(self.0.peer)
+    }
+
     /// The node that made the block and its counter there: what the ID is,
     /// without Loro's types, for encodings that must not change with them.
     pub(crate) fn parts(self) -> (u64, i32) {

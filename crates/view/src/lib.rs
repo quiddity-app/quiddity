@@ -37,8 +37,9 @@ pub use fts::BlockHit;
 pub use meta::{INVERSE_LIMIT, Inherited, Inverse, InverseNode};
 pub use picked::Picked;
 pub use query::{
-    BlobInfo, Block, Connections, Dependents, DeviceInfo, Edge, Entity, EntityRef, LinkTarget,
-    MAX_DEPTH, Node, Property, PropertyValue, Reference, ResolvedLink, Start, Summary, TrashItem,
+    BlobInfo, Block, Connections, Dependents, DeviceInfo, Edge, Entity, EntityRef, FileItem,
+    LinkTarget, MAX_DEPTH, Node, Property, PropertyValue, Reference, ResolvedLink, Start, Summary,
+    TrashItem,
 };
 pub use search::{HitProperty, Match, TitleHit, fuzzy_match};
 pub use stats::{Check, Outcome, Problem, Stats, VirtualStat};

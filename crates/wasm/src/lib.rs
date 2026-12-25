@@ -425,6 +425,11 @@ impl Replica {
         js(&self.view.dependents(&ids)?)
     }
 
+    /// The files in the graph (`FileItem[]`), whether or not their bytes are here.
+    pub fn files(&self) -> Result<JsValue, JsError> {
+        js(&self.view.files()?)
+    }
+
     /// What is in the trash (`TrashItem[]`), the latest deleted first.
     pub fn trash(&self) -> Result<JsValue, JsError> {
         js(&self.view.trash()?)

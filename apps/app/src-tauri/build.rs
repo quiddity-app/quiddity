@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "allow_device",
     "put_blob",
     "get_blob",
+    "lacking_blobs",
     "commit_changes",
     "set_entity_open",
     "contacts_status",

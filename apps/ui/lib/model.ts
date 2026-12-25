@@ -233,6 +233,17 @@ export interface Summary extends EntityRef {
   journal: boolean;
 }
 
+/** A file in the graph and where it came from. */
+export interface FileItem {
+  /** The block that is the file. */
+  block: string;
+  /** The entity it is in. */
+  entity: EntityRef;
+  blob: BlobInfo;
+  /** The device it was added on, if the graph lists it. */
+  device: Device | null;
+}
+
 /** An entity in the trash. */
 export interface TrashItem extends EntityRef {
   /** When it was deleted, in seconds since the Unix epoch, if that is known. */

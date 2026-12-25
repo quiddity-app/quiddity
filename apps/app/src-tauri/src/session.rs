@@ -362,6 +362,22 @@ impl Session {
         Ok(self.blobs()?.put(bytes).await?.to_string())
     }
 
+    /// Which of these files, by hash, aren't on this device (yet).
+    pub async fn lacking(&self, hashes: Vec<String>) -> Result<Vec<String>, Error> {
+        let blobs = self.blobs()?;
+        let mut lacking = Vec::new();
+        for hash in hashes {
+            let here = match hash.parse() {
+                Ok(hash) => blobs.has(hash).await?,
+                Err(_) => return Err(Error::NotAHash(hash)),
+            };
+            if !here {
+                lacking.push(hash);
+            }
+        }
+        Ok(lacking)
+    }
+
     /// The bytes with this hash, if this device has them (yet).
     pub async fn blob(&self, hash: &str) -> Result<Vec<u8>, Error> {
         let hash = hash.parse().map_err(|_| Error::NotAHash(hash.to_owned()))?;
@@ -1251,6 +1267,8 @@ mod tests {
 
         let absent = quiddity_node::blobs::Hash::new(b"absent").to_string();
         assert!(matches!(session.blob(&absent).await, Err(Error::Blob(_))));
+        let asked = vec![hash, absent.clone()];
+        assert_eq!(session.lacking(asked).await.unwrap(), [absent]);
         assert!(matches!(
             session.blob("not a hash").await,
             Err(Error::NotAHash(_))

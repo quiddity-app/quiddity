@@ -5,6 +5,7 @@
 	- **Audit log**, at `/audit/`: what the retained history says each node changed and to which entity. [[Audit log]]
 - Debugging
 	- **Sync**, at `/sync/`: the Sync section below.
+	- **Missing files**, at `/files/`: the files in the graph whose contents haven't reached this device, each with the page it is on and the device it was added on, which is the likeliest to have it: whether that is connected, or when it last saved. The list is looked at again every few seconds while anything is on it. [[Add a file]]
 	- **Consistency check**, at `/check/`: the consistency check below.
 - The graph
 	- Numbers, each with a hint when the label is hovered: blocks, entities (a merged duplicate is not one), journal pages, merged duplicates, files, links to entities, links to nowhere, blocks with an ambiguous link, orphans and virtual entities.

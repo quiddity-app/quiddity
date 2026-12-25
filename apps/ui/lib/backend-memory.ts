@@ -567,6 +567,9 @@ export const memoryBackend: Backend = {
     remote().kept.push(hash);
     return hash;
   },
+  async lackingBlobs(hashes) {
+    return hashes.filter((hash) => !files.has(hash));
+  },
   async getBlob(hash) {
     const bytes = files.get(hash);
     if (!bytes) {

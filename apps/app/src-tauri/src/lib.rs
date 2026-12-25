@@ -414,6 +414,13 @@ async fn get_blob(state: Shared<'_>, hash: String) -> Result<Response, Error> {
     Ok(Response::new(session.blob(&hash).await?))
 }
 
+/// Which of these files, by hash, aren't on this device yet.
+#[tauri::command]
+async fn lacking_blobs(state: Shared<'_>, hashes: Vec<String>) -> Result<Vec<String>, Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    session.lacking(hashes).await
+}
+
 /// The phone's contacts, as the commands and the companions share them.
 type PhoneContacts = contacts::Contacts<phone::ThisPhone>;
 
@@ -982,6 +989,7 @@ pub fn run() {
             allow_device,
             put_blob,
             get_blob,
+            lacking_blobs,
             commit_changes,
             set_entity_open,
             contacts_status,

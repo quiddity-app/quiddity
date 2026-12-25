@@ -33,6 +33,7 @@
     "allow-allow-device",
     "allow-put-blob",
     "allow-get-blob",
+    "allow-lacking-blobs",
     "allow-commit-changes",
     "allow-set-entity-open",
     "allow-contacts-status",

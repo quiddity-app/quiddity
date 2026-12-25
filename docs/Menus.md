@@ -1,6 +1,6 @@
 - The graph's name at the top of the left pane opens a menu to choose another graph or make one. [[Several graphs]]
 - The More menu is three dots to the right of the search button. [[The UI]]
-	- **Settings** opens the [[Settings page]], which leads to the rest of what is about the app rather than the graph: **Devices**, where another device is added ([[Add a device]]); **Graph counts**, **Virtual entities**, **Audit log**, **Sync** and **Consistency check** under Stats and Debugging ([[Stats and debug]]); **Check for Updates**; and **About**.
+	- **Settings** opens the [[Settings page]], which leads to the rest of what is about the app rather than the graph: **Devices**, where another device is added ([[Add a device]]); **Graph counts**, **Virtual entities**, **Audit log**, **Sync**, **Missing files** and **Consistency check** under Stats and Debugging ([[Stats and debug]]); **Check for Updates**; and **About**.
 	- **Trash** lists what has been deleted, to put back or delete for good. [[Trash]]
 	- **Show Page Graph** opens a [[Page graph]] in the right pane, and becomes **Hide Page Graph** while it is open. It is greyed out where there is no entity in the main pane.
 	- **Show Entity History** opens the [[Audit log]] for the entity in the main pane, in the right pane, and becomes **Hide Entity History** while it is open. It is greyed out where there is no entity in the main pane.
@@ -11,6 +11,6 @@
 	- **Quiddity ▸ About Quiddity** opens the [[About page]] rather than the system's own panel, which has room for a name and one licence but not for what Quiddity is built from. [[Licences]]
 	- **Quiddity ▸ Check for Updates…** is after About, and does what the More menu's does.
 	- **Quiddity ▸ Preferences…** (Cmd-,) opens the [[Settings page]], as a Mac user expects to find it there.
-	- **Go** is beside File, and goes to each entrypoint: the journals, [[All entities]], the [[Graph view]], Settings, [[Trash]], Devices, Graph Counts, Virtual Entities, Audit Log, Sync and Consistency Check. The sidebar's links and Go go to the same places.
+	- **Go** is beside File, and goes to each entrypoint: the journals, [[All entities]], the [[Graph view]], Settings, [[Trash]], Devices, Graph Counts, Virtual Entities, Audit Log, Sync, Missing Files and Consistency Check. The sidebar's links and Go go to the same places.
 	- The shell only tells the UI what was chosen, since the UI knows what is open and does the asking, the deleting and the going. The names are in `apps/app/src-tauri/src/menu.rs`, and a test there holds its paths to the UI's list of entrypoints.
 	- Not built: keyboard shortcuts for them. Cmd-Backspace would be the natural one for Delete Entity, but it means "delete to the start of the line" in a block being edited, and a menu's shortcut would take it.

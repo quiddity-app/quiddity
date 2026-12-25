@@ -5108,6 +5108,29 @@ fn a_blob_block_says_what_the_file_is() {
     assert_eq!(v.entity(&page).unwrap().flags, Vec::<String>::new());
 }
 
+/// Each file is listed with the page it is on and the device it was added on, if
+/// the graph lists that device, since that is where to look for one that isn't
+/// here.
+#[test]
+fn files_say_where_they_came_from() {
+    let (v, page, _) = page(&["not a file"]);
+    let block = v
+        .attach_blob(&page, HASH, "image/png", 12, Some("cat.png"))
+        .unwrap();
+    let files = v.files().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].block, block);
+    assert_eq!(files[0].entity.id, page);
+    assert_eq!(files[0].blob.name.as_deref(), Some("cat.png"));
+    assert_eq!(files[0].device, None, "nobody has claimed the node");
+
+    v.list_device("other", Timestamp::now()).unwrap();
+    v.list_device("laptop", Timestamp::now()).unwrap();
+    v.graph.claim_node(v.graph.node_id(), "laptop").unwrap();
+    let device = v.files().unwrap().remove(0).device.unwrap();
+    assert_eq!(device.id, "laptop");
+}
+
 /// A file with no name has none, and a block whose line can't be read is not
 /// a file: it says so on its chip.
 #[test]

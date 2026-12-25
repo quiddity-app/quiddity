@@ -27,7 +27,7 @@ pub struct EntityRef {
 
 /// A device that has recorded itself in the graph: one that holds it, or is
 /// let in to.
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInfo {
     /// Its endpoint ID, which another device needs to let it in.
@@ -485,6 +485,31 @@ pub struct BlobInfo {
 /// browser that runs out at about a thousand, which stops the whole replica.
 pub const MAX_DEPTH: usize = 100;
 
+impl From<quiddity_core::Asset> for BlobInfo {
+    fn from(asset: quiddity_core::Asset) -> Self {
+        Self {
+            hash: asset.hash,
+            mime: asset.mime,
+            size: asset.size,
+            name: asset.name,
+        }
+    }
+}
+
+/// A file in the graph and where it came from, for saying what isn't here.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileItem {
+    /// The block that is the file.
+    pub block: String,
+    /// The entity it is in.
+    pub entity: EntityRef,
+    pub blob: BlobInfo,
+    /// The device it was added on, if the graph lists it: the likeliest to have
+    /// it.
+    pub device: Option<DeviceInfo>,
+}
+
 /// Which of a block's children [`View::block_shown`] includes.
 #[derive(Debug, Clone, Copy)]
 enum Shown<'a> {
@@ -637,6 +662,26 @@ impl View {
                 rescued: item.origin == quiddity_core::Origin::Rescued,
             })
             .collect())
+    }
+
+    /// The files in the graph, in document order. One that is in several blocks
+    /// is listed for each.
+    pub fn files(&self) -> Result<Vec<FileItem>> {
+        let index = self.index()?;
+        let devices = self.devices();
+        index
+            .assets()
+            .filter_map(|(block, asset)| Some((block, index.entity_of(block)?, asset)))
+            .map(|(block, entity, asset)| {
+                let device = self.graph.device_of(block.node());
+                Ok(FileItem {
+                    block: block.to_string(),
+                    entity: self.entity_ref(index.canonical(entity))?,
+                    blob: asset.into(),
+                    device: device.and_then(|id| devices.iter().find(|d| d.id == id).cloned()),
+                })
+            })
+            .collect()
     }
 
     /// Every entity with what is needed to choose between them, in the order
@@ -1313,12 +1358,7 @@ impl View {
             .into_iter()
             .map(|child| self.block_shown(child, links, shown, below))
             .collect::<Result<_>>()?;
-        let blob = blob.and_then(std::result::Result::ok).map(|a| BlobInfo {
-            hash: a.hash,
-            mime: a.mime,
-            size: a.size,
-            name: a.name,
-        });
+        let blob = blob.and_then(std::result::Result::ok).map(BlobInfo::from);
         Ok(Block {
             id: id.to_string(),
             text,

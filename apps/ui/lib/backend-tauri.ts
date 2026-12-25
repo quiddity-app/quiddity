@@ -112,6 +112,9 @@ export const tauriBackend: Backend = {
   async putBlob(bytes) {
     return await invoke<string>('put_blob', bytes);
   },
+  async lackingBlobs(hashes) {
+    return await invoke<string[]>('lacking_blobs', { hashes });
+  },
   async getBlob(hash) {
     return new Uint8Array(await invoke<ArrayBuffer>('get_blob', { hash }));
   },
