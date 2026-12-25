@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! export/
-//!   quiddity.json        marks the directory as a Quiddity export
+//!   quiddity.json        marks a Quiddity export, and says what it is of
 //!   quiddity.toml        the graph's settings, if any are set
 //!   entities/Jane.md
 //!   entities/Jane 2.md   same name, different entity
@@ -23,14 +23,15 @@ use quiddity_syntax::{
 use tracing::{debug, instrument, trace, warn};
 
 use crate::logseq::{self, LinkedDays};
+use crate::manifest::{Held, Known, Manifest};
 use crate::merge::is_spent_duplicate;
 use crate::outline::{
-    Indent, Outline, PageTimes, export_entity, import_outline, import_outline_at, parse_outline,
+    Indent, Outline, PageTimes, export_entity, format_outline, import_outline, import_outline_at,
+    parse_outline,
 };
 use crate::{BlockId, Graph, Identity, Index, Result, Settings};
 
 pub const MANIFEST: &str = "quiddity.json";
-const MANIFEST_BODY: &str = "{\"format\": \"quiddity\", \"version\": 1}\n";
 /// The graph's settings: see [`Settings`].
 pub const SETTINGS: &str = "quiddity.toml";
 
@@ -105,9 +106,11 @@ fn empty_dir(dir: &Path) -> io::Result<()> {
 fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
     // The manifest goes first, so that a crash never leaves a directory with
     // things in it and no marker: a caller that replaces earlier exports
-    // (`serve --export`) would take it for somebody else's and refuse it.
+    // (`serve --export`) would take it for somebody else's and refuse it. It
+    // is written again at the end, when which file is which is known.
+    let mut manifest = Manifest::of(graph);
     fs::create_dir_all(dir)?;
-    fs::write(dir.join(MANIFEST), MANIFEST_BODY)?;
+    fs::write(dir.join(MANIFEST), manifest.to_json())?;
     fs::create_dir_all(dir.join("entities"))?;
     fs::create_dir_all(dir.join("journals"))?;
     let settings = graph.settings();
@@ -141,9 +144,11 @@ fn write_export(graph: &Graph, dir: &Path, limit_path: bool) -> Result<usize> {
         };
         let path = unique_path(&dir.join(sub), &stem, &mut used);
         trace!(path = %path.display(), "exporting");
+        manifest.add(path.strip_prefix(dir).unwrap_or(&path), entity);
         fs::write(path, export_entity(graph, entity)?)?;
         written += 1;
     }
+    fs::write(dir.join(MANIFEST), manifest.to_json())?;
     debug!(entities = written, "exported");
     Ok(written)
 }
@@ -156,6 +161,13 @@ pub struct ImportedDir {
     /// The symbolic links that weren't followed, whether or not there was
     /// anything to import at the other end.
     pub links: Vec<PathBuf>,
+    /// How many files the graph already had the entity of, as they have it.
+    pub present: usize,
+    /// The files whose entity is in the graph and isn't as they have it, by
+    /// path within the export. They were left out, and the graph as it was.
+    pub differing: Vec<PathBuf>,
+    /// The files whose entity is in the graph's trash, likewise left out.
+    pub trashed: Vec<PathBuf>,
 }
 
 /// Imports every Markdown file under `dir` as an entity. Files in a
@@ -177,6 +189,12 @@ pub struct ImportedDir {
 /// journal that is linked to that way gets the Logseq form as an `alias`, and
 /// one that is linked to but has no file (Logseq makes a day's file only once
 /// something is written on it) is made, so that the link has somewhere to go.
+///
+/// An entity of Quiddity's own export that the graph already has is not made
+/// again: see [`ImportedDir`]. Which one a file is comes from the IDs in the
+/// export's manifest, if it was made from this graph, and otherwise from its
+/// being the same to the letter. So importing an export into the graph it came
+/// from brings back what has gone, and changes nothing that is still there.
 ///
 /// Symbolic links are not followed, and are in what it returns.
 pub fn import_dir(graph: &Graph, dir: &Path) -> Result<ImportedDir> {
@@ -236,6 +254,13 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     } else {
         LinkedDays::new()
     };
+    // Of the graph as it was, so that an export with two pages alike makes two.
+    let mut known = if logseq {
+        Known::default()
+    } else {
+        Known::of(graph, &Manifest::read(&dir.join(MANIFEST)))?
+    };
+    let mut done = ImportedDir::default();
     let mut ids = Vec::new();
     let mut ancestors = Vec::new();
     let mut journalled = HashSet::new();
@@ -282,11 +307,23 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
             }
             outline.title = Some(name);
         }
-        let at = path
-            .strip_prefix(dir)
-            .ok()
-            .and_then(|p| times.get(p))
-            .copied();
+        let within = path.strip_prefix(dir).unwrap_or(&path);
+        match known.find(within, &format_outline(&outline)) {
+            Held::No => {}
+            Held::Same => {
+                done.present += 1;
+                continue;
+            }
+            Held::Different => {
+                done.differing.push(within.to_owned());
+                continue;
+            }
+            Held::Trashed => {
+                done.trashed.push(within.to_owned());
+                continue;
+            }
+        }
+        let at = times.get(within).copied();
         ids.push(import_outline_at(graph, &outline, &stem, at)?);
     }
     for (date, names) in linked.iter().filter(|(d, _)| !journalled.contains(*d)) {
@@ -313,6 +350,7 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     Ok(ImportedDir {
         entities: ids,
         links,
+        ..done
     })
 }
 
@@ -832,6 +870,7 @@ mod tests {
         let ImportedDir {
             entities: ids,
             links,
+            ..
         } = import_dir(&graph, &dir).unwrap();
         assert_eq!(ids.len(), 2);
         assert_eq!(

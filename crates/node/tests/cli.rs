@@ -988,3 +988,41 @@ fn import_names_what_it_left() {
         )
     );
 }
+
+/// Importing an export into the graph it came from brings back what has gone,
+/// says what it left, and with `--dry-run` only says.
+#[test]
+fn import_restores_what_a_graph_has_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [graph, md, more, out] = ["graph", "md", "more", "out"].map(|d| tmp.path().join(d));
+    fs::create_dir_all(&md).unwrap();
+    fs::write(md.join("Jane.md"), "- Hello\n").unwrap();
+    run(node(&graph).arg("init"));
+    run(node(&graph).arg("import").arg(&md));
+    run(node(&graph).arg("export").arg(&out));
+    assert_eq!(
+        run(node(&graph).arg("import").arg(&out)),
+        "imported 0 entities\n1 were here already"
+    );
+
+    // One more file, as if its page had gone, and one that has changed.
+    fs::write(out.join("entities/Lost.md"), "title:: Lost\n\n- Found\n").unwrap();
+    fs::write(out.join("entities/Jane.md"), "title:: Jane\n\n- Bye\n").unwrap();
+    let left = "left entities/Jane.md: the graph's own is different";
+    for _ in 0..2 {
+        assert_eq!(
+            run(node(&graph).arg("import").arg("--dry-run").arg(&out)),
+            format!("would add Lost\nwould import 1 entities\n{left}")
+        );
+    }
+    assert_eq!(
+        run(node(&graph).arg("import").arg(&out)),
+        format!("imported 1 entities\n{left}")
+    );
+    run(node(&graph).arg("export").arg(&more));
+    assert_eq!(
+        fs::read_to_string(more.join("entities/Jane.md")).unwrap(),
+        "title:: Jane\n\n- Hello\n"
+    );
+    assert!(more.join("entities/Lost.md").is_file());
+}
