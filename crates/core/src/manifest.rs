@@ -12,7 +12,7 @@ use quiddity_identity::GraphId;
 use serde::{Deserialize, Serialize};
 
 use crate::merge::is_spent_duplicate;
-use crate::outline::export_entity;
+use crate::outline::{Indent, export_entity, format_outline, parse_outline};
 use crate::{BlockId, Graph, Index, Result};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -81,6 +81,15 @@ pub(crate) enum Held {
     Trashed,
 }
 
+/// An entity as [`Known::find`] is given it: written as an export has it, then
+/// read and written again. A properties block with a line of prose in it is
+/// exported at the head of the page and read as an ordinary first block, which
+/// makes the same graph but isn't written the same way.
+fn as_imported(graph: &Graph, entity: BlockId) -> Result<String> {
+    let exported = export_entity(graph, entity)?;
+    Ok(format_outline(&parse_outline(&exported, Indent::Tabs)))
+}
+
 /// What a graph had before an import.
 #[derive(Debug, Default)]
 pub(crate) struct Known {
@@ -103,7 +112,7 @@ impl Known {
                 if graph.is_trashed(id) {
                     known.named.insert(file.clone(), None);
                 } else if graph.contains(id) {
-                    let text = export_entity(graph, id)?;
+                    let text = as_imported(graph, id)?;
                     known.named.insert(file.clone(), Some(text));
                     claimed.insert(id);
                 }
@@ -112,10 +121,7 @@ impl Known {
         let index = Index::build(graph)?;
         for entity in graph.roots() {
             if !claimed.contains(&entity) && !is_spent_duplicate(graph, &index, entity)? {
-                *known
-                    .others
-                    .entry(export_entity(graph, entity)?)
-                    .or_default() += 1;
+                *known.others.entry(as_imported(graph, entity)?).or_default() += 1;
             }
         }
         Ok(known)

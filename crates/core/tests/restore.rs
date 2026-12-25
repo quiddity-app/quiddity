@@ -104,6 +104,25 @@ fn what_has_gone_comes_back_and_the_rest_is_left() {
     assert_eq!(graph.children(changed).len(), 2, "as it was");
 }
 
+/// It is exported at the head of the page, where only properties are read as a
+/// properties block, and that alone doesn't make it another page.
+#[test]
+fn prose_among_the_properties_is_not_a_difference() {
+    let graph = Graph::new_as(NodeId::new(1));
+    let page = graph.create_entity("Page", &[]).unwrap();
+    graph
+        .create_block(Some(page), None, "#tag\nand prose")
+        .unwrap();
+    graph.commit();
+    let dir = export(&graph);
+    let copy = Graph::new();
+    import(&copy, dir.path());
+    for graph in [&graph, &copy] {
+        assert_eq!(import(graph, dir.path()).present, 1);
+        assert_eq!(graph.roots().len(), 1);
+    }
+}
+
 /// What another graph has under an ID is not the page that ID was here.
 #[test]
 fn ids_mean_nothing_in_another_graph() {
