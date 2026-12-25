@@ -37,6 +37,9 @@ tracing-subscriber = "0.3"
 # The updater replaces the running binary, which neither Android nor iOS lets
 # an app do: they update through a store, or by installing the new APK.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# 2.5.5 is the first to hold on until the process is about to end, after the
+# last save, so that one started meanwhile never finds the graph still open.
+tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2"
 
 # The calls the Android plugins make (`src/android.rs`), and the plugins themselves.
