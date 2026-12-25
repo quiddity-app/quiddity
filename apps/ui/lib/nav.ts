@@ -208,6 +208,14 @@ export const entrypoints: readonly AppPage[] = [
     purpose: 'How this device stands with the others, and the network log.',
   },
   {
+    title: 'Missing files',
+    href: '/files/',
+    in: 'debugging',
+    needs: 'files',
+    purpose:
+      'The files in the graph that aren’t on this device yet, and which device each came from.',
+  },
+  {
     title: 'Consistency check',
     href: '/check/',
     in: 'debugging',

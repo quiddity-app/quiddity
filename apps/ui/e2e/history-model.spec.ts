@@ -91,6 +91,7 @@ test('every page of the app is a place, not only the sidebar ones', () => {
     '/audit/',
     '/sync/',
     '/check/',
+    '/files/',
     '/about/',
   ]) {
     expect(placeAt(path, '')).toEqual({ path, main: null });

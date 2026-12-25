@@ -16,7 +16,7 @@ test('what needs a capability is offered only where there is one', () => {
   expect(titles(new Set(['files']))).toEqual(['anywhere', 'files']);
 });
 
-test('a published site offers nothing of who edited it', async () => {
+test('a published site offers nothing of who edited it, nor files', async () => {
   const capabilities = await staticBackend.capabilities();
   const titles = [...pages, ...panes].map((t) => t.title);
   const there = new Set(
@@ -24,6 +24,7 @@ test('a published site offers nothing of who edited it', async () => {
   );
   expect(titles.filter((t) => !there.has(t))).toEqual([
     'Audit log',
+    'Missing files',
     'Entity History',
   ]);
 });

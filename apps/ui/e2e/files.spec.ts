@@ -218,3 +218,60 @@ test("a file another device has says it isn't here yet, and arrives when asked f
     article(page).getByRole('link', { name: 'Download far.txt' }).first(),
   ).toBeVisible();
 });
+
+test('Missing files lists what isn’t on this device, until it arrives', async ({
+  page,
+}) => {
+  await openEntity(page, 'Reading list');
+  const file = text('far.txt', 'from afar');
+  await heading(page).dispatchEvent('drop', {
+    dataTransfer: await transfer(page, [text('here.txt', 'here')]),
+  });
+  await expect(
+    article(page).getByRole('link', { name: 'Download here.txt' }),
+  ).toBeVisible();
+  await page.evaluate(
+    async ({ data, id }) => {
+      const bytes = Uint8Array.from(atob(data), (c) => c.codePointAt(0)!);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const hash = [...new Uint8Array(digest)]
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      window.__quiddityRemote!.createBlob(
+        id,
+        'far.txt',
+        hash,
+        'text/plain',
+        bytes.length,
+      );
+    },
+    { data: file.data, id: openId(page) },
+  );
+
+  const goTo = async (link: string) => {
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    await page.locator('main').getByRole('link', { name: link }).click();
+  };
+  await goTo('Missing files');
+  const row = page.locator('main').getByRole('listitem');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('far.txt (9 bytes) in Reading list');
+  await expect(row).toContainText(
+    'Added on a device that isn’t listed any more',
+  );
+
+  // The same bytes, added here, are the file.
+  await row.getByRole('link', { name: 'Reading list' }).click();
+  await expect(heading(page)).toHaveText('Reading list');
+  await heading(page).dispatchEvent('drop', {
+    dataTransfer: await transfer(page, [file]),
+  });
+  await expect(
+    article(page).getByRole('link', { name: 'Download far.txt' }).last(),
+  ).toBeVisible();
+  await goTo('Missing files');
+  await expect(
+    page.getByText('Every file in the graph is on this device.'),
+  ).toBeVisible();
+});

@@ -46,6 +46,7 @@ import type {
   CommitChanges,
   EntityHistoryLog,
   Summary,
+  FileItem,
   TrashItem,
   TitleHit,
 } from './model';
@@ -107,6 +108,8 @@ export interface Backend {
   /** The bytes with this hash (`files`). Rejects if this device doesn't have them (yet):
    * another device may have them, and they arrive when it is reached. */
   getBlob?(hash: string): Promise<Uint8Array>;
+  /** Which of these files, by hash, this device doesn't have yet (`files`). */
+  lackingBlobs?(hashes: readonly string[]): Promise<string[]>;
   /** What a commit changed, read from the blobs the shell keeps for it, so
    * it works where compaction has dropped the changes themselves. Rejects
    * with the reason if this device doesn't have them (yet)
@@ -306,6 +309,8 @@ export class Graph {
     this.read<EntityRef[]>('entities', () => this.replica.entities());
   summaries = () =>
     this.read<Summary[]>('summaries', () => this.replica.summaries());
+  /** The files in the graph, whether or not their bytes are on this device. */
+  files = () => this.read<FileItem[]>('files', () => this.replica.files());
   /** What is in the trash, the latest deleted first. */
   trash = () => this.read<TrashItem[]>('trash', () => this.replica.trash());
   /** What in the rest of the graph depends on these entities. */
@@ -606,6 +611,11 @@ export class Graph {
         file.name || undefined,
       ),
     );
+  }
+
+  /** Which of these files, by hash, this device doesn't have yet. */
+  lackingFiles(hashes: readonly string[]): Promise<string[]> {
+    return this.backend.lackingBlobs!(hashes);
   }
 
   /** The bytes of a file the graph names. Rejects with the reason if this

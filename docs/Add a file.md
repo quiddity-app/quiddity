@@ -6,7 +6,7 @@
 	- Only the app keeps files. The published site and the made-up graph in a browser say so rather than pretending.
 - Looking at one
 	- An image is shown in its block, and a PDF has a button that opens it there. [[PDFs]] Every file has a download link, with its size and type beside it. The type shown is the graph's, but the bytes keep it only if it is one the app can handle cleanly and safely: PNG, JPEG, GIF, WebP, AVIF and PDF. Anything else is served as opaque bytes, SVG and HTML included, since a type from a synced graph can't be trusted and those could run script as the app. Click the block's edge to edit it: what you type after the first line is the file's caption.
-	- A file you have been told of by another device may not have arrived yet. The page says so, and Try again looks for it once more; it comes by itself when a device that has it is reachable. [[Blob transfer]]
+	- A file you have been told of by another device may not have arrived yet. The page says so, and Try again looks for it once more; it comes by itself when a device that has it is reachable. **Missing files**, in Settings, lists every one still to come and the device each was added on. [[Blob transfer]] [[Stats and debug]]
 - What is in the graph
 	- The block's first line is `##blob(hash, type, size, name)`: the file's hash, type, size and name. It isn't for typing, and the block shows the file in its place. [[Built-in properties]]
 	- A file is a block of the page, not an entity: it has no page, isn't in All entities and can't be linked to by name. It can have children, like any block. [[Block]]

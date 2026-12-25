@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "decline_graph",
     "put_blob",
     "get_blob",
+    "lacking_blobs",
     "commit_changes",
     "set_entity_open",
     "contacts_status",

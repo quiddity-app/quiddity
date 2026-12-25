@@ -51,7 +51,7 @@ test('Settings links to About, Devices, and a page for each stat and debugging t
   for (const [section, links] of [
     ['The app', ['Devices', 'About']],
     ['Stats', ['Graph counts', 'Virtual entities', 'Audit log']],
-    ['Debugging', ['Sync', 'Consistency check']],
+    ['Debugging', ['Sync', 'Missing files', 'Consistency check']],
   ] as const) {
     const region = main.getByRole('region', { name: section, exact: true });
     for (const link of links) {
@@ -67,6 +67,7 @@ test('Settings links to About, Devices, and a page for each stat and debugging t
     ['Virtual entities', 'Virtual entities'],
     ['Audit log', 'Audit log'],
     ['Sync', 'Sync'],
+    ['Missing files', 'Missing files'],
     ['Consistency check', 'Consistency check'],
   ]) {
     await main.getByRole('link', { name: link, exact: true }).click();
