@@ -42,9 +42,9 @@ alias:: text format
 - Importing
 	- With `quiddity.json` present, indentation is read strictly, and the round trip is exact. It is tested that way.
 	- Without it, as for a Logseq graph or these pages, indentation is judged by width, fenced code is respected, and `logseq/` and hidden directories are skipped.
-	- Symbolic links are never followed, to files or to directories, so importing someone else's directory can't read files outside it. That includes `assets/` and `quiddity.json` being links. `quiddity-node import` ends by naming each one it left, and each file in `assets/` that isn't named for its hash.
+	- Symbolic links are never followed, to files or to directories, so importing someone else's directory can't read files outside it. That includes `assets/` and `quiddity.json` being links. `quiddity-node import` ends by naming each one it left, and each file in `assets/` that it didn't keep.
 	- A `quiddity.toml` at the top sets the graph's settings, with or without `quiddity.json`. [[Graph settings]]
-	- Files in `assets/` are kept if they are named for the hash of what is in them, with any extension or none. Others are left alone and counted: a [[Logseq]] graph's `assets/` is full of pictures that nothing here refers to by hash, and a file that doesn't match its name is damaged or not ours. Importing them again changes nothing.
+	- Files in `assets/` are kept if they are named for the hash of what is in them, with any extension or none. In a Logseq graph, so are those that a page links to, and the links are changed to show them. [[Logseq]] Others are left alone and named: a file that doesn't match its name is damaged or not ours. Importing them again changes nothing.
 	- Files in `journals/` named `2026-10-25.md` or `2026_10_25.md` become journals. [[Journal]]
 	- In a Logseq graph, a link to a day written as Logseq writes it (`[[10th November 2026]]`) finds that day's journal, which is given the alias, and made if there was no file for it. [[Logseq]]
 	- A file with no `title::` is named for the file. In a Logseq graph, `___` in the file name is a `/`, `%XX` is the character it encodes (`What%3F` is `What?`), and a name with a `/` is a namespace: the page gets a `parent` to the page above it. [[Logseq]]

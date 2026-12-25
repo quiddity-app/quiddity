@@ -16,6 +16,15 @@ type:: prior art
 	- Logseq separates the values of `alias` and `tags` with commas, which mean nothing on a property line here. So the import writes a page's `alias:: Mine, Other` as `alias:: [Mine, Other]`, and its `tags:: a, #b` as `##tag:: [a, b]`, since that is what a page's tags are here. [[alias]] [[tags]]
 	- A comma in a link or in quotes separates nothing, and a value whose brackets don't balance is left as written. So is every other property: `place:: Leith, Edinburgh` is one value. Several links, as in `type:: [[person]], [[employee]]`, are read as links without being rewritten.
 	- Only an import without `quiddity.json` does this.
+- Files
+	- Logseq keeps pictures and documents in `assets/`, and shows one with a link to its path, `![cat.png](../assets/cat.png)`. A file is a [[Block]] here, so the import keeps the files that are linked to and changes the links. [[Binaries]]
+		- A block whose first line is only the link becomes the file. The link's text is its name, if it reads as one, and otherwise its caption.
+		- A link among other words becomes a link to a block, `[the cat](((id)))`, and the file is put under the block it is in. The same file linked to from several places is one block. [[Block references]]
+		- The size Logseq writes after a picture, `{:height 100, :width 200}`, is dropped.
+	- **For a graph imported before this**, `quiddity-node -g ~/graph import-files ~/logseq` brings in the files and changes the links, and leaves the pages alone otherwise. `--dry-run` lists what it would bring. Doing it again does only what is left. The node must not be serving while it runs, and do it on one device: two would each make a block for every file.
+	- Both name what they left: a link with no file, a file nothing links to, and one too large to keep (about a gigabyte).
+	- Not read: a link in a page's properties or in code, and the other ways Logseq has to show a file, such as `{{video ../assets/cat.mp4}}` and HTML. A file only linked to like that is among those left.
+	- Only an import without `quiddity.json` does this.
 - Namespaces
 	- Logseq makes `Places/Scotland` a child of `Places`, and writes the slash as `___` in the file name (`Places___Scotland.md`) unless the file has a `title::`. The import reads `___` back as `/`.
 	- Each namespaced page gets a `parent` property naming the page above it, so `Places/Scotland/Edinburgh` has `parent:: [[Places/Scotland]]`. A namespace with no page of its own is made, as Logseq does. A page that already writes a `parent` keeps it.

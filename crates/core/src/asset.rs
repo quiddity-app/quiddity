@@ -15,6 +15,34 @@ use crate::{BlockId, Graph, Result as GraphResult};
 /// The `##` property that makes a block a blob.
 pub const KEY: &str = "blob";
 
+/// The extensions of common types of file, each type's usual one first.
+const TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("svg", "image/svg+xml"),
+    ("heic", "image/heic"),
+    ("bmp", "image/bmp"),
+    ("pdf", "application/pdf"),
+    ("epub", "application/epub+zip"),
+    ("zip", "application/zip"),
+    ("json", "application/json"),
+    ("txt", "text/plain"),
+    ("md", "text/markdown"),
+    ("csv", "text/csv"),
+    ("html", "text/html"),
+    ("mp3", "audio/mpeg"),
+    ("m4a", "audio/mp4"),
+    ("wav", "audio/wav"),
+    ("ogg", "audio/ogg"),
+    ("mp4", "video/mp4"),
+    ("mov", "video/quicktime"),
+    ("webm", "video/webm"),
+];
+
 /// What the graph says about a binary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
@@ -83,6 +111,21 @@ impl Asset {
         format!("{}.{}", self.hash, self.extension())
     }
 
+    /// The MIME type a file called `name` most likely has, going by its
+    /// extension: `application/octet-stream` if that says nothing.
+    #[must_use]
+    pub fn type_of(name: &str) -> &'static str {
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        TYPES
+            .iter()
+            .find(|(e, _)| *e == extension)
+            .map_or("application/octet-stream", |(_, mime)| mime)
+    }
+
     fn extension(&self) -> String {
         let named = self
             .name
@@ -92,20 +135,8 @@ impl Asset {
             .map(str::to_ascii_lowercase)
             .filter(|e| (1..=8).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()));
         named.unwrap_or_else(|| {
-            let known = match self.mime.as_str() {
-                "image/png" => "png",
-                "image/jpeg" => "jpg",
-                "image/gif" => "gif",
-                "image/webp" => "webp",
-                "image/avif" => "avif",
-                "image/svg+xml" => "svg",
-                "application/pdf" => "pdf",
-                "application/json" => "json",
-                "text/plain" => "txt",
-                "text/markdown" => "md",
-                _ => "bin",
-            };
-            known.to_owned()
+            let known = TYPES.iter().find(|(_, mime)| *mime == self.mime);
+            known.map_or("bin", |(extension, _)| extension).to_owned()
         })
     }
 

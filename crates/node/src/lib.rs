@@ -20,6 +20,7 @@ pub mod gc;
 pub mod history_blobs;
 pub mod keyring;
 mod link_new;
+pub mod logseq;
 pub mod mcp;
 pub mod picks;
 pub mod places;

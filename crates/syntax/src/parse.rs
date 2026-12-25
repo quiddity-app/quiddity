@@ -516,7 +516,7 @@ fn follows_property(block: &Block, pos: usize) -> bool {
 
 /// Moves the fence state past `line`, and says whether the line is part of a
 /// fence: its opening line, what is inside, or its closing line.
-fn advance_fence(fence: &mut Option<(char, usize)>, line: &str) -> bool {
+pub(crate) fn advance_fence(fence: &mut Option<(char, usize)>, line: &str) -> bool {
     match (fence_marker(line), *fence) {
         (Some((c, n, _)), None) => *fence = Some((c, n)),
         (Some((c, n, true)), Some((open, len))) if c == open && n >= len => *fence = None,
@@ -545,7 +545,7 @@ fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
     (n >= 3 && !closes_itself).then(|| (c, n, rest.trim().is_empty()))
 }
 
-fn skip_code_span(sc: &mut Scanner<'_>) {
+pub(crate) fn skip_code_span(sc: &mut Scanner<'_>) {
     let rest = sc.rest();
     let run = rest.len() - rest.trim_start_matches('`').len();
     let (fence, after) = rest.split_at(run);
