@@ -83,6 +83,11 @@ export const tauriBackend: Backend = {
   async deviceId() {
     return await invoke<string>('device_id');
   },
+  async answerOffer(device, answer) {
+    await invoke(answer === 'accept' ? 'accept_graph' : 'decline_graph', {
+      device,
+    });
+  },
   async allowDevice(device) {
     await invoke('allow_device', { device });
   },

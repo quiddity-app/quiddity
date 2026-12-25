@@ -381,6 +381,23 @@ async fn allow_device(state: Shared<'_>, device: String) -> Result<(), Error> {
     state.lock().expect("session lock poisoned").allow(&device)
 }
 
+/// Takes the graph that another device has offered this one, which has none.
+#[tauri::command]
+async fn accept_graph(state: Shared<'_>, device: String) -> Result<(), Error> {
+    let session = state.lock().expect("session lock poisoned");
+    session.peer().accept_graph(&device);
+    Ok(())
+}
+
+/// Turns down the graph that another device has offered this one, and stops
+/// letting that device in.
+#[tauri::command]
+async fn decline_graph(state: Shared<'_>, device: String) -> Result<(), Error> {
+    let session = state.lock().expect("session lock poisoned");
+    session.peer().decline_graph(&device);
+    Ok(())
+}
+
 /// Whether the UI has an entity open, which is what Delete Entity in the File
 /// menu needs. There is no such menu on other systems, and it then does nothing.
 #[tauri::command]
@@ -980,6 +997,8 @@ pub fn run() {
             network_changed,
             device_id,
             allow_device,
+            accept_graph,
+            decline_graph,
             put_blob,
             get_blob,
             commit_changes,

@@ -48,6 +48,9 @@ pub struct SyncDetails {
     /// Devices that refused to sync, or were refused, since they last
     /// connected: see `Refusal` in `quiddity_node`.
     pub refused: Vec<Refused>,
+    /// Graphs that devices have sent, on a device that has none, waiting for a
+    /// person to say whether to take one.
+    pub offers: Vec<Offer>,
     /// This device's own ID, which the others must list.
     pub device: String,
     /// What the network has lately done, oldest first: for working out why
@@ -64,6 +67,18 @@ pub struct Event {
     pub level: &'static str,
     pub device: Option<String>,
     pub message: String,
+}
+
+/// A graph that a device has offered this one, which has none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    /// The device that sent it.
+    pub device: String,
+    /// The graph's ID as it is written, or null for one that has none.
+    pub graph: Option<String>,
+    pub pages: usize,
+    /// What the graph's devices are called, for those that have a name.
+    pub names: Vec<String>,
 }
 
 /// A device that refused to sync with this one, or that this one refused.
@@ -242,6 +257,8 @@ impl Session {
         let picks = Arc::new(Picks::open(&store, device.as_str()));
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), device);
         peer.set_picks(Arc::clone(&picks));
+        // A person is here to ask.
+        peer.ask_before_joining();
         Ok(Self {
             picks,
             store: store.with_contents(quiddity_node::store::Contents::Kept),
@@ -550,6 +567,16 @@ impl Session {
                     reason: r.reason.as_str(),
                 })
                 .collect(),
+            offers: details
+                .offers
+                .into_iter()
+                .map(|o| Offer {
+                    device: o.device,
+                    graph: o.graph.map(|id| id.to_string()),
+                    pages: o.pages,
+                    names: o.names,
+                })
+                .collect(),
             device: self.peer.device().to_owned(),
             log: self
                 .peer
@@ -801,6 +828,46 @@ mod tests {
         })
         .await;
         (server, guest, connection)
+    }
+
+    /// A session with no graph is told which it is being sent, and has it once
+    /// it says so.
+    #[tokio::test]
+    async fn a_joining_session_says_what_it_is_offered_before_it_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("graph");
+        let session = Session::create(&path, keys(&path), true).unwrap();
+        let server = quiddity_node::serve(session.peer(), session.store().key().unwrap(), local())
+            .await
+            .unwrap();
+        let key = iroh::SecretKey::generate();
+        let device = key.public().to_string();
+        let home = Peer::new(Graph::new(), Allowed::Any, device.clone());
+        home.graph().create_entity("Notes", &[]).unwrap();
+        home.graph().commit();
+        let endpoint = quiddity_node::bind(key, local()).await.unwrap();
+        let addr = EndpointAddr::new(server.endpoint().id())
+            .with_ip_addr(server.endpoint().bound_sockets()[0]);
+        session.allow(&device).unwrap();
+        let (peer, connect_to) = (home.clone(), endpoint.clone());
+        let connection = tokio::spawn(async move {
+            drop(peer.connect(&connect_to, addr, None).await);
+        });
+
+        let offers = || session.sync_details().offers;
+        wait_for("the offer", || !offers().is_empty()).await;
+        let offer = Offer {
+            device: device.clone(),
+            graph: home.graph().graph_id().map(|id| id.to_string()),
+            pages: 1,
+            names: Vec::new(),
+        };
+        assert_eq!(offers(), [offer]);
+        assert!(session.joining());
+        session.peer().accept_graph(&device);
+        wait_for("the graph", || !session.joining()).await;
+        connection.abort();
+        server.shutdown().await.unwrap();
     }
 
     /// What the UI pushes reaches a device that has been let in, as it

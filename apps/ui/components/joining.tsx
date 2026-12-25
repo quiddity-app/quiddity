@@ -6,10 +6,13 @@ import { Region, Skeleton } from './boundary';
 import { Add, ThisDevice } from './devices';
 import { NetworkLog } from './network-log';
 import { states } from './sync-indicator';
-import { ErrorLine, pageTitle, sectionTitle } from './ui';
+import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
+
+import type { GraphOffer } from '@/lib/model';
 
 import { chooseBackend } from '@/lib/backend';
-import { useGraph, useRead } from '@/lib/use-graph';
+import { shortId } from '@/lib/device-id';
+import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
 
 /** What the device is doing while it waits, from the sync details. */
 function Progress() {
@@ -40,6 +43,85 @@ function Progress() {
   );
 }
 
+/** A graph that a device has sent, and whether to take it. */
+function Offered({ offer }: Readonly<{ offer: GraphOffer }>) {
+  const graph = useGraph();
+  const [answered, setAnswered] = useState(false);
+  const answer = (which: 'accept' | 'decline') => {
+    setAnswered(true);
+    graph.answerOffer(offer.device, which).catch(() => {
+      setAnswered(false);
+    });
+  };
+  const id = offer.graph;
+  return (
+    <li>
+      <p className="mb-2">
+        Device{' '}
+        <code className="font-mono text-sm">{shortId(offer.device)}</code> has
+        sent a graph of{' '}
+        {offer.pages === 1 ? '1 page' : `${offer.pages.toLocaleString()} pages`}
+        {offer.names.length === 0
+          ? '.'
+          : `, kept on ${new Intl.ListFormat().format(offer.names)}.`}
+      </p>
+      <p className="mb-2">
+        {id === null ? (
+          'It was made before graphs had IDs, so there is none to check.'
+        ) : (
+          <>
+            Its ID, which that device shows on its Devices page, is{' '}
+            <code className="break-all font-mono text-sm">{id}</code>
+          </>
+        )}
+      </p>
+      <p className="flex flex-wrap gap-3">
+        <Button
+          disabled={answered}
+          onClick={() => {
+            answer('accept');
+          }}
+        >
+          Join this graph
+        </Button>
+        <Button
+          disabled={answered}
+          onClick={() => {
+            answer('decline');
+          }}
+        >
+          Don’t join
+        </Button>
+      </p>
+    </li>
+  );
+}
+
+/** What there is to join, once a device that has a graph is connected. */
+function Offers() {
+  const offers = useSyncDetails()?.offers ?? [];
+  return (
+    <div aria-live="polite">
+      {offers.length === 0 ? null : (
+        <section aria-labelledby="joining-offers" className="mb-8">
+          <h2 id="joining-offers" className={sectionTitle}>
+            Is this your graph?
+          </h2>
+          <p className="mb-2">
+            Nothing has been added to this device yet. Once it has joined a
+            graph it can’t join another in its place.
+          </p>
+          <ul className="space-y-4">
+            {offers.map((offer) => (
+              <Offered key={offer.device} offer={offer} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** The screen itself, which goes when a graph arrives. */
 function Waiting() {
   const blank = useRead((g) => g.isBlank());
@@ -59,13 +141,14 @@ function Waiting() {
         </h1>
         <p className="mb-6">
           This device has no graph yet. It will take one from another device
-          that has it, once the two are let in to each other. This goes when the
-          graph arrives.
+          that has it, once the two are let in to each other and you have said
+          that it is the right one. This goes when the graph arrives.
         </p>
         <Region
           pending={<Skeleton className="h-4 w-1/2" />}
           failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
         >
+          <Offers />
           <ThisDevice />
           <Add />
           <Progress />

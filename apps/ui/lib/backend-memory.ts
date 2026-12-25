@@ -494,6 +494,9 @@ export const memoryBackend: Backend = {
   async deviceId() {
     return 'f00d'.repeat(16);
   },
+  async answerOffer(device, answer) {
+    remote().graphRequests.push(`${answer}:${device}`);
+  },
   async allowDevice(device) {
     remote().allowed.push(device);
   },
@@ -540,6 +543,7 @@ export const memoryBackend: Backend = {
         log: [],
         saveProblem: null,
         refused: [],
+        offers: [],
         ...details,
       });
     };
