@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a332e04adab328dad7f848a00080d9424a93022da40a8a88691e3d073c077ab1 # shrinks to ops = [Create { parent: None, at: Index(0), text: "" }, Create { parent: None, at: Index(0), text: "" }, Create { parent: None, at: Index(0), text: "" }, Create { parent: Some(Index(0)), at: Index(0), text: "" }, SetText { block: Index(4611686018427387904), text: "#a\na" }]
