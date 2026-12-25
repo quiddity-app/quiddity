@@ -37,11 +37,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use events::{Events, Level};
-use history_blobs::Claim;
 pub use history_blobs::{
     BlockChange, ChangeReport, CommitChanges, CommitChangesError, CommitChangesReport,
     EntityContent, Written, commit_changes,
 };
+use history_blobs::{Claim, Held};
 use iroh::endpoint::{
     Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError, presets,
 };
@@ -1214,8 +1214,6 @@ impl Peer {
     /// it is fetched when it is opened: see [`Peer::commit_changes`].
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
         let mut wanted = BTreeSet::new();
-        let mut unreadable = Vec::new();
-        let mut read = Vec::new();
         if let Ok(index) = Index::build(self.graph()) {
             wanted.extend(
                 index
@@ -1229,52 +1227,31 @@ impl Peer {
         } else {
             Vec::new()
         };
+        let mut missing = BTreeSet::new();
+        for hash in wanted {
+            // What couldn't be looked for isn't asked for.
+            if matches!(blobs.has(hash).await, Ok(false)) {
+                missing.insert(hash);
+            }
+        }
         // A fetched manifest names the chunks to request on the next pass.
         for digest in commits.into_iter().filter_map(|c| c.content) {
-            let manifest = history_blobs::hash_of(digest);
-            // Reading one costs a good deal in a big graph, and this is asked
-            // at every change, so one found whole isn't read again.
-            if blobs.whole_manifests().contains(&manifest) {
-                continue;
-            }
-            wanted.insert(manifest);
-            match blobs.get(manifest).await {
-                Ok(bytes) => {
-                    if let Ok(entries) = quiddity_core::Content::read_manifest(&bytes) {
-                        let chunks: Vec<_> = entries
-                            .into_iter()
-                            .map(|(_, chunk)| history_blobs::hash_of(chunk))
-                            .collect();
-                        wanted.extend(&chunks);
-                        read.push((manifest, chunks));
-                    }
+            match history_blobs::held(blobs, digest).await {
+                Ok(Held::Whole) => {}
+                Ok(Held::Lacking(parts)) => missing.extend(parts),
+                // No device has better, so there is nothing to ask for.
+                Ok(Held::Nonsense) => {
+                    debug!(%digest, "a commit's recorded content isn't one");
                 }
-                // Absent is reported below. A read that failed for another
-                // reason leaves the chunks unknown, which is not the same as
-                // none being missing, so it counts as missing and the retry
-                // stays on.
-                Err(blobs::BlobError::Missing(_)) => {}
-                Err(_) => unreadable.push(manifest),
+                // A read that failed leaves the chunks unknown, which is not
+                // the same as none being missing, so it counts as missing and
+                // the retry stays on.
+                Err(_) => {
+                    missing.insert(history_blobs::hash_of(digest));
+                }
             }
         }
-        let mut missing = Vec::new();
-        // What couldn't be looked for isn't asked for, but isn't here either.
-        let mut absent = HashSet::new();
-        for hash in wanted {
-            let here = blobs.has(hash).await;
-            if !matches!(here, Ok(true)) {
-                absent.insert(hash);
-            }
-            if unreadable.contains(&hash) || matches!(here, Ok(false)) {
-                missing.push(hash);
-            }
-        }
-        for (manifest, chunks) in read {
-            if chunks.iter().all(|chunk| !absent.contains(chunk)) {
-                blobs.whole_manifests().insert(manifest);
-            }
-        }
-        missing
+        missing.into_iter().collect()
     }
 
     /// Fetches the blobs the graph names that `blobs` lacks, from the devices

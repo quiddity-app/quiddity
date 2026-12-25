@@ -19,18 +19,19 @@
 //! schema-defined functions off. An old graph's file holds its secret key, so
 //! it is created readable by its owner only.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use iroh::SecretKey;
 use jiff::{SignedDuration, Timestamp};
-use quiddity_core::{Commit, Graph, Version};
+use quiddity_core::{BlockId, Commit, Digest, Graph, Version};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use tracing::{debug, info, instrument, warn};
@@ -205,32 +206,47 @@ pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// A synced hash can arrive before its bytes. Only compact past a commit
-/// once this file contains its manifest and every chunk it names. The caller
-/// must check that the export has not picked up changes since before the scan.
+/// A synced hash can arrive before its bytes, or name bytes that aren't a
+/// content. Only compact past a commit once this file contains its manifest and
+/// every chunk it names, and they can be read: what compaction drops is what
+/// would rebuild them. `sound` is the chunks already found to be, as reading
+/// them all is a good deal in a big graph. The caller must check that the export
+/// has not picked up changes since before the scan.
 fn local_content_point(
     db: &Connection,
     commits: Vec<Commit>,
     mut point: Version,
+    sound: &mut HashSet<(BlockId, Digest)>,
 ) -> Result<Version, StoreError> {
-    let mut manifest = db.prepare("SELECT data FROM blob WHERE hash = ?1")?;
+    let mut blob = db.prepare("SELECT data FROM blob WHERE hash = ?1")?;
+    let mut read = |digest: Digest| {
+        blob.query_row([digest.as_bytes()], |row| row.get::<_, Vec<u8>>(0))
+            .optional()
+            // One that has been damaged is as good as absent.
+            .map(|bytes| {
+                bytes.filter(|b| crate::blobs::Hash::new(b) == history_blobs::hash_of(digest))
+            })
+    };
     let mut has = db.prepare("SELECT 1 FROM blob WHERE hash = ?1")?;
     for commit in commits {
         if commit.version.includes(&point) {
             continue;
         }
         if let Some(hash) = commit.content
-            && let Some(bytes) = manifest
-                .query_row([hash.as_bytes()], |row| row.get::<_, Vec<u8>>(0))
-                .optional()?
+            && let Some(bytes) = read(hash)?
             && let Ok(entries) = quiddity_core::Content::read_manifest(&bytes)
         {
             let mut complete = true;
-            for (_, chunk) in entries {
-                if !has.exists([chunk.as_bytes()])? {
-                    complete = false;
+            for (entity, chunk) in entries {
+                complete = if sound.contains(&(entity, chunk)) {
+                    has.exists([chunk.as_bytes()])?
+                } else {
+                    read(chunk)?.is_some_and(|bytes| history_blobs::is_chunk_of(entity, &bytes))
+                };
+                if !complete {
                     break;
                 }
+                sound.insert((entity, chunk));
             }
             if complete {
                 continue;
@@ -289,6 +305,9 @@ pub struct Store {
     /// holder, not two.
     lock: Arc<Mutex<Option<(PathBuf, fs::File)>>>,
     contents: Contents,
+    /// The chunks of history's contents that a save has found can be read: see
+    /// [`local_content_point`]. Clones share it.
+    sound: Arc<Mutex<HashSet<(BlockId, Digest)>>>,
     /// Set once another graph has been put in this one's place
     /// ([`Store::replace`]), after which this store and its clones save
     /// nothing: what they would save is the graph that was replaced.
@@ -303,6 +322,7 @@ impl Store {
             durable: Arc::default(),
             lock: Arc::default(),
             contents: Contents::Ignored,
+            sound: Arc::default(),
             replaced: Arc::default(),
         }
     }
@@ -445,10 +465,7 @@ impl Store {
     /// stale). It fails at once rather than wait: the other process may run for
     /// as long as the machine does.
     fn lock(&self) -> Result<(), StoreError> {
-        let mut held = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let opened = self.lock_path().and_then(|path| {
             if held.as_ref().is_some_and(|(held, _)| *held == path) {
                 return Ok(None);
@@ -542,9 +559,7 @@ impl Store {
     }
 
     fn durable(&self) -> MutexGuard<'_, Version> {
-        self.durable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.durable.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Saves in one transaction, and durably: a crash mid-save, even a power
@@ -656,7 +671,12 @@ impl Store {
                 let keepers = history_blobs::keepers(graph, &id);
                 let mut commits = graph.commits();
                 commits.retain(|c| !history_blobs::kept_elsewhere(c, &keepers));
-                Some(local_content_point(&db, commits, at.clone())?)
+                Some(local_content_point(
+                    &db,
+                    commits,
+                    at.clone(),
+                    &mut self.sound.lock().unwrap_or_else(PoisonError::into_inner),
+                )?)
             }
             _ => None,
         };
@@ -1578,6 +1598,79 @@ mod tests {
         }
     }
 
+    /// Having something under a content's hashes isn't enough to compact past the
+    /// commit: it has to be able to be read, or the changes that would rebuild
+    /// it would go for nothing.
+    #[tokio::test]
+    async fn compaction_stops_at_a_content_that_cannot_be_read() {
+        #[derive(Debug, PartialEq)]
+        enum Spoilt {
+            Nothing,
+            Chunk,
+            Manifest,
+            Record,
+        }
+        for spoilt in [
+            Spoilt::Nothing,
+            Spoilt::Chunk,
+            Spoilt::Manifest,
+            Spoilt::Record,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = store_at(tmp.path()).with_contents(Contents::Kept);
+            let graph = store.init(false).unwrap();
+            let block = graph.create_block(None, None, "one").unwrap();
+            graph.create_block(None, None, "another").unwrap();
+            graph.commit();
+            let commit = graph
+                .cut_commits(
+                    graph.node_id(),
+                    quiddity_core::Session::Begins,
+                    Timestamp::now(),
+                )
+                .unwrap()
+                .remove(0);
+            graph.record_commit(&commit).unwrap();
+            graph.set_text(block, "two").unwrap();
+            graph.commit();
+
+            let content = graph.content_at(&commit.version).unwrap();
+            let blobs = crate::blobs::Blobs::open(tmp.path()).unwrap();
+            blobs.put_content(&content).await.unwrap();
+            let damage = |digest: Digest| {
+                Connection::open(store.file())
+                    .unwrap()
+                    .execute(
+                        "UPDATE blob SET data = zeroblob(length(data)) WHERE hash = ?1",
+                        [digest.as_bytes()],
+                    )
+                    .unwrap()
+            };
+            let recorded = match spoilt {
+                Spoilt::Nothing => content.hash(),
+                Spoilt::Chunk => {
+                    assert_eq!(damage(content.chunks()[1].hash()), 1);
+                    content.hash()
+                }
+                Spoilt::Manifest => {
+                    assert_eq!(damage(content.hash()), 1);
+                    content.hash()
+                }
+                Spoilt::Record => {
+                    let wrong = blobs.put("not a content").await.unwrap();
+                    Digest::from_bytes(*wrong.as_bytes())
+                }
+            };
+            graph.record_content(commit.key, recorded).unwrap();
+            store.write(&graph, true).unwrap();
+            assert_eq!(
+                store.load().unwrap().content_at(&commit.version).is_ok(),
+                spoilt != Spoilt::Nothing,
+                "{spoilt:?}"
+            );
+        }
+    }
+
     /// A phone drops the changes behind a commit whose content isn't here if a
     /// desktop or server has it, and only then: not on another phone's word, nor
     /// on that of a device that hasn't said what it is, hasn't stored the commit
@@ -1685,7 +1778,13 @@ mod tests {
         let at = graph
             .compaction_point_as(evict_beyond(&graph), &id, &scanned)
             .unwrap();
-        let kept = local_content_point(&store.open().unwrap(), graph.commits(), at).unwrap();
+        let kept = local_content_point(
+            &store.open().unwrap(),
+            graph.commits(),
+            at,
+            &mut HashSet::new(),
+        )
+        .unwrap();
         graph.record_commit(commit).unwrap();
 
         let snapshot = snapshot_after_content_scan(&graph, &kept, &scanned).unwrap();
@@ -2708,7 +2807,7 @@ mod tests {
                 salt_in(&store.connect().unwrap()).unwrap().to_bytes()
             })
             .collect();
-        let distinct: std::collections::HashSet<_> = salts.iter().collect();
+        let distinct: HashSet<_> = salts.iter().collect();
         assert_eq!(distinct.len(), salts.len());
         assert!(salts.iter().all(|s| s != &[0; 16]));
     }

@@ -113,6 +113,26 @@ fn a_content_hash_is_recorded_once_and_only_for_a_commit() {
     assert!(!graph.record_content(other.key, second).unwrap());
 }
 
+/// The hash of a commit's content is only replaced by whoever names the one it
+/// replaces, so that two devices correcting it can't undo each other.
+#[test]
+fn a_content_is_corrected_only_from_the_one_found_wrong() {
+    let graph = Graph::new_as(NodeId::new(1));
+    graph.create_block(None, None, "A").unwrap();
+    let commit = commit_of(&graph, 0);
+    let (wrong, right) = (Digest::from_bytes([1; 32]), Digest::from_bytes([2; 32]));
+    assert!(!graph.correct_content(commit.key, wrong, right).unwrap());
+    graph.record_commit(&commit).unwrap();
+    assert!(!graph.correct_content(commit.key, wrong, right).unwrap());
+    assert_eq!(graph.commits()[0].content, None);
+
+    graph.record_content(commit.key, wrong).unwrap();
+    assert!(graph.correct_content(commit.key, wrong, right).unwrap());
+    assert_eq!(graph.commits()[0].content, Some(right));
+    assert!(!graph.correct_content(commit.key, wrong, wrong).unwrap());
+    assert_eq!(graph.commits()[0].content, Some(right));
+}
+
 #[test]
 fn undo_leaves_history_alone() {
     let graph = Graph::new_as(NodeId::new(1));

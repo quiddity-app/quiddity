@@ -415,6 +415,16 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   this replica lacks changes it holds, or has compacted past it. That is the
   case where a blob has to come from a device that wrote it. A record that names
   other content than was rebuilt is left as it is (`disagreed`).
+- **A content counts as here only if it can be read** (`held`, and
+  `local_content_point` for a save). A blob that can't be read is mended if only
+  its outboard is damaged, and otherwise deleted (`Blobs::mend`), so that it is
+  missed and got again: `put` leaves a blob that is there as it is, so it can't
+  be written over. `Held::Nonsense` is sound bytes of something that isn't a
+  content, which no device has better of: nothing is fetched, and
+  `write_contents` corrects the record if it can rebuild the commit. What was
+  found sound is remembered while the process runs (`Blobs::whole_manifests`,
+  `sound_chunks`, `Store::sound`), so damage done since is noticed after a
+  restart.
 - **`gc` keeps the blobs of the commits still in history** (`kept_by_history`):
   each commit's manifest and the chunks it lists, since nothing in the graph's
   text names them. **It looks at the previous generation as well as the graph in
@@ -445,9 +455,9 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   38,000 blocks), and holding the write lock for that would stall blob writes
   and other saves. It reads only blobs, which nothing removes while a graph is
   saved, so a blob written since can only make it hold history back longer.
-  It reads one manifest at a time and checks each of its chunks with a query;
-  commits that share chunks repeat those queries, which is slow for a long
-  history and not yet cached. A save that finds the graph changed while
+  It reads one manifest at a time, and each chunk the first time it is listed;
+  after that a query says the chunk is still there. Commits that share chunks
+  repeat those queries, which is slow for a long history and not yet cached. A save that finds the graph changed while
   it scanned keeps all its history (`snapshot_after_content_scan`) rather than
   compact past a commit recorded in the meantime. A `Store` is built with
   `Contents::Ignored` by default; the CLI builds every command's store with

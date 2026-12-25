@@ -16,7 +16,7 @@ use iroh_blobs::HashAndFormat;
 use iroh_blobs::provider::events::{
     AbortReason, ConnectMode, EventMask, EventSender, ProviderMessage,
 };
-use quiddity_core::{Graph, Index};
+use quiddity_core::{BlockId, Graph, Index};
 
 use crate::blob_store::{self, SqliteBlobs};
 use crate::store::Store;
@@ -69,9 +69,13 @@ impl BlobError {
 pub struct Blobs {
     store: SqliteBlobs,
     /// The manifests of [History](../../docs/History.md) found to be here with
-    /// every chunk they list. A manifest never changes and only
-    /// [`Blobs::delete`] takes a blob away, so one that was whole still is.
+    /// every chunk they list, and to be a content that can be read. A manifest
+    /// never changes and only [`Blobs::delete`] takes a blob away, so one that
+    /// was whole still is.
     whole: Arc<Mutex<HashSet<Hash>>>,
+    /// The chunks found to be here and to hold the entity they are listed for,
+    /// so that one that many commits share is read once.
+    sound: Arc<Mutex<HashSet<(BlockId, Hash)>>>,
 }
 
 impl Blobs {
@@ -84,6 +88,7 @@ impl Blobs {
         Ok(Self {
             store,
             whole: Arc::default(),
+            sound: Arc::default(),
         })
     }
 
@@ -109,6 +114,12 @@ impl Blobs {
             .get_bytes(hash)
             .await
             .map_err(BlobError::store)
+    }
+
+    /// Puts right a blob that couldn't be read, or deletes it if it is past that,
+    /// so that it is missed and got again. Returns whether it is here.
+    pub(crate) async fn mend(&self, hash: Hash) -> Result<bool, BlobError> {
+        self.store.mend(hash).await.map_err(BlobError::store)
     }
 
     /// Whether the whole blob is here, not just part of it.
@@ -252,12 +263,18 @@ impl Blobs {
         let doomed = doomed.iter().copied().collect();
         let deleted = self.store.delete(doomed).await.map_err(BlobError::store);
         self.whole_manifests().clear();
+        self.sound_chunks().clear();
         deleted
     }
 
     /// The manifests known to be whole: see `whole`.
     pub(crate) fn whole_manifests(&self) -> MutexGuard<'_, HashSet<Hash>> {
         self.whole.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The chunks known to be sound: see `sound`.
+    pub(crate) fn sound_chunks(&self) -> MutexGuard<'_, HashSet<(BlockId, Hash)>> {
+        self.sound.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stops the store's background tasks, once everything is written.
