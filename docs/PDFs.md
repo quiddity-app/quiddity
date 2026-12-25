@@ -1,0 +1,25 @@
+- A PDF kept in the graph ([[Add a file]]) can be read in the page it was added to. The app draws it with [[pdf.js]], the same way on every platform.
+- Reading one
+	- Its block has a Show button beside the download link. The PDF opens there, in a box that scrolls by itself, with the notes around it still in reach. Hide puts it away.
+	- Previous page, Next page and the page box move through it; Zoom in, Zoom out and Fit width size it. It starts as wide as the page's text, and stays so if the window changes, until it is zoomed.
+	- Its text can be selected and copied, and read by a screen reader, where the PDF has any: a scan is only a picture. Selecting in it selects no blocks.
+	- A link in it to the web opens in your browser, as a link in a block does. One to another of its pages goes there.
+	- A PDF that hasn't arrived from another device yet says so, as any file does. [[Blob transfer]]
+	- It works offline.
+- Not built
+	- Entering a password for a protected PDF: it says to download it instead.
+	- Finding text in it, highlighting it, linking to a page of it, filling in its forms, or reading a note stuck to it other than as the mark on the page.
+	- Remembering where you were. Editing the PDF's own block, to give it a caption say, closes it, and it opens again at the first page.
+- Why one viewer everywhere
+	- Some webviews show PDFs themselves, but not all: Android's doesn't, and the others each look and behave their own way. [[Tauri]] uses a different one on each system.
+	- Showing one that way means letting the app frame a `blob:` address (`frame-src`), which its content security policy forbids. WebKitGTK also has a bug in which a framed PDF is blocked by the page's own policy (WebKit 272590).
+	- pdf.js would be needed for Android anyway, so it is the only one.
+- A PDF may be from anyone
+	- pdf.js reads it in a worker and draws it on a canvas. Its own JavaScript is never run: the interpreter for that isn't shipped. Its forms are drawn and not live, and a link in it goes out only if it is `http`, `https` or `mailto`.
+	- Its bytes keep the type `application/pdf`, so that a PDF opened by its own address goes to the browser's PDF viewer, which keeps it apart from the app. [[Add a file]]
+	- The app's content security policy didn't need widening. A browser test opens a PDF under the policy in `tauri.conf.json` and fails if anything is blocked.
+	- It hasn't been tried in a built app's webview, only in Chromium.
+- What it costs
+	- About 3.7 MB in the app, 1.8 MB compressed, and nothing until a PDF is opened: the viewer is fetched then, from the app itself.
+	- `scripts/pdf-assets.mjs` copies what pdf.js fetches as it draws (character maps, two symbol fonts and image decoders) into `apps/ui/public/pdfjs`. The Liberation fonts it can also use are left out, being under the GPL: the system's own fonts stand in for the ones a PDF names and doesn't have. [[Licences]]
+	- The file is held whole in memory, as every file is. [[Binaries]]

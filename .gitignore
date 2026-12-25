@@ -163,6 +163,9 @@ apps/ui/public/graph.loro
 # Made by scripts/licenses.mjs
 apps/ui/public/licenses.json
 
+# Copied from pdf.js by scripts/pdf-assets.mjs
+apps/ui/public/pdfjs/
+
 # macOS Finder metadata
 .DS_Store
 apps/ui/playwright-report.json

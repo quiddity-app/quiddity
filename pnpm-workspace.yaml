@@ -1,2 +1,6 @@
 packages:
 - apps/*
+overrides:
+  # pdf.js draws on it in Node; the UI only runs it in a webview, which has a
+  # canvas, and this would be 30 MB of binaries that nothing uses.
+  "pdfjs-dist>@napi-rs/canvas": "-"

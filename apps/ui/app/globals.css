@@ -40,6 +40,7 @@
   --graph-node-stroke: #0c4a6e; /* sky 900 */
   --graph-label: #1e293b; /* slate 800 */
   --graph-current: #f59e0b; /* amber 500 */
+  --paper: #ffffff; /* a PDF's page, in both themes: it is drawn for white */
   --selection: rgb(56 189 248 / 0.35); /* sky 400: text in the editor, and selected blocks */
 
   /*

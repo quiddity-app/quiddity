@@ -351,6 +351,18 @@ never writes the `##blob` line: Rust does.
   file keeps its bullet. `getBlob` rejects if this device
   doesn't have the bytes yet, and the page says so with a Try again; they
   arrive from other devices by themselves, but nothing tells the page.
+- **A PDF is drawn by pdf.js everywhere** (`lib/pdf.ts`, `components/pdf-viewer.tsx`;
+  `docs/PDFs.md`), never by a webview's own viewer, which would need the CSP to
+  allow a frame. **`servedType` (`lib/file-type.ts`) keeps only the types we can
+  handle cleanly and safely**, PDF among them: before adding one, check that
+  opening it as a page runs nothing with the app's origin. **Only `next/dynamic` may import
+  `pdf-viewer.tsx` or `lib/pdf.ts`**, or pdf.js lands in the first load; a test
+  watches for that. `pdf-viewer.css` is the few rules we need of pdf.js's own
+  stylesheet, which would set variables and a colour scheme on the whole page.
+  `scripts/pdf-assets.mjs` copies what it fetches into `public/pdfjs` (`dev` and
+  `build` run it). **`data-own-selection`** marks what sits in a block but has
+  text of its own to select: `blockOf` (`editing.tsx`) then says it isn't the
+  block's, so the outline leaves its drags, keys and clipboard alone, and a click in it doesn't edit the block.
 - **The memory backend keeps files in a map by SHA-256**, not the BLAKE3 the
   app uses: nothing outside the page checks, and the browser has no BLAKE3.
   `__quiddityRemote.createBlob` plays another device that has added a file to a
