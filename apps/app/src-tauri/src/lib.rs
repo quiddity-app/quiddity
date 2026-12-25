@@ -18,6 +18,8 @@ mod capabilities;
 mod companions;
 mod contacts;
 mod device_settings;
+#[cfg(desktop)]
+mod instance;
 // The handshake is only begun on desktop, where a window can be closed.
 #[cfg_attr(
     not(desktop),
@@ -859,7 +861,15 @@ pub fn run() {
     // The entry point can run again in a process that goes on (see
     // `process.rs`), and a second logger would be refused: keep the first.
     drop(init_logging(level));
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, so that nothing has started in a second copy when it ends.
+    #[cfg(desktop)]
+    let builder = if instance::is_ordinary(|name| std::env::var_os(name).is_some()) {
+        builder.plugin(instance::only_one())
+    } else {
+        builder
+    };
+    let builder = builder
         // Opens links from the text of a block in the system's browser.
         .plugin(tauri_plugin_opener::init())
         // This device's settings (`device_settings.rs`). Only the shell uses
