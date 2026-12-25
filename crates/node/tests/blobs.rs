@@ -188,11 +188,11 @@ async fn make_history(peer: &Peer) -> [Hash; 2] {
     [hash(first.hash()), hash(first.chunks()[0].hash())]
 }
 
-/// Every device but a phone fetches history's contents without being asked;
-/// a phone still fetches files.
+/// Every device but a phone, or an MCP server that goes when its session does,
+/// fetches history's contents without being asked; those still fetch files.
 #[tokio::test]
-async fn only_a_phone_leaves_history_until_it_is_opened() {
-    use AvailabilityTier::{Always, Battery, Mains, Phone};
+async fn only_a_phone_or_an_mcp_server_leaves_history_until_it_is_opened() {
+    use AvailabilityTier::{Always, Battery, Mains, McpServer, Phone};
     let dir = tempfile::tempdir().unwrap();
     let home = Peer::new(Graph::new(), Allowed::Any, "home");
     home.set_blobs(Blobs::open(dir.path()).unwrap());
@@ -200,7 +200,14 @@ async fn only_a_phone_leaves_history_until_it_is_opened() {
     let file = describe(&home, "file", b"file");
     let snapshot = home.graph().snapshot().unwrap();
 
-    for tier in [None, Some(Always), Some(Mains), Some(Battery), Some(Phone)] {
+    for (tier, fetched) in [
+        (None, true),
+        (Some(Always), true),
+        (Some(Mains), true),
+        (Some(Battery), true),
+        (Some(McpServer), false),
+        (Some(Phone), false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let blobs = Blobs::open(dir.path()).unwrap();
         let graph = Graph::from_snapshot(&snapshot).unwrap();
@@ -210,7 +217,7 @@ async fn only_a_phone_leaves_history_until_it_is_opened() {
         }
         let missing = peer.missing_blobs(&blobs).await;
         assert!(missing.contains(&file), "{tier:?}");
-        assert_eq!(missing.contains(&manifest), tier != Some(Phone), "{tier:?}");
+        assert_eq!(missing.contains(&manifest), fetched, "{tier:?}");
     }
 }
 

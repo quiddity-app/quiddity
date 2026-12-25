@@ -56,10 +56,16 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use AvailabilityTier::{Always, Battery, Mains, Phone};
+    use AvailabilityTier::{Always, Battery, Mains, McpServer, Phone};
 
     fn tier() -> impl Strategy<Value = AvailabilityTier> {
-        prop_oneof![Just(Phone), Just(Battery), Just(Mains), Just(Always)]
+        prop_oneof![
+            Just(Phone),
+            Just(McpServer),
+            Just(Battery),
+            Just(Mains),
+            Just(Always)
+        ]
     }
 
     /// Up to eight devices with tiers, and which of them are unavailable. Few

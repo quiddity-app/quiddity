@@ -455,8 +455,12 @@ fn allowed(devices: Vec<EndpointId>, any: bool) -> Allowed {
     }
 }
 
-/// The graph as a peer that serves its files too, as an always-on node.
-fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
+/// The graph as a peer that serves its files too, as a node in `tier`.
+fn open_node(
+    store: &Store,
+    allowed: Allowed,
+    tier: AvailabilityTier,
+) -> anyhow::Result<(Peer, Blobs)> {
     let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
     // `serve` holds the blob store, so the export reuses this handle.
     let blobs = Blobs::open(store.dir())?;
@@ -464,8 +468,7 @@ fn open_node(store: &Store, allowed: Allowed) -> anyhow::Result<(Peer, Blobs)> {
     // Nothing is picked here, but devices that are never on together hear of
     // each other's picks from this one.
     peer.set_picks(Arc::new(Picks::open(store, peer.device())));
-    // A node is the reason to run this: always on.
-    peer.set_tier(AvailabilityTier::Always);
+    peer.set_tier(tier);
     Ok((peer, blobs))
 }
 
@@ -946,7 +949,8 @@ async fn serve(
                 "no device is allowed to connect to {name}: use `allow`, or --allow or --allow-any"
             );
         }
-        let (peer, blobs) = open_node(store, allowed.clone())?;
+        // A node is the reason to run this: always on.
+        let (peer, blobs) = open_node(store, allowed.clone(), AvailabilityTier::Always)?;
         let export = export_for(export, &name, stores.len());
         nodes.push(Node {
             name,
@@ -1040,13 +1044,20 @@ async fn mcp_node(
     allow_host: Vec<String>,
     net: Net,
 ) -> anyhow::Result<()> {
+    // Over stdio the assistant starts the node and ends it with its session,
+    // so other devices can't count on it. Over HTTP it runs until it is
+    // stopped, as `serve` does.
+    let tier = match http {
+        Some(_) => AvailabilityTier::Always,
+        None => AvailabilityTier::McpServer,
+    };
     let names = names_of(stores)?;
     let mut nodes = Vec::new();
     for (store, name) in stores.iter().zip(names) {
         // Unlike `serve`, a node with nobody to talk to is still of use
         // to the assistant, so no device being allowed is not an error.
         // The peer holds the blob store, and serves it.
-        let (peer, _) = open_node(store, allowed.clone())?;
+        let (peer, _) = open_node(store, allowed.clone(), tier)?;
         let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
         info!(graph = %name, id = %server.endpoint().id(), "serving");
         quiddity_node::save_on_change(peer.clone(), store.clone());

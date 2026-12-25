@@ -20,14 +20,16 @@ const TIER: &str = "tier";
 /// device dials the highest tier it can find, and only down to its own. The
 /// tiers are ordered, so that a higher one compares greater.
 ///
-/// A device's tier is chosen by the build it runs in (a headless node is
-/// always on, a desktop app is on mains) and doesn't follow the battery, for
-/// now. Each device writes its own.
+/// A device's tier is chosen by what it runs (a headless node is always on, a
+/// desktop app is on mains) and doesn't follow the battery, for now. Each device writes its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AvailabilityTier {
     /// Asleep much of the time, and not to be dialled: a phone, whether or not
     /// it is charging.
     Phone,
+    /// A node that an AI assistant started as its MCP server, over standard
+    /// input and output: awake, but only for as long as the assistant's session.
+    McpServer,
     /// A laptop or desktop running on its battery.
     Battery,
     /// A laptop or desktop on mains power.
@@ -40,6 +42,7 @@ impl AvailabilityTier {
     fn name(self) -> &'static str {
         match self {
             Self::Phone => "phone",
+            Self::McpServer => "mcp",
             Self::Battery => "battery",
             Self::Mains => "mains",
             Self::Always => "always",
@@ -49,9 +52,15 @@ impl AvailabilityTier {
     /// The tier called `name`, if this build knows one: a later build may add
     /// tiers, which an earlier one reads as none recorded.
     fn from_name(name: &str) -> Option<Self> {
-        [Self::Phone, Self::Battery, Self::Mains, Self::Always]
-            .into_iter()
-            .find(|tier| tier.name() == name)
+        [
+            Self::Phone,
+            Self::McpServer,
+            Self::Battery,
+            Self::Mains,
+            Self::Always,
+        ]
+        .into_iter()
+        .find(|tier| tier.name() == name)
     }
 }
 
@@ -516,6 +525,7 @@ mod tests {
     fn tiers_run_from_phone_up_to_always() {
         let tiers = [
             AvailabilityTier::Phone,
+            AvailabilityTier::McpServer,
             AvailabilityTier::Battery,
             AvailabilityTier::Mains,
             AvailabilityTier::Always,
@@ -539,6 +549,7 @@ mod tests {
             AvailabilityTier::Mains,
             AvailabilityTier::Always,
             AvailabilityTier::Phone,
+            AvailabilityTier::McpServer,
             AvailabilityTier::Battery,
         ] {
             assert!(graph.record_tier("me", tier)?);

@@ -1,7 +1,7 @@
 - How a device gets the bytes of a binary ([[Binaries]]) the graph names, from another device that has them. Built in [[quiddity-node]], over [[iroh-blobs]].
 - The idea
 	- The graph says what binaries exist: a block that starts with a `##blob` line names the hash of its bytes. The bytes themselves are not in the graph, so a device can know of a file before it has it. [[Binaries]]
-	- Every device keeps every file, and every device but a phone keeps all of [[History]]'s contents, so a device that sees a hash it lacks asks a device it is connected to. Nothing is added to the sync protocol: the graph is already the list of what is wanted.
+	- Every device keeps every file, and every device but a phone or an [[MCP server]] over standard input and output keeps all of [[History]]'s contents, so a device that sees a hash it lacks asks a device it is connected to. Nothing is added to the sync protocol: the graph is already the list of what is wanted.
 - Who may fetch
 	- Blobs travel on iroh-blobs' own protocol, on the same endpoint as [[Sync]] and so with the same device key. Its connections are accepted under the same rule as sync's: a device may connect if the graph lists it, if it was allowed on the command line, or if it is trusted for now. [[Device list]]
 	- The rule is asked on every connection, before anything is read, so a device taken off the list or never on it is turned away with a permission error. A device that knows a hash and an address gets nothing.
@@ -14,6 +14,7 @@
 	- A large blob is fetched the same way as a small one, and a test moves three megabytes. Streaming it to the UI and fetching only part of one are not a priority. [[Binaries]]
 - Old history on a phone
 	- **A phone doesn't download history's contents until someone opens them.** The [[Audit log]]'s Show changes asks for them then, from the devices connected at the time, and what comes is kept, so it opens again offline. If no connected device has them, it says so. Files are still downloaded as they are named. Desktops and servers download everything. Which a device is comes from its tier. [[Availability tiers]]
+	- An [[MCP server]] over standard input and output counts as a phone in all of this, since it is up only for as long as an assistant's session. With `--http` it counts as a server.
 	- Opening a commit fetches its manifest and the one before it, then only the chunks the two don't share, so it costs what the commit changed and two lists of every entity, not the whole graph twice. It goes ahead of whatever files are still coming.
 	- **A phone relies on the others to keep old history.** Elsewhere, [[Compaction]] stops at a commit whose contents aren't on the device, and on a phone that fetches none its op log would grow for ever. So a phone compacts past a commit once some device has written its contents and a desktop or server in the device list has stored the commit, and it doesn't write such a commit itself. If every such device is then lost, so is what that commit held; what the graph holds now is not affected.
 	- With only phones in the device list there is nobody to leave it to, so each holds compaction back until it has written its own. A device that hasn't said what it is isn't relied on.
