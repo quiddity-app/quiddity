@@ -893,6 +893,59 @@ fn serve_holds_several_graphs_at_once() {
     );
 }
 
+/// `--allow NAME=ID` lets a device into that graph and no other served
+/// beside it.
+#[cfg(unix)]
+#[test]
+fn a_device_allowed_one_graph_is_refused_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    run(node(&a).arg("init"));
+    run(node(&b)
+        .env("QUIDDITY_CONFIG_DIR", common::keys(&a))
+        .arg("init"));
+    // Another device, and a second one so that `b` has someone to serve.
+    let (other, third) = (tmp.path().join("c/g"), tmp.path().join("d/g"));
+    let other_id = run(node(&other).args(["init", "--blank"]));
+    let third_id = run(node(&third).args(["init", "--blank"]));
+
+    let mut server = node(&a)
+        .arg("--graph")
+        .arg(&b)
+        .args(["serve", "--local", "127.0.0.1:0"])
+        .args(["--allow", &format!("a={other_id}")])
+        .args(["--allow", &format!("b={third_id}")])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(server.stdout.take().unwrap());
+    let mut served = || {
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        let mut words = line.split_whitespace().skip(2);
+        let id = words.next().unwrap().to_owned();
+        let addr = words.nth(1).unwrap().to_owned();
+        (id, addr)
+    };
+    let (first, second) = (served(), served());
+    let sync = |(id, addr): &(String, String)| {
+        node(&other)
+            .args(["sync", id, "--addr", addr, "--local", "127.0.0.1:0"])
+            .output()
+            .unwrap()
+    };
+    let (refused, allowed) = (sync(&second), sync(&first));
+    common::interrupt(&mut server);
+
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("not allowed"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(allowed.status.success(), "{allowed:?}");
+}
+
 /// Two graphs with one name could not be told apart in a status or an export.
 #[test]
 fn graphs_of_one_name_are_not_served_together() {

@@ -28,7 +28,8 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   to `DIR/NAME` and answer at `/NAME/status`. `mcp` takes several
   too (`mcp::Several` adds a `graph` argument to each tool for stdio; HTTP is a
   service per graph at `/NAME`, any path for one graph). Other commands refuse
-  more than one `--graph`.
+  more than one `--graph`. **`--allow` is `[NAME=]ID`** (`Grant`, `Admission` in `main.rs`): each
+  graph's `Peer` gets its own `Allowed`, a bare ID in all of them.
 - **`serve --debug-http ADDR` is `debug_http.rs`**: a hand-written HTTP/1.1
   responder (no HTTP dependency, one request per connection, `GET /` or
   `/status` only) over tokio's `TcpListener`. It is how anything learns about a
