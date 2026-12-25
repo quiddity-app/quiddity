@@ -1809,6 +1809,29 @@ impl Peer {
         result
     }
 
+    /// Fails if `session` has ended because the two can't sync, with the
+    /// reason, recording it where there is more to say than that.
+    fn check_accepted(&self, session: &Session) -> Result<(), Error> {
+        match session.state() {
+            State::Incompatible { theirs } => Err(Error::Incompatible(*theirs)),
+            State::OtherGraph { theirs } => {
+                let ours = self
+                    .graph()
+                    .graph_id()
+                    .map_or_else(|| "none".to_owned(), |id| id.to_string());
+                self.record(
+                    Level::Problem,
+                    session.peer(),
+                    format!("the peer's graph is {theirs}, this device's is {ours}"),
+                );
+                Err(Error::OtherGraph)
+            }
+            State::Behind => Err(Error::Behind),
+            State::PeerBehind => Err(Error::PeerBehind),
+            State::Starting | State::Syncing => Ok(()),
+        }
+    }
+
     /// Syncs with `remote`, the device that the connection's other end has
     /// proved itself to be.
     async fn sync(
@@ -1922,23 +1945,7 @@ impl Peer {
                         for reply in session.receive(graph, message, Timestamp::now())? {
                             write(&mut send, &reply).await?;
                         }
-                        match session.state() {
-                            State::Incompatible { theirs } => return Err(Error::Incompatible(*theirs)),
-                            State::OtherGraph { theirs } => {
-                                let ours = graph
-                                    .graph_id()
-                                    .map_or_else(|| "none".to_owned(), |id| id.to_string());
-                                self.record(
-                                    Level::Problem,
-                                    session.peer(),
-                                    format!("the peer's graph is {theirs}, this device's is {ours}"),
-                                );
-                                return Err(Error::OtherGraph);
-                            }
-                            State::Behind => return Err(Error::Behind),
-                            State::PeerBehind => return Err(Error::PeerBehind),
-                            State::Starting | State::Syncing => {}
-                        }
+                        self.check_accepted(&session)?;
                         if link.device.is_none()
                             && *session.state() == State::Syncing
                             && let Some(device) = session.peer()
@@ -1985,6 +1992,7 @@ impl Peer {
                     if let Some(message) = session.flush(graph, Timestamp::now())? {
                         write(&mut send, &message).await?;
                     }
+                    self.check_accepted(&session)?;
                     self.note_sync(&link, &session);
                 }
                 changed = gate_changes.changed() => {
