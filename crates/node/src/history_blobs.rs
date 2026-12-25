@@ -19,6 +19,7 @@ use quiddity_core::{
     Scanned, Version, parents,
 };
 use serde::Serialize;
+use tracing::warn;
 
 use crate::blobs::{BlobError, Blobs, Hash};
 
@@ -522,12 +523,16 @@ pub async fn write_contents(
 ) -> Result<Written, BlobError> {
     let mut done = Written::default();
     for commit in commits {
-        if let Some(digest) = commit.content
-            && blobs.has(hash_of(digest)).await?
-            && holds_all(blobs, digest).await?
-        {
-            done.kept += 1;
-            continue;
+        let mut nonsense = None;
+        if let Some(digest) = commit.content {
+            match held(blobs, digest).await? {
+                Held::Whole => {
+                    done.kept += 1;
+                    continue;
+                }
+                Held::Lacking(_) => {}
+                Held::Nonsense => nonsense = Some(digest),
+            }
         }
         let content = match graph.content_at(&commit.version) {
             Ok(content) => content,
@@ -538,6 +543,13 @@ pub async fn write_contents(
             Err(e) => return Err(e.into()),
         };
         let digest = blobs.put_content(&content).await?;
+        if let Some(wrong) = nonsense {
+            warn!(commit = %commit.key, "what was recorded as this commit's content isn't one: recording it again");
+            if graph.correct_content(commit.key, wrong, digest)? {
+                done.written += 1;
+                continue;
+            }
+        }
         if commit.content.is_some_and(|recorded| recorded != digest) {
             done.disagreed += 1;
             continue;
@@ -559,25 +571,81 @@ pub async fn write_contents(
     Ok(done)
 }
 
-/// Whether `blobs` has the manifest under `digest` and every chunk it lists. A
-/// manifest that can't be read counts as not held, so that the commit is
-/// written again rather than one bad blob stopping the rest of the batch.
-async fn holds_all(blobs: &Blobs, digest: Digest) -> Result<bool, BlobError> {
+/// Whether `bytes` are a chunk that holds `entity`: an outline that begins with
+/// it.
+pub(crate) fn is_chunk_of(entity: BlockId, bytes: &[u8]) -> bool {
+    Chunk::read(bytes)
+        .and_then(Chunk::scan)
+        .is_ok_and(|blocks| blocks.first().is_some_and(|root| root.id == entity))
+}
+
+/// Whether a commit's content is on this device.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// All of it is, and it can be read.
+    Whole,
+    /// These parts of it aren't, as far as can be told: a manifest has to be
+    /// here before its chunks can be missed.
+    Lacking(Vec<Hash>),
+    /// What was recorded as the commit's content isn't one, so there is nothing
+    /// to fetch.
+    Nonsense,
+}
+
+/// Whether `blobs` has the content whose manifest is under `digest`: not only
+/// that there is something under each hash, but that it can be read, since the
+/// changes that would rebuild the commit are dropped on the strength of it.
+///
+/// A blob that is damaged is deleted, so that it is missed, and fetched or
+/// written again like any other.
+pub(crate) async fn held(blobs: &Blobs, digest: Digest) -> Result<Held, BlobError> {
     let hash = hash_of(digest);
     if blobs.whole_manifests().contains(&hash) {
-        return Ok(true);
+        return Ok(Held::Whole);
     }
-    let manifest = blobs.get(hash).await?;
-    let Ok(chunks) = Content::read_manifest(&manifest) else {
-        return Ok(false);
+    let Some(manifest) = part(blobs, hash).await? else {
+        return Ok(Held::Lacking(vec![hash]));
     };
-    for (_, chunk) in chunks {
-        if !blobs.has(hash_of(chunk)).await? {
-            return Ok(false);
+    let Ok(entries) = Content::read_manifest(&manifest) else {
+        return Ok(Held::Nonsense);
+    };
+    let mut lacking = Vec::new();
+    for (entity, chunk) in entries {
+        let chunk = hash_of(chunk);
+        if blobs.sound_chunks().contains(&(entity, chunk)) {
+            continue;
+        }
+        match part(blobs, chunk).await? {
+            None => lacking.push(chunk),
+            Some(bytes) if is_chunk_of(entity, &bytes) => {
+                blobs.sound_chunks().insert((entity, chunk));
+            }
+            Some(_) => return Ok(Held::Nonsense),
         }
     }
-    blobs.whole_manifests().insert(hash);
-    Ok(true)
+    if lacking.is_empty() {
+        blobs.whole_manifests().insert(hash);
+        Ok(Held::Whole)
+    } else {
+        Ok(Held::Lacking(lacking))
+    }
+}
+
+/// The bytes of a part of a content, or nothing if they aren't here or are too
+/// damaged to be read.
+async fn part(blobs: &Blobs, hash: Hash) -> Result<Option<bytes::Bytes>, BlobError> {
+    match blobs.get(hash).await {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(BlobError::Missing(_)) => Ok(None),
+        Err(e) => {
+            warn!(%hash, "part of history can't be read, so it is being checked: {e}");
+            if blobs.mend(hash).await? {
+                blobs.get(hash).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
 }
 
 #[cfg(test)]

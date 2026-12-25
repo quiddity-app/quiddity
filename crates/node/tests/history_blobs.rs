@@ -315,6 +315,114 @@ async fn a_chunk_deleted_since_is_missed() {
     assert_eq!(done.unwrap().written, 1, "the writer misses it too");
 }
 
+/// Overwrites a blob in the graph's file, as a failing disk would.
+fn damage(dir: &tempfile::TempDir, blob: Hash) {
+    let changed = rusqlite::Connection::open(dir.path().join("graph.quiddity"))
+        .unwrap()
+        .execute(
+            "UPDATE blob SET data = zeroblob(length(data)) WHERE hash = ?1",
+            [blob.as_bytes()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+/// A blob whose bytes are no longer the ones it was kept for counts as missing,
+/// and is written again, whichever part of the content it is.
+#[tokio::test]
+async fn a_damaged_blob_is_missed_and_written_again() {
+    for part in ["manifest", "chunk"] {
+        let (dir, store) = blobs();
+        let (peer, states) = recorded(1);
+        let commit = peer.graph().commits().remove(0);
+        let state = &states[0];
+        let digest = store.put_content(state).await.unwrap();
+        peer.graph().record_content(commit.key, digest).unwrap();
+        let blob = hash(if part == "manifest" {
+            digest
+        } else {
+            state.chunks()[0].hash()
+        });
+        damage(&dir, blob);
+
+        assert_eq!(peer.missing_blobs(&store).await, [blob], "{part}");
+        let commits = peer.graph().commits();
+        let done = write_contents(peer.graph(), &store, &commits).await;
+        assert_eq!(done.unwrap().written, 1, "{part}");
+        assert!(peer.missing_blobs(&store).await.is_empty(), "{part}");
+        assert_eq!(store.read_content(digest).await.unwrap().len(), 1);
+    }
+}
+
+/// The hashes that prove a big blob's parts are kept beside it. If only they are
+/// damaged, the blob itself is all there and nothing has to be got again.
+#[tokio::test]
+async fn a_damaged_proof_is_made_again() {
+    let (dir, store) = blobs();
+    let peer = Peer::new(Graph::new_as(NodeId::new(1)), Allowed::Any, "me");
+    let page = "long ".repeat(10_000);
+    peer.graph().create_block(None, None, &page).unwrap();
+    peer.record_history(&[]).unwrap();
+    let commit = peer.graph().commits().remove(0);
+    let state = Content::of(peer.graph()).unwrap();
+    let digest = store.put_content(&state).await.unwrap();
+    peer.graph().record_content(commit.key, digest).unwrap();
+    let chunk = hash(state.chunks()[0].hash());
+    let changed = rusqlite::Connection::open(dir.path().join("graph.quiddity"))
+        .unwrap()
+        .execute(
+            "UPDATE blob SET outboard = zeroblob(length(outboard))
+             WHERE hash = ?1 AND length(outboard) > 0",
+            [chunk.as_bytes()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    store.get(chunk).await.unwrap_err();
+
+    assert!(peer.missing_blobs(&store).await.is_empty());
+    assert_eq!(store.get(chunk).await.unwrap(), state.chunks()[0].bytes());
+}
+
+/// A recorded hash of something that isn't a content is no use to any device, so
+/// nothing is fetched for it, and whoever can still rebuild the commit records
+/// the right one. That goes for a chunk that holds another entity, too.
+#[tokio::test]
+async fn a_record_of_nonsense_is_corrected() {
+    for what in ["neither", "a chunk of another entity", "a chunk of nothing"] {
+        let (_dir, store) = blobs();
+        let (peer, states) = recorded(1);
+        let commit = peer.graph().commits().remove(0);
+        let state = &states[0];
+        let wrong = if what == "neither" {
+            store.put("not a manifest").await.unwrap()
+        } else {
+            // The right manifest, but for the hash of its one chunk, which is
+            // its last 32 bytes.
+            let chunk = if what == "a chunk of nothing" {
+                store.put("not a chunk").await.unwrap()
+            } else {
+                let other = Content::of(&graph()).unwrap();
+                store.put_content(&other).await.unwrap();
+                hash(other.chunks()[1].hash())
+            };
+            let mut manifest = state.manifest().clone();
+            let at = manifest.len() - 32;
+            manifest[at..].copy_from_slice(chunk.as_bytes());
+            store.put(manifest).await.unwrap()
+        };
+        let wrong = Digest::from_bytes(*wrong.as_bytes());
+        peer.graph().record_content(commit.key, wrong).unwrap();
+        assert!(peer.missing_blobs(&store).await.is_empty(), "{what}");
+
+        let done = write_contents(peer.graph(), &store, &peer.graph().commits())
+            .await
+            .unwrap();
+        assert_eq!((done.written, done.disagreed), (1, 0), "{what}");
+        assert_eq!(peer.graph().commits()[0].content, Some(state.hash()));
+        assert!(peer.missing_blobs(&store).await.is_empty(), "{what}");
+    }
+}
+
 /// What `write_contents` says it did, for each way a commit can stand.
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {

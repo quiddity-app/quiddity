@@ -89,6 +89,14 @@ impl SqliteBlobs {
     pub async fn delete(&self, hashes: Vec<Hash>) -> io::Result<()> {
         self.shared.delete(hashes).await
     }
+
+    /// Checks a blob that couldn't be read. If its bytes are the ones with that
+    /// hash, its outboard is made again from them. If not, they are no use, and
+    /// it is deleted: it can't be written over, since a blob that is here is
+    /// left as it is. Returns whether it is still here.
+    pub(crate) async fn mend(&self, hash: Hash) -> io::Result<bool> {
+        self.shared.db.with(move |c| mend(c, hash)).await
+    }
 }
 
 /// Opens the blob store in a graph's file, checking that it is ours.
@@ -621,7 +629,7 @@ impl Actor {
 
 /// Keeps a blob that is wholly here: its hash, its outboard and its data.
 fn persist(
-    connection: &mut Connection,
+    connection: &Connection,
     hash: Hash,
     outboard: &[u8],
     data: &[u8],
@@ -636,6 +644,26 @@ fn persist(
         ],
     )?;
     Ok(())
+}
+
+/// See [`SqliteBlobs::mend`].
+fn mend(connection: &mut Connection, hash: Hash) -> rusqlite::Result<bool> {
+    let key = hash.as_bytes().as_slice();
+    let tx = connection.transaction()?;
+    let data: Option<Vec<u8>> = tx
+        .query_row("SELECT data FROM blob WHERE hash = ?1", [key], |r| r.get(0))
+        .optional()?;
+    let Some(data) = data else {
+        return Ok(false);
+    };
+    tx.execute("DELETE FROM blob WHERE hash = ?1", [key])?;
+    let outboard = PreOrderMemOutboard::create(&data, IROH_BLOCK_SIZE);
+    let sound = Hash::from(outboard.root) == hash;
+    if sound {
+        persist(&tx, hash, &outboard.data, &data)?;
+    }
+    tx.commit()?;
+    Ok(sound)
 }
 
 async fn import_bytes(

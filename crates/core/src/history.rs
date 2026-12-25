@@ -179,6 +179,28 @@ impl Graph {
         Ok(true)
     }
 
+    /// Records the hash of a commit's content in place of `wrong`, which was
+    /// found not to be a content at all. It is the one way a record is changed,
+    /// and is for whoever can still rebuild the commit: with no content that can
+    /// be read, every device has to keep the changes that made it. Nothing is
+    /// written if the record no longer says `wrong`. Returns whether it wrote
+    /// anything.
+    pub fn correct_content(&self, key: CommitKey, wrong: Digest, content: Digest) -> Result<bool> {
+        let recorded = self.commits().into_iter().find(|c| c.key == key);
+        if recorded.and_then(|c| c.content) != Some(wrong) {
+            return Ok(false);
+        }
+        let Some(ValueOrContainer::Container(Container::Map(entry))) =
+            self.doc().get_map(HISTORY).get(&key.to_string())
+        else {
+            return Ok(false);
+        };
+        self.commit();
+        entry.insert(CONTENT, content.as_bytes().to_vec())?;
+        self.commit_history();
+        Ok(true)
+    }
+
     /// Takes commits out of history. The records stay, with a mark that grows
     /// and never goes, so that a record that reaches a device after another
     /// has tidied it away stays tidied. Returns how many were newly marked.
