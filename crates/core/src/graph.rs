@@ -864,10 +864,9 @@ impl Graph {
         Ok(())
     }
 
-    /// Deletes a block and its children, for good. What another device adds
-    /// under it without knowing is lost, so an entity goes to the trash
-    /// instead: see [`Graph::trash`]. [`Graph::rescue`] finds whole blocks that
-    /// another device put under it.
+    /// Deletes a block and its children, for good. An entity goes to the trash
+    /// instead: see [`Graph::trash`]. What another device puts under the block
+    /// or types in it without knowing is found by [`Graph::rescue`].
     pub fn delete_block(&self, id: BlockId) -> Result<()> {
         self.check(id)?;
         self.tree().delete(id.0)?;

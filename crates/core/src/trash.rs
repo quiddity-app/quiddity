@@ -7,8 +7,8 @@
 //! that something did. Only [`Graph::purge`] removes the blocks.
 //!
 //! A single block is removed at once, and so is a purged entity. What another
-//! device put under one without knowing is found by [`Graph::rescue`], which
-//! makes an entity in the trash of it.
+//! device put under one, or typed in it, without knowing is found by
+//! [`Graph::rescue`], which makes an entity in the trash of it.
 //!
 //! The marks are in a map of their own, from the entity's ID, so that an
 //! entity's text is the same before and after. [`Graph::scan`] and
@@ -16,10 +16,16 @@
 //! index, exports, search) sees it. What must see it asks for it:
 //! [`Graph::trashed_blob_lines`] keeps its files from being collected.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
-use loro::{Container, ContainerID, Frontiers, LoroValue, TreeID, TreeParentId, ValueOrContainer};
+use loro::cursor::Side;
+use loro::event::{Diff, DiffBatch};
+use loro::{
+    Container, ContainerID, ContainerTrait as _, FractionalIndex, Frontiers, ID, LoroText,
+    LoroValue, TreeDiff, TreeDiffItem, TreeExternalDiff, TreeID, TreeParentId, ValueOrContainer,
+};
 
 use crate::content::chunks;
 use crate::graph::{BLOCKS, Scanned, TEXT};
@@ -53,7 +59,7 @@ pub enum Origin {
     /// Somebody deleted it.
     #[default]
     Deleted,
-    /// It was written on one device under what another had deleted
+    /// It was written on one device in or under what another had deleted
     /// ([`Graph::rescue`]).
     Rescued,
 }
@@ -164,13 +170,13 @@ impl Graph {
         Ok(())
     }
 
-    /// Finds what was put under a block by a device that didn't know the block
-    /// had been deleted, and makes each piece an entity in the trash. Returns
-    /// how many there were.
+    /// Finds what was put under a block, or typed into it or one below it, by a
+    /// device that didn't know the block had been deleted, and makes each piece
+    /// an entity in the trash. Returns how many there were.
     ///
     /// Two devices that both do this make the same change, so it needs no
-    /// agreement on which of them does. What was typed into a deleted block
-    /// itself isn't found: only blocks made or moved under it are.
+    /// agreement on which of them does. A block that text was typed into comes
+    /// back as itself, with that text and whatever was still under it.
     pub fn rescue(&self, now: Timestamp) -> Result<usize> {
         let tree = self.doc().get_tree(BLOCKS);
         let nodes = tree.get_nodes(true);
@@ -181,13 +187,12 @@ impl Graph {
             }
         }
         let mut late = Vec::new();
-        for node in &nodes {
-            if node.parent != TreeParentId::Deleted {
-                continue;
-            }
-            let Some(children) = under.get(&node.id) else {
-                continue;
-            };
+        let deleted: HashSet<TreeID> = nodes
+            .iter()
+            .filter(|node| node.parent == TreeParentId::Deleted)
+            .map(|node| node.id)
+            .collect();
+        for node in nodes.iter().filter(|node| deleted.contains(&node.id)) {
             // Everything the deleting device had seen. Compaction drops the
             // deletion once every device it waits for has seen it, and one it
             // doesn't wait for can't have its changes applied here, so then
@@ -198,12 +203,18 @@ impl Graph {
             else {
                 continue;
             };
-            let mut unvisited = children.clone();
+            let unseen = |op: Option<ID>| op.is_some_and(|op| !seen.includes_id(op));
+            // The deletion has seen itself, so of the deleted block only the
+            // text can be late.
+            let mut unvisited = vec![node.id];
             while let Some(id) = unvisited.pop() {
-                match tree.get_last_move_id(&id) {
+                if unseen(tree.get_last_move_id(&id))
+                    || self.typed_in(id).any(|op| unseen(Some(op)))
+                {
                     // It goes with what is under it.
-                    Some(put_there) if !seen.includes_id(put_there) => late.push(id),
-                    _ => unvisited.extend(under.get(&id).into_iter().flatten()),
+                    late.push(id);
+                } else {
+                    unvisited.extend(under.get(&id).into_iter().flatten());
                 }
             }
         }
@@ -213,7 +224,11 @@ impl Graph {
         // The same order everywhere.
         late.sort();
         for &id in &late {
-            tree.mov(id, TreeParentId::Root)?;
+            if deleted.contains(&id) {
+                self.revive(id)?;
+            } else {
+                tree.mov(id, TreeParentId::Root)?;
+            }
             self.put(
                 BlockId(id),
                 Mark {
@@ -226,18 +241,52 @@ impl Graph {
         Ok(late.len())
     }
 
-    /// Whether a block, or any below it in `under`, has text. It is asked of
-    /// blocks that aren't live, which [`Graph::text`] refuses.
+    /// Makes a deleted block a root again, as itself. Loro's own move refuses a
+    /// deleted block, but applying a difference that says it moved brings it
+    /// back, as undoing the deletion does.
+    fn revive(&self, id: TreeID) -> Result<()> {
+        let tree = self.doc().get_tree(BLOCKS);
+        let mut batch = DiffBatch::default();
+        batch
+            .push(
+                tree.id(),
+                Diff::Tree(Cow::Owned(TreeDiff {
+                    diff: vec![TreeDiffItem {
+                        target: id,
+                        action: TreeExternalDiff::Move {
+                            parent: TreeParentId::Root,
+                            index: 0,
+                            position: FractionalIndex::default(),
+                            old_parent: TreeParentId::Deleted,
+                            old_index: 0,
+                        },
+                    }],
+                })),
+            )
+            .expect("a new batch has nothing for the tree");
+        self.doc().apply_diff(batch)?;
+        Ok(())
+    }
+
+    /// The operations that wrote the characters of a block's text, whether or
+    /// not the block is live.
+    fn typed_in(&self, id: TreeID) -> impl Iterator<Item = ID> {
+        let text = self.text_of_any(id);
+        let len = text.as_ref().map_or(0, LoroText::len_unicode);
+        (0..len).filter_map(move |at| text.as_ref()?.get_cursor(at, Side::Middle)?.id)
+    }
+
+    /// The text of a block that needn't be live, which [`Graph::text`] refuses.
+    fn text_of_any(&self, id: TreeID) -> Option<LoroText> {
+        match self.doc().get_tree(BLOCKS).get_meta(id).ok()?.get(TEXT)? {
+            ValueOrContainer::Container(Container::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Whether a block, or any below it in `under`, has text.
     fn says_something(&self, id: TreeID, under: &HashMap<TreeID, Vec<TreeID>>) -> bool {
-        let text = self
-            .doc()
-            .get_tree(BLOCKS)
-            .get_meta(id)
-            .map(|m| m.get(TEXT));
-        let blank = matches!(
-            text,
-            Ok(Some(ValueOrContainer::Container(Container::Text(text)))) if text.is_empty()
-        );
+        let blank = self.text_of_any(id).is_some_and(|text| text.is_empty());
         let mut below = under.get(&id).into_iter().flatten();
         !blank || below.any(|&b| self.says_something(b, under))
     }
@@ -253,8 +302,9 @@ impl Graph {
     }
 
     /// Deletes an entity in the trash for good, with the duplicates that went
-    /// with it. What another device adds to it after this is lost. False if it
-    /// isn't in the trash, and then nothing is deleted.
+    /// with it. What another device adds to it without knowing is found by
+    /// [`Graph::rescue`]. False if it isn't in the trash, and then nothing is
+    /// deleted.
     pub fn purge(&self, entity: BlockId) -> Result<bool> {
         let group = self.trashed_with(entity);
         for &id in &group {

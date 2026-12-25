@@ -85,7 +85,7 @@ pub struct TrashItem {
     pub deleted: Option<i64>,
     /// Whether another device has changed it since.
     pub changed: bool,
-    /// Whether nobody deleted it: it was written on one device under what
+    /// Whether nobody deleted it: it was written on one device in or under what
     /// another had deleted.
     pub rescued: bool,
 }

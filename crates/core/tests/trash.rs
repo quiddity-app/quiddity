@@ -318,6 +318,95 @@ fn a_block_moved_under_a_deleted_one_is_rescued() {
     assert_eq!(only(&here).0, moved);
 }
 
+/// Text typed into the deleted block itself, or one that went with it, brings
+/// that block back to the trash as itself, once, on both devices.
+#[test]
+fn a_block_typed_in_after_it_was_deleted_is_rescued() {
+    for deleter in [0, 1] {
+        for typed_below in [false, true] {
+            let (a, b, page, block) = pair();
+            let below = a.create_block(Some(block), None, "below").unwrap();
+            sync(&a, &b).unwrap();
+            let (here, there) = if deleter == 0 { (&a, &b) } else { (&b, &a) };
+            here.delete_block(block).unwrap();
+            let typed = if typed_below { below } else { block };
+            there.splice_text(typed, 0, 0, "late, ").unwrap();
+            sync(here, there).unwrap();
+
+            assert_eq!(here.rescue(at(1)).unwrap(), 1);
+            assert_eq!(there.rescue(at(2)).unwrap(), 1);
+            sync(here, there).unwrap();
+            for graph in [here, there] {
+                assert_eq!(graph.rescue(at(3)).unwrap(), 0, "found once");
+                assert_eq!(graph.children(page), []);
+                assert_eq!(only(graph).0, typed);
+                assert!(graph.text(typed).unwrap().starts_with("late, "));
+                let under = if typed_below { vec![] } else { vec![below] };
+                assert_eq!(graph.children(typed), under, "with what was under it");
+            }
+            here.restore(typed).unwrap();
+            assert!(here.roots().contains(&typed));
+            here.splice_text(typed, 0, 0, "more ").unwrap();
+            sync(here, there).unwrap();
+            assert_eq!(here.scan().unwrap(), there.scan().unwrap());
+        }
+    }
+}
+
+/// Taking text out of a deleted block, or typing in it and thinking better of
+/// it, leaves nothing to lose.
+#[test]
+fn a_block_that_lost_text_after_it_was_deleted_stays_deleted() {
+    let (here, there, _, block) = pair();
+    here.delete_block(block).unwrap();
+    there.splice_text(block, 0, 0, "x").unwrap();
+    there.splice_text(block, 0, 3, "").unwrap();
+    sync(&here, &there).unwrap();
+    assert_eq!(here.rescue(at(1)).unwrap(), 0);
+}
+
+proptest! {
+    /// Whatever is deleted here, a block typed in there meanwhile is still to be
+    /// had afterwards on both devices, in its page or in the trash.
+    #[test]
+    fn nothing_typed_elsewhere_is_lost_to_a_deletion(
+        ops in vec(op(), 1..30),
+        deleted in vec(any::<bool>(), 30),
+        typed in vec(any::<bool>(), 30),
+    ) {
+        let here = Graph::new_as(NodeId::new(1));
+        for op in &ops {
+            apply(&here, op);
+        }
+        here.commit();
+        let there = Graph::from_snapshot(&here.snapshot().unwrap()).unwrap();
+        there.set_node_id(NodeId::new(2)).unwrap();
+        let blocks: Vec<_> = here.scan().unwrap().into_iter().map(|b| b.id).collect();
+        for (&block, _) in blocks.iter().zip(&deleted).filter(|(_, d)| **d) {
+            // It may have gone with the one it was under.
+            if here.contains(block) {
+                here.delete_block(block).unwrap();
+            }
+        }
+        let typed: Vec<_> = blocks.iter().zip(&typed).filter(|(_, t)| **t).map(|(&b, _)| b).collect();
+        for &block in &typed {
+            there.splice_text(block, 0, 0, "typed ").unwrap();
+        }
+        sync(&here, &there).unwrap();
+        here.rescue(at(1)).unwrap();
+        there.rescue(at(2)).unwrap();
+        sync(&here, &there).unwrap();
+        for graph in [&here, &there] {
+            prop_assert_eq!(graph.rescue(at(3)).unwrap(), 0);
+            for &block in &typed {
+                prop_assert!(graph.contains(block));
+                prop_assert!(graph.text(block).unwrap().starts_with("typed "));
+            }
+        }
+        prop_assert_eq!(here.scan().unwrap(), there.scan().unwrap());
+    }
+}
+
 /// The last way to lose what another device wrote in a page: it had been
 /// deleted for good.
 #[test]
