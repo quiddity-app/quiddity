@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
+use quiddity_core::DeviceId;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -138,16 +139,18 @@ fn find(path: &str, names: &[&str]) -> Option<Which> {
 }
 
 /// The status as JSON: this node's ID, its sync state, the devices connected
-/// now, and the devices the graph lists with when each last saved it.
+/// now, and the devices the graph lists with when each last saved it. IDs are
+/// written as the CLI prints them.
 fn render(device: &str, state: &str, connected: &[String], listed: &[(String, String)]) -> String {
-    let connected: Vec<String> = connected.iter().map(|id| quote(id)).collect();
+    let quote_id = |id: &str| quote(&DeviceId::written(id));
+    let connected: Vec<String> = connected.iter().map(|id| quote_id(id)).collect();
     let listed: Vec<String> = listed
         .iter()
-        .map(|(id, seen)| format!(r#"{{"id":{},"seen":{}}}"#, quote(id), quote(seen)))
+        .map(|(id, seen)| format!(r#"{{"id":{},"seen":{}}}"#, quote_id(id), quote(seen)))
         .collect();
     format!(
         r#"{{"device":{},"state":{},"connected":[{}],"devices":[{}]}}"#,
-        quote(device),
+        quote_id(device),
         quote(state),
         connected.join(","),
         listed.join(",")

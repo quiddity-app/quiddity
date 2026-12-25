@@ -481,8 +481,8 @@ export const memoryBackend: Backend = {
   async networkChanged() {
     remote().networkChanges += 1;
   },
-  // A made-up device, and the shell's check that an ID is one (a 32-byte key
-  // in hex), so the screen can be tried and tested outside the app.
+  // A made-up device, and somewhere for the ones let in to go, so the screen
+  // can be tried and tested outside the app.
   async rejoin(device) {
     const { rejoin } = remote();
     remote().graphRequests.push(`rejoin:${device}`);
@@ -495,9 +495,6 @@ export const memoryBackend: Backend = {
     return 'f00d'.repeat(16);
   },
   async allowDevice(device) {
-    if (!/^[0-9a-f]{64}$/i.test(device)) {
-      throw new Error(`${JSON.stringify(device)} is not a device ID`);
-    }
     remote().allowed.push(device);
   },
   // `?contacts` is a phone that has contacts to put the graph's in, and

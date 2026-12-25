@@ -6,6 +6,8 @@ import { Button, subsectionTitle } from './ui';
 
 import type { SyncDetails } from '@/lib/model';
 
+import { shortId, writtenId } from '@/lib/device-id';
+
 /** A log line as plain text, for copying into a bug report. */
 function logLine({ at, level, device, message }: SyncDetails['log'][number]) {
   const who = device === null ? '' : ` ${device}`;
@@ -31,7 +33,7 @@ export function NetworkLog({
         <>
           <h3 className={subsectionTitle}>This device</h3>
           <p className="mb-4 break-all">
-            <code className="font-mono text-sm">{device}</code>
+            <code className="font-mono text-sm">{writtenId(device)}</code>
           </p>
         </>
       ) : null}
@@ -75,10 +77,8 @@ export function NetworkLog({
                 >
                   {event.level === 'problem' ? 'Problem: ' : ''}
                   {event.device === null ? null : (
-                    <code title={event.device} className="font-mono">
-                      {event.device.length > 12
-                        ? `${event.device.slice(0, 8)}…`
-                        : event.device}
+                    <code title={writtenId(event.device)} className="font-mono">
+                      {shortId(event.device)}
                     </code>
                   )}{' '}
                   {event.message}

@@ -1406,10 +1406,25 @@ async fn admitting_a_device_lists_it_or_trusts_it() {
     assert_eq!(blank.graph().roots().len(), 1);
     assert!(!blank.graph().devices().is_empty());
 
-    assert!(matches!(
-        joined.admit("not a device"),
-        Err(quiddity_node::AllowError::NotADevice(_))
-    ));
+    let refused = |text: &str| joined.admit(text).unwrap_err().to_string();
+    assert_eq!(refused("not a device"), "that is not a device ID");
+    // As it is shown, it is listed in the one form, and a slip is caught.
+    let id = SecretKey::from_bytes(&[9; 32]).public();
+    let written = quiddity_node::written_device(&id);
+    joined.admit(&format!(" {written} ")).unwrap();
+    let listed = || joined.graph().devices().into_iter().map(|d| d.id);
+    assert_eq!(listed().filter(|d| *d == id.to_string()).count(), 1);
+    let last = written.chars().last().unwrap();
+    let slip = written.trim_end_matches(last).to_owned() + if last == 'a' { "b" } else { "a" };
+    let before = listed().count();
+    let reason = refused(&slip);
+    assert!(reason.contains("device ID"), "{reason}");
+    // 32 bytes that are no public key.
+    assert_eq!(
+        refused(&format!("02{}", "00".repeat(31))),
+        "that is not a device ID"
+    );
+    assert_eq!(listed().count(), before);
     home_router.shutdown().await.unwrap();
     blank_router.shutdown().await.unwrap();
 }

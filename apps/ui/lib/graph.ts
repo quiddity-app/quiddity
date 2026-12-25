@@ -1,4 +1,4 @@
-import init, { Replica, mergeVersions } from './wasm/quiddity_wasm';
+import init, { Replica, mergeVersions, readDevice } from './wasm/quiddity_wasm';
 import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
@@ -558,10 +558,11 @@ export class Graph {
     }
   }
 
-  /** Lets another device in. Rejects with a message the user can read. */
+  /** Lets another device in, by its ID as a person gives it. Rejects with a
+   * message the user can read, such as that the ID was mistyped. */
   async allowDevice(device: string) {
     try {
-      await this.backend.allowDevice!(device);
+      await this.backend.allowDevice!(readDevice(device));
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error), {
         cause: error,

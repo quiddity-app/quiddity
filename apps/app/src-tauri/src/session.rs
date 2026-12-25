@@ -141,7 +141,7 @@ pub enum Error {
     Rejoin(#[from] quiddity_node::rejoin::Error),
     #[error("couldn't use the network: {0}")]
     Network(String),
-    #[error("{0:?} is not a device's ID")]
+    #[error("{0}")]
     NotADevice(String),
     #[error("contacts: {0}")]
     Contacts(String),

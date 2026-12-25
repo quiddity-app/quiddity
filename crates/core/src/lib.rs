@@ -71,7 +71,7 @@ pub use join::join_properties_blocks;
 pub use journal::{create_journal, ensure_journal};
 pub use merge::merge_duplicates;
 pub use publish::{PublishError, page_names};
-pub use quiddity_identity::{GraphId, NodeId};
+pub use quiddity_identity::{DeviceId, Error as IdError, GraphId, NodeId};
 pub use quiddity_syntax as syntax;
 pub use rebase::Rebased;
 pub use rejoin::{Changes, Rejoined};

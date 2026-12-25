@@ -130,7 +130,7 @@ test('the Sync section says how this device stands with the others', async ({
       connected: [{ device: 'b'.repeat(64), ahead: false }],
     });
   });
-  await expect(sync.getByText('bbbbbbbb…')).toBeVisible();
+  await expect(sync.getByText('qdi_iW4iHtOa…')).toBeVisible();
 });
 
 test('the Sync section shows this device and what the network has lately done', async ({
@@ -157,13 +157,15 @@ test('the Sync section shows this device and what the network has lately done', 
     });
   }, refused);
 
-  await expect(sync.getByText('d'.repeat(64))).toBeVisible();
+  await expect(
+    sync.getByText('qdi_qbuIWQ0sDoDobtQ9TRaUn4W1xl2BEteR4ZQgHLbz8e521aCa8'),
+  ).toBeVisible();
   const entries = sync.getByRole('list', { name: 'Network log' }).locator('li');
   // Newest first, and a problem is marked in words as well as colour.
   await expect(entries).toHaveCount(2);
   await expect(entries.first()).toHaveAttribute('data-level', 'problem');
   await expect(entries.first()).toContainText(
-    'Problem: cccccccc… the peer holds another graph',
+    'Problem: qdi_mYzVP9hj… the peer holds another graph',
   );
-  await expect(entries.last()).toContainText('cccccccc… dialling');
+  await expect(entries.last()).toContainText('qdi_mYzVP9hj… dialling');
 });

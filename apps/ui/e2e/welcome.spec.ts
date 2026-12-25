@@ -63,7 +63,9 @@ test('joining waits for a graph, shows how to let the other device in, and goes 
   const waiting = page.getByRole('dialog', { name: 'Waiting for a graph' });
   await expect(waiting).toBeVisible();
   // This device's ID, for the other to add, and a way to add the other's.
-  await expect(waiting.getByText('f00d'.repeat(16))).toBeVisible();
+  await expect(
+    waiting.getByText('qdi_uvJ17KqNjNWThP7EJZVZCaXd0hXozK39WIAqhcqquVB1pYXGx'),
+  ).toBeVisible();
   await expect(waiting.getByText('What this device is doing')).toBeVisible();
   await expect(
     waiting.getByText('No other devices to sync with'),
@@ -108,5 +110,5 @@ test('the network log is shown while waiting, so a problem is visible', async ({
   });
   await expect(
     waiting.getByRole('list', { name: 'Network log' }),
-  ).toContainText('Problem: cccccccc… refused a connection');
+  ).toContainText('Problem: qdi_mYzVP9hj… refused a connection');
 });

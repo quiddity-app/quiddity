@@ -21,6 +21,7 @@ import type {
   SyncState,
 } from '@/lib/model';
 
+import { shortId, writtenId } from '@/lib/device-id';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 /**
@@ -86,8 +87,8 @@ export const refusals: Record<RefusalReason, string> = {
 /** An ID short enough to read; the whole of it is the tooltip. */
 function ShortId({ id }: Readonly<{ id: string }>) {
   return (
-    <code title={id} className="font-mono text-sm">
-      {id.length > 12 ? `${id.slice(0, 8)}…` : id}
+    <code title={writtenId(id)} className="font-mono text-sm">
+      {shortId(id)}
     </code>
   );
 }

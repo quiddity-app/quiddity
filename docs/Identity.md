@@ -40,14 +40,12 @@ alias:: [device key, device ID, graph ID, node ID, identifiers]
 - How they are written down: GitHub's token format, so a leaked secret can be found. [[Secret scanning]]
 	- `qdk_` then the payload in base62 at a fixed width (43 characters for a key), then a six-character checksum: the CRC-32 of the payload, in base62. A token has exactly one spelling. Text that begins `qdk_` and does not checksum is a typo, or not ours, and is refused without trying it. A scanner can check the same way and so skip what only looks like a key.
 	- The only secret persisted or shown to a person is a `qdk_` key. A derived key is never stored: it is worked out each time.
-	- Public identifiers have a prefix of their own and the same checksum, so a pasted device ID is checked for typos and never matches a scanner's pattern for a key: `qdi_` for a device ID, `qgi_` for a graph ID and `qni_` for a node ID. Bare endpoint IDs, as printed now, are still accepted.
+	- Public identifiers have a prefix of their own and the same checksum, so a pasted device ID is checked for typos and never matches a scanner's pattern for a key: `qdi_` for a device ID, `qgi_` for a graph ID and `qni_` for a node ID. Bare endpoint IDs, as 0.1.0 printed them, are still accepted wherever a device ID is given, and are how the graph's list and the hello hold one, so that neither changes. Everything shown to a person is written with the prefix: the app, `quiddity-node`'s output and its status page.
 	- The prefix also names the format's version, so that a change to the payload is a new prefix and not a guess.
 	- Getting it picked up on GitHub is a separate step: it supports patterns for its own users, and for others through its partner programme. Whatever the requirements are when the format is ready, the prefix and the checksum are what they ask of a token.
 - Not built
-	- Recording node IDs in the device list, so that anyone can say which device made a change.
 	- The UI replica's own stable node ID.
 	- Showing the graph's ID when pairing.
-	- Writing device IDs with the `qdi_` prefix in the UI.
 - Open questions
 	- How many nodes the UI has. Two windows on one graph would need an ID each: leased from the shell, and given back when the window closes.
 	- Whether the device list should be keyed by the device ID or by the node ID. It is by device ID now, which is what authorisation needs; compaction counts versions by peer, which is the node ID.
