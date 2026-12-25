@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
-use quiddity_core::{Asset, Graph};
+use quiddity_core::{Asset, AvailabilityTier, Content, Graph};
 use quiddity_node::blobs::{self, Blobs, Hash};
-use quiddity_node::{Allowed, Peer, Server};
+use quiddity_node::{Allowed, ChangeReport, CommitChangesError, Peer, Server};
 
 const LOCAL: Option<SocketAddr> = Some(SocketAddr::new(
     std::net::IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -171,4 +171,89 @@ async fn only_missing_blobs_are_wanted() {
     assert_eq!(peer.missing_blobs(&blobs).await, [lacking]);
     assert_ne!(held, lacking);
     server.shutdown().await.unwrap();
+}
+
+/// Makes a page, then a second, each a commit, and writes the contents of both.
+/// Returns the hashes of the first content's manifest and only chunk.
+async fn make_history(peer: &Peer) -> [Hash; 2] {
+    let hash = |digest: quiddity_core::Digest| Hash::from_bytes(*digest.as_bytes());
+    let mut first = None;
+    for name in ["one", "two"] {
+        peer.graph().create_block(None, None, name).unwrap();
+        peer.record_history(&[]).unwrap();
+        first.get_or_insert_with(|| Content::of(peer.graph()).unwrap());
+    }
+    peer.write_contents(&peer.graph().commits()).await.unwrap();
+    let first = first.unwrap();
+    [hash(first.hash()), hash(first.chunks()[0].hash())]
+}
+
+/// Every device but a phone fetches history's contents without being asked;
+/// a phone still fetches files.
+#[tokio::test]
+async fn only_a_phone_leaves_history_until_it_is_opened() {
+    use AvailabilityTier::{Always, Battery, Mains, Phone};
+    let dir = tempfile::tempdir().unwrap();
+    let home = Peer::new(Graph::new(), Allowed::Any, "home");
+    home.set_blobs(Blobs::open(dir.path()).unwrap());
+    let [manifest, _] = make_history(&home).await;
+    let file = describe(&home, "file", b"file");
+    let snapshot = home.graph().snapshot().unwrap();
+
+    for tier in [None, Some(Always), Some(Mains), Some(Battery), Some(Phone)] {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = Blobs::open(dir.path()).unwrap();
+        let graph = Graph::from_snapshot(&snapshot).unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        if let Some(tier) = tier {
+            peer.set_tier(tier);
+        }
+        let missing = peer.missing_blobs(&blobs).await;
+        assert!(missing.contains(&file), "{tier:?}");
+        assert_eq!(missing.contains(&manifest), tier != Some(Phone), "{tier:?}");
+    }
+}
+
+/// A phone gets a commit's content when somebody opens it, and only what it
+/// takes to say what changed; with nobody to ask, it says so.
+#[tokio::test]
+async fn a_phone_fetches_a_commit_when_it_is_opened() {
+    let (home_dir, phone_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, home_server, home_blobs) = device(Graph::new(), home_dir.path()).await;
+    let [manifest, unchanged] = make_history(&home).await;
+    home_blobs.put(&b"file"[..]).await.unwrap();
+    let file = describe(&home, "file", b"file");
+    let last = home.graph().commits().last().unwrap().key.to_string();
+
+    let (phone, phone_server, phone_blobs) = device(Graph::blank(), phone_dir.path()).await;
+    phone.set_tier(AvailabilityTier::Phone);
+    join(&phone, &phone_server, &home, &home_server);
+    assert!(has_eventually(&phone_blobs, file).await, "files still come");
+    assert!(!phone_blobs.has(manifest).await.unwrap());
+
+    let read = phone.commit_changes(&last).await.unwrap();
+    assert!(
+        matches!(&read.changes[..], [ChangeReport::Added { text, .. }] if text == "two"),
+        "{read:?}"
+    );
+    assert!(phone_blobs.has(manifest).await.unwrap());
+    assert!(
+        !phone_blobs.has(unchanged).await.unwrap(),
+        "what the commit didn't change is left"
+    );
+
+    // Read again with nobody there, since it is kept.
+    home_server.shutdown().await.unwrap();
+    assert_eq!(phone.commit_changes(&last).await.unwrap(), read);
+    phone_server.shutdown().await.unwrap();
+
+    let alone_dir = tempfile::tempdir().unwrap();
+    let graph = Graph::from_snapshot(&home.graph().snapshot().unwrap()).unwrap();
+    let (alone, alone_server, _) = device(graph, alone_dir.path()).await;
+    let elsewhere = alone.commit_changes(&last).await;
+    assert!(
+        matches!(&elsewhere, Err(CommitChangesError::Elsewhere(k)) if k.to_string() == last),
+        "{elsewhere:?}"
+    );
+    alone_server.shutdown().await.unwrap();
 }

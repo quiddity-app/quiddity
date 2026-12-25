@@ -15,7 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use quiddity_core::{
-    BlockId, Chunk, ChunkBlock, Commit, CommitKey, Content, Digest, Error, Graph, Scanned, parents,
+    AvailabilityTier, BlockId, Chunk, ChunkBlock, Commit, CommitKey, Content, Digest, Error, Graph,
+    Scanned, Version, parents,
 };
 use serde::Serialize;
 
@@ -69,6 +70,14 @@ pub enum CommitChangesError {
     NotACommit(String),
     #[error("this device keeps no binaries")]
     NoBlobs,
+    /// The content is written, but not here, and no device connected now gave
+    /// all of it. A phone fetches history only when it is opened, so there this
+    /// is how being offline looks.
+    #[error(
+        "the content of commit {0} isn't on this device, and no connected device gave it: \
+         try again when a computer that has it is connected"
+    )]
+    Elsewhere(CommitKey),
     #[error(transparent)]
     Blob(#[from] BlobError),
 }
@@ -163,31 +172,21 @@ impl From<CommitChanges> for CommitChangesReport {
 /// commit that merges two has the first by key. Tidying folds commits into the
 /// one after, so the parent is the newest kept commit before this one, and what
 /// was folded between them is counted as this commit's.
+///
+/// Only the chunks the two don't share are read, so only those need be here:
+/// see `lacking`.
 pub async fn commit_changes(
     graph: &Graph,
     blobs: &Blobs,
     key: CommitKey,
 ) -> Result<CommitChanges, CommitChangesError> {
-    let commits = graph.commits();
-    let commit = commits
-        .iter()
-        .find(|c| c.key == key)
-        .ok_or(CommitChangesError::NoSuchCommit(key))?;
-    let parents = parents(&commits, commit);
-    let from = parents.first().copied();
-    let content_of = |wanted: CommitKey| {
-        commits
-            .iter()
-            .find(|c| c.key == wanted)
-            .and_then(|c| c.content)
-            .ok_or(CommitChangesError::NoContent(wanted))
-    };
-    let before = from.map(content_of).transpose()?;
-    let after = blobs.read_content(content_of(key)?).await?;
-    let before = match before {
-        Some(digest) => blobs.read_content(digest).await?,
-        None => Vec::new(),
-    };
+    let compared = compared(graph, key)?;
+    let from = compared.from;
+    let (before, after) = unshared(blobs, &compared).await?;
+    let (before, after) = (
+        blobs.read_entities(before).await?,
+        blobs.read_entities(after).await?,
+    );
     let changes = compare(&before, &after);
     // The later name is the one to have, so the later content goes last.
     let mut names: BTreeMap<BlockId, String> = before
@@ -202,6 +201,89 @@ pub async fn commit_changes(
         changes,
         names,
     })
+}
+
+/// The contents that say what a commit changed, by their manifests' digests.
+struct Compared {
+    /// The commit it is measured from, if it has one before it.
+    from: Option<CommitKey>,
+    before: Option<Digest>,
+    after: Digest,
+}
+
+/// Which contents to compare for what the commit `key` changed.
+fn compared(graph: &Graph, key: CommitKey) -> Result<Compared, CommitChangesError> {
+    let commits = graph.commits();
+    let commit = commits
+        .iter()
+        .find(|c| c.key == key)
+        .ok_or(CommitChangesError::NoSuchCommit(key))?;
+    let from = parents(&commits, commit).first().copied();
+    let content_of = |wanted: CommitKey| {
+        commits
+            .iter()
+            .find(|c| c.key == wanted)
+            .and_then(|c| c.content)
+            .ok_or(CommitChangesError::NoContent(wanted))
+    };
+    Ok(Compared {
+        from,
+        before: from.map(content_of).transpose()?,
+        after: content_of(key)?,
+    })
+}
+
+/// Entities and the digests of their chunks, as a manifest lists them.
+type Entries = Vec<(BlockId, Digest)>;
+
+/// What the manifests of the two contents list that the other doesn't, before
+/// and after. An entity whose chunk is the same in both has not changed.
+async fn unshared(blobs: &Blobs, compared: &Compared) -> Result<(Entries, Entries), BlobError> {
+    let after = blobs.read_entries(compared.after).await?;
+    let before = match compared.before {
+        Some(digest) => blobs.read_entries(digest).await?,
+        None => Vec::new(),
+    };
+    let except = |of: &Entries, other: &Entries| -> Entries {
+        let other: BTreeMap<BlockId, Digest> = other.iter().copied().collect();
+        of.iter()
+            .filter(|(entity, chunk)| other.get(entity) != Some(chunk))
+            .copied()
+            .collect()
+    };
+    Ok((except(&before, &after), except(&after, &before)))
+}
+
+/// The blobs [`commit_changes`] needs for `key` that aren't here: the manifests
+/// or, once those are, the chunks they don't share. So a device that keeps no
+/// history fetches what changed, not the whole graph as it was, twice.
+pub(crate) async fn lacking(
+    graph: &Graph,
+    blobs: &Blobs,
+    key: CommitKey,
+) -> Result<Vec<Hash>, CommitChangesError> {
+    let compared = compared(graph, key)?;
+    let manifests = absent(blobs, compared.before.into_iter().chain([compared.after])).await?;
+    if !manifests.is_empty() {
+        return Ok(manifests);
+    }
+    let (before, after) = unshared(blobs, &compared).await?;
+    let chunks = before.into_iter().chain(after).map(|(_, chunk)| chunk);
+    Ok(absent(blobs, chunks).await?)
+}
+
+/// Which of `digests` `blobs` doesn't have.
+async fn absent(
+    blobs: &Blobs,
+    digests: impl Iterator<Item = Digest>,
+) -> Result<Vec<Hash>, BlobError> {
+    let mut absent = Vec::new();
+    for hash in digests.map(hash_of) {
+        if !blobs.has(hash).await? {
+            absent.push(hash);
+        }
+    }
+    Ok(absent)
 }
 
 /// What an entity whose own block has this text is called.
@@ -280,9 +362,18 @@ impl Blobs {
     /// The content whose manifest has this digest, or [`BlobError::Missing`]
     /// for whichever of its parts isn't here.
     pub async fn read_content(&self, digest: Digest) -> Result<Vec<EntityContent>, BlobError> {
+        self.read_entities(self.read_entries(digest).await?).await
+    }
+
+    /// What the manifest with this digest lists.
+    async fn read_entries(&self, digest: Digest) -> Result<Entries, BlobError> {
         let manifest = self.get(hash_of(digest)).await?;
+        Ok(Content::read_manifest(&manifest)?)
+    }
+
+    async fn read_entities(&self, entries: Entries) -> Result<Vec<EntityContent>, BlobError> {
         let mut entities = Vec::new();
-        for (entity, chunk) in Content::read_manifest(&manifest)? {
+        for (entity, chunk) in entries {
             let bytes = self.get(hash_of(chunk)).await?;
             entities.push(EntityContent {
                 entity,
@@ -317,6 +408,41 @@ impl Blobs {
         }
         Ok(base)
     }
+}
+
+/// Whether a device of this tier downloads all of history's contents, and so
+/// can be relied on to have them, rather than only what is opened. Every tier
+/// is named, so that adding one means deciding.
+pub(crate) fn keeps_all_history(tier: AvailabilityTier) -> bool {
+    match tier {
+        AvailabilityTier::Phone => false,
+        AvailabilityTier::Battery | AvailabilityTier::Mains | AvailabilityTier::Always => true,
+    }
+}
+
+/// What `device` can leave the keeping of history's contents to: the version
+/// each desktop or server in the graph's device list has stored, if `device` is
+/// a phone. Those download all of history, or keep the op log until they have,
+/// and a phone doesn't have to. For any other device it is empty, and so it is
+/// where there are only phones: with nobody to leave it to, each keeps its own.
+/// A device that hasn't said what it is may be a phone, so isn't counted.
+pub(crate) fn keepers(graph: &Graph, device: &str) -> Vec<Version> {
+    let devices = graph.devices();
+    let tier = devices.iter().find(|d| d.id == device).and_then(|d| d.tier);
+    if tier.is_none_or(keeps_all_history) {
+        return Vec::new();
+    }
+    devices
+        .into_iter()
+        .filter(|d| d.tier.is_some_and(keeps_all_history))
+        .map(|d| d.stored)
+        .collect()
+}
+
+/// Whether `commit`'s content is safe without this device: some device has
+/// written it, and one of the `keepers` has stored the commit.
+pub(crate) fn kept_elsewhere(commit: &Commit, keepers: &[Version]) -> bool {
+    commit.content.is_some() && keepers.iter().any(|v| v.includes(&commit.version))
 }
 
 /// What [`write_contents`] did.

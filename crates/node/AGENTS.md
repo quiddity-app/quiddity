@@ -334,6 +334,12 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   works on localhost because iroh keeps the address of a device that
   connected to it. Don't conclude "addressing" from a failed fetch in a
   test: `connection lost` was the gate refusing.
+- **A phone fetches no history unasked.** `missing_blobs` leaves history's
+  contents out when `set_tier` said `Phone`, so call it before `serve`.
+  `commit_changes` asks for what it lacks (`history_blobs::lacking`: the two
+  manifests, then only the chunks they don't share) through a channel to
+  `answer_asks`, which runs beside `fetch_blobs` in the same task, so it ends
+  with the server and a peer that isn't served answers `Elsewhere` at once.
 - **`--local ADDR`** binds to that address only, with no relays or address
   lookup. The tests use it on `127.0.0.1:0`, and iroh tests use
   `presets::Minimal` with relays disabled, so nothing leaves the machine.
@@ -421,7 +427,12 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   file, and any commit with no content recorded (`local_content_point`): history
   from there on stays in the file, which is larger for it, and the debug log says
   where it compacted. A hash in a synced record alone does not release history,
-  since it can arrive before its bytes. The scan runs *before* the save's
+  since it can arrive before its bytes. **A phone is the exception**: a commit
+  whose hash is recorded and that a desktop or server in the device list has
+  stored (`history_blobs::keepers`, `kept_elsewhere`) doesn't hold it back, nor
+  does the writer write it. That device has the bytes, or keeps the op log until
+  it does, by this same rule. Both read the phone's tier from the graph, so
+  until its first save has recorded one it is treated as any device. The scan runs *before* the save's
   write transaction, not in it: it reads every manifest (about 170 kB each at
   38,000 blocks), and holding the write lock for that would stall blob writes
   and other saves. It reads only blobs, which nothing removes while a graph is

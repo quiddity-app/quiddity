@@ -2,7 +2,7 @@
 - Decided
 	- A binary is a block, a blob: its first line is `##blob(hash, mime, size, name)` and any text after it is its caption. It is not an entity and has no page of its own: it sits in the page it was added to. Nothing about it is stored outside its text, as for everything else. [[Built-in properties]] [[Design]]
 	- The bytes live in the graph's file, not in the [[Loro]] document, and are served to other devices on [[iroh-blobs]]' own protocol. [[iroh]] [[Storage]]
-	- Every device keeps every blob. Options per device, to fetch on demand or to cap the cache on a phone, can come later.
+	- Every device keeps every file. Options per device, to fetch on demand or to cap the cache on a phone, can come later. The contents of old [[History]] are blobs too, and those a phone does fetch on demand. [[Blob transfer]]
 	- The UI gets bytes through a [[Tauri]] command and shows them from object URLs. The published site has no store, so it shows a placeholder.
 	- An export writes blobs to `assets/`, named `<blake3>.<ext>`, and a block's `##blob` line has the hash and the name, which is how a file is found again. [[Export and import]]
 - Garbage collection, by `quiddity-node gc`
@@ -34,4 +34,4 @@
 	- Embedding a blob somewhere other than where it is, by a block reference ([[Block references]]), as [[Logseq]] does.
 	- The app's download link has been tried in a browser and not in its webview, and a file dropped in the real window may need the webview told to hand it over.
 	- Collecting files from the app, or without stopping a serving node.
-	- Fetching on demand, and a limit on how much a phone keeps. Streaming a large file rather than reading it whole.
+	- Fetching files on demand, and a limit on how much a phone keeps. Streaming a large file rather than reading it whole.

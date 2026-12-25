@@ -1,7 +1,7 @@
 - How a device gets the bytes of a binary ([[Binaries]]) the graph names, from another device that has them. Built in [[quiddity-node]], over [[iroh-blobs]].
 - The idea
 	- The graph says what binaries exist: a block that starts with a `##blob` line names the hash of its bytes. The bytes themselves are not in the graph, so a device can know of a file before it has it. [[Binaries]]
-	- Every device keeps every blob, so a device that sees a hash it lacks asks a device it is connected to. Nothing is added to the sync protocol: the graph is already the list of what is wanted.
+	- Every device keeps every file, and every device but a phone keeps all of [[History]]'s contents, so a device that sees a hash it lacks asks a device it is connected to. Nothing is added to the sync protocol: the graph is already the list of what is wanted.
 - Who may fetch
 	- Blobs travel on iroh-blobs' own protocol, on the same endpoint as [[Sync]] and so with the same device key. Its connections are accepted under the same rule as sync's: a device may connect if the graph lists it, if it was allowed on the command line, or if it is trusted for now. [[Device list]]
 	- The rule is asked on every connection, before anything is read, so a device taken off the list or never on it is turned away with a permission error. A device that knows a hash and an address gets nothing.
@@ -12,9 +12,15 @@
 	- Bytes are checked against the hash as they arrive, by iroh-blobs, so a device cannot give one file in place of another. A device that fails is passed over for the next, and the failure is reported once.
 	- It connects by device ID alone. With address lookup, which every real build has, that is enough. A connection that has already been made is enough on its own for devices on one machine, as in the tests.
 	- A large blob is fetched the same way as a small one, and a test moves three megabytes. Streaming it to the UI and fetching only part of one are not a priority. [[Binaries]]
+- Old history on a phone
+	- **A phone doesn't download history's contents until someone opens them.** The [[Audit log]]'s Show changes asks for them then, from the devices connected at the time, and what comes is kept, so it opens again offline. If no connected device has them, it says so. Files are still downloaded as they are named. Desktops and servers download everything. Which a device is comes from its tier. [[Availability tiers]]
+	- Opening a commit fetches its manifest and the one before it, then only the chunks the two don't share, so it costs what the commit changed and two lists of every entity, not the whole graph twice. It goes ahead of whatever files are still coming.
+	- **A phone relies on the others to keep old history.** Elsewhere, [[Compaction]] stops at a commit whose contents aren't on the device, and on a phone that fetches none its op log would grow for ever. So a phone compacts past a commit once some device has written its contents and a desktop or server in the device list has stored the commit, and it doesn't write such a commit itself. If every such device is then lost, so is what that commit held; what the graph holds now is not affected.
+	- With only phones in the device list there is nobody to leave it to, so each holds compaction back until it has written its own. A device that hasn't said what it is isn't relied on.
+	- Built as `Peer::missing_blobs` (what is fetched unasked), `Peer::commit_changes` (which asks for what it lacks) and `history_blobs::keepers` (whom a phone relies on) in [[quiddity-node]].
 - What a peer does with a store
 	- `Peer::set_blobs` gives a peer a store. With one, `serve` offers the blobs protocol and runs the fetch task; without one it does neither, so nothing changes for a device that keeps no binaries.
 	- `quiddity-node serve` opens the store in the graph's directory, so the headless node keeps every blob. [[Storage]]
 - Not built yet
 	- `quiddity-node sync`, which syncs with one device and stops, does not fetch blobs.
-	- Per-device options to fetch on demand or to cap the cache, for a phone. Collecting blobs nothing refers to is `quiddity-node gc`, not the app. [[Binaries]]
+	- Fetching a file only when it is opened, or a cap on how much a phone keeps. Collecting blobs nothing refers to is `quiddity-node gc`, not the app. [[Binaries]]

@@ -60,7 +60,7 @@ use quiddity_sync::{
 use recorder::Recorder;
 pub use recorder::new_authors;
 use tidier::Tidier;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tracing::{debug, error, info, instrument, warn};
 
@@ -280,10 +280,21 @@ struct Inner {
     status_changes: watch::Sender<u64>,
     /// The bytes of the graph's binaries, if this device keeps them.
     blobs: Mutex<Option<blobs::Blobs>>,
+    /// Where to ask for blobs to be fetched now, while this peer is served with
+    /// a blob store: see [`Peer::answer_asks`].
+    asks: Mutex<Option<mpsc::UnboundedSender<Ask>>>,
     /// What has been picked, if this device keeps that.
     picks: OnceLock<Arc<Picks>>,
     /// What has lately happened on the network: see [`Peer::events`].
     events: Mutex<Events>,
+}
+
+/// Blobs somebody is waiting for.
+#[derive(Debug)]
+struct Ask {
+    hashes: Vec<blobs::Hash>,
+    /// Told whether every one of them is here now.
+    done: oneshot::Sender<bool>,
 }
 
 /// Edits held back because nobody else has their block open.
@@ -379,6 +390,7 @@ impl Peer {
                 next_link: AtomicU64::new(0),
                 status_changes: watch::Sender::new(0),
                 blobs: Mutex::new(None),
+                asks: Mutex::new(None),
                 picks: OnceLock::new(),
                 events: Mutex::new(Events::default()),
                 gate: Mutex::new(Gate {
@@ -1040,7 +1052,8 @@ impl Peer {
     /// `Tidier::settled`) whose blobs are missing here, if this peer keeps a
     /// blob store. Rebuilding a commit's state takes about a second at 38,000
     /// blocks and runs on the calling task, so this is for a task of its own
-    /// (see [`save_on_change`]).
+    /// (see [`save_on_change`]). A phone leaves out those that a device which
+    /// keeps all of history has (see `history_blobs::keepers`).
     pub async fn write_settled(&self) -> Result<Written, blobs::BlobError> {
         self.write_settled_at(self.inner.tidier.elapsed()).await
     }
@@ -1064,11 +1077,13 @@ impl Peer {
 
     async fn write_settled_at(&self, at: Duration) -> Result<Written, blobs::BlobError> {
         let settled = self.settled_keys(at);
+        let keepers = history_blobs::keepers(self.graph(), self.device());
         let commits: Vec<Commit> = self
             .graph()
             .commits()
             .into_iter()
             .filter(|c| settled.contains(&c.key))
+            .filter(|c| !history_blobs::kept_elsewhere(c, &keepers))
             .collect();
         if commits.is_empty() {
             return Ok(Written::default());
@@ -1081,6 +1096,10 @@ impl Peer {
     /// `key` is a commit's key as [`CommitKey`] writes it. It is a method of
     /// the peer, which holds the blob store, so a caller need only hold the
     /// peer, not the session that opened the graph.
+    ///
+    /// What isn't here is fetched from the devices that are connected: a phone
+    /// doesn't download history until it is opened (see
+    /// [`Peer::missing_blobs`]), and another device may not have it all yet.
     pub async fn commit_changes(
         &self,
         key: &str,
@@ -1089,7 +1108,28 @@ impl Peer {
             .parse::<CommitKey>()
             .map_err(|()| CommitChangesError::NotACommit(key.to_owned()))?;
         let blobs = self.blobs().ok_or(CommitChangesError::NoBlobs)?;
+        // Twice, since it takes the manifests to know which chunks are needed.
+        for _ in 0..2 {
+            let lacking = history_blobs::lacking(self.graph(), &blobs, key).await?;
+            if !lacking.is_empty() && !self.ask_for(lacking).await {
+                return Err(CommitChangesError::Elsewhere(key));
+            }
+        }
         Ok(commit_changes(self.graph(), &blobs, key).await?.into())
+    }
+
+    /// Has these blobs fetched now, and says whether they all came. They can't
+    /// if this peer isn't on the network.
+    async fn ask_for(&self, hashes: Vec<blobs::Hash>) -> bool {
+        let (done, fetched) = oneshot::channel();
+        let sent = self
+            .inner
+            .asks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|asks| asks.send(Ask { hashes, done }).is_ok());
+        sent && fetched.await.unwrap_or(false)
     }
 
     /// The blob store, if this peer keeps one.
@@ -1112,7 +1152,11 @@ impl Peer {
             .collect()
     }
 
-    /// The hashes the graph names as binaries that `blobs` doesn't have.
+    /// The hashes the graph names that `blobs` doesn't have and this device is
+    /// to fetch without being asked: its files' bytes and history's contents,
+    /// or on a phone the files alone, since old history is a good deal to
+    /// download for something seldom looked at. There it is fetched when it is
+    /// opened: see [`Peer::commit_changes`].
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
         let mut wanted = BTreeSet::new();
         let mut unreadable = Vec::new();
@@ -1123,8 +1167,14 @@ impl Peer {
                     .filter_map(|(_, a)| a.hash.parse::<blobs::Hash>().ok()),
             );
         }
+        let own = self.tiering().own;
+        let commits = if own.is_none_or(history_blobs::keeps_all_history) {
+            self.graph().commits()
+        } else {
+            Vec::new()
+        };
         // A fetched manifest names the chunks to request on the next pass.
-        for digest in self.graph().commits().into_iter().filter_map(|c| c.content) {
+        for digest in commits.into_iter().filter_map(|c| c.content) {
             let manifest = history_blobs::hash_of(digest);
             wanted.insert(manifest);
             match blobs.get(manifest).await {
@@ -1186,6 +1236,29 @@ impl Peer {
                 changed = devices.changed() => if changed.is_err() { return },
                 () = retry, if !missing.is_empty() => {}
             }
+        }
+    }
+
+    /// Fetches what [`Peer::ask_for`] asks for, from the devices that are
+    /// connected, for as long as this runs. It is apart from
+    /// [`Peer::fetch_blobs`] so that somebody waiting to read a commit doesn't
+    /// wait for every file the graph names first.
+    async fn answer_asks(
+        &self,
+        endpoint: &Endpoint,
+        blobs: &blobs::Blobs,
+        address: impl Fn(EndpointId) -> EndpointAddr,
+        mut asks: mpsc::UnboundedReceiver<Ask>,
+    ) {
+        while let Some(Ask { mut hashes, done }) = asks.recv().await {
+            for device in self.connected_devices() {
+                if hashes.is_empty() {
+                    break;
+                }
+                hashes = fetch_all(endpoint, blobs, address(device), hashes).await;
+            }
+            // Whoever asked may have stopped waiting.
+            let _ = done.send(hashes.is_empty());
         }
     }
 
@@ -2303,9 +2376,18 @@ pub async fn serve_at(
     });
     let fetcher = blobs.map(|blobs| {
         let (peer, endpoint, known) = (peer.clone(), router.endpoint().clone(), Arc::clone(&known));
+        let (ask, asks) = mpsc::unbounded_channel();
+        *peer
+            .inner
+            .asks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ask);
         tokio::spawn(async move {
-            peer.fetch_blobs(&endpoint, &blobs, move |id| address_in(&known, id))
-                .await;
+            let address = |id| address_in(&known, id);
+            tokio::join!(
+                peer.fetch_blobs(&endpoint, &blobs, address),
+                peer.answer_asks(&endpoint, &blobs, address, asks),
+            );
         })
     });
     Ok(Server {
@@ -2323,6 +2405,38 @@ fn address_in(known: &HashMap<EndpointId, SocketAddr>, id: EndpointId) -> Endpoi
         Some(at) => addr.with_ip_addr(*at),
         None => addr,
     }
+}
+
+/// Fetches `hashes` from one device over one connection, and returns those it
+/// didn't give. A device that stalls is given up on, not waited for again for
+/// each of the rest.
+async fn fetch_all(
+    endpoint: &Endpoint,
+    blobs: &blobs::Blobs,
+    addr: EndpointAddr,
+    hashes: Vec<blobs::Hash>,
+) -> Vec<blobs::Hash> {
+    let connecting = tokio::time::timeout(HANDSHAKE, endpoint.connect(addr, blobs::ALPN));
+    let Ok(Ok(connection)) = connecting.await else {
+        return hashes;
+    };
+    let mut left = Vec::new();
+    for hash in hashes {
+        match tokio::time::timeout(STALLED, blobs.fetch(connection.clone(), hash)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                debug!(%hash, error = %e, "a device didn't give a blob");
+                left.push(hash);
+            }
+            Err(_) => {
+                // So that the rest fail at once.
+                connection.close(0u32.into(), b"stalled");
+                left.push(hash);
+            }
+        }
+    }
+    connection.close(0u32.into(), b"done");
+    left
 }
 
 /// Connects to a device for its blobs and fetches one.
@@ -2730,6 +2844,44 @@ mod tests {
                 ..Written::default()
             }
         );
+    }
+
+    /// A phone doesn't write what a desktop has written already, and writes what
+    /// nobody has.
+    #[tokio::test]
+    async fn a_phone_writes_only_what_nobody_keeps() {
+        let graph = Graph::new_as(NodeId::new(1));
+        for device in ["me", "desktop"] {
+            graph
+                .record_stored_at(device, &graph.version(), Timestamp::now())
+                .unwrap();
+        }
+        graph
+            .record_tier("desktop", AvailabilityTier::Mains)
+            .unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        peer.set_tier(AvailabilityTier::Phone);
+        for name in ["one", "two"] {
+            peer.graph().create_block(None, None, name).unwrap();
+            peer.record_history(&[]).unwrap();
+        }
+        let first = peer.graph().commits()[0].clone();
+        let content = peer.graph().content_at(&first.version).unwrap().hash();
+        peer.graph().record_content(first.key, content).unwrap();
+        for device in ["me", "desktop"] {
+            peer.graph()
+                .record_stored_at(device, &peer.graph().version(), Timestamp::now())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = blobs::Blobs::open(dir.path()).unwrap();
+        peer.set_blobs(blobs.clone());
+
+        peer.write_settled_at(Duration::ZERO).await.unwrap();
+        let done = peer.write_settled_at(Duration::from_hours(24)).await;
+        assert_eq!(done.unwrap().written, 1);
+        assert!(peer.graph().commits().iter().all(|c| c.content.is_some()));
+        assert!(!blobs.has(history_blobs::hash_of(content)).await.unwrap());
     }
 
     /// The writer writes a commit when it settles, with nothing changing in
