@@ -16,7 +16,7 @@ use quiddity_core::files::{
     ImportedDir, MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
 };
 use quiddity_core::outline::PageTimes;
-use quiddity_core::{AvailabilityTier, Changes, Graph, Index, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Changes, DeviceId, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
@@ -25,7 +25,7 @@ use quiddity_node::mcp::{self, Access};
 use quiddity_node::picks::Picks;
 use quiddity_node::rejoin;
 use quiddity_node::store::Store;
-use quiddity_node::{Allowed, NetError, Peer, allow_device};
+use quiddity_node::{Allowed, NetError, Peer, allow_device, read_device, written_device};
 use tracing::{debug, error, info, warn};
 
 #[derive(Parser, Debug)]
@@ -107,7 +107,10 @@ enum Command {
     },
     /// Let a device connect to every device holding this graph, by listing
     /// it in the graph. The device's ID is what `id` prints on it.
-    Allow { device: EndpointId },
+    Allow {
+        #[arg(value_parser = read_device)]
+        device: EndpointId,
+    },
     /// Print this device's ID, for `allow`.
     Id,
     /// Print the graph's ID. A graph made before graphs had IDs is given one
@@ -120,7 +123,7 @@ enum Command {
     /// Serve the graph to other devices until interrupted.
     Serve {
         /// A device allowed to connect. Repeat for more.
-        #[arg(long)]
+        #[arg(long, value_parser = read_device)]
         allow: Vec<EndpointId>,
         /// Allow any device to connect. Each one that does is listed in the
         /// graph, as with `allow`, so it may go on connecting without this.
@@ -153,7 +156,7 @@ enum Command {
     /// tool takes a `graph` argument over standard input and output.
     Mcp {
         /// A device allowed to connect. Repeat for more.
-        #[arg(long)]
+        #[arg(long, value_parser = read_device)]
         allow: Vec<EndpointId>,
         /// Allow any device to connect. Each one that does is listed in the
         /// graph, as with `allow`, so it may go on connecting without this.
@@ -175,6 +178,7 @@ enum Command {
     },
     /// Sync with another device until neither has anything more to send.
     Sync {
+        #[arg(value_parser = read_device)]
         peer: EndpointId,
         /// The peer's address, if it can't be found by its ID.
         #[arg(long)]
@@ -188,6 +192,7 @@ enum Command {
     /// of theirs, and is sent when it next syncs. The node must not be serving.
     Rejoin {
         /// The device to start again from.
+        #[arg(value_parser = read_device)]
         peer: EndpointId,
         /// Where to write the graph as it is now, as Markdown, before it is
         /// replaced: a new or empty directory.
@@ -560,7 +565,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::Init { blank } => {
             store.init(blank)?;
-            println!("{}", store.key()?.public());
+            println!("{}", written_device(&store.key()?.public()));
         }
         Command::Import {
             dir,
@@ -588,9 +593,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let graph = store.load()?;
             allow_device(&graph, &device.to_string(), jiff::Timestamp::now())?;
             store.save(&graph)?;
-            println!("{device} may connect");
+            println!("{} may connect", written_device(&device));
         }
-        Command::Id => println!("{}", store.key()?.public()),
+        Command::Id => println!("{}", written_device(&store.key()?.public())),
         Command::Identify => identify(store)?,
         Command::Devices => devices(store)?,
         Command::Serve {
@@ -878,7 +883,7 @@ fn devices(store: &Store) -> anyhow::Result<()> {
         } else {
             ""
         };
-        println!("{} {}{this}", device.id, device.seen);
+        println!("{} {}{this}", DeviceId::written(&device.id), device.seen);
     }
     Ok(())
 }
@@ -977,7 +982,7 @@ async fn serve(
             .local
             .map(|_| format!(" at {}", endpoint.bound_sockets()[0]))
             .unwrap_or_default();
-        println!("serving {which}{}{at}", endpoint.id());
+        println!("serving {which}{}{at}", written_device(&endpoint.id()));
         quiddity_node::save_on_change(node.peer.clone(), node.store.clone());
         servers.push(server);
     }
@@ -1059,7 +1064,7 @@ async fn mcp_node(
         // The peer holds the blob store, and serves it.
         let (peer, _) = open_node(store, allowed.clone(), tier)?;
         let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
-        info!(graph = %name, id = %server.endpoint().id(), "serving");
+        info!(graph = %name, id = %written_device(&server.endpoint().id()), "serving");
         quiddity_node::save_on_change(peer.clone(), store.clone());
         nodes.push((name, store, peer, server));
     }

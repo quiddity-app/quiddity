@@ -181,6 +181,14 @@ impl DeviceId {
         }
         text.parse()
     }
+
+    /// `text` in the written form, for showing to a person, if it is a device
+    /// ID in either form. Anything else is as it was: a graph's list may hold
+    /// names that aren't IDs, and it is better to show one than to hide it.
+    #[must_use]
+    pub fn written(text: &str) -> String {
+        Self::parse(text).map_or_else(|_| text.to_owned(), |id| id.to_string())
+    }
 }
 
 public_id!(DeviceId, Kind::DeviceId);
@@ -397,6 +405,14 @@ mod tests {
         assert!(DeviceId::parse(&bare[1..]).is_err());
         assert!(DeviceId::parse(&format!("{}g", &bare[1..])).is_err());
         assert!(DeviceId::parse("").is_err());
+    }
+
+    #[test]
+    fn a_device_id_is_written_for_a_person_and_other_text_left_alone() {
+        let id = DeviceId::from_bytes([7; 32]);
+        assert_eq!(DeviceId::written(&id.to_bare()), id.to_string());
+        assert_eq!(DeviceId::written(&id.to_string()), id.to_string());
+        assert_eq!(DeviceId::written("a test name"), "a test name");
     }
 
     #[test]

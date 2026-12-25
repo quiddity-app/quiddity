@@ -645,7 +645,7 @@ async fn rejoin_graph(
     companions: State<'_, Companions>,
     device: String,
 ) -> Result<session::Rejoined, Error> {
-    let from = device.parse().map_err(|_| Error::NotADevice(device))?;
+    let from = quiddity_node::read_device(&device).map_err(|e| Error::NotADevice(e.to_string()))?;
     // A background run must not take the graph up between the two.
     let _opening = process::opening().await;
     let change = companions.change().await;

@@ -17,6 +17,7 @@ import {
 
 import type { AuditCommit, AuditLog, AuditNode } from '@/lib/model';
 
+import { shortId } from '@/lib/device-id';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 /** Rows drawn at first, and added by "Show more". */
@@ -42,7 +43,10 @@ const numeric = `${cell} text-right tabular-nums`;
 
 /** What a node is called: its device's name if anyone gave it one, else the device or the node's ID. */
 export function nodeName(node: AuditNode): string {
-  return node.deviceName ?? node.device?.slice(0, 8) ?? `Node ${node.node}`;
+  return (
+    node.deviceName ??
+    (node.device ? shortId(node.device) : `Node ${node.node}`)
+  );
 }
 
 /** Says what the report can and can't see, which is what history is kept. */
@@ -337,7 +341,7 @@ function Commits({ log }: Readonly<{ log: AuditLog }>) {
               >
                 <span className="text-ink-secondary">{time(commit.at)}</span>{' '}
                 {commit.deviceName ??
-                  commit.device?.slice(0, 8) ??
+                  (commit.device ? shortId(commit.device) : null) ??
                   names.get(commit.node) ??
                   commit.node}{' '}
                 {commit.entity ? (

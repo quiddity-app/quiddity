@@ -51,8 +51,8 @@ use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
 use picks::Picks;
 use quiddity_core::{
-    AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, join_properties_blocks,
-    merge_duplicates, settle_names,
+    AvailabilityTier, Commit, CommitKey, DeviceId, Graph, IdError, Index, NodeId, Version,
+    join_properties_blocks, merge_duplicates, settle_names,
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
@@ -201,12 +201,29 @@ pub enum Allowed {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AllowError {
-    #[error("{0:?} is not a device ID")]
-    NotADevice(String),
+    #[error(transparent)]
+    NotADevice(#[from] IdError),
     #[error("this device has not joined a graph yet: sync before authorising others")]
     NotJoined,
     #[error(transparent)]
     Graph(#[from] quiddity_core::Error),
+}
+
+/// Reads a device's ID as a person gives it: written (`qdi_…`), or bare, as
+/// they were shown before. A mistyped one is caught here, by its checksum,
+/// rather than by never connecting.
+pub fn read_device(text: &str) -> Result<EndpointId, IdError> {
+    let id = DeviceId::parse(text.trim())?;
+    // Not every 32 bytes are a public key.
+    EndpointId::from_bytes(&id.to_bytes()).map_err(|_| IdError::NotAToken {
+        expected: DeviceId::KIND,
+    })
+}
+
+/// A device's ID as it is shown to a person: see [`read_device`].
+#[must_use]
+pub fn written_device(id: &EndpointId) -> String {
+    DeviceId::from_bytes(*id.as_bytes()).to_string()
 }
 
 /// Lists `device` in the graph, so that every device that has this edit
@@ -1329,19 +1346,18 @@ impl Peer {
             .contains(device)
     }
 
-    /// Lets the device `device` (an endpoint ID, as text) in: lists it in the
+    /// Lets the device `device` (its ID, as [`read_device`] reads one) in: lists it in the
     /// graph, or, if this replica has not joined a graph yet and so has none
     /// to list it in, trusts it for now (see [`Peer::trust`]). It is the
     /// action behind pairing two devices.
     pub fn admit(&self, device: &str) -> Result<(), AllowError> {
-        let id: EndpointId = device
-            .parse()
-            .map_err(|_| AllowError::NotADevice(device.to_owned()))?;
+        let id = read_device(device)?;
         if self.graph().version() == Version::default() {
             self.trust(id);
             Ok(())
         } else {
-            self.allow(device)
+            // Listed in one form, whichever was given.
+            self.allow(&id.to_string())
         }
     }
 
@@ -2532,10 +2548,7 @@ pub fn known_addresses(text: &str) -> Result<HashMap<EndpointId, SocketAddr>, St
         let (id, at) = entry
             .split_once('=')
             .ok_or_else(|| format!("{entry:?} is not ID=ADDRESS"))?;
-        let id: EndpointId = id
-            .trim()
-            .parse()
-            .map_err(|_| format!("{id:?} is not a device ID"))?;
+        let id = read_device(id).map_err(|e| format!("{id:?}: {e}"))?;
         let at: SocketAddr = at
             .trim()
             .parse()

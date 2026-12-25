@@ -1,7 +1,9 @@
 import { expect, test } from './fixtures';
 
-const mine = 'f00d'.repeat(16);
+// What the test backend says this device's ID is, as it is shown.
+const mine = 'qdi_uvJ17KqNjNWThP7EJZVZCaXd0hXozK39WIAqhcqquVB1pYXGx';
 const theirs = 'ab12'.repeat(16);
+const theirsWritten = 'qdi_eZ8Ehcrg3nRUSQY4DxnVzCFBXWI8LS6hBmwZsw85cQM392mJF';
 
 test("the Devices page is reached from Settings and shows this device's ID", async ({
   page,
@@ -27,13 +29,39 @@ test('adding a device asks the shell to let it in, and says so', async ({
   const add = page.getByRole('button', { name: 'Add device' });
   await expect(add).toBeDisabled();
 
-  await page.getByLabel('Device ID').fill(` ${theirs} `);
+  await page.getByLabel('Device ID').fill(` ${theirsWritten} `);
   await add.click();
   await expect(page.getByRole('status')).toContainText('Added');
   await expect(page.getByLabel('Device ID')).toHaveValue('');
   expect(await page.evaluate(() => window.__quiddityRemote?.allowed)).toEqual([
     theirs,
   ]);
+});
+
+test('an ID in the form older versions show is still taken', async ({
+  page,
+}) => {
+  await page.goto('/devices/');
+  await page.getByLabel('Device ID').fill(theirs);
+  await page.getByRole('button', { name: 'Add device' }).click();
+  await expect(page.getByRole('status')).toContainText('Added');
+  expect(await page.evaluate(() => window.__quiddityRemote?.allowed)).toEqual([
+    theirs,
+  ]);
+});
+
+test('a mistyped ID is caught before anything is let in', async ({ page }) => {
+  await page.goto('/devices/');
+  await page
+    .getByLabel('Device ID')
+    .fill(theirsWritten.replace('Ehcrg', 'Ehcgr'));
+  await page.getByRole('button', { name: 'Add device' }).click();
+  await expect(page.locator('main').getByRole('alert')).toContainText(
+    'has a mistake in it',
+  );
+  expect(
+    await page.evaluate(() => window.__quiddityRemote?.allowed ?? []),
+  ).toEqual([]);
 });
 
 test('something that is not a device ID is refused, with the reason', async ({

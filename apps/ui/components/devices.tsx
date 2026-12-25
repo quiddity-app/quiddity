@@ -7,6 +7,7 @@ import { Button, ErrorLine, Input, Page, pageTitle, sectionTitle } from './ui';
 
 import type { ContactsStatus, Device } from '@/lib/model';
 
+import { writtenId } from '@/lib/device-id';
 import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
 
 const when = new Intl.DateTimeFormat(undefined, {
@@ -16,7 +17,7 @@ const when = new Intl.DateTimeFormat(undefined, {
 
 /** An ID, drawn to be read and copied: long, and no use cut short. */
 function Id({ id }: Readonly<{ id: string }>) {
-  return <code className="break-all font-mono text-sm">{id}</code>;
+  return <code className="break-all font-mono text-sm">{writtenId(id)}</code>;
 }
 
 export function ThisDevice() {
@@ -37,7 +38,7 @@ export function ThisDevice() {
         <Button
           onClick={() => {
             void navigator.clipboard
-              .writeText(id)
+              .writeText(writtenId(id))
               .then(() => {
                 setCopied(true);
               })

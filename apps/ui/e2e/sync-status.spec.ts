@@ -78,7 +78,7 @@ test('a refusal says which device and what to do about it', async ({
   });
   await indicator.click();
   const details = page.getByRole('dialog', { name: 'Sync details' });
-  await expect(details).toContainText('a-strand…');
+  await expect(details).toContainText('a-stranded-d…');
   await expect(details).toContainText('start again from another device');
 });
 
@@ -179,11 +179,11 @@ test('the details name who is connected and what is held back', async ({
     details
       .getByText(term, { exact: true })
       .locator('xpath=following-sibling::dd[1]');
-  await expect(value('Connected')).toContainText('aaaaaaaa…');
+  await expect(value('Connected')).toContainText('qdi_eT9vAd5R…');
   await expect(value('Connected')).toContainText('has more than this');
   await expect(value('Connected').locator('code')).toHaveAttribute(
     'title',
-    'a'.repeat(64),
+    'qdi_eT9vAd5ROvi0mE12WBgNgW5YtVPWUXGnRMU3uGcl1sg2yik2L',
   );
   await expect(value('Listed')).toHaveText('3');
   await expect(value('Typing held back')).toHaveText('2');
@@ -223,7 +223,7 @@ test('the details lead with device names, and say who is expected but not connec
       .getByText(term, { exact: true })
       .locator('xpath=following-sibling::dd[1]');
   await expect(value('Connected')).toContainText('Laptop');
-  await expect(value('Connected')).toContainText('a1a1a1a1…');
+  await expect(value('Connected')).toContainText('qdi_cKJyLN9t…');
   await expect(value('Connected')).not.toContainText('Phone');
   await expect(value('Not connected')).toContainText('Phone');
   await expect(value('Not connected')).not.toContainText('Laptop');

@@ -8,7 +8,7 @@
 //! `CodeMirror` count in.
 
 use jiff::Timestamp;
-use quiddity_core::{Graph, Version};
+use quiddity_core::{DeviceId, Graph, Version};
 use quiddity_view::{Error, Picked, View};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -38,6 +38,21 @@ pub fn merge_versions(a: &[u8], b: &[u8]) -> Result<Vec<u8>, JsError> {
     let mut a = Version::decode(a).map_err(Error::from)?;
     a.merge(&Version::decode(b).map_err(Error::from)?);
     Ok(a.encode())
+}
+
+/// A device's ID as it is shown to a person, from the form a graph lists it
+/// in. Text that isn't an ID is given back as it is.
+#[wasm_bindgen(js_name = writtenDevice)]
+#[must_use]
+pub fn written_device(id: &str) -> String {
+    DeviceId::written(id)
+}
+
+/// Reads a device's ID as a person gives it, and gives the form a graph lists
+/// it in. Fails if it isn't one, or was mistyped, and says which.
+#[wasm_bindgen(js_name = readDevice)]
+pub fn read_device(text: &str) -> Result<String, JsError> {
+    Ok(DeviceId::parse(text.trim())?.to_bare())
 }
 
 #[wasm_bindgen]
