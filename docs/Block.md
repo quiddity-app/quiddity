@@ -4,6 +4,8 @@
 	- A parent, or none if it is the root of an [[Entity]].
 	- A place among its siblings. Blocks can be indented, outdented and moved, and moves made on two devices at once can't make a loop.
 	- An ID, which is stable and unique but internal to the graph. To refer to a block from elsewhere, give it an `##id(…)` line. [[Block references]]
+- Blocks can be nested as deep as you like, and a page shows the first hundred levels. The last of those says that there is more under it, and outdenting it brings the rest into view.
+	- A page is worked through a level at a time, each taking some of the engine's stack, and about a thousand levels used to stop the page altogether. Nobody writes that, but an import or another device could deliver it.
 - Everything else about a block is read from its text.
 	- [[Properties]]: `key:: value` lines, and `#tag`s in the text.
 	- [[Links]] to entities, `[[Name]]`, and references to blocks, `((id))`.

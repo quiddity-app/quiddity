@@ -46,7 +46,8 @@ of the graph; nothing here knows about JavaScript or Tauri.
   see `quiddity-core`); nothing else does. The corpus keeps a `Log` of what has
   changed since the index last looked: the first text of each block edited, or
   that it was read again. `index()` applies the log, and builds the index again
-  when the log says rescanned or `update_text` declines. **A `Text` change
+  when the log says rescanned or `update_text` declines. A debug build checks
+  that no block has moved without the log saying so. **A `Text` change
   doesn't mark the corpus restructured**, or every keystroke would read the
   whole tree again. `View::work` counts scans and index builds so that tests can
   see an edit cost what it should; they pin which edits scan and which build.

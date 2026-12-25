@@ -291,6 +291,26 @@ proptest! {
     }
 }
 
+/// Only what changes the blocks or their order matters, not what they say.
+#[test]
+fn an_index_knows_the_blocks_it_was_built_from() {
+    let graph = Graph::new();
+    let page = graph.create_entity("Page", &[]).unwrap();
+    let first = graph.create_block(Some(page), None, "first").unwrap();
+    let second = graph.create_block(Some(page), None, "second").unwrap();
+    let index = Index::build(&graph).unwrap();
+    let in_order = || index.is_in_order_of(&graph.scan().unwrap());
+    assert!(in_order());
+    graph.set_text(first, "changed").unwrap();
+    assert!(in_order());
+    graph.move_block(second, Some(page), Some(0)).unwrap();
+    assert!(!in_order());
+    graph.move_block(second, Some(page), Some(1)).unwrap();
+    assert!(in_order());
+    graph.delete_block(second).unwrap();
+    assert!(!in_order());
+}
+
 /// What the index can't update for it says so, and is left as it was.
 #[test]
 fn update_declines_what_changes_more_than_backlinks() {

@@ -157,6 +157,9 @@ pub struct Block {
     /// shown only as the way to a reference. The UI draws no side bar beside
     /// children that are not all there.
     pub partial: bool,
+    /// Whether it has children that `children` leaves out because they are
+    /// nested deeper than [`MAX_DEPTH`].
+    pub cut: bool,
     pub children: Vec<Block>,
 }
 
@@ -475,6 +478,12 @@ pub struct BlobInfo {
     pub size: u64,
     pub name: Option<String>,
 }
+
+/// How many levels of blocks a page is given with. Nobody nests this deep on
+/// purpose, but another device or an import can, and a [`Block`] holds its
+/// children, so working through one takes stack for every level. In the
+/// browser that runs out at about a thousand, which stops the whole replica.
+pub const MAX_DEPTH: usize = 100;
 
 /// Which of a block's children [`View::block_shown`] includes.
 #[derive(Debug, Clone, Copy)]
@@ -1178,7 +1187,7 @@ impl View {
             .graph
             .children(id)
             .into_iter()
-            .map(|child| self.block(child, &mut links))
+            .map(|child| self.block_shown(child, &mut links, Shown::Whole, MAX_DEPTH))
             .collect::<Result<_>>()?;
         let mut blocks: Vec<Block> = blocks;
         let renamable = self
@@ -1205,17 +1214,14 @@ impl View {
         })
     }
 
-    fn block(&self, id: BlockId, links: &mut BTreeMap<String, ResolvedLink>) -> Result<Block> {
-        self.block_shown(id, links, Shown::Whole)
-    }
-
-    /// A block as [`Self::block`] gives it, with only the children that
-    /// `shown` lets through.
+    /// A block and what is under it, with only the children that `shown` lets
+    /// through, and `levels` of blocks at most, this one's included.
     fn block_shown(
         &self,
         id: BlockId,
         links: &mut BTreeMap<String, ResolvedLink>,
         shown: Shown<'_>,
+        levels: usize,
     ) -> Result<Block> {
         let text = self.graph.text(id)?;
         // A properties block is its entity's first child, if it starts like
@@ -1294,14 +1300,18 @@ impl View {
             Shown::Path { found, ways } if ways.contains(&id) => (true, Some((found, ways))),
             Shown::Path { .. } | Shown::Whole => (false, None),
         };
-        let children = self
-            .graph
-            .children(id)
+        let mut children = self.graph.children(id);
+        children.retain(|child| {
+            wanted.is_none_or(|(found, ways)| found.contains(child) || ways.contains(child))
+        });
+        let below = levels - 1;
+        let cut = below == 0 && !children.is_empty();
+        if cut {
+            children.clear();
+        }
+        let children = children
             .into_iter()
-            .filter(|child| {
-                wanted.is_none_or(|(found, ways)| found.contains(child) || ways.contains(child))
-            })
-            .map(|child| self.block_shown(child, links, shown))
+            .map(|child| self.block_shown(child, links, shown, below))
             .collect::<Result<_>>()?;
         let blob = blob.and_then(std::result::Result::ok).map(|a| BlobInfo {
             hash: a.hash,
@@ -1316,6 +1326,7 @@ impl View {
             blob,
             properties_block: here,
             partial,
+            cut,
             children,
         })
     }
@@ -1450,7 +1461,7 @@ impl View {
                 .into_iter()
                 .flat_map(|root| self.graph.children(root))
                 .filter(|child| found.contains(child) || ways.contains(child))
-                .map(|b| self.block_shown(b, &mut links, shown))
+                .map(|b| self.block_shown(b, &mut links, shown, MAX_DEPTH))
                 .collect::<Result<_>>()?;
             let date = self.index()?.effective_date(entity);
             let source = self.entity_ref(entity)?;

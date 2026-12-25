@@ -38,7 +38,7 @@ pub use meta::{INVERSE_LIMIT, Inherited, Inverse, InverseNode};
 pub use picked::Picked;
 pub use query::{
     BlobInfo, Block, Connections, Dependents, DeviceInfo, Edge, Entity, EntityRef, LinkTarget,
-    Node, Property, PropertyValue, Reference, ResolvedLink, Start, Summary, TrashItem,
+    MAX_DEPTH, Node, Property, PropertyValue, Reference, ResolvedLink, Start, Summary, TrashItem,
 };
 pub use search::{HitProperty, Match, TitleHit, fuzzy_match};
 pub use stats::{Check, Outcome, Problem, Stats, VirtualStat};
@@ -389,6 +389,10 @@ impl View {
             );
             let corpus = self.corpus.borrow();
             let mut index = self.index.borrow_mut();
+            debug_assert!(
+                matches!(log, Log::Rescanned) || index.is_in_order_of(&corpus.blocks),
+                "blocks have moved and nothing said so"
+            );
             let updated = match &log {
                 Log::Edited(edits) => edits.iter().all(|(block, old)| {
                     corpus

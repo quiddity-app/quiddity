@@ -563,10 +563,8 @@ impl View {
         };
         let mut tops = Vec::new();
         for entity in entities {
-            let mut order = Vec::new();
-            self.reading_order(entity, &mut order);
             tops.extend(
-                order
+                self.reading_order(entity)
                     .into_iter()
                     .filter(|&b| wanted.contains(&b) && !inside_another(b)),
             );
@@ -769,8 +767,7 @@ impl View {
             return Ok(None);
         }
         let root = self.graph.entity_of(block);
-        let mut order = Vec::new();
-        self.reading_order(root, &mut order);
+        let order = self.reading_order(root);
         let at = order.iter().position(|&b| b == block);
         let Some(&before) = at.and_then(|i| i.checked_sub(1)).and_then(|i| order.get(i)) else {
             return Ok(None);
@@ -806,11 +803,15 @@ impl View {
     }
 
     /// The blocks under `block`, depth first.
-    fn reading_order(&self, block: BlockId, out: &mut Vec<BlockId>) {
-        for child in self.graph.children(block) {
-            out.push(child);
-            self.reading_order(child, out);
+    fn reading_order(&self, block: BlockId) -> Vec<BlockId> {
+        let under = |block| self.graph.children(block).into_iter().rev();
+        let mut out = Vec::new();
+        let mut stack: Vec<_> = under(block).collect();
+        while let Some(block) = stack.pop() {
+            out.push(block);
+            stack.extend(under(block));
         }
+        out
     }
 }
 
