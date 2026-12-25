@@ -76,36 +76,44 @@ test('text search finds blocks by their words, and opens the page they are on', 
   );
 });
 
-test('a result chosen before / has redirected is not overwritten by the redirect', async ({
+test('a search put at the side before / has redirected is still there afterwards', async ({
   page,
 }) => {
-  // Choose the first text result the moment it is drawn, which is when the
-  // graph has loaded and before the redirect has run, and make the page it
-  // leads to slow, so that the navigation is still under way when the
-  // redirect fires. Otherwise the race is there, but too narrow to hit.
-  await page.route('**/entity/**', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+  // The panel is asked for while the graph is still loading, so it is drawn
+  // along with the page that redirects, and its button is pressed the moment
+  // it is. There is nothing to choose that early, since a panel with nothing
+  // typed in it has no results; the button is the way to leave it, and any
+  // later there is no race.
+  let load = () => {};
+  const loading = new Promise<void>((resolve) => {
+    load = resolve;
+  });
+  await page.route('**/*.wasm', async (route) => {
+    await loading;
     await route.continue();
   });
   await page.addInitScript(() => {
     const watch = new MutationObserver(() => {
-      const hit = document.querySelector<HTMLElement>(
-        '[role="group"][aria-label="Text"] [role="option"]',
+      const aside = document.querySelector<HTMLElement>(
+        '[role="dialog"] [aria-label="Open this search at the side"]',
       );
-      if (hit) {
+      if (aside) {
         watch.disconnect();
-        hit.click();
+        aside.click();
       }
     });
     watch.observe(document, { childList: true, subtree: true });
   });
   await page.goto('/');
-  await openSearch(page);
-  await page.getByRole('combobox').fill('crdts note');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'Reading list',
-  );
-  await expect(page).toHaveURL(/\/entity\//);
+  const search = page.getByRole('button', { name: /^Search/ });
+  await expect(search).toBeVisible();
+  await page.keyboard.press('Control+k');
+  // Gone until the graph has loaded, as the panel can't be drawn without it.
+  await expect(search).toBeHidden();
+  load();
+  await expect(page).toHaveURL(/\/journals\//);
+  await expect(page.getByRole('dialog', { name: 'Search' })).toBeHidden();
+  await expect(page.getByRole('combobox', { name: 'Search' })).toBeVisible();
 });
 
 test('a word that is nowhere finds nothing', async ({ page }) => {
