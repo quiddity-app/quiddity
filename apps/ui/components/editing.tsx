@@ -295,11 +295,15 @@ export function EditableOutline({
   );
 }
 
-/** The id of the block whose own row `target` is in, if it is one of `scope`'s. */
+/**
+ * The id of the block whose own row `target` is in, if it is one of `scope`'s.
+ * What is in a block but has text of its own to select, such as a PDF, says so
+ * with `data-own-selection`, and isn't the block's.
+ */
 function blockOf(target: EventTarget | null, scope: string): string | null {
   const row =
     target instanceof Element
-      ? target.closest<HTMLElement>('[data-block-id]')
+      ? target.closest<HTMLElement>('[data-block-id], [data-own-selection]')
       : null;
   return row?.dataset.outline === scope ? (row.dataset.blockId ?? null) : null;
 }

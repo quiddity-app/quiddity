@@ -65,6 +65,23 @@ export const NOT_SHIPPED = [
 ];
 
 /**
+ * Licence files that aren't at the top of an npm package, for the parts of it
+ * by other people that are shipped (scripts/pdf-assets.mjs says which).
+ */
+export const NESTED = {
+  "pdfjs-dist": [
+    "cmaps/LICENSE",
+    "standard_fonts/LICENSE_FOXIT",
+    "wasm/LICENSE_JBIG2",
+    "wasm/LICENSE_OPENJPEG",
+    "wasm/LICENSE_PDFJS_JBIG2",
+    "wasm/LICENSE_PDFJS_OPENJPEG",
+    "wasm/LICENSE_PDFJS_QCMS",
+    "wasm/LICENSE_QCMS",
+  ],
+};
+
+/**
  * Whether an SPDX expression can be satisfied with only allowed licences.
  * Cargo's older `A/B` means `A OR B`; `X WITH exception` is `X`, since
  * exceptions only ever widen what a licence allows.
@@ -167,24 +184,33 @@ export function crateEntries(crates, read, templates) {
   });
 }
 
-/** `licenses.json`'s packages for what `pnpm licenses list --json` says, one per version. */
-export function npmEntries(listing, read, templates) {
+/**
+ * `licenses.json`'s packages for what `pnpm licenses list --json` says, one per
+ * version. `readFile(path)` gives the text of one of the `NESTED` files.
+ */
+export function npmEntries(listing, read, templates, readFile) {
   return Object.values(listing)
     .flat()
     .filter((pkg) => !NOT_SHIPPED.some(({ prefix }) => pkg.name.startsWith(prefix)))
     .flatMap((pkg) =>
-      pkg.versions.map((version, i) => ({
-        ecosystem: "npm",
-        name: pkg.name,
-        version,
-        license: normalise(pkg.license),
-        url: pkg.homepage ?? undefined,
-        texts: readOr(
-          read(pkg.paths[i] ?? pkg.paths[0]),
-          { name: pkg.name, authors: [pkg.author ?? ""], license: normalise(pkg.license) },
-          templates,
-        ),
-      })),
+      pkg.versions.map((version, i) => {
+        const dir = pkg.paths[i] ?? pkg.paths[0];
+        return {
+          ecosystem: "npm",
+          name: pkg.name,
+          version,
+          license: normalise(pkg.license),
+          url: pkg.homepage ?? undefined,
+          texts: [
+            ...readOr(
+              read(dir),
+              { name: pkg.name, authors: [pkg.author ?? ""], license: normalise(pkg.license) },
+              templates,
+            ),
+            ...(NESTED[pkg.name] ?? []).map((file) => readFile(join(dir, file))),
+          ],
+        };
+      }),
     );
 }
 
@@ -263,8 +289,13 @@ export function standardTexts({ name, authors, license }, templates) {
 /** The licence texts in a directory, as the files in it that look like them. */
 function readTexts(dir) {
   return licenceFiles(readdirSync(dir).filter((name) => statSync(join(dir, name)).isFile())).map((name) =>
-    readFileSync(join(dir, name), "utf8").trim(),
+    readText(join(dir, name)),
   );
+}
+
+/** One licence file. Throws if it isn't there, as when an update moves it. */
+function readText(path) {
+  return readFileSync(path, "utf8").trim();
 }
 
 /** The standard texts shipped beside this script, by licence identifier. */
@@ -285,7 +316,7 @@ function main() {
   const templates = readTemplates();
   const result = document([
     ...crateEntries(shippedCrates(metadata), readTexts, templates),
-    ...npmEntries(listing, readTexts, templates),
+    ...npmEntries(listing, readTexts, templates, readText),
   ]);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(result)}\n`);

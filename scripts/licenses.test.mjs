@@ -134,6 +134,20 @@ test("crates and npm packages use their own text when they have it", () => {
   );
 });
 
+test("parts of a package by other people bring their own licences", () => {
+  const listing = {
+    "Apache-2.0": [{ name: "pdfjs-dist", versions: ["1"], paths: ["/pdf"], license: "Apache-2.0" }],
+  };
+  const [{ texts }] = npmEntries(
+    listing,
+    () => ["its own"],
+    templates,
+    (path) => `text of ${path}`,
+  );
+  assert.equal(texts[0], "its own");
+  assert.ok(texts.includes("text of /pdf/cmaps/LICENSE"));
+});
+
 const entry = (name, license, texts, version = "1.0.0") => ({
   ecosystem: "rust",
   name,

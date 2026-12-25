@@ -28,7 +28,7 @@
 	- A device that is told of a `##blob` it lacks fetches the bytes from a connected device, and the headless node keeps them all. [[Blob transfer]]
 	- The app's shell keeps a store, and has `put_blob` and `get_blob` for the UI, so it gives and fetches blobs like the headless node does. [[The shell]]
 	- [[quiddity-view]] says what file a block is, and adds a block for a file the shell has kept, so the UI never reads or writes the `##blob` line. It is exposed to the UI by [[quiddity-wasm]].
-	- The UI: drop or paste a file on a page and it is kept and added to the page as a blob; the block shows an image from an object URL, or a download link, or says the bytes aren't here yet, with its caption below. [[Add a file]] [[The UI]]
+	- The UI: drop or paste a file on a page and it is kept and added to the page as a blob; the block shows an image from an object URL, a PDF when asked ([[PDFs]]), or a download link, or says the bytes aren't here yet, with its caption below. [[Add a file]] [[The UI]]
 	- Export writes the files to `assets/` and import keeps those named for their own hash. [[Export and import]]
 - Not built yet
 	- Embedding a blob somewhere other than where it is, by a block reference ([[Block references]]), as [[Logseq]] does.

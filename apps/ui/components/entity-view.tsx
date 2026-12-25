@@ -41,9 +41,13 @@ function BlockText({
       className={`min-h-[1.5em] break-words [&>*+*]:mt-1 ${editing ? 'cursor-text' : ''} ${selected ? 'rounded bg-selection' : ''}`}
       tabIndex={editing ? 0 : undefined}
       onClick={(e) => {
-        // Links and chips do their own thing, and so does selecting text.
+        // Links and chips do their own thing, and so do a PDF and selecting
+        // text.
         const target = e.target as HTMLElement;
-        if (!editing || target.closest('a, button, input')) {
+        if (
+          !editing ||
+          target.closest('a, button, input, [data-own-selection]')
+        ) {
           return;
         }
         if (window.getSelection()?.toString()) {

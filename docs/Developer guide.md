@@ -41,6 +41,7 @@ favourite:: true
 	- [[Storage]]: the graph's file, and what is derived.
 	- [[Versioning]]: changing the format without breaking stored graphs.
 	- [[Binaries]]: files in the graph, partly built.
+	- [[PDFs]]: why [[pdf.js]] draws them everywhere, and what it is allowed to do.
 - This site
 	- [[Publishing]]: how CI builds it, and [[Static build]], what that asks of the UI. [[Page names]] are how its pages are linked.
 	- Each day's work has a [[Journal]] entry, written in commit messages: [[Journal entries]].

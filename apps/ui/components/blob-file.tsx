@@ -2,18 +2,30 @@
 
 import { useEffect, useState } from 'react';
 
-import { Button, linkClass } from './ui';
+import dynamic from 'next/dynamic';
+
+import { Region } from './boundary';
+import { Button, ErrorLine, linkClass } from './ui';
 
 import type { BlobInfo } from '@/lib/model';
 
-import { servedType } from '@/lib/file-type';
+import { isPdf, servedType } from '@/lib/file-type';
 import { useGraph } from '@/lib/use-graph';
 
-type Loaded = { key: string } & ({ url: string } | { reason: string });
+type Loaded = { key: string } & (
+  { url: string; bytes: Blob } | { reason: string }
+);
+
+// pdf.js is as large as the rest of the UI, so it is fetched by the first PDF
+// that is opened.
+const PdfViewer = dynamic(() => import('./pdf-viewer'), {
+  ssr: false,
+  loading: () => <p role="status">Opening…</p>,
+});
 
 /**
- * An object URL for a file's bytes, made once they are here and let go when
- * the page moves on. `attempt` asks again: the bytes may have arrived from
+ * A file's bytes, and an object URL for them, made once they are here and let go
+ * when the page moves on. `attempt` asks again: the bytes may have arrived from
  * another device since. Undefined while it is being read.
  */
 function useFileUrl(
@@ -32,10 +44,9 @@ function useFileUrl(
         if (cancelled) {
           return;
         }
-        url = URL.createObjectURL(
-          new Blob([bytes as BlobPart], { type: servedType(mime) }),
-        );
-        setLoaded({ key, url });
+        const file = new Blob([bytes as BlobPart], { type: servedType(mime) });
+        url = URL.createObjectURL(file);
+        setLoaded({ key, url, bytes: file });
       },
       (error: Error) => {
         if (!cancelled) {
@@ -68,6 +79,30 @@ export function formatSize(bytes: number): string {
       ? Math.round(value)
       : Math.round(value * 10) / 10;
   return `${shown} ${units[unit]}`;
+}
+
+/** A PDF's pages, drawn when asked for: a page may have many, and each is long. */
+function Pdf({ bytes, name }: Readonly<{ bytes: Blob; name: string }>) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="space-y-2">
+      <Button aria-expanded={shown} onClick={() => setShown(!shown)}>
+        {shown ? 'Hide' : 'Show'} {name}
+      </Button>
+      {shown && (
+        <Region
+          pending={null}
+          failed={(error) => (
+            <ErrorLine>
+              Can’t show {name}. {error.message}
+            </ErrorLine>
+          )}
+        >
+          <PdfViewer file={bytes} name={name} />
+        </Region>
+      )}
+    </div>
+  );
 }
 
 function File({ blob: asset }: Readonly<{ blob: BlobInfo }>) {
@@ -115,6 +150,7 @@ function File({ blob: asset }: Readonly<{ blob: BlobInfo }>) {
           className="max-h-[32rem] max-w-full rounded"
         />
       )}
+      {isPdf(asset.mime) && <Pdf bytes={file.bytes} name={name} />}
       <p>
         <a href={file.url} download={name} className={linkClass}>
           Download {name}

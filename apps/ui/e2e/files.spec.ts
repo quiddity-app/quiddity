@@ -1,35 +1,11 @@
 import { expect, openEntity, test } from './fixtures';
+import { text, transfer } from './uploads';
 
 import type { Page } from '@playwright/test';
 
 /** A one pixel PNG. */
 const dot =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-
-interface Upload {
-  name: string;
-  type: string;
-  /** Base64, so that binary survives the trip into the page. */
-  data: string;
-}
-
-const text = (name: string, contents: string): Upload => ({
-  name,
-  type: 'text/plain',
-  data: Buffer.from(contents).toString('base64'),
-});
-
-/** What a drop or a paste carries: files, as a person would bring them. */
-function transfer(page: Page, files: Upload[]) {
-  return page.evaluateHandle((files) => {
-    const data = new DataTransfer();
-    for (const f of files) {
-      const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
-      data.items.add(new File([bytes], f.name, { type: f.type }));
-    }
-    return data;
-  }, files);
-}
 
 /** Moves to the list of all entities by clicking, since a reload would start
  * the made-up graph over. */
