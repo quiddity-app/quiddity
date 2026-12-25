@@ -432,10 +432,14 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   where it compacted. A hash in a synced record alone does not release history,
   since it can arrive before its bytes. **A phone, or an MCP server over stdio, is the
   exception**: a commit
-  whose hash is recorded and that a desktop or server in the device list has
-  stored (`history_blobs::keepers`, `kept_elsewhere`) doesn't hold it back, nor
+  whose hash is recorded and that a desktop or server in the device list says it
+  holds (`history_blobs::keepers`, `kept_elsewhere`) doesn't hold it back, nor
   does the writer write it. That device has the bytes, or keeps the op log until
-  it does, by this same rule. Both read the phone's tier from the graph, so
+  it does, by this same rule. **Having stored the commit isn't enough**: a device
+  that joined after compaction has neither until it has fetched them. So each
+  says what it holds (`Device::held`, set by `Peer::record_held` after each look
+  by `fetch_blobs`, from `history_blobs::claim`), and `record_tier` takes it back
+  for a tier that doesn't keep everything. Both read the phone's tier from the graph, so
   until its first save has recorded one it is treated as any device. The scan runs *before* the save's
   write transaction, not in it: it reads every manifest (about 170 kB each at
   38,000 blocks), and holding the write lock for that would stall blob writes

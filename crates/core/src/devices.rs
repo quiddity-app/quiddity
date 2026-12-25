@@ -15,6 +15,7 @@ const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";
 const TIER: &str = "tier";
+const HELD: &str = "held";
 
 /// How reliably a device can be reached, which decides who dials whom: a
 /// device dials the highest tier it can find, and only down to its own. The
@@ -78,6 +79,9 @@ pub struct Device {
     /// How available it says it is, if it has said: a device that predates
     /// tiers, or one this build can't read the tier of, has none.
     pub tier: Option<AvailabilityTier>,
+    /// The version up to which it says it holds the content of every commit
+    /// that has any, or the changes to rebuild it from, if it has said.
+    pub held: Option<Version>,
 }
 
 impl Graph {
@@ -158,6 +162,28 @@ impl Graph {
         Ok(true)
     }
 
+    /// Records that the device `id` holds the content of every commit up to
+    /// `held` that has any, or, given none, takes back what it said before. A
+    /// device says so only once it is true, since others drop what they have on
+    /// the strength of it. As [`Graph::record_tier`] does, it writes only what
+    /// differs and only for a listed device, and returns whether it wrote.
+    pub fn record_held(&self, id: &str, held: Option<&Version>) -> Result<bool> {
+        let Some(ValueOrContainer::Container(Container::Map(entry))) =
+            self.doc().get_map(DEVICES).get(id)
+        else {
+            return Ok(false);
+        };
+        if held_of(&entry).as_ref() == held {
+            return Ok(false);
+        }
+        match held {
+            Some(held) => entry.insert(HELD, held.encode())?,
+            None => entry.delete(HELD)?,
+        }
+        self.commit();
+        Ok(true)
+    }
+
     /// Takes the device `id` out of the list, which also stops it holding
     /// compaction back and, since the list says who may connect, stops it
     /// connecting. Returns whether it was listed.
@@ -210,6 +236,7 @@ impl Graph {
                     seen,
                     name,
                     tier: tier_of(&entry),
+                    held: held_of(&entry),
                 });
             }
         });
@@ -249,6 +276,7 @@ impl Graph {
             seen: Timestamp::UNIX_EPOCH,
             name: None,
             tier: None,
+            held: None,
         });
         self.compaction_point_of(devices, budget, Some(id))
     }
@@ -313,6 +341,13 @@ fn tier_of(entry: &loro::LoroMap) -> Option<AvailabilityTier> {
     }
 }
 
+fn held_of(entry: &loro::LoroMap) -> Option<Version> {
+    match entry.get(HELD) {
+        Some(ValueOrContainer::Value(LoroValue::Binary(b))) => Version::decode(&b).ok(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +375,7 @@ mod tests {
                     seen: at("2026-10-02T00:00Z"),
                     name: None,
                     tier: None,
+                    held: None,
                 },
                 Device {
                     id: "new".into(),
@@ -347,6 +383,7 @@ mod tests {
                     seen: at("2026-10-01T00:00Z"),
                     name: None,
                     tier: None,
+                    held: None,
                 },
             ]
         );
@@ -558,6 +595,29 @@ mod tests {
             assert_eq!(graph.version(), version, "nothing new for the same tier");
             graph.record_stored("me", at("2026-10-03T00:00Z"))?;
             assert_eq!(graph.devices()[0].tier, Some(tier));
+        }
+        Ok(())
+    }
+
+    /// What a device holds is kept beside its record, can be taken back, and
+    /// adds nothing to the history when it is what the entry already says.
+    #[test]
+    fn what_a_device_holds_is_written_only_when_it_changes() -> Result<()> {
+        let graph = Graph::new();
+        let first = graph.version();
+        assert!(!graph.record_held("me", Some(&first))?);
+        assert!(graph.devices().is_empty(), "it doesn't list a device");
+
+        graph.record_stored("me", at("2026-10-02T00:00Z"))?;
+        assert_eq!(graph.devices()[0].held, None);
+        let later = graph.version();
+        for held in [Some(&first), Some(&later), None] {
+            assert!(graph.record_held("me", held)?);
+            let version = graph.version();
+            assert!(!graph.record_held("me", held)?);
+            assert_eq!(graph.version(), version, "nothing new for the same");
+            graph.record_stored("me", at("2026-10-03T00:00Z"))?;
+            assert_eq!(graph.devices()[0].held.as_ref(), held);
         }
         Ok(())
     }
