@@ -33,6 +33,12 @@ proptest! {
         // Files are read in name order, so entities may come back in a
         // different order; everything within an entity must be identical.
         let mut before = forest(&graph);
+        // A line end after a name means nothing, and isn't exported.
+        for root in &mut before {
+            if root.text.matches('\n').count() == 1 && root.text.ends_with('\n') {
+                root.text.pop();
+            }
+        }
         let mut after = forest(&copy);
         before.sort();
         after.sort();

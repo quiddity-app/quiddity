@@ -14,7 +14,7 @@
 - Decisions
 	- **The Markdown is the source of truth.** Nothing about a [[Block]]'s properties, links or references is stored outside its text. They are parsed from it, into an index that can be rebuilt at any time and is never synced.
 		- Export and import are lossless with no special cases.
-		- A property edit is a text edit, so it merges character by character like any other. Two devices changing the same value at once can produce a merged string rather than one winner. With one person on several devices that is rare, and the result is visible and fixable rather than silently dropping one side.
+		- A property edit is a text edit, so it merges character by character like any other. Two devices changing the same value at once can produce a merged string rather than one winner. With one person on several devices that is rare, and the result is visible and fixable rather than silently dropping one side. An entity's name is the exception, replaced whole. [[Renaming]]
 		- The schema can't reject anything. Values that don't fit it are flagged.
 	- **One [[Loro]] document per graph**, with every block in one tree. A move between entities is a tree move, and Loro handles concurrent moves, cycles included.
 	- **Properties** are Logseq-style `key:: value` lines, with an entity's own in its first block, plus `#tag`s in the text. Lists are explicit: `key:: [a, b]`. [[Properties]]

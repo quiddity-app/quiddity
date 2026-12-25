@@ -14,6 +14,7 @@ alias:: merging
 	- Only blocks made apart are joined, which the history says: a line of tags written under a properties block by someone who could see it is ordinary text. Once the history of the two blocks has been compacted away it can't be told, and they are left. [[Compaction]]
 	- As with journals, one device does it: one that speaks for the node that made the first block. It waits while anyone has either block open.
 	- The code is `join_properties_blocks` in [[quiddity-core]].
+- Two names given to one entity at once are settled likewise: one is the name and the other an [[alias]]. [[Renaming]]
 - What it means elsewhere
 	- A link from a merged copy counts as a link from the one it was merged into, in [[All entities]] and the [[Graph view]].
 	- Exports leave out copies that have been fully merged: those whose properties block, `##` lines included, holds nothing the kept copy lacks, `##id` lines included, and which have no other blocks. Importing the same export twice makes two of everything except journals, which merge. [[Export and import]]
