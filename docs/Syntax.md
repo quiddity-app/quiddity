@@ -34,7 +34,7 @@
 - Property lines
 	- A key starts with a letter, digit or underscore, may contain spaces, and may not contain `:`, `#`, backticks, brackets or parentheses, so prose that mentions a `key:: value` code span stays prose.
 	- A key that holds what a bare one can't is bracketed, as it is after `#`: `[[x:y]]:: 1`. The formatter writes one that way when it has to, so a link's qualifier, whose key may be almost anything, can always be written as a property. A key can't hold `[` or `]` or be blank, in either form. A line that begins with a link whose qualifier holds a `]]` (`[[a#b("x ]]:: y")]]`) is that link, not a key: the key is only ever the whole of the first `[[…]]`.
-	- A line of nothing but `#key` is the same as a property line with no value, and is how one is written.
+	- A property with no value is `key::`. A line of nothing but `#key` is a tag, as it is anywhere else. [[tags]]
 	- In a property line a comma means nothing special: `note:: a, b` is the text "a, b".
 - Meta-property lines
 	- `##key:: value`, alone on a line, has a value written as a property line's: a link or a list needs no query syntax. `::` must be followed by a space or the end of the line, and a line with no value is `##key`. It has no parameter, and a line with a parameter has no value.

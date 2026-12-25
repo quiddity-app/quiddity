@@ -150,6 +150,12 @@ function BlockRow({
             <Outline blocks={block.children} links={links} />
           </div>
         )}
+        {block.cut && (
+          <p className="mt-1 text-sm text-ink-muted">
+            There is more under this, nested too deeply to show. Outdent it to
+            see more.
+          </p>
+        )}
       </div>
     </li>
   );

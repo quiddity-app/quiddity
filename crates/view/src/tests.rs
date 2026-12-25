@@ -405,6 +405,45 @@ mod queries {
         assert!(!top.children[1].children[0].partial);
     }
 
+    /// Deeper than anyone would write, but another device can send it.
+    #[test]
+    fn a_page_nested_without_end_is_cut_short() {
+        let mut deepest = None;
+        let v = view_with(|g| {
+            let page = g.create_entity("Deep", &[]).unwrap();
+            let mut parent = page;
+            for level in 1..=2000 {
+                parent = note(g, parent, &format!("level {level}"));
+                if level == MAX_DEPTH {
+                    note(g, page, "beside");
+                }
+            }
+            deepest = Some(note(g, parent, "see [[Other]]"));
+            g.create_entity("Other", &[]).unwrap();
+        });
+        let page = v.entity(&id_of(&v, "Deep")).unwrap();
+        assert_eq!(texts(&page.blocks), ["level 1", "beside"]);
+        for blocks in [
+            &page.blocks,
+            &v.references(&id_of(&v, "Other")).unwrap()[0].blocks,
+        ] {
+            let mut block = &blocks[0];
+            for _ in 1..MAX_DEPTH {
+                assert!(!block.cut);
+                block = &block.children[0];
+            }
+            assert_eq!(block.text, format!("level {MAX_DEPTH}"));
+            assert!(block.cut);
+            assert_eq!(block.children, []);
+        }
+        assert!(!page.blocks[1].cut, "it has nothing under it");
+        // The block above is still found, however deep.
+        let merged = v
+            .merge_into_previous(&deepest.unwrap().to_string())
+            .unwrap();
+        assert!(merged.is_some());
+    }
+
     #[test]
     fn undated_references_are_in_natural_order() {
         let v = view_with(|g| {

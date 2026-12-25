@@ -797,6 +797,15 @@ impl Index {
         }
     }
 
+    /// Whether `blocks` are the ones this was built from, in the same order,
+    /// whatever their text says now. It looks at every block, so it is for
+    /// checking code that updates an index rather than building it again.
+    #[must_use]
+    pub fn is_in_order_of(&self, blocks: &[Scanned]) -> bool {
+        blocks.len() == self.position.len()
+            && (blocks.iter().enumerate()).all(|(at, b)| self.position.get(&b.id) == Some(&at))
+    }
+
     /// Brings the index up to date with a block's text changing from `old`
     /// to `new`, without building it again, and says whether it could.
     ///
@@ -809,7 +818,7 @@ impl Index {
     /// doesn't know, which is one made since the index was built.
     ///
     /// The blocks must be where they were when the index was built: it relies
-    /// on that for their order.
+    /// on that for their order. [`Index::is_in_order_of`] checks.
     pub fn update_text(&mut self, block: BlockId, old: &str, new: &str) -> bool {
         let Some((old, new)) = self.ordinary_edit(block, old, new) else {
             return false;

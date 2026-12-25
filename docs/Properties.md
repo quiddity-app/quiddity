@@ -1,6 +1,6 @@
 alias:: property
 
-- A property is a `key:: value` line, and a tag is a `#key` anywhere in running text, which is a property with no value for now. Both are read from a [[Block]]'s Markdown, which is the source of truth. A `(value)` after a tag is ordinary text. [[Syntax]]
+- A property is a `key:: value` line, and a tag is a `#key` anywhere in the text, on a line of its own included. Both are read from a [[Block]]'s Markdown, which is the source of truth. A `(value)` after a tag is ordinary text. [[Syntax]]
 	- An [[Entity]]'s own properties are in its properties block, its first child, and only there: a `key:: value` line in another block has no effect and is flagged. [[Block]]
 	- A block's `type` property is its type. [[type]]
 	- A property's own page, the entity named for its key, lists its uses under the references, grouped by entity and with each value as written. In the [[Graph view]] it is joined weakly to each entity that has the property and each entity those values link to.

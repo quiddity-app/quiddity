@@ -140,6 +140,9 @@ export interface Block {
   /** Whether `children` leaves some of the block's children out, because it
    * is shown only as the way to a reference. */
   partial: boolean;
+  /** Whether it has children that `children` leaves out because they are
+   * nested too deeply to show. */
+  cut: boolean;
   children: Block[];
 }
 
