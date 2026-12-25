@@ -69,10 +69,19 @@ pub fn outline_of(graph: &Graph, entity: BlockId) -> Result<Outline> {
         .map(|b| outline_block(graph, b))
         .collect::<Result<_>>()?;
     Ok(Outline {
-        title: Some(graph.text(entity)?),
+        title: Some(title(graph.text(entity)?)),
         properties: props.map(|p| graph.text(p)).transpose()?,
         blocks,
     })
+}
+
+/// The text of a root block, less the line end that a rename leaves after the
+/// name (see `rename.rs`), which would have the title quoted to keep it.
+fn title(mut text: String) -> String {
+    if text.find('\n').is_some_and(|end| end + 1 == text.len()) {
+        text.pop();
+    }
+    text
 }
 
 /// Whether the first or last line of `text` is blank, as `take_title` counts

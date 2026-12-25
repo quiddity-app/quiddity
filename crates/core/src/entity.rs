@@ -56,31 +56,43 @@ impl Graph {
     /// Only the first line of `name` is used, as an entity's name is one line.
     /// A name that differs only in case or spacing is a rename but needs no
     /// alias, since names are matched that way anyway.
+    ///
+    /// Two devices that rename it while apart leave it with one of the two
+    /// names, whole: see [`crate::settle_names`].
     pub fn rename_entity(&self, entity: BlockId, name: &str) -> Result<bool> {
         let name = one_line_name(name)?;
         let old = self.entity_name(entity)?;
         if name == old {
             return Ok(false);
         }
-        let aliases = self.aliases(entity)?;
-        // Only the first line is the name; anything after it is left.
-        let text = self.text(entity)?;
-        let rest = text.find('\n').map_or("", |end| &text[end..]);
-        self.set_text(entity, &format!("{name}{rest}"))?;
-        let key = normalise_name(&old);
-        if !old.is_empty() && key != normalise_name(name) && !aliases.contains(&key) {
-            let line = format_property_line("alias", Some(&Value::Text(old)));
-            match self.properties_block(entity)? {
-                Some(block) => {
-                    let end = self.text_len_utf16(block)?;
-                    self.splice_text(block, end, 0, &format!("\n{line}"))?;
-                }
-                None => {
-                    self.create_block(Some(entity), Some(0), &line)?;
-                }
-            }
+        // A name another device gave it while apart may be waiting under this
+        // one. It is taken in now, as once this name is replaced by one made
+        // knowing of both, nothing says that it was a name.
+        self.take_in_names(entity, |_| true)?;
+        self.replace_name(entity, name)?;
+        if normalise_name(&old) != normalise_name(name) {
+            self.add_alias(entity, old)?;
         }
         Ok(true)
+    }
+
+    /// Adds an alias to the entity's properties block, which is made if there
+    /// is none, unless it is empty or the entity has it already.
+    pub(crate) fn add_alias(&self, entity: BlockId, name: String) -> Result<()> {
+        if name.is_empty() || self.aliases(entity)?.contains(&normalise_name(&name)) {
+            return Ok(());
+        }
+        let line = format_property_line("alias", Some(&Value::Text(name)));
+        match self.properties_block(entity)? {
+            Some(block) => {
+                let end = self.text_len_utf16(block)?;
+                self.splice_text(block, end, 0, &format!("\n{line}"))?;
+            }
+            None => {
+                self.create_block(Some(entity), Some(0), &line)?;
+            }
+        }
+        Ok(())
     }
 
     /// The entity's aliases, as names are matched.
@@ -301,7 +313,7 @@ mod tests {
         let graph = Graph::new();
         let page = graph.create_entity("Old", &[])?;
         graph.rename_entity(page, "  New name  \nignored")?;
-        assert_eq!(graph.text(page)?, "New name");
+        assert_eq!(graph.text(page)?, "New name\n", "a line of its own");
         // What is under the name already isn't the name's to lose.
         graph.set_text(page, "Old\n and more\n")?;
         graph.rename_entity(page, "New")?;

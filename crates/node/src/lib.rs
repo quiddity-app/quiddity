@@ -51,7 +51,7 @@ use jiff::Timestamp;
 use picks::Picks;
 use quiddity_core::{
     AvailabilityTier, Commit, CommitKey, Graph, Index, NodeId, Version, join_properties_blocks,
-    merge_duplicates,
+    merge_duplicates, settle_names,
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
@@ -1563,8 +1563,9 @@ impl Peer {
     }
 
     /// Merges duplicate entities, and joins the properties blocks of one
-    /// entity, that were made on different devices, and puts in the trash what
-    /// one wrote under a block another had deleted. Sends the changes on to
+    /// entity, that were made on different devices, makes an alias of a name
+    /// one gave an entity while another renamed it too, and puts in the trash
+    /// what one wrote under a block another had deleted. Sends the changes on to
     /// connected devices. Returns whether anything moved.
     fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
@@ -1576,10 +1577,12 @@ impl Peer {
                 .unwrap_or_else(PoisonError::into_inner);
             let mine = graph.nodes_of(self.device());
             let rescued = graph.rescue(Timestamp::now())?;
-            let joined = join_properties_blocks(graph, &graph.scan()?, &mine, |block| {
+            let blocks = graph.scan()?;
+            let joined = join_properties_blocks(graph, &blocks, &mine, |block| {
                 self.open(&block.to_string())
             })?;
-            rescued + joined + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
+            let settled = settle_names(graph, &blocks, &mine)?;
+            rescued + joined + settled + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
         };
         if moved {
             debug!("merged duplicates or rescued blocks");
@@ -2570,6 +2573,28 @@ mod tests {
         assert!(peer.tidy().unwrap());
         assert_eq!(peer.graph().text(second).unwrap(), "");
         assert_eq!(peer.graph().entity_properties(page).unwrap().len(), 2);
+        assert!(!peer.tidy().unwrap(), "once");
+    }
+
+    #[test]
+    fn a_name_that_lost_to_another_is_settled_once() {
+        let graph = Graph::new_as(NodeId::new(1));
+        let page = graph.create_entity("Page", &[]).unwrap();
+        let other = Graph::blank();
+        other.import(&graph.snapshot().unwrap()).unwrap();
+        for (replica, name) in [(&graph, "One"), (&other, "Two")] {
+            replica.rename_entity(page, name).unwrap();
+            replica.commit();
+        }
+        graph.import(&other.snapshot().unwrap()).unwrap();
+        // Whichever Loro put first, this device speaks for who wrote it. The
+        // aliases are in one block, so that nothing else is to be tidied.
+        let blocks = graph.children(page);
+        graph.delete_block(blocks[1]).unwrap();
+        let peer = Peer::new(graph, Allowed::Any, "me");
+        peer.record_history(&[other.node_id()]).unwrap();
+        assert!(peer.tidy().unwrap());
+        assert_eq!(peer.graph().text(page).unwrap().lines().count(), 1);
         assert!(!peer.tidy().unwrap(), "once");
     }
 

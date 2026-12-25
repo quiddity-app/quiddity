@@ -5,6 +5,7 @@ use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
+use loro::cursor::Side;
 use loro::event::Diff;
 use loro::{
     Container, ContainerID, ContainerType, ExportMode, Frontiers, ID, Index, LoroDoc, LoroText,
@@ -361,8 +362,12 @@ impl Graph {
     /// other. False if it can't be told, because the history that says so has
     /// been compacted away.
     pub fn made_apart(&self, a: BlockId, b: BlockId) -> bool {
-        let (a, b) = (a.0.id(), b.0.id());
-        // There is no version to be had for a block older than the history.
+        self.written_apart(a.0.id(), b.0.id())
+    }
+
+    /// [`Graph::made_apart`], for any two operations.
+    pub(crate) fn written_apart(&self, a: ID, b: ID) -> bool {
+        // There is no version to be had for one older than the history.
         let knew = |of: ID, other: ID| {
             self.doc
                 .frontiers_to_vv(&Frontiers::from_id(of))
@@ -799,6 +804,16 @@ impl Graph {
         }
         text.splice_utf16(pos, len, &nfc(insert))?;
         Ok(())
+    }
+
+    /// The operation that wrote the character at `pos`, counted in characters,
+    /// of a block's text. `None` if there is no such character.
+    pub(crate) fn written_by(&self, id: BlockId, pos: usize) -> Result<Option<ID>> {
+        let text = self.text_container(id)?;
+        if pos >= text.len_unicode() {
+            return Ok(None);
+        }
+        Ok(text.get_cursor(pos, Side::Middle).and_then(|c| c.id))
     }
 
     /// The length of a block's text in UTF-16 code units.
