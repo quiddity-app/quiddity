@@ -27,6 +27,35 @@ pub fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || is_mark(c)
 }
 
+/// Whether `c` is of a script written without spaces between its words:
+/// Chinese, Japanese, Thai, Lao, Burmese and Khmer. Where one word ends and the
+/// next begins takes a dictionary to say. (Korean has spaces.)
+#[must_use]
+pub fn is_unspaced(c: char) -> bool {
+    // Most text has nothing past here, and search asks of every character.
+    c >= '\u{e00}'
+        && matches!(c,
+            '\u{e00}'..='\u{eff}' // Thai and Lao
+            | '\u{1000}'..='\u{109f}' // Myanmar
+            | '\u{1780}'..='\u{17ff}' // Khmer
+            | '\u{2e80}'..='\u{2fdf}' // Han radicals
+            | '\u{3005}'..='\u{3007}' | '\u{3021}'..='\u{3029}' | '\u{3038}'..='\u{303b}'
+            | '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' // kana
+            | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' // Han
+            | '\u{ff66}'..='\u{ff9f}' // half-width katakana
+            | '\u{1aff0}'..='\u{1b16f}' // more kana
+            | '\u{20000}'..='\u{3ffff}' // more Han
+        )
+}
+
+/// Whether `c` is written on the character before it, and is no character of
+/// its own: a combining mark, or a half-width voicing mark, which folding
+/// joins to its kana.
+#[must_use]
+pub fn joins_previous(c: char) -> bool {
+    is_mark(c) || matches!(c, '\u{ff9e}' | '\u{ff9f}')
+}
+
 /// Characters that take no space and are not part of a name: the zero-width
 /// space, the word joiner and the byte order mark. (The zero-width joiner and
 /// non-joiner are kept: emoji sequences and some scripts need them.)
@@ -116,6 +145,26 @@ mod tests {
         assert!(is_word_char('é'));
         assert!(!is_word_char(' '));
         assert!(!is_word_char('#'));
+    }
+
+    #[test]
+    fn scripts_without_spaces() {
+        for c in "東京々〇がガーｶไລမខ⼀\u{20000}\u{1b000}".chars() {
+            assert!(is_unspaced(c), "{c}");
+        }
+        for c in "aéßя한글אअ1 、。".chars() {
+            assert!(!is_unspaced(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn marks_join_what_they_are_on() {
+        for c in ['\u{301}', '\u{3099}', '\u{ff9e}', '\u{ff9f}'] {
+            assert!(joins_previous(c), "{c:?}");
+        }
+        for c in ['a', 'カ', 'ー', ' '] {
+            assert!(!joins_previous(c), "{c:?}");
+        }
     }
 
     /// Strings weighted towards what normalisation changes.
