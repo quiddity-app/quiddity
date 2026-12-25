@@ -7,6 +7,8 @@
 	- Beside the device's record in the graph's device list, as `tier`, so every device learns every other's. Each device writes only its own, so entries never conflict. [[Device list]] [[Compaction]]
 	- `Peer::set_tier` says what it is, and `save_on_change` records it after each save, since a device is listed by saving. It writes only when what is there differs, so it adds nothing to the history on later saves.
 	- It lags like anything that syncs: a device that is away says nothing of a change. That doesn't matter while the tier is fixed for the build.
+- What else it decides
+	- A phone doesn't download the contents of old [[History]] until someone opens them, and leaves the keeping of them to the devices that aren't phones. [[Blob transfer]]
 - Who is dialled
 	- A device dials every device in the highest tier it knows of, and only moves down to the next tier once none in a tier could be reached, until it has tried its own. It never dials a tier below its own, since those devices dial it.
 	- So most of the time everyone only dials the always-on nodes, which, their own tier being the first they try, dial each other. With none online, the desktops meet each other and the phones dial them. With only one tier online, that tier dials itself, so it still syncs.

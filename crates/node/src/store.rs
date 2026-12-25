@@ -36,6 +36,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use tracing::{debug, info, instrument, warn};
 
 use crate::StoreError;
+use crate::history_blobs;
 use crate::keyring::Keyring;
 use crate::link_new::link_new;
 use crate::places::{Claim, Places};
@@ -262,7 +263,8 @@ fn snapshot_after_content_scan(
 /// Whether a save compacts past commits whose contents aren't kept anywhere
 /// else. Compacting takes the means of rebuilding a commit's content, so a
 /// store that is to keep history's contents holds compaction back until each
-/// commit it would lose has its content recorded.
+/// commit it would lose has its content here, or, on a phone, on a device that
+/// keeps all of history (see `history_blobs::keepers`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contents {
     Ignored,
@@ -628,7 +630,11 @@ impl Store {
         };
         let kept = match (&compaction, self.contents) {
             (Some(at), Contents::Kept) => {
-                Some(local_content_point(&db, graph.commits(), at.clone())?)
+                // A phone leaves old history to the devices that keep it all.
+                let keepers = history_blobs::keepers(graph, &id);
+                let mut commits = graph.commits();
+                commits.retain(|c| !history_blobs::kept_elsewhere(c, &keepers));
+                Some(local_content_point(&db, commits, at.clone())?)
             }
             _ => None,
         };
@@ -1546,6 +1552,85 @@ mod tests {
             assert!(
                 store.load().unwrap().content_at(&version).is_err(),
                 "{contents:?} once its content is recorded"
+            );
+        }
+    }
+
+    /// A phone drops the changes behind a commit whose content isn't here if a
+    /// desktop or server has it, and only then: not on another phone's word, nor
+    /// on that of a device that hasn't said what it is or hasn't stored the
+    /// commit, nor before its content is recorded. A desktop leaves it to nobody.
+    #[test]
+    fn a_phone_leaves_old_history_to_a_device_that_keeps_it() {
+        use quiddity_core::AvailabilityTier::{Always, Mains, Phone};
+        #[derive(Debug, PartialEq)]
+        enum Content {
+            Recorded,
+            Unwritten,
+        }
+        #[derive(Debug, PartialEq)]
+        enum Other {
+            HasStored,
+            IsBehind,
+        }
+        use Content::{Recorded, Unwritten};
+        use Other::{HasStored, IsBehind};
+        for (own, other, stored, content, dropped) in [
+            (Phone, Some(Mains), HasStored, Recorded, true),
+            (Phone, Some(Always), HasStored, Recorded, true),
+            (Phone, Some(Mains), IsBehind, Recorded, false),
+            (Phone, Some(Mains), HasStored, Unwritten, false),
+            (Phone, Some(Phone), HasStored, Recorded, false),
+            (Phone, None, HasStored, Recorded, false),
+            (Mains, Some(Always), HasStored, Recorded, false),
+        ] {
+            let case = format!("{own:?}, {other:?} {stored:?}, {content:?}");
+            let tmp = tempfile::tempdir().unwrap();
+            let store = store_at(tmp.path()).with_contents(Contents::Kept);
+            let graph = store.init(false).unwrap();
+            let id = store.key().unwrap().public().to_string();
+            graph.record_tier(&id, own).unwrap();
+            let before = graph.version();
+            let block = graph.create_block(None, None, "one").unwrap();
+            graph.commit();
+            let cut = graph
+                .cut_commits(
+                    graph.node_id(),
+                    quiddity_core::Session::Begins,
+                    Timestamp::now(),
+                )
+                .unwrap();
+            let commit = &cut[0];
+            graph.record_commit(commit).unwrap();
+            if content == Recorded {
+                let hash = graph.content_at(&commit.version).unwrap().hash();
+                graph.record_content(commit.key, hash).unwrap();
+            }
+            graph.set_text(block, "two").unwrap();
+            graph.commit();
+            let version = match stored {
+                HasStored => graph.version(),
+                IsBehind => before,
+            };
+            graph
+                .record_stored_at("other", &version, Timestamp::now())
+                .unwrap();
+            if let Some(tier) = other {
+                graph.record_tier("other", tier).unwrap();
+            }
+            // A device that is behind holds compaction back by itself, so ask
+            // what the contents allow rather than what the save did.
+            let keepers = history_blobs::keepers(&graph, &id);
+            assert_eq!(
+                history_blobs::kept_elsewhere(&graph.commits()[0], &keepers),
+                dropped,
+                "{case}"
+            );
+            store.write(&graph, true).unwrap();
+            assert_eq!(
+                store.load().unwrap().content_at(&commit.version).is_err(),
+                dropped,
+                "{case}: the saved graph"
             );
         }
     }
