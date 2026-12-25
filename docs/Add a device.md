@@ -4,6 +4,7 @@
 	- **This device** shows an ID, `qdi_` and then a long string of letters and digits. It is what another device needs to let this one in. Copy puts it on the clipboard.
 	- **Add a device** takes the other device's ID. Paste it and press Add device. An ID with a letter wrong is refused then, and says so, since the end of it checks the rest.
 		- Version 0.1.0 shows its ID without the `qdi_`, which is taken too, but it doesn't take one that has it: update both devices before adding one to the other. [[Identity]]
+	- **This graph** shows the graph's ID, for checking that a device that is joining is about to get this one. [[First run]]
 	- Do both on both devices: each lets the other in. The order does not matter.
 - Then they connect by themselves whenever both are online, and what you write on one appears on the other as you write it. [[App sync]]
 	- They reach each other over the internet, so they need not be on the same network.

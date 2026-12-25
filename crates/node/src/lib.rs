@@ -21,6 +21,7 @@ pub mod history_blobs;
 pub mod keyring;
 mod link_new;
 pub mod mcp;
+mod offers;
 pub mod picks;
 pub mod places;
 mod recorder;
@@ -29,7 +30,7 @@ pub mod store;
 mod tidier;
 mod tiers;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,6 +50,8 @@ use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
+pub use offers::Offer;
+use offers::{Answer, Offers};
 use picks::Picks;
 use quiddity_core::{
     AvailabilityTier, Commit, CommitKey, DeviceId, Graph, IdError, Index, NodeId, Version,
@@ -135,6 +138,8 @@ pub enum Error {
     Unconfirmed,
     #[error("the peer's graph uses schema {0:?}, which this build can't sync with")]
     Incompatible(Option<i64>),
+    #[error("this device turned down the graph")]
+    Declined,
     #[error("the peer holds another graph, and this device won't merge two")]
     OtherGraph,
     /// The peer found it, and said so. This device finding it is
@@ -262,6 +267,12 @@ struct Inner {
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
+    /// The graphs offered to this device, if it asks before taking one: see
+    /// [`Peer::ask_before_joining`].
+    offers: Mutex<Offers>,
+    /// Bumped when a person answers an offer, so the connection it came by
+    /// goes on.
+    answers: watch::Sender<u64>,
     /// Bumped when a device is trusted, so the dialler picks it up.
     trust_changes: watch::Sender<u64>,
     /// Bumped whenever the graph changes, so that it is saved.
@@ -372,6 +383,15 @@ struct PresenceState {
     link_epochs: BTreeMap<String, u64>,
 }
 
+/// What has arrived on a connection and not been acted on.
+#[derive(Debug, Default)]
+struct Incoming {
+    reader: FrameReader,
+    /// Parts of the peer's graph, in order, waiting for a person to say
+    /// whether to take it.
+    held: VecDeque<Message>,
+}
+
 /// A connection that has been announced as a link in the presence network,
 /// and is withdrawn when the connection ends, however it ends.
 struct Link<'a> {
@@ -384,6 +404,7 @@ struct Link<'a> {
 impl Drop for Link<'_> {
     fn drop(&mut self) {
         self.peer.syncs().remove(&self.id);
+        self.peer.offers().remove(self.id);
         if let Some(device) = &self.device {
             self.peer.disconnected(device);
         }
@@ -439,6 +460,8 @@ impl Peer {
                 merging: Mutex::new(()),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
+                offers: Mutex::new(Offers::default()),
+                answers: watch::Sender::new(0),
                 trust_changes: watch::Sender::new(0),
                 changes: watch::Sender::new(0),
                 save_problem: Mutex::new(None),
@@ -1044,7 +1067,44 @@ impl Peer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(device);
+        self.offers().reconsider(&device.to_string());
         bump(&self.inner.trust_changes);
+    }
+
+    fn offers(&self) -> MutexGuard<'_, Offers> {
+        self.inner
+            .offers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// From now on, while this device has no graph, it has a person say
+    /// whether to take the one a device sends it, rather than taking the first.
+    /// What is sent is held until then, and [`Peer::sync_details`] says what it
+    /// is. A device ID that was pasted from the wrong place would otherwise
+    /// join whichever graph it led to, and a graph can't be left again.
+    pub fn ask_before_joining(&self) {
+        self.offers().ask();
+    }
+
+    /// Takes the graph that `device` has offered. See
+    /// [`Peer::ask_before_joining`].
+    pub fn accept_graph(&self, device: &str) {
+        self.offers().accept(device);
+        bump(&self.inner.answers);
+    }
+
+    /// Turns down the graph that `device` has offered, and no longer lets that
+    /// device in, unless it is let in again. See [`Peer::ask_before_joining`].
+    pub fn decline_graph(&self, device: &str) {
+        self.offers().decline(device);
+        self.inner
+            .trusted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|trusted| trusted.to_string() != device);
+        bump(&self.inner.trust_changes);
+        bump(&self.inner.answers);
     }
 
     /// The devices let in for now: see [`Peer::trust`].
@@ -1550,6 +1610,7 @@ impl Peer {
         SyncDetails {
             state,
             refused,
+            offers: self.offers().waiting(),
             listed,
             connected,
             held,
@@ -1825,6 +1886,60 @@ impl Peer {
         result
     }
 
+    /// The next message from `remote` to act on, if one is ready.
+    ///
+    /// While this device has no graph, and asks before it takes one, what the
+    /// peer sends of its graph is held back, and what it is offered is put
+    /// where a person can see it. See [`Peer::ask_before_joining`].
+    fn next_message(
+        &self,
+        link: &Link<'_>,
+        remote: &str,
+        incoming: &mut Incoming,
+    ) -> Result<Option<Message>, Error> {
+        // Once there is a graph there is nothing to ask: another device's was
+        // taken, and if this is a different one the session refuses it.
+        let answer = if self.graph().version() == Version::default() {
+            self.offers().answer(remote)
+        } else {
+            Answer::Accepted
+        };
+        match answer {
+            Answer::Declined => return Err(Error::Declined),
+            Answer::Accepted if !incoming.held.is_empty() => {
+                self.offers().remove(link.id);
+                bump(&self.inner.status_changes);
+                return Ok(incoming.held.pop_front());
+            }
+            Answer::Accepted | Answer::None => {}
+        }
+        while let Some(frame) = incoming.reader.next_frame()? {
+            let decoded = Message::decode(&frame);
+            // It may be a whole graph, which importing takes room for.
+            drop(frame);
+            let message = match decoded {
+                Ok(m) => m,
+                // From a newer peer; ignore it.
+                Err(DecodeError::UnknownType(_)) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            if answer == Answer::None
+                && let Message::Updates(sent) | Message::Snapshot(sent) = &message
+            {
+                if incoming.held.is_empty() {
+                    let offer = Offer::read(remote, sent)?;
+                    self.record(Level::Info, Some(remote), "offers its graph".to_owned());
+                    self.offers().add(link.id, offer);
+                    bump(&self.inner.status_changes);
+                }
+                incoming.held.push_back(message);
+                continue;
+            }
+            return Ok(Some(message));
+        }
+        Ok(None)
+    }
+
     /// Fails if `session` has ended because the two can't sync, with the
     /// reason, recording it where there is more to say than that.
     fn check_accepted(&self, session: &Session) -> Result<(), Error> {
@@ -1872,11 +1987,73 @@ impl Peer {
             device: None,
         };
         let stalled = self.dialling().stalled;
-        let mut reader = FrameReader::new();
+        let mut incoming = Incoming::default();
+        let mut answers = self.inner.answers.subscribe();
         let mut buf = vec![0u8; 64 * 1024];
         write(&mut send, &session.hello(graph)).await?;
 
         loop {
+            while let Some(message) = self.next_message(&link, remote, &mut incoming)? {
+                if let Message::Presence(record) = message {
+                    if let Some(device) = &link.device {
+                        self.presence().presence.receive(device, record);
+                        self.presence_changed();
+                    }
+                    continue;
+                }
+                if let Message::Habits(theirs) = message {
+                    if let Some(picks) = picks
+                        && link.device.is_some()
+                    {
+                        let now = Timestamp::now();
+                        told.merge(&theirs, now);
+                        picks.merge(&theirs, now);
+                    }
+                    continue;
+                }
+                // The hello feeds the device list and presence, and
+                // is only the peer's word: the connection isn't.
+                if let Message::Hello { device, .. } = &message
+                    && device != remote
+                {
+                    return Err(Error::OtherDevice(device.clone()));
+                }
+                let carries_graph = matches!(message, Message::Updates(_) | Message::Snapshot(_));
+                if carries_graph {
+                    // Before the import, so that a move in it can't
+                    // be taken to have come before our edits.
+                    if let Err(e) = self.record_history(&[]) {
+                        // History is not worth a sync: say so, and carry on.
+                        error!(error = %e, "couldn't record history");
+                        self.record(
+                            Level::Problem,
+                            None,
+                            format!("couldn't record history: {e}"),
+                        );
+                    }
+                }
+                for reply in session.receive(graph, message, Timestamp::now())? {
+                    write(&mut send, &reply).await?;
+                }
+                self.check_accepted(&session)?;
+                if link.device.is_none()
+                    && *session.state() == State::Syncing
+                    && let Some(device) = session.peer()
+                {
+                    // Before it is known to be up to date, which is
+                    // when a sync in the background stops.
+                    if let Some(picks) = picks {
+                        tell_picks(picks, &mut told, &mut send).await?;
+                    }
+                    self.connected(device);
+                    link.device = Some(device.to_owned());
+                }
+                self.note_sync(&link, &session);
+                if carries_graph {
+                    self.changed();
+                }
+            }
+
             // Edits held back go anyway when they have waited long enough.
             let deadline = self.gate().deadline;
             let due = async {
@@ -1916,72 +2093,7 @@ impl Peer {
                             None => Ok(()),
                         };
                     };
-                    reader.push(&buf[..n]);
-                    while let Some(frame) = reader.next_frame()? {
-                        let decoded = Message::decode(&frame);
-                        // It may be a whole graph, which importing takes room for.
-                        drop(frame);
-                        let message = match decoded {
-                            Ok(m) => m,
-                            // From a newer peer; ignore it.
-                            Err(DecodeError::UnknownType(_)) => continue,
-                            Err(e) => return Err(e.into()),
-                        };
-                        if let Message::Presence(record) = message {
-                            if let Some(device) = &link.device {
-                                self.presence().presence.receive(device, record);
-                                self.presence_changed();
-                            }
-                            continue;
-                        }
-                        if let Message::Habits(theirs) = message {
-                            if let Some(picks) = picks
-                                && link.device.is_some()
-                            {
-                                let now = Timestamp::now();
-                                told.merge(&theirs, now);
-                                picks.merge(&theirs, now);
-                            }
-                            continue;
-                        }
-                        // The hello feeds the device list and presence, and
-                        // is only the peer's word: the connection isn't.
-                        if let Message::Hello { device, .. } = &message
-                            && device != remote
-                        {
-                            return Err(Error::OtherDevice(device.clone()));
-                        }
-                        let carries_graph = matches!(message, Message::Updates(_) | Message::Snapshot(_));
-                        if carries_graph {
-                            // Before the import, so that a move in it can't
-                            // be taken to have come before our edits.
-                            if let Err(e) = self.record_history(&[]) {
-                                // History is not worth a sync: say so, and carry on.
-                                error!(error = %e, "couldn't record history");
-                                self.record(Level::Problem, None, format!("couldn't record history: {e}"));
-                            }
-                        }
-                        for reply in session.receive(graph, message, Timestamp::now())? {
-                            write(&mut send, &reply).await?;
-                        }
-                        self.check_accepted(&session)?;
-                        if link.device.is_none()
-                            && *session.state() == State::Syncing
-                            && let Some(device) = session.peer()
-                        {
-                            // Before it is known to be up to date, which is
-                            // when a sync in the background stops.
-                            if let Some(picks) = picks {
-                                tell_picks(picks, &mut told, &mut send).await?;
-                            }
-                            self.connected(device);
-                            link.device = Some(device.to_owned());
-                        }
-                        self.note_sync(&link, &session);
-                        if carries_graph {
-                            self.changed();
-                        }
-                    }
+                    incoming.reader.push(&buf[..n]);
                 }
                 changed = presence_changes.changed() => {
                     if changed.is_err() {
@@ -2016,6 +2128,12 @@ impl Peer {
                 }
                 changed = gate_changes.changed() => {
                     // Only the deadline moved: loop to read it again.
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                }
+                changed = answers.changed() => {
+                    // What was held may be taken now: loop to look.
                     if changed.is_err() {
                         return Ok(());
                     }
@@ -2071,6 +2189,9 @@ pub struct SyncDetails {
     /// connected. Only these are listed; devices that were merely unreachable
     /// aren't.
     pub refused: Vec<RefusedDevice>,
+    /// Graphs waiting for a person to say whether to take one, on a device
+    /// that has none: see [`Peer::ask_before_joining`].
+    pub offers: Vec<Offer>,
 }
 
 /// A device that refused to sync with this one, or that this one refused.

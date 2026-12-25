@@ -54,6 +54,28 @@ export function ThisDevice() {
   );
 }
 
+/** Which graph this is, to check against what a joining device is offered. */
+function ThisGraph() {
+  const id = useRead((g) => g.graphId());
+  if (id === '') {
+    return null;
+  }
+  return (
+    <section aria-labelledby="this-graph" className="mb-8">
+      <h2 id="this-graph" className={sectionTitle}>
+        This graph
+      </h2>
+      <p className="mb-2">
+        A device that joins shows this ID before it takes the graph, so that you
+        can see it is getting this one.
+      </p>
+      <p>
+        <code className="break-all font-mono text-sm">{id}</code>
+      </p>
+    </section>
+  );
+}
+
 /**
  * Whether this device is connected to another, now. Says nothing where the
  * build has no connections to report.
@@ -441,6 +463,7 @@ function Pairing() {
     <>
       <ThisDevice />
       <Add />
+      <ThisGraph />
     </>
   );
 }

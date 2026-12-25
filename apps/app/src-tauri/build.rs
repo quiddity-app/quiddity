@@ -26,6 +26,8 @@ const COMMANDS: &[&str] = &[
     "network_changed",
     "device_id",
     "allow_device",
+    "accept_graph",
+    "decline_graph",
     "put_blob",
     "get_blob",
     "commit_changes",

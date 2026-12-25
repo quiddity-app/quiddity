@@ -13,7 +13,7 @@ use iroh::protocol::Router;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use jiff::Timestamp;
-use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, ensure_journal};
+use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, Version, ensure_journal};
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::picks::{Choice, Picks};
@@ -1427,6 +1427,85 @@ async fn admitting_a_device_lists_it_or_trusts_it() {
     assert_eq!(listed().count(), before);
     home_router.shutdown().await.unwrap();
     blank_router.shutdown().await.unwrap();
+}
+
+/// A device that asks is shown the graph it would join, and has none of it
+/// until a person takes it. Turned down, it stays blank, and the device that
+/// offered it isn't let in again until it is asked for.
+#[tokio::test]
+async fn a_device_that_asks_takes_a_graph_only_when_told_to() {
+    let home = Peer::new(Graph::new(), Allowed::Any, id("one"));
+    edit(&home, "Notes");
+    home.graph()
+        .vouch_for(&id("laptop"), &Version::default(), Timestamp::now())
+        .unwrap();
+    home.graph()
+        .name_device(&id("laptop"), "Old laptop")
+        .unwrap();
+    home.changed();
+    let (home_router, home_addr) = listen(&home).await;
+    let home_id = home_router.endpoint().id();
+
+    let guest = Peer::new(Graph::blank(), Allowed::Only(HashSet::new()), id("two"));
+    guest.ask_before_joining();
+    let (guest_router, _) = listen(&guest).await;
+    guest.trust(home_id);
+    let connect = || {
+        let (guest, endpoint, addr) = (
+            guest.clone(),
+            guest_router.endpoint().clone(),
+            home_addr.clone(),
+        );
+        tokio::spawn(async move { guest.connect(&endpoint, addr, None).await })
+    };
+
+    let offered = || guest.sync_details().offers;
+    let first = connect();
+    eventually("the graph to be offered", || !offered().is_empty()).await;
+    let offer = quiddity_node::Offer {
+        device: home_id.to_string(),
+        graph: home.graph().graph_id(),
+        pages: 1,
+        names: vec!["Old laptop".to_owned()],
+    };
+    assert_eq!(offered(), std::slice::from_ref(&offer));
+    // What comes later waits with it.
+    edit(&home, "More notes");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(guest.graph().version(), Version::default());
+
+    guest.decline_graph(&home_id.to_string());
+    let ended = tokio::time::timeout(Duration::from_secs(10), first).await;
+    assert!(
+        matches!(ended, Ok(Ok(Err(quiddity_node::Error::Declined)))),
+        "{ended:?}"
+    );
+    assert_eq!(offered(), []);
+    assert_eq!(guest.graph().version(), Version::default());
+    // It isn't let in, though it dials.
+    let back = EndpointAddr::new(guest_router.endpoint().id())
+        .with_ip_addr(guest_router.endpoint().bound_sockets()[0]);
+    assert!(dial(&home, &home_router, &back).await.is_err());
+    eventually("the dial to be refused", || {
+        guest
+            .events()
+            .iter()
+            .any(|e| e.message.starts_with("refused a connection"))
+    })
+    .await;
+
+    // Let in again, it is asked about again.
+    guest.trust(home_id);
+    let second = connect();
+    eventually("the graph to be offered again", || !offered().is_empty()).await;
+    edit(&home, "Later notes");
+    guest.accept_graph(&home_id.to_string());
+    converged(&[&home, &guest]).await;
+    assert_eq!(offered(), []);
+    assert_eq!(guest.graph().roots().len(), 3);
+    second.abort();
+    home_router.shutdown().await.unwrap();
+    guest_router.shutdown().await.unwrap();
 }
 
 /// The state a peer is in, once it gets there.

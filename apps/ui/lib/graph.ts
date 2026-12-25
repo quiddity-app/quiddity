@@ -88,6 +88,9 @@ export interface Backend {
   /** Lets another device in, given the ID it shows (`pairing`). Rejects with
    * the reason if the ID is not one. */
   allowDevice?(device: string): Promise<void>;
+  /** Takes the graph `device` has offered this device, which has none, or
+   * turns it down and stops letting that device in (`pairing`). */
+  answerOffer?(device: string, answer: 'accept' | 'decline'): Promise<void>;
   /** Where the phone's contacts stand (`contacts`). */
   contactsStatus?(): Promise<ContactsStatus>;
   /** Makes the phone's contacts `graph`'s, the one shown, turning them on if
@@ -557,6 +560,11 @@ export class Graph {
       });
     }
   }
+
+  /** Takes the graph another device has offered, or turns it down. */
+  answerOffer = async (device: string, answer: 'accept' | 'decline') => {
+    await this.backend.answerOffer?.(device, answer);
+  };
 
   /** Lets another device in, by its ID as a person gives it. Rejects with a
    * message the user can read, such as that the ID was mistyped. */

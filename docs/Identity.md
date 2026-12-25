@@ -17,7 +17,7 @@ alias:: [device key, device ID, graph ID, node ID, identifiers]
 		- A graph made before this has none, and keeps working: a graph with no ID is accepted by any peer, as a blank replica is. Nothing gives it one by itself, since two devices that each did would make two, and one would lose. `quiddity-node identify` does it, on the one device, and prints the ID; it syncs like any edit. It refuses a blank replica, and a graph with an ID, or with something where one should be that this build can't read.
 		- The hello carries it. A replica refuses a peer with a different one, so unrelated graphs never merge. A blank replica has no graph to compare when it says hello, so it looks again before it takes anything and before it sends: of two devices with different graphs, the first to send gives it its graph, and the other is refused.
 		- It names the graph in the [[Copied graphs]] map.
-		- A blank replica is the one exception to the refusal, and only when it is joining on purpose. Pairing does not yet show the graph's name and ID on both devices before anything is taken, which would stop anybody joining whatever graph a pasted device ID happens to lead to.
+		- A blank replica is the one exception to the refusal, and only when it is joining on purpose. In the app a person is shown the graph first, with its ID, and says whether to take it, so that nobody joins whatever graph a pasted device ID happens to lead to. [[First run]]
 		- Two graphs that each have an ID never merge, and neither do their device lists. A graph from before IDs has none, so it passes the hello of any graph that holds history, and the two then union their blocks and device lists, so each graph's devices become trusted by the other. `quiddity-node identify` gives it one. (quiddity-app/quiddity#290)
 		- UI state that belongs to one graph, such as recents, is keyed by it.
 		- An export carries the graph ID, in `quiddity.json`, and importing it into the same graph keeps it. A graph rebuilt from an export is a new one with an ID of its own, since it shares no history with the original and must not be merged with it. Which of the two an import is depends on the graph it is run on. [[Restoring a backup]]
@@ -45,7 +45,6 @@ alias:: [device key, device ID, graph ID, node ID, identifiers]
 	- Getting it picked up on GitHub is a separate step: it supports patterns for its own users, and for others through its partner programme. Whatever the requirements are when the format is ready, the prefix and the checksum are what they ask of a token.
 - Not built
 	- The UI replica's own stable node ID.
-	- Showing the graph's ID when pairing.
 - Open questions
 	- How many nodes the UI has. Two windows on one graph would need an ID each: leased from the shell, and given back when the window closes.
 	- Whether the device list should be keyed by the device ID or by the node ID. It is by device ID now, which is what authorisation needs; compaction counts versions by peer, which is the node ID.

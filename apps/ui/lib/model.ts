@@ -50,6 +50,19 @@ export interface SyncDetails {
   /** Devices that refused to sync, or were refused, since they last
    * connected: waiting won't mend it. */
   refused: RefusedDevice[];
+  /** Graphs that devices have sent, on a device that has none, waiting for
+   * someone to say whether to take one. */
+  offers: GraphOffer[];
+}
+
+/** A graph that another device has offered this one, which has none. */
+export interface GraphOffer {
+  device: string;
+  /** The graph's ID, or null for one from before graphs had them. */
+  graph: string | null;
+  pages: number;
+  /** What the graph's devices are called, for those that have a name. */
+  names: string[];
 }
 
 /** Why two devices won't sync until someone acts. */

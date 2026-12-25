@@ -90,6 +90,49 @@ test('joining waits for a graph, shows how to let the other device in, and goes 
   ).toBeVisible();
 });
 
+test('a graph that is offered says which it is, and is joined only when told to', async ({
+  page,
+}) => {
+  await page.goto('/?blank&joining');
+  const waiting = page.getByRole('dialog', { name: 'Waiting for a graph' });
+  await expect(waiting).toBeVisible();
+  const offered = waiting.getByRole('region', { name: 'Is this your graph?' });
+  await expect(offered).toHaveCount(0);
+  const [mine, wrong] = ['a'.repeat(64), 'c'.repeat(64)];
+  await page.evaluate(
+    ([mine, wrong]) => {
+      window.__quiddityRemote!.setStatus('behind', {
+        offers: [
+          {
+            device: mine!,
+            graph: 'qgi_mine',
+            pages: 1204,
+            names: ['Laptop', 'NAS'],
+          },
+          { device: wrong!, graph: null, pages: 1, names: [] },
+        ],
+      });
+    },
+    [mine, wrong],
+  );
+  const [first, second] = [
+    offered.getByRole('listitem').first(),
+    offered.getByRole('listitem').last(),
+  ];
+  await expect(first).toContainText(
+    'Device qdi_eT9vAd5R… has sent a graph of 1,204 pages, kept on Laptop and NAS.',
+  );
+  await expect(first).toContainText('qgi_mine');
+  await expect(second).toContainText('has sent a graph of 1 page.');
+  await expect(second).toContainText('made before graphs had IDs');
+
+  await second.getByRole('button', { name: 'Don’t join' }).click();
+  await first.getByRole('button', { name: 'Join this graph' }).click();
+  expect(
+    await page.evaluate(() => window.__quiddityRemote?.graphRequests),
+  ).toEqual([`decline:${wrong}`, `accept:${mine}`]);
+});
+
 test('the network log is shown while waiting, so a problem is visible', async ({
   page,
 }) => {
