@@ -305,7 +305,10 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   nothing of the store, and names the file (`Asset::file_name`). Import keeps a
   file only if its name's stem is the BLAKE3 hash *of its contents*, so a
   Logseq `assets/` isn't swept in as bytes nothing refers to, and a corrupt file
-  isn't kept under a hash it doesn't have. The CLI opens the store only if
+  isn't kept under a hash it doesn't have. For a Logseq graph `logseq::attach_from`
+  keeps the files that blocks link to, and `quiddity_core::logseq_files` changes
+  the links in the graph, not in the Markdown read, so that `import-files` can
+  do it for a graph imported long ago. The CLI opens the store only if
   there is something to do, so an export of a graph with no files does nothing
   to the file.
 - **`gc` deletes only what the rule in `gc.rs` allows, and deleting is

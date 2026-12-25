@@ -1,7 +1,7 @@
 //! `quiddity-node`: a bare-bones command line for a graph on disk, and the
 //! headless sync node.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,12 +15,14 @@ use iroh::{Endpoint, EndpointAddr, EndpointId};
 use quiddity_core::files::{
     ImportedDir, MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
 };
+use quiddity_core::logseq_files::linked_files;
 use quiddity_core::outline::PageTimes;
 use quiddity_core::{AvailabilityTier, Changes, DeviceId, Graph, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
+use quiddity_node::logseq::{Attached, attach_from};
 use quiddity_node::mcp::{self, Access};
 use quiddity_node::picks::Picks;
 use quiddity_node::rejoin;
@@ -67,6 +69,18 @@ enum Command {
         #[arg(long)]
         times: Option<PathBuf>,
         /// Say what would be added and what would be left, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Bring in the files of a Logseq graph whose pages were imported before
+    /// the import did so: keep those in DIR/assets that the graph's blocks
+    /// link to, and change the links so that they show them. Doing it again
+    /// does only what is left to do. The node must not be serving: this saves
+    /// the graph it loaded, over what a serving node has saved since.
+    ImportFiles {
+        /// The Logseq graph's directory.
+        dir: PathBuf,
+        /// Say which files would be brought in, and change nothing.
         #[arg(long)]
         dry_run: bool,
     },
@@ -578,6 +592,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             };
             import(store, &dir, &times, Mode::of(dry_run)).await?;
         }
+        Command::ImportFiles { dir, dry_run } => {
+            import_files(store, &dir, Mode::of(dry_run)).await?;
+        }
         Command::DecodeNames { dry_run } => decode_names(store, Mode::of(dry_run))?,
         Command::Export { dir } => export(store, &dir).await?,
         Command::Snapshot { file } => {
@@ -717,25 +734,105 @@ async fn import(
         }
         println!("would import {} entities", imported.entities.len());
         say_what_was_left(&imported);
+        if is_logseq(dir) && has_files(dir) {
+            preview_files(&graph, dir)?;
+        }
         return Ok(());
     }
     merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
+    if !has_files(dir) {
+        store.save(&graph)?;
+        println!("imported {} entities", imported.entities.len());
+        say_what_was_left(&imported);
+        return Ok(());
+    }
+    let blobs = Blobs::open(store.dir())?;
+    let attached = if is_logseq(dir) {
+        Some(attach_from(&graph, &blobs, dir).await?)
+    } else {
+        None
+    };
+    let files = blobs.import_assets(dir).await?;
+    blobs.shutdown().await?;
     store.save(&graph)?;
     println!("imported {} entities", imported.entities.len());
     say_what_was_left(&imported);
-    if tokio::fs::symlink_metadata(dir.join("assets"))
-        .await
-        .is_ok_and(|m| m.is_dir())
-    {
-        let blobs = Blobs::open(store.dir())?;
-        let files = blobs.import_assets(dir).await?;
-        blobs.shutdown().await?;
+    let Some(mut attached) = attached else {
         println!("imported {} files", files.stored);
         for name in &files.skipped {
             println!("left assets/{name}: not named for its hash");
         }
-    }
+        return Ok(());
+    };
+    // One that is named for its hash is kept whether or not it is linked to.
+    attached
+        .unlinked
+        .retain(|name| name.contains('/') || files.skipped.contains(name));
+    say_what_was_attached(&attached);
     Ok(())
+}
+
+/// Whether `dir` is taken for a Logseq graph: it is if it doesn't say that it
+/// is a Quiddity export, as `import_dir` has it.
+fn is_logseq(dir: &Path) -> bool {
+    !std::fs::symlink_metadata(dir.join(MANIFEST)).is_ok_and(|m| m.is_file())
+}
+
+/// Whether `dir` has a directory of files, which isn't a link to one.
+fn has_files(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join("assets")).is_ok_and(|m| m.is_dir())
+}
+
+/// Brings in the files of a Logseq graph whose pages are in the graph already.
+async fn import_files(store: &Store, dir: &Path, mode: Mode) -> anyhow::Result<()> {
+    if !has_files(dir) {
+        anyhow::bail!(
+            "{} has no assets directory: name the directory of the Logseq graph",
+            dir.display()
+        );
+    }
+    let graph = store.load()?;
+    if mode == Mode::Preview {
+        return preview_files(&graph, dir);
+    }
+    let blobs = Blobs::open(store.dir())?;
+    let attached = attach_from(&graph, &blobs, dir).await?;
+    blobs.shutdown().await?;
+    store.save(&graph)?;
+    say_what_was_attached(&attached);
+    Ok(())
+}
+
+/// Says which files of a Logseq graph would be brought in.
+fn preview_files(graph: &Graph, dir: &Path) -> anyhow::Result<()> {
+    let linked = linked_files(graph, dir)?;
+    for name in linked.found.keys() {
+        println!("would import assets/{name}");
+    }
+    println!("would import {} files", linked.found.len());
+    say_which_files_were_left(&linked.missing, &linked.unlinked);
+    Ok(())
+}
+
+fn say_what_was_attached(attached: &Attached) {
+    println!(
+        "imported {} files, for {} links",
+        attached.files.len(),
+        attached.links
+    );
+    for name in &attached.too_large {
+        println!("left assets/{name}: too large");
+    }
+    say_which_files_were_left(&attached.missing, &attached.unlinked);
+}
+
+fn say_which_files_were_left(missing: &BTreeSet<String>, unlinked: &BTreeSet<String>) {
+    for name in missing {
+        println!("left a link to assets/{name}: there is no such file");
+    }
+    for name in unlinked {
+        println!("left assets/{name}: no block links to it");
+    }
 }
 
 /// Says which files of an import made nothing, and why.

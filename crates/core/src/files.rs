@@ -361,7 +361,7 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
 /// result that couldn't be a name (it has a control character, so `%0A` would
 /// end the name's one line, or is blank). A name has no space around it, so
 /// `a%20` is `a`. A `%` that isn't followed by two hex digits is just a `%`.
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     fn hex(b: u8) -> Option<u8> {
         char::from(b)
             .to_digit(16)

@@ -996,10 +996,82 @@ fn import_names_what_it_left() {
         said,
         format!(
             "imported 1 entities\nleft {}: a symbolic link\n\
-             imported 0 files\nleft assets/cat.png: not named for its hash",
+             imported 0 files, for 0 links\nleft assets/cat.png: no block links to it",
             link.display()
         )
     );
+}
+
+/// A Logseq graph's files come with its pages, and can be brought in later for
+/// one that was imported without them.
+#[test]
+fn logseq_files_are_imported_with_the_pages_or_after() {
+    let tmp = tempfile::tempdir().unwrap();
+    let logseq = tmp.path().join("logseq");
+    fs::create_dir_all(logseq.join("pages")).unwrap();
+    let page = "- ![cat.png](../assets/cat_1_0.png)\n- [gone](../assets/gone.pdf)\n";
+    fs::write(logseq.join("pages/Cats.md"), page).unwrap();
+    let graph = tmp.path().join("graph");
+    run(node(&graph).arg("init"));
+    run(node(&graph).arg("import").arg(&logseq));
+    let import_files =
+        |more: &[&str]| run(node(&graph).arg("import-files").args(more).arg(&logseq));
+    let none = node(&graph)
+        .arg("import-files")
+        .arg(&logseq)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&none.stderr).contains("no assets directory"));
+
+    fs::create_dir(logseq.join("assets")).unwrap();
+    fs::write(logseq.join("assets/cat_1_0.png"), "a picture").unwrap();
+    fs::write(logseq.join("assets/dog.png"), "another").unwrap();
+    let left = "left a link to assets/gone.pdf: there is no such file\n\
+                left assets/dog.png: no block links to it";
+    assert_eq!(
+        import_files(&["--dry-run"]),
+        format!("would import assets/cat_1_0.png\nwould import 1 files\n{left}")
+    );
+    assert_eq!(
+        import_files(&[]),
+        format!("imported 1 files, for 1 links\n{left}")
+    );
+    assert!(import_files(&[]).starts_with("imported 0 files, for 0 links\n"));
+
+    // The same with the pages, into another graph.
+    let fresh = tmp.path().join("fresh");
+    run(node(&fresh).arg("init"));
+    let said = run(node(&fresh).arg("import").arg("--dry-run").arg(&logseq));
+    assert!(said.contains("would import 1 files"), "{said}");
+    let said = run(node(&fresh).arg("import").arg(&logseq));
+    assert_eq!(
+        said,
+        format!("imported 1 entities\nimported 1 files, for 1 links\n{left}")
+    );
+
+    let hash = quiddity_node::blobs::Hash::new("a picture");
+    for graph in [&graph, &fresh] {
+        let out = tmp.path().join("out");
+        run(node(graph).arg("export").arg(&out));
+        let file = fs::read_to_string(out.join(format!("assets/{hash}.png"))).unwrap();
+        assert_eq!(file, "a picture");
+        assert_eq!(
+            fs::read_to_string(out.join("entities/Cats.md")).unwrap(),
+            format!(
+                "title:: Cats\n\n- ##blob({hash}, image/png, 9, cat.png)\n\
+                 - [gone](../assets/gone.pdf)\n"
+            )
+        );
+        // Quiddity's own files are still known by their hashes.
+        let copy = tmp.path().join("copy");
+        run(node(&copy).arg("init"));
+        let said = run(node(&copy).arg("import").arg("--dry-run").arg(&out));
+        assert_eq!(said, "would add Cats\nwould import 1 entities");
+        let said = run(node(&copy).arg("import").arg(&out));
+        assert_eq!(said, "imported 1 entities\nimported 1 files");
+        fs::remove_dir_all(&out).unwrap();
+        fs::remove_dir_all(&copy).unwrap();
+    }
 }
 
 /// Importing an export into the graph it came from brings back what has gone,

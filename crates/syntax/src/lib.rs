@@ -20,6 +20,7 @@
 //! Parsing never fails: anything that isn't well-formed is plain text.
 
 mod format;
+mod markdown_link;
 mod name;
 mod order;
 mod parse;
@@ -29,6 +30,7 @@ pub use format::{
     format_key, format_link, format_meta_line, format_meta_value_line, format_property_line,
     format_qualifier, format_tag, format_value,
 };
+pub use markdown_link::{MarkdownLink, markdown_links};
 pub use name::{fold, is_mark, is_word_char, nfc, normalise_name};
 pub use order::{natural_cmp, natural_key};
 pub use parse::{
