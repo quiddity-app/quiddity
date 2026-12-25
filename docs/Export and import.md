@@ -9,7 +9,7 @@ alias:: text format
 - The directory
 	- ```
 	  export/
-	    quiddity.json        marks a Quiddity export, with its format version
+	    quiddity.json        marks a Quiddity export, and says which graph and entities it is of
 	    quiddity.toml        the graph's settings, if any are set
 	    entities/
 	      Jane.md
@@ -19,6 +19,7 @@ alias:: text format
 	    assets/
 	      ea8f163d…200f.png  a file, named for the BLAKE3 hash of its bytes
 	  ```
+	- `quiddity.json` holds the format's version, the graph's ID, and the ID of the entity in each file. The IDs are how an import into the same graph knows what is there already. They are kept out of the pages: an entity has no ID in its text, and an export writes nothing into the graph. None of them is secret. [[Identity]]
 	- [[Binaries]] go in `assets/` as `<hash>.<extension>`, one file for each hash. The extension is the file name's own if it has a short plain one, otherwise the type's, otherwise `bin`; it is for file managers and browsers, and the hash is what identifies the file. So a text export can refer to a file by its path, and a tool that reads Markdown can follow it. The block that holds the file says what it is in its `##blob` line, which is in its Markdown like anything else. [[Add a file]]
 	- An export that fails part way removes what it wrote, and the directory too if it made it, so the same command can be run again: it refuses a directory that isn't empty. `quiddity-node export` writes the files of [[Binaries]] after the entities, and a failure there takes out the entities too: an export without its files would pass for a whole one. A directory it refused, because it wasn't empty, is never touched.
 - A file is one [[Entity]], as an outline in the style of Logseq's original format.
@@ -47,4 +48,9 @@ alias:: text format
 	- Files in `journals/` named `2026-10-25.md` or `2026_10_25.md` become journals. [[Journal]]
 	- In a Logseq graph, a link to a day written as Logseq writes it (`[[10th November 2026]]`) finds that day's journal, which is given the alias, and made if there was no file for it. [[Logseq]]
 	- A file with no `title::` is named for the file. In a Logseq graph, `___` in the file name is a `/`, `%XX` is the character it encodes (`What%3F` is `What?`), and a name with a `/` is a namespace: the page gets a `parent` to the page above it. [[Logseq]]
-	- Importing the same export twice makes two of everything except journals, which merge. Exports leave out copies that have been merged. [[Duplicates]]
+	- **An entity the graph already has isn't made again**, when what is imported is Quiddity's own export. So importing one into the graph it came from brings back what has gone and leaves the rest. [[Restoring a backup]]
+		- In that graph, the IDs in `quiddity.json` say which entity each file is, whatever it is called now. If the entity has changed since, or is in the [[Trash]], the file is left out and named: the graph's own is never replaced.
+		- In any other graph, or with an export from before the IDs were written, a file is skipped if some entity is the same to the letter, one entity for each file. One that differs is imported, and makes a second with the same name.
+		- An entity that was deleted for good comes back as a new one, with an ID the export doesn't know. Importing again skips it only until it is changed.
+	- `quiddity-node import --dry-run` says what would be added and what would be left, and changes nothing.
+	- A [[Logseq]] graph is imported whole each time: twice makes two of everything except journals, which merge. Exports leave out copies that have been merged. [[Duplicates]]

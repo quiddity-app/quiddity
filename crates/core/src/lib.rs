@@ -33,6 +33,7 @@ mod index;
 mod join;
 pub mod journal;
 mod logseq;
+mod manifest;
 mod merge;
 mod node_id;
 pub mod outline;

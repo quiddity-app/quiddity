@@ -37,6 +37,7 @@ favourite:: true
 - Your data
 	- [[Several graphs]]: keeping more than one graph on a device, and choosing between them.
 	- [[Export and import]]: the graph as Markdown, and importing from [[Logseq]].
+	- [[Restoring a backup]]: getting a graph, or a page, back from an export.
 	- [[Graph settings]]: where the app opens, set by a `quiddity.toml`.
 	- [[Add a device]]: share the graph with another computer, or with a node that keeps a copy.
 	- [[MCP server]]: let an AI assistant read your graph and add to it, through the node, or from the desktop app's Settings.

@@ -1,0 +1,25 @@
+alias:: [restore, backup]
+
+- How to get a graph, or part of one, back from an export. The commands are [[quiddity-node]]'s: the app has no import of its own yet. [[Export and import]]
+- **If any device still has the graph, that is the best backup there is.** Every device has all of it, with its history. Add the device that lost it as a new one, and it is sent everything. [[Add a device]]
+	- A page that was deleted is in the [[Trash]] first.
+	- A device that the others refuse because it was away too long starts again from their graph and keeps its edits. [[Rejoin]]
+- **Something is missing from a graph you still have**
+	- Import the export into it: `quiddity-node -g ~/graph import ~/export`. Pages it still has are left as they are, and those that have gone come back. Add `--dry-run` first to see what it would do.
+	- Nothing else may have the graph open: quit the app, or stop the node, first.
+	- A page that has changed since the export is named and left alone. If you want the older one, copy what you need out of its file, which is plain Markdown.
+	- The graph's settings are set to the export's, if it has a `quiddity.toml`. Take the file out if you don't want that. [[Graph settings]]
+	- The other devices need nothing doing: what came back syncs like any edit.
+- **No device has it**
+	- Make a graph and import into it: `quiddity-node -g ~/new init`, then `quiddity-node -g ~/new import ~/export`.
+	- It is a new graph, with an ID and a history of its own, however much it looks like the old one. The device list isn't exported, so it trusts nobody: add each device as you did the first time. [[Identity]] [[Device list]]
+	- What an export doesn't have is gone: the history, the trash, and who is trusted.
+- **A device turns up that has the old graph**, after you have made a new one
+	- The two refuse to sync, since they are different graphs. Nothing is mixed.
+	- If the old one is the better of the two, go back to it: import the new one's export into it.
+	- Otherwise export the old one and import that into the new. Pages that are the same are skipped. One that has changed on either side is made as a second page with the same name, since nothing says that they were one: the IDs in an export mean something only to the graph it came from.
+	- Then have that device join the new graph. It can keep the old one beside it until you are sure. [[Several graphs]]
+- Why a restored graph is always a new one
+	- An export records the ID of the graph it came from, so a restored graph could be made to take it. It isn't. A device still holding the old graph would then accept it as the same one, though the two share no history, and they would merge into one with two of every page.
+	- Restoring the graph's *file*, `graph.quiddity`, from a copy is another matter: that is the same graph, behind the others. [[Copied graphs]] [[Rejoin]]
+	- A graph from before graphs had IDs has none to record. Run `quiddity-node identify` on one device, and let it sync, before exporting from any other. [[Identity]]

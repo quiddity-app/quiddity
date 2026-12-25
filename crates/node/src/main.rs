@@ -13,7 +13,7 @@ use clap::{Parser, Subcommand};
 use clap_verbosity_flag::{Verbosity, WarnLevel};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use quiddity_core::files::{
-    MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
+    ImportedDir, MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
 };
 use quiddity_core::outline::PageTimes;
 use quiddity_core::{AvailabilityTier, Changes, Graph, Index, merge_duplicates};
@@ -66,6 +66,9 @@ enum Command {
         /// `scripts/git-times.mjs`). Pages it doesn't name are dated now.
         #[arg(long)]
         times: Option<PathBuf>,
+        /// Say what would be added and what would be left, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// A one-off repair for a Logseq graph imported before the import decoded
     /// percent-encoded file names: rename the entities called `What%3F` to
@@ -556,12 +559,16 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             store.init(blank)?;
             println!("{}", store.key()?.public());
         }
-        Command::Import { dir, times } => {
+        Command::Import {
+            dir,
+            times,
+            dry_run,
+        } => {
             let times = match times {
                 Some(file) => read_times(&file)?,
                 None => HashMap::new(),
             };
-            import(store, &dir, &times).await?;
+            import(store, &dir, &times, Mode::of(dry_run)).await?;
         }
         Command::DecodeNames { dry_run } => decode_names(store, Mode::of(dry_run))?,
         Command::Export { dir } => export(store, &dir).await?,
@@ -686,6 +693,7 @@ async fn import(
     store: &Store,
     dir: &Path,
     times: &HashMap<PathBuf, PageTimes>,
+    mode: Mode,
 ) -> anyhow::Result<()> {
     let graph = store.load()?;
     if graph.version() == quiddity_core::Version::default() {
@@ -694,12 +702,19 @@ async fn import(
         anyhow::bail!("this is a blank replica: sync it before importing into it");
     }
     let imported = import_dir_dated(&graph, dir, times)?;
+    if mode == Mode::Preview {
+        // The graph here is a copy, and isn't saved.
+        for &entity in &imported.entities {
+            println!("would add {}", graph.entity_name(entity)?);
+        }
+        println!("would import {} entities", imported.entities.len());
+        say_what_was_left(&imported);
+        return Ok(());
+    }
     merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
     store.save(&graph)?;
     println!("imported {} entities", imported.entities.len());
-    for link in &imported.links {
-        println!("left {}: a symbolic link", link.display());
-    }
+    say_what_was_left(&imported);
     if tokio::fs::symlink_metadata(dir.join("assets"))
         .await
         .is_ok_and(|m| m.is_dir())
@@ -713,6 +728,22 @@ async fn import(
         }
     }
     Ok(())
+}
+
+/// Says which files of an import made nothing, and why.
+fn say_what_was_left(imported: &ImportedDir) {
+    if imported.present > 0 {
+        println!("{} were here already", imported.present);
+    }
+    for file in &imported.differing {
+        println!("left {}: the graph's own is different", file.display());
+    }
+    for file in &imported.trashed {
+        println!("left {}: it is in the graph's trash", file.display());
+    }
+    for link in &imported.links {
+        println!("left {}: a symbolic link", link.display());
+    }
 }
 
 /// Renames the entities whose names are percent-encoded.
