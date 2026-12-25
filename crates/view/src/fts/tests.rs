@@ -45,7 +45,7 @@ fn search_ignores_unicode_form_and_case() {
 proptest! {
     /// Words are letters, digits and marks, folded, and the offsets are UTF-16.
     #[test]
-    fn tokens_cover_their_words(text in "[a-cA-C1 ,.🦀é-]{0,20}") {
+    fn tokens_cover_their_words(text in "[a-cA-C1 ,.🦀é東カ-]{0,20}") {
         let units: Vec<u16> = text.encode_utf16().collect();
         let mut last = 0;
         for t in tokens(&text) {
@@ -95,6 +95,57 @@ proptest! {
     }
 }
 
+proptest! {
+    /// Without spaces to go by, a run of characters is found wherever it is
+    /// written, and nowhere else, and each place is marked.
+    #[test]
+    fn what_has_no_spaces_is_found_by_any_part_of_it(
+        text in "[東カa ]{0,12}",
+        query in "[東カ]{1,3}",
+    ) {
+        let v = page_with(std::slice::from_ref(&text));
+        let hits = v.search_text(&query, 10).unwrap();
+        // Every one of these characters is one UTF-16 unit.
+        let (text, query): (Vec<_>, Vec<_>) = (text.chars().collect(), query.chars().collect());
+        let mut marked = vec![false; text.len()];
+        for at in 0..text.len() {
+            if text[at..].starts_with(&query) {
+                marked[at..at + query.len()].fill(true);
+            }
+        }
+        prop_assert_eq!(!hits.is_empty(), marked.contains(&true));
+        let Some(hit) = hits.first() else {
+            return Ok(());
+        };
+        let mut covered = vec![false; text.len()];
+        for &(start, end) in &hit.ranges {
+            covered[start..end].fill(true);
+        }
+        prop_assert_eq!(covered, marked);
+        prop_assert!(hit.ranges.windows(2).all(|w| w[0].1 < w[1].0), "{:?}", hit.ranges);
+    }
+}
+
+#[test]
+fn a_mark_is_part_of_the_character_it_is_on() {
+    // One kana, however its voicing is written, and not the unvoiced one.
+    let v = page_with(&[
+        "\u{30ab}\u{3099}\u{30b9}".into(),
+        "\u{ff76}\u{ff9e}\u{ff7d}".into(),
+    ]);
+    assert_eq!(v.search_text("\u{30ac}", 10).unwrap().len(), 2);
+    assert!(v.search_text("\u{30ab}", 10).unwrap().is_empty());
+}
+
+#[test]
+fn scripts_can_be_mixed_in_a_word() {
+    let v = page_with(&["新しいiPhoneを買った".into(), "iPhones".into()]);
+    assert_eq!(v.search_text("iphone", 10).unwrap().len(), 2);
+    assert_eq!(v.search_text("iphoneを", 10).unwrap().len(), 1);
+    // The words of a query with a space in it can be anywhere.
+    assert_eq!(v.search_text("買 iphone", 10).unwrap().len(), 1);
+}
+
 #[test]
 fn a_query_with_no_words_finds_nothing() {
     let v = page_with(&["loro".into()]);
@@ -132,6 +183,9 @@ fn rarer_words_shorter_blocks_and_phrases_rank_higher() {
     ]);
     let hits = v.search_text("alpha beta", 10).unwrap();
     assert_eq!(texts(&hits)[0], "alpha beta");
+    let v = page_with(&["東京x塔".into(), "塔 東京".into(), "東京 塔".into()]);
+    let hits = v.search_text("東京 塔", 10).unwrap();
+    assert_eq!(texts(&hits)[0], "東京 塔");
 
     // The rarer word counts for more than the common one.
     let v = page_with(&[

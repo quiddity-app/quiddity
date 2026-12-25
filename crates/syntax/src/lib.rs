@@ -31,7 +31,7 @@ pub use format::{
     format_qualifier, format_tag, format_value,
 };
 pub use markdown_link::{MarkdownLink, markdown_links};
-pub use name::{fold, is_mark, is_word_char, nfc, normalise_name};
+pub use name::{fold, is_mark, is_unspaced, is_word_char, joins_previous, nfc, normalise_name};
 pub use order::{natural_cmp, natural_key};
 pub use parse::{
     Block, Link, MetaProperty, PropertiesBlock, Property, PropertyStyle, Qualifier, Value,
