@@ -16,7 +16,7 @@ use quiddity_core::files::{
     ImportedDir, MANIFEST, decode_page_names, discard_export, export_dir, import_dir_dated,
 };
 use quiddity_core::outline::PageTimes;
-use quiddity_core::{AvailabilityTier, Changes, DeviceId, Graph, Index, merge_duplicates};
+use quiddity_core::{AvailabilityTier, Changes, DeviceId, Graph, IdError, Index, merge_duplicates};
 use quiddity_node::blobs::{Blobs, Exported};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
@@ -122,9 +122,10 @@ enum Command {
     Devices,
     /// Serve the graph to other devices until interrupted.
     Serve {
-        /// A device allowed to connect. Repeat for more.
-        #[arg(long, value_parser = read_device)]
-        allow: Vec<EndpointId>,
+        /// A device allowed to connect: `ID` for every graph served, or
+        /// `NAME=ID` for the graph called NAME only. Repeat for more.
+        #[arg(long, value_name = "[NAME=]ID", value_parser = read_grant)]
+        allow: Vec<Grant>,
         /// Allow any device to connect. Each one that does is listed in the
         /// graph, as with `allow`, so it may go on connecting without this.
         #[arg(long, conflicts_with = "allow")]
@@ -155,9 +156,10 @@ enum Command {
     /// With several `--graph`s each is served at `/NAME` over HTTP, and every
     /// tool takes a `graph` argument over standard input and output.
     Mcp {
-        /// A device allowed to connect. Repeat for more.
-        #[arg(long, value_parser = read_device)]
-        allow: Vec<EndpointId>,
+        /// A device allowed to connect: `ID` for every graph served, or
+        /// `NAME=ID` for the graph called NAME only. Repeat for more.
+        #[arg(long, value_name = "[NAME=]ID", value_parser = read_grant)]
+        allow: Vec<Grant>,
         /// Allow any device to connect. Each one that does is listed in the
         /// graph, as with `allow`, so it may go on connecting without this.
         #[arg(long, conflicts_with = "allow")]
@@ -451,12 +453,74 @@ impl Stop {
     }
 }
 
-/// Who may connect: the devices named, or any.
-fn allowed(devices: Vec<EndpointId>, any: bool) -> Allowed {
-    if any {
-        Allowed::Any
-    } else {
-        Allowed::Only(devices.into_iter().collect::<HashSet<_>>())
+/// A device `--allow` lets in, and to what.
+#[derive(Debug, Clone)]
+struct Grant {
+    /// The one graph it is let into, by name; every graph served, if `None`.
+    graph: Option<String>,
+    device: EndpointId,
+}
+
+/// Reads `ID` or `NAME=ID`. A name may hold an `=`, which an ID never does,
+/// so the last one is what separates them.
+fn read_grant(text: &str) -> Result<Grant, IdError> {
+    let (graph, device) = match text.rsplit_once('=') {
+        Some((graph, device)) => (Some(graph.to_owned()), device),
+        None => (None, text),
+    };
+    Ok(Grant {
+        graph,
+        device: read_device(device)?,
+    })
+}
+
+/// Who `serve` and `mcp` were told may connect, beyond the devices each graph
+/// already lists.
+#[derive(Debug)]
+enum Admission {
+    Anyone,
+    Granted(Vec<Grant>),
+}
+
+impl Admission {
+    /// What `--allow` and `--allow-any` ask for, which clap keeps apart.
+    fn of(allow: Vec<Grant>, allow_any: bool) -> Self {
+        if allow_any {
+            Self::Anyone
+        } else {
+            Self::Granted(allow)
+        }
+    }
+
+    /// Who may connect to each of the graphs called `names`, in their order.
+    /// Fails on a grant for a graph that isn't among them: a mistyped name
+    /// would otherwise let the device into nothing, without a word.
+    fn by_graph(&self, names: &[String]) -> anyhow::Result<Vec<Allowed>> {
+        let Self::Granted(grants) = self else {
+            return Ok(names.iter().map(|_| Allowed::Any).collect());
+        };
+        if let Some(wanted) = grants
+            .iter()
+            .filter_map(|grant| grant.graph.as_ref())
+            .find(|wanted| !names.contains(wanted))
+        {
+            anyhow::bail!(
+                "--allow names a graph called {wanted:?}, and the graphs here are {}",
+                names.join(", ")
+            );
+        }
+        Ok(names
+            .iter()
+            .map(|name| {
+                Allowed::Only(
+                    grants
+                        .iter()
+                        .filter(|grant| grant.graph.as_ref().is_none_or(|graph| graph == name))
+                        .map(|grant| grant.device)
+                        .collect(),
+                )
+            })
+            .collect())
     }
 }
 
@@ -531,7 +595,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             } => {
                 serve(
                     &stores,
-                    &allowed(allow, allow_any),
+                    &Admission::of(allow, allow_any),
                     export.as_deref(),
                     debug_http,
                     net,
@@ -548,7 +612,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             } => {
                 mcp_node(
                     &stores,
-                    allowed(allow, allow_any),
+                    &Admission::of(allow, allow_any),
                     may.access(),
                     http,
                     allow_host,
@@ -607,7 +671,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             serve(
                 std::slice::from_ref(store),
-                &allowed(allow, allow_any),
+                &Admission::of(allow, allow_any),
                 export.as_deref(),
                 debug_http,
                 net,
@@ -624,7 +688,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         } => {
             mcp_node(
                 std::slice::from_ref(store),
-                allowed(allow, allow_any),
+                &Admission::of(allow, allow_any),
                 may.access(),
                 http,
                 allow_host,
@@ -939,23 +1003,24 @@ fn export_for(export: Option<&Path>, name: &str, graphs: usize) -> Option<PathBu
 /// Serves the graphs until asked to stop.
 async fn serve(
     stores: &[Store],
-    allowed: &Allowed,
+    admission: &Admission,
     export: Option<&Path>,
     debug_http: Option<SocketAddr>,
     net: Net,
 ) -> anyhow::Result<()> {
     let names = names_of(stores)?;
+    let allowed = admission.by_graph(&names)?;
     let mut nodes = Vec::new();
-    for (store, name) in stores.iter().zip(names) {
+    for ((store, name), allowed) in stores.iter().zip(names).zip(allowed) {
         let me = store.key()?.public().to_string();
         let others = store.load_to_read()?.devices().iter().any(|d| d.id != me);
-        if matches!(allowed, Allowed::Only(only) if only.is_empty()) && !others {
+        if matches!(&allowed, Allowed::Only(only) if only.is_empty()) && !others {
             anyhow::bail!(
                 "no device is allowed to connect to {name}: use `allow`, or --allow or --allow-any"
             );
         }
         // A node is the reason to run this: always on.
-        let (peer, blobs) = open_node(store, allowed.clone(), AvailabilityTier::Always)?;
+        let (peer, blobs) = open_node(store, allowed, AvailabilityTier::Always)?;
         let export = export_for(export, &name, stores.len());
         nodes.push(Node {
             name,
@@ -1043,7 +1108,7 @@ fn names_of(stores: &[Store]) -> anyhow::Result<Vec<String>> {
 /// Serves the graphs to an assistant over MCP, as well as to other devices.
 async fn mcp_node(
     stores: &[Store],
-    allowed: Allowed,
+    admission: &Admission,
     access: Access,
     http: Option<SocketAddr>,
     allow_host: Vec<String>,
@@ -1057,12 +1122,13 @@ async fn mcp_node(
         None => AvailabilityTier::McpServer,
     };
     let names = names_of(stores)?;
+    let allowed = admission.by_graph(&names)?;
     let mut nodes = Vec::new();
-    for (store, name) in stores.iter().zip(names) {
+    for ((store, name), allowed) in stores.iter().zip(names).zip(allowed) {
         // Unlike `serve`, a node with nobody to talk to is still of use
         // to the assistant, so no device being allowed is not an error.
         // The peer holds the blob store, and serves it.
-        let (peer, _) = open_node(store, allowed.clone(), tier)?;
+        let (peer, _) = open_node(store, allowed, tier)?;
         let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
         info!(graph = %name, id = %written_device(&server.endpoint().id()), "serving");
         quiddity_node::save_on_change(peer.clone(), store.clone());
@@ -1157,6 +1223,50 @@ async fn start_again(
 mod tests {
     use super::*;
     use std::fs;
+
+    /// A grant lets a device into the graph it names, or into every graph if
+    /// it names none; a name that no graph has is refused.
+    #[test]
+    fn a_grant_reaches_only_the_graphs_it_is_for() {
+        let [both, one] = [1, 2].map(|n| iroh::SecretKey::from_bytes(&[n; 32]).public());
+        let names = ["a".to_owned(), "x=y".to_owned()];
+        let grants = |args: &[String]| {
+            Admission::of(
+                args.iter().map(|arg| read_grant(arg).unwrap()).collect(),
+                false,
+            )
+        };
+        let admitted = |admission: &Admission| {
+            admission
+                .by_graph(&names)
+                .unwrap()
+                .into_iter()
+                .map(|allowed| match allowed {
+                    Allowed::Only(only) => only,
+                    Allowed::Any => panic!("nothing asked for anyone"),
+                })
+                .collect::<Vec<_>>()
+        };
+        // The last `=` ends the name, which may have one of its own.
+        let admission = grants(&[both.to_string(), format!("x=y={one}")]);
+        assert_eq!(
+            admitted(&admission),
+            [HashSet::from([both]), HashSet::from([both, one])]
+        );
+        let unknown = grants(&[format!("b={one}")]).by_graph(&names);
+        assert!(
+            unknown.unwrap_err().to_string().contains("a, x=y"),
+            "the graphs there are should be named"
+        );
+        assert!(
+            Admission::of(Vec::new(), true)
+                .by_graph(&names)
+                .unwrap()
+                .iter()
+                .all(|allowed| matches!(allowed, Allowed::Any))
+        );
+        assert!(read_grant("a=").is_err());
+    }
 
     #[test]
     fn a_graph_served_alone_needs_no_name_but_one_of_several_does() {

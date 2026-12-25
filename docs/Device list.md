@@ -9,7 +9,7 @@
 	- The entry records nothing stored for the device, which also stops anyone compacting past what it might lack until it has synced and recorded itself.
 	- A blank replica cannot authorise anyone, because an edit with nothing beneath it could not be applied by a compacted device. It has to join first, and the UI makes nothing in one (not even today's journal) until a graph has arrived.
 - The first device is let in some other way.
-	- `serve --allow <id>` admits a device that nothing lists yet. A device that connects is listed, so one flag is enough to start.
+	- `serve --allow <id>` admits a device that nothing lists yet. Where a node serves [[Several graphs]], `--allow <name>=<id>` admits it to one of them. A device that connects is listed, so one flag is enough to start.
 	- `serve --allow-any` admits every device that connects, and each is listed too, so it may go on connecting after `serve` is run without the flag. That is what the flag means, and it isn't a way to let a device in once: a device with a copy of the graph can edit it, the list included. Remove it from the Devices page when it is gone.
 	- `serve` needs no `--allow` once the graph lists a device other than this one.
 - A device nothing lists yet can still be let in for now. `Peer::trust` lets one connect until the peer stops, without recording it in the graph.
