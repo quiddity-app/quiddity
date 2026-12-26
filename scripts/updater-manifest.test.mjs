@@ -9,6 +9,10 @@ const bundles = [
   "Quiddity_1.2.3_aarch64.app.tar.gz",
   "Quiddity_1.2.3_x64-setup.exe",
   "Quiddity_1.2.3_arm64-setup.exe",
+  "Quiddity_1.2.3_amd64.deb",
+  "Quiddity_1.2.3_arm64.deb",
+  "Quiddity-1.2.3-1.x86_64.rpm",
+  "Quiddity-1.2.3-1.aarch64.rpm",
 ];
 const sigs = (names) => Object.fromEntries(names.map((name) => [`${name}.sig`, `sig of ${name}\n`]));
 const url = (name) => `https://example.test/${name}`;
@@ -23,6 +27,10 @@ test("each bundle is for the platform its name says", () => {
     "darwin-aarch64",
     "windows-x86_64",
     "windows-aarch64",
+    "linux-x86_64-deb",
+    "linux-aarch64-deb",
+    "linux-x86_64-rpm",
+    "linux-aarch64-rpm",
   ]);
 });
 
@@ -45,6 +53,15 @@ test("the feed names every platform's bundle and signature", () => {
     signature: "sig of Quiddity_1.2.3_aarch64.app.tar.gz",
     url: "https://example.test/Quiddity_1.2.3_aarch64.app.tar.gz",
   });
+});
+
+test("a .deb and a .rpm are offered to the installs that came from them", () => {
+  // The names the updater asks for first, ahead of `linux-x86_64`, which is
+  // the AppImage: without them a package install is sent a file it can't use.
+  assert.equal(platformOf("Quiddity_1.2.3_amd64.deb"), "linux-x86_64-deb");
+  assert.equal(platformOf("Quiddity_1.2.3_arm64.deb"), "linux-aarch64-deb");
+  assert.equal(platformOf("Quiddity-1.2.3-1.x86_64.rpm"), "linux-x86_64-rpm");
+  assert.equal(platformOf("Quiddity-1.2.3-1.aarch64.rpm"), "linux-aarch64-rpm");
 });
 
 test("signatures for other files are left out", () => {

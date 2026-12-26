@@ -14,6 +14,10 @@
 //     Quiddity_1.2.3_aarch64.app.tar.gz    darwin-aarch64
 //     Quiddity_1.2.3_x64-setup.exe         windows-x86_64
 //     Quiddity_1.2.3_arm64-setup.exe       windows-aarch64
+//     Quiddity_1.2.3_amd64.deb             linux-x86_64-deb
+//     Quiddity_1.2.3_arm64.deb             linux-aarch64-deb
+//     Quiddity-1.2.3-1.x86_64.rpm          linux-x86_64-rpm
+//     Quiddity-1.2.3-1.aarch64.rpm         linux-aarch64-rpm
 //
 // (The macOS tarball is named for its architecture when the release makes it,
 // since both are built the same way.) Signatures for anything else, such as the `.msi` that
@@ -35,6 +39,10 @@ export const PLATFORMS = [
   "darwin-aarch64",
   "windows-x86_64",
   "windows-aarch64",
+  "linux-x86_64-deb",
+  "linux-aarch64-deb",
+  "linux-x86_64-rpm",
+  "linux-aarch64-rpm",
 ];
 
 const ARCH = { amd64: "x86_64", x64: "x86_64", x86_64: "x86_64", aarch64: "aarch64", arm64: "aarch64" };
@@ -44,15 +52,21 @@ const BUNDLES = [
   { os: "linux", suffix: ".AppImage" },
   { os: "darwin", suffix: ".app.tar.gz" },
   { os: "windows", suffix: "-setup.exe" },
+  // An app installed from a package asks for `linux-<arch>-deb` or `-rpm`
+  // first, and falls back to `linux-<arch>`, the AppImage, which it then
+  // refuses to install.
+  { os: "linux", suffix: ".deb", kind: "deb" },
+  { os: "linux", suffix: ".rpm", kind: "rpm" },
 ];
 
 /** The platform a bundle is for, or undefined if it isn't one the updater uses. */
 export function platformOf(name) {
-  for (const { os, suffix } of BUNDLES) {
+  for (const { os, suffix, kind } of BUNDLES) {
     if (!name.endsWith(suffix)) continue;
-    const arch = /_(amd64|x64|x86_64|aarch64|arm64)$/.exec(name.slice(0, -suffix.length))?.[1];
+    const arch = /[_.](amd64|x64|x86_64|aarch64|arm64)$/.exec(name.slice(0, -suffix.length))?.[1];
     if (arch === undefined) throw new Error(`can't tell which architecture ${name} is for`);
-    return `${os}-${ARCH[arch]}`;
+    const platform = `${os}-${ARCH[arch]}`;
+    return kind === undefined ? platform : `${platform}-${kind}`;
   }
   return undefined;
 }
