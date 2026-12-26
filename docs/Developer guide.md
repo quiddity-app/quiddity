@@ -6,6 +6,7 @@ favourite:: true
 	- [[Architecture]]: the app, the headless node and the crates.
 	- [[Running the app]], [[Testing]], [[CI builds]], [[Linting and formatting]], [[Releases]] and [[Updates]].
 	- [[Renovate]]: how dependency updates arrive, and what holds them up.
+	- [[Claude Code]]: the agent that is woken when the weekly mutation run is not clean.
 	- [[Performance]]: what costs time in a large graph, and what is still to do.
 	- [[Benchmarks]]: the operations that are timed on every pull request from this repository (a fork's are not), and how to run them.
 	- [[Stats and debug]]: numbers about a graph, and a check that what is derived from it agrees with it.
