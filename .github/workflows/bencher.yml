@@ -60,7 +60,7 @@ jobs:
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
     - run: cargo install --locked --version "$CARGO_CRITERION_VERSION" --root "$RUNNER_TEMP/criterion" cargo-criterion
     - run: echo "$RUNNER_TEMP/criterion/bin" >> "$GITHUB_PATH" # zizmor: ignore[github-env]
-    - uses: bencherdev/bencher@b17f70b15606e3ff45fc2b7b6b31cb7aa92289c5 # v0.6.22
+    - uses: bencherdev/bencher@29bf46f2b1786d92f560a12efd297b091798fae5 # v0.6.23
     # The base branch records what a PR is compared with. Each harness has its
     # own run, since Bencher reads one tool's output at a time, and its own
     # step, so that an alert from one (which fails its step) doesn't stop the
@@ -189,7 +189,7 @@ jobs:
     # Builds the replica's WASM, then the static export the benchmark serves.
     - run: pnpm ui build
     - run: pnpm --filter @quiddity/ui exec playwright install --with-deps chromium
-    - uses: bencherdev/bencher@b17f70b15606e3ff45fc2b7b6b31cb7aa92289c5 # v0.6.22
+    - uses: bencherdev/bencher@29bf46f2b1786d92f560a12efd297b091798fae5 # v0.6.23
     # As for the Rust benchmarks above: `main` records what a PR is compared
     # with, and the PR starts from `main`'s results and thresholds. The
     # benchmark writes Bencher's JSON to `--file` as it runs. A threshold is of
@@ -258,7 +258,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-    - uses: bencherdev/bencher@b17f70b15606e3ff45fc2b7b6b31cb7aa92289c5 # v0.6.22
+    - uses: bencherdev/bencher@29bf46f2b1786d92f560a12efd297b091798fae5 # v0.6.23
     - env:
         BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
       run: bencher archive --branch "$GITHUB_HEAD_REF"
