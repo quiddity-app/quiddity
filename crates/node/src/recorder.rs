@@ -5,6 +5,7 @@
 //! The cutting is `Graph::cut_commits`. What is here is what only a device
 //! can say: which node IDs are its own, and where a session begins.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,6 +52,10 @@ pub fn new_authors(before: &Version, after: &Version) -> Vec<NodeId> {
 pub(crate) struct Recorder {
     start: Instant,
     marks: Mutex<Option<Marks>>,
+    /// How many of each node's changes have been cut into commits, or passed
+    /// over as needing none. Only kept while the process runs, so the first
+    /// cut after a launch looks at everything that has no record.
+    examined: Mutex<HashMap<NodeId, u64>>,
 }
 
 impl Recorder {
@@ -58,6 +63,7 @@ impl Recorder {
         Self {
             start: Instant::now(),
             marks: Mutex::new(None),
+            examined: Mutex::new(HashMap::new()),
         }
     }
 
@@ -90,7 +96,15 @@ impl Recorder {
         let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
         let first = session_at(*marks, now);
         let mut recorded = 0;
+        let mut examined = self.examined.lock().unwrap_or_else(PoisonError::into_inner);
         for &node in nodes {
+            // Read before cutting, so that nothing that arrives meanwhile is
+            // taken to have been looked at.
+            let here = graph.version().count_of(node);
+            let done = examined.get(&node).copied();
+            if done == Some(here) {
+                continue;
+            }
             graph.claim_node(node, device)?;
             // One session begins on one commit, whichever node it was cut for.
             let session = if recorded == 0 {
@@ -98,10 +112,11 @@ impl Recorder {
             } else {
                 Session::Continues
             };
-            for commit in graph.cut_commits(node, session, wall)? {
+            for commit in graph.cut_commits_after(node, done.unwrap_or(0), session, wall)? {
                 graph.record_commit(&commit)?;
                 recorded += 1;
             }
+            examined.insert(node, here);
         }
         if recorded > 0 {
             *marks = Some(Marks {
@@ -295,5 +310,48 @@ mod tests {
             .expect("imported");
         assert_eq!(new_authors(&before, &a.version()), [NodeId::new(2)]);
         assert!(new_authors(&a.version(), &a.version()).is_empty());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Remembering what has been looked at changes nothing that is
+        /// recorded: a recorder kept running records what one made afresh for
+        /// each cut would.
+        #[test]
+        fn a_recorder_that_remembers_records_the_same(
+            steps in proptest::collection::vec(0..4u8, 1..20),
+        ) {
+            let kept = Recorder::new();
+            let remembered = Graph::new_as(NodeId::new(1));
+            let afresh = Graph::from_snapshot(&remembered.snapshot().unwrap()).unwrap();
+            afresh.set_node_id(NodeId::new(1)).unwrap();
+            let blocks = [&remembered, &afresh].map(|g| {
+                g.create_block(None, None, "x").unwrap()
+            });
+            for (n, step) in steps.into_iter().enumerate() {
+                for (graph, block) in [&remembered, &afresh].into_iter().zip(blocks) {
+                    match step {
+                        0 => graph.splice_text(block, 0, 0, "a").unwrap(),
+                        1 => drop(graph.create_block(Some(block), None, "b").unwrap()),
+                        2 => drop(graph.name_device("d", &n.to_string()).unwrap()),
+                        _ => {}
+                    }
+                    graph.commit();
+                }
+                let wall = Timestamp::UNIX_EPOCH;
+                let nodes = [NodeId::new(1)];
+                let first = kept.record(&remembered, "d", &nodes, wall).unwrap();
+                let second = Recorder::new().record(&afresh, "d", &nodes, wall).unwrap();
+                prop_assert_eq!(first, second, "after step {}", n);
+            }
+            let cuts = |g: &Graph| {
+                g.commits()
+                    .into_iter()
+                    .map(|c| (c.key.count, c.since, c.block.is_some()))
+                    .collect::<Vec<_>>()
+            };
+            prop_assert_eq!(cuts(&remembered), cuts(&afresh));
+        }
     }
 }
