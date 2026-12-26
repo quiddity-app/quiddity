@@ -1,4 +1,5 @@
 import {
+  clickAway,
   editBlock,
   editor,
   expect,
@@ -145,4 +146,32 @@ test('closing the app settles the block being typed in and takes no more', async
   expect(await page.evaluate(() => window.__quiddityRemote!.typed.length)).toBe(
     pushes,
   );
+});
+
+test('once the shell has everything, nothing more is sent', async ({
+  page,
+}) => {
+  await openEntity(page, 'Loro');
+  await page.waitForFunction(() => window.__quiddityRemote);
+  // Enough nodes that the page's note of what the shell has, built up as
+  // updates arrive, is written in another order from its own version.
+  await page.evaluate(() => {
+    window.__quiddityRemote!.createFromStrangers(100);
+  });
+  const block = 'A CRDT library. Documents are movable trees of text.';
+  const pushes = () =>
+    page.evaluate(() => window.__quiddityRemote!.typed.length);
+  await editBlock(page, block);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Typed.');
+  await clickAway(page);
+  await page.waitForTimeout(1500);
+  const sent = await pushes();
+  expect(sent).toBeGreaterThan(0);
+  // Editing the block and leaving it changes nothing, though both ask for
+  // whatever is unsent to be sent.
+  await editBlock(page, `${block} Typed.`);
+  await clickAway(page);
+  await page.waitForTimeout(500);
+  expect(await pushes()).toBe(sent);
 });

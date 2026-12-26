@@ -40,6 +40,15 @@ pub fn merge_versions(a: &[u8], b: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(a.encode())
 }
 
+/// Whether `version` has everything `other` does. Versions are compared with
+/// this and never byte for byte: the same version can be written in more than
+/// one order.
+#[wasm_bindgen(js_name = versionCovers)]
+pub fn version_covers(version: &[u8], other: &[u8]) -> Result<bool, JsError> {
+    let version = Version::decode(version).map_err(Error::from)?;
+    Ok(version.includes(&Version::decode(other).map_err(Error::from)?))
+}
+
 /// A device's ID as it is shown to a person, from the form a graph lists it
 /// in. Text that isn't an ID is given back as it is.
 #[wasm_bindgen(js_name = writtenDevice)]

@@ -40,6 +40,7 @@ declare global {
       createEntity(name: string): void;
       /** Another device makes an entity, and the page never hears of it. */
       createUnsent(name: string): void;
+      createFromStrangers(count: number): void;
       /** Another device deletes the block with this text from a page. */
       deleteBlock(page: string, text: string): void;
       /** Another device types `typed` before the first `before` in the block

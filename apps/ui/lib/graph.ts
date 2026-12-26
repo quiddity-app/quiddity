@@ -1,4 +1,9 @@
-import init, { Replica, mergeVersions, readDevice } from './wasm/quiddity_wasm';
+import init, {
+  Replica,
+  mergeVersions,
+  readDevice,
+  versionCovers,
+} from './wasm/quiddity_wasm';
 import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
@@ -175,9 +180,6 @@ const SETTLE_TRIES = 5;
 /** A push that hasn't been answered by now is taken as failed and tried again,
  * since one that never returns would hold up every push behind it. */
 const PUSH_TIMEOUT_MS = 15_000;
-
-const sameBytes = (a: Uint8Array, b: Uint8Array) =>
-  a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** Today's date as `YYYY-MM-DD`, where the user is. */
 export function today(): string {
@@ -861,7 +863,7 @@ export class Graph {
     // shell, which would otherwise not hold back the typing that came before.
     const version = this.replica.version();
     const made = this.replica.commitBlock(id, before);
-    return sameBytes(version, this.replica.version())
+    return versionCovers(version, this.replica.version())
       ? made
       : this.edited(made);
   }
@@ -940,7 +942,7 @@ export class Graph {
   ensureJournal(day: string): EntityRef {
     const before = this.replica.version();
     const page = this.replica.ensureJournal(day) as EntityRef;
-    if (!sameBytes(before, this.replica.version())) {
+    if (!versionCovers(before, this.replica.version())) {
       this.changed(undefined);
     }
     return page;
@@ -962,7 +964,7 @@ export class Graph {
     }
     const before = this.replica.version();
     this.ensureToday();
-    if (!sameBytes(before, this.replica.version())) {
+    if (!versionCovers(before, this.replica.version())) {
       this.replica.clearUndo();
     }
   }
@@ -978,7 +980,7 @@ export class Graph {
   async flushForClose(): Promise<boolean> {
     for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
       await this.flush();
-      if (sameBytes(this.replica.version(), this.pushed)) {
+      if (versionCovers(this.pushed, this.replica.version())) {
         return true;
       }
     }
@@ -991,7 +993,7 @@ export class Graph {
     clearTimeout(this.retryTimer);
     this.pushing = this.pushing.then(async () => {
       const version = this.replica.version();
-      if (sameBytes(version, this.pushed)) {
+      if (versionCovers(this.pushed, version)) {
         return;
       }
       // Only typing can be held back: anything else goes at once.

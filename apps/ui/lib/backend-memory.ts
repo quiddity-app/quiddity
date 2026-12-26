@@ -175,6 +175,9 @@ interface Remote {
   createEntity(name: string): void;
   /** Another device makes an entity, and the page never hears of it. */
   createUnsent(name: string): void;
+  /** `count` devices that have never written before each make an entity, and
+   * the page hears of each in turn. */
+  createFromStrangers(count: number): void;
   /** Another device deletes the block with this text from a page. */
   deleteBlock(page: string, text: string): void;
   /** Another device types `typed` before the first `before` in the block with
@@ -602,6 +605,16 @@ export const memoryBackend: Backend = {
         onUpdates(before ? other.exportUpdates(before) : other.snapshot());
         before = other.version();
       },
+      createFromStrangers(count: number) {
+        for (let n = 0; n < count; n += 1) {
+          const stranger = new Replica(other.snapshot());
+          const version = other.version();
+          stranger.createEntity(`From a stranger ${other.version().length}`);
+          const updates = stranger.exportUpdates(version);
+          other.import(updates);
+          onUpdates(updates);
+        }
+      },
       deleteBlock(page: string, text: string) {
         const before = other.version();
         other.deleteBlocks([blockWith(other, page, text)]);
@@ -642,6 +655,7 @@ function remote(): Remote {
   w.__quiddityRemote ??= {
     createEntity() {},
     createUnsent() {},
+    createFromStrangers() {},
     deleteBlock() {},
     typeBefore() {},
     createBlob() {},
