@@ -56,7 +56,7 @@ use quiddity_core::{
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
-    write_frame,
+    frame_header,
 };
 use recorder::Recorder;
 pub use recorder::new_authors;
@@ -1918,7 +1918,10 @@ impl Peer {
                     };
                     reader.push(&buf[..n]);
                     while let Some(frame) = reader.next_frame()? {
-                        let message = match Message::decode(&frame) {
+                        let decoded = Message::decode(&frame);
+                        // It may be a whole graph, which importing takes room for.
+                        drop(frame);
+                        let message = match decoded {
                             Ok(m) => m,
                             // From a newer peer; ignore it.
                             Err(DecodeError::UnknownType(_)) => continue,
@@ -2240,9 +2243,9 @@ fn bump(counter: &watch::Sender<u64>) {
 }
 
 async fn write(send: &mut SendStream, message: &Message) -> Result<(), Error> {
-    let mut framed = Vec::new();
-    write_frame(&mut framed, &message.encode())?;
-    send.write_all(&framed).await?;
+    let payload = message.encode();
+    send.write_all(&frame_header(&payload)?).await?;
+    send.write_all(&payload).await?;
     Ok(())
 }
 

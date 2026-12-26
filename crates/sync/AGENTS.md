@@ -52,10 +52,13 @@ The sync protocol, independent of transport: a `Session` per connection,
   device ID from the hello that presence is keyed by.
 - **Unknown message types are ignored** by the caller (`quiddity-node`), so
   newer peers can add messages. `decode` reports them as `UnknownType`.
-- **Frames are capped at `MAX_FRAME`** (256 MiB), checked before buffering
+- **Frames are capped at `MAX_FRAME`** (1 GiB), checked before buffering
   and before writing, so that the sender says which message is too long rather
   than the receiver refusing it at every redial. A first sync sends a whole
-  graph's history in one frame.
+  graph's history in one frame, and the limit is just over the most that
+  SQLite keeps in one value, so a graph that can be saved can be sent. A frame
+  isn't split into parts: whoever gets it needs it whole to import it, so parts
+  would save no memory.
 - The simulation test (`tests/simulation.rs`) runs sessions over a network
   that connects and disconnects, delivers messages one at a time, and
   flushes in batches. Settling checks that each connected group agrees,

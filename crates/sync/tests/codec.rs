@@ -123,9 +123,10 @@ fn oversized_frames_are_refused_before_buffering() {
     );
 
     // A whole graph's history goes in one frame on first sync, so the limit
-    // is generous: a frame of exactly the limit waits for its bytes, and
-    // the limit is well over a hundred megabytes.
-    for len in [MAX_FRAME, 200 << 20] {
+    // is generous: a frame of exactly the limit waits for its bytes, and so
+    // does one as long as the largest graph that can be saved, which is the most
+    // `SQLite` keeps in one value.
+    for len in [MAX_FRAME, 1_000_000_000] {
         let mut reader = FrameReader::new();
         reader.push(&header(len));
         assert_eq!(reader.next_frame(), Ok(None), "{len}");
