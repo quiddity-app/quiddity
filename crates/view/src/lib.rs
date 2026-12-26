@@ -24,7 +24,9 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use quiddity_core::{BlockId, Graph, Index, ReadCache, Reading, Scanned, Settings, Version};
+use quiddity_core::{
+    Arrived, BlockId, Graph, Index, ReadCache, Reading, Scanned, Settings, Version,
+};
 
 pub use actions::{KeySuggestion, LinkChoice};
 pub use audit::{
@@ -244,6 +246,22 @@ impl View {
     /// index is rebuilt before it is next used.
     pub fn changed(&self) {
         self.changed_by(Change::Anything);
+    }
+
+    /// Records that changes made elsewhere have been imported since the graph
+    /// was at `before`. As [`View::changed`], except that only what they
+    /// changed is read again: records of history, which follow every edit
+    /// the shell saves, change nothing that is read.
+    pub fn imported(&self, before: &Version) {
+        match self.graph.arrived_since(before) {
+            Arrived::Records => {}
+            Arrived::Text(blocks) => {
+                for block in blocks {
+                    self.changed_by(Change::Text(block));
+                }
+            }
+            Arrived::Anything => self.changed(),
+        }
     }
 
     /// The formats the graph's settings give for writing a journal's day in a

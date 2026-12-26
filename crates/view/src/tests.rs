@@ -5380,3 +5380,175 @@ mod dates {
         );
     }
 }
+
+/// What the shell sends back, and what other devices do, is mostly records
+/// about the graph. Taking them in mustn't read the graph again, which on a
+/// large graph stops the page for most of a second each time.
+mod arrivals {
+    use jiff::Timestamp;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use quiddity_core::{AvailabilityTier, Session, Version};
+
+    use super::*;
+
+    #[derive(Debug, Clone, Copy)]
+    enum Sent {
+        Commits,
+        Named,
+        Tier,
+        Held,
+        Horizon,
+        Typed,
+        Made,
+        Titled,
+        Aliased,
+    }
+
+    fn sent() -> impl Strategy<Value = Sent> {
+        prop_oneof![
+            Just(Sent::Commits),
+            Just(Sent::Named),
+            Just(Sent::Tier),
+            Just(Sent::Held),
+            Just(Sent::Horizon),
+            Just(Sent::Typed),
+            Just(Sent::Made),
+            Just(Sent::Titled),
+            Just(Sent::Aliased),
+        ]
+    }
+
+    fn send(shell: &Graph, what: Sent) {
+        let block = || {
+            *shell
+                .blocks()
+                .last()
+                .expect("the start has blocks to type in")
+        };
+        match what {
+            Sent::Commits => {
+                shell.commit();
+                for commit in shell
+                    .cut_commits(shell.node_id(), Session::Begins, Timestamp::UNIX_EPOCH)
+                    .unwrap()
+                {
+                    shell.record_commit(&commit).unwrap();
+                }
+            }
+            Sent::Named => {
+                shell.name_device("shell", "A computer").unwrap();
+            }
+            Sent::Tier => {
+                shell
+                    .record_tier("shell", AvailabilityTier::Always)
+                    .unwrap();
+            }
+            Sent::Held => {
+                shell.record_held("shell", Some(&shell.version())).unwrap();
+            }
+            Sent::Horizon => {
+                let heads = shell.heads_of(&shell.version());
+                shell.record_horizon("shell", "phone", &heads).unwrap();
+            }
+            Sent::Typed => shell.splice_text(block(), 0, 0, "gamma ").unwrap(),
+            Sent::Made => {
+                let page = shell.create_entity("Arrived", &[]).unwrap();
+                note(shell, page, "links to [[Beta]]");
+            }
+            Sent::Titled => {
+                let beta = Index::build(shell).unwrap().named("Beta")[0];
+                shell.set_text(beta, "Beta").unwrap();
+            }
+            Sent::Aliased => {
+                shell
+                    .apply_settings(&Settings {
+                        journal_aliases: Some(vec!["dd/MM/yyyy".to_owned()]),
+                        ..Settings::default()
+                    })
+                    .unwrap();
+            }
+        }
+        shell.commit();
+    }
+
+    fn pair() -> (View, Graph) {
+        let v = view_with(|g| {
+            let page = g.create_entity("Beta", &[]).unwrap();
+            note(g, page, "alpha beta");
+        });
+        let shell = Graph::from_snapshot(&v.graph().snapshot().unwrap()).unwrap();
+        (v, shell)
+    }
+
+    fn take(v: &View, shell: &Graph) {
+        let before = v.graph().version();
+        let updates = shell.updates_since(&before).unwrap();
+        v.graph().import(&updates).unwrap();
+        v.imported(&before);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn a_view_that_takes_arrivals_agrees_with_a_fresh_one(
+            batches in vec(vec(sent(), 1..4), 1..6),
+        ) {
+            let (v, shell) = pair();
+            v.entities().unwrap();
+            for batch in &batches {
+                for &what in batch {
+                    send(&shell, what);
+                }
+                take(&v, &shell);
+                let fresh =
+                    View::new(Graph::from_snapshot(&v.graph().snapshot().unwrap()).unwrap())
+                        .unwrap();
+                prop_assert_eq!(v.entities().unwrap(), fresh.entities().unwrap(), "{:?}", batch);
+                prop_assert_eq!(v.summaries().unwrap(), fresh.summaries().unwrap(), "{:?}", batch);
+                prop_assert_eq!(
+                    v.connections().unwrap(),
+                    fresh.connections().unwrap(),
+                    "{:?}",
+                    batch
+                );
+                prop_assert_eq!(v.check().unwrap().faults(), 0, "{:?}", batch);
+            }
+        }
+    }
+
+    #[test]
+    fn records_alone_read_nothing_again_and_typing_only_its_block() {
+        let (v, shell) = pair();
+        v.entities().unwrap();
+        let work = v.work();
+        for what in [
+            Sent::Commits,
+            Sent::Named,
+            Sent::Tier,
+            Sent::Held,
+            Sent::Horizon,
+        ] {
+            send(&shell, what);
+            take(&v, &shell);
+            v.entities().unwrap();
+            assert_eq!(v.work(), work, "{what:?}");
+        }
+        send(&shell, Sent::Typed);
+        send(&shell, Sent::Commits);
+        take(&v, &shell);
+        v.entities().unwrap();
+        assert_eq!(v.work(), work, "typing");
+    }
+
+    #[test]
+    fn a_view_with_nothing_to_compare_with_reads_it_all() {
+        let (v, _) = pair();
+        v.entities().unwrap();
+        let scans = v.work().scans;
+        v.imported(&Version::default());
+        v.entities().unwrap();
+        assert_eq!(v.work().scans, scans + 1);
+    }
+}

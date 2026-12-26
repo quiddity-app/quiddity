@@ -10,6 +10,10 @@ of the graph; nothing here knows about JavaScript or Tauri.
 - **It is rebuilt lazily.** Edits mark the view stale (`changed`); the next
   query rebuilds. Anything done to the graph directly (an import, say) must
   be followed by `View::changed`, or queries answer from the old index.
+  After an import, `View::imported` says it more precisely: it reads only
+  what arrived (`Graph::arrived_since`), which for records about the graph
+  is nothing. A new top-level map that no block read depends on can be added
+  to `RECORDS` in `quiddity-core`; anything not listed reads everything.
 - **Don't hold the index across a call that may rebuild it.** It sits in a
   `RefCell`, and a rebuild needs the borrow exclusively, so a `Ref` kept while
   another method runs panics once an edit has made it stale. Take it, use it,

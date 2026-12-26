@@ -127,8 +127,9 @@ impl Replica {
     /// where to send from.
     #[wasm_bindgen(js_name = import)]
     pub fn import(&self, bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+        let before = self.view.graph().version();
         self.view.graph().import(bytes).map_err(Error::from)?;
-        self.view.changed();
+        self.view.imported(&before);
         Ok(Graph::version_of_updates(bytes)
             .map_err(Error::from)?
             .encode())
