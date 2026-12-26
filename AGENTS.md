@@ -19,6 +19,11 @@ it with `@AGENTS.md`, so Claude Code loads it too.
   Fetch `main` immediately before rebasing onto it, since it moves often, and
   push with `--force-with-lease`.
 - Commit messages say why, not just what, in plain prose.
+- **Auto-merge can stall.** A PR with auto-merge on may sit there, ready,
+  without joining the merge queue. Turn auto-merge off and back on to move
+  it. From a cloud session:
+  `gh api -X DELETE repos/quiddity-app/quiddity/pulls/<n>/ccr/auto_merge`,
+  then the same path with `-X PUT -f merge_method=rebase`.
 
 ## Writing
 
