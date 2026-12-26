@@ -415,10 +415,10 @@ jobs:
           exit 1
         fi
         shopt -s nullglob
-        bundles=("$PWD"/dist/*.AppImage "$PWD"/dist/*-setup.exe "$PWD"/dist/*.app.tar.gz)
-        # Linux, macOS and Windows, each on two architectures.
-        if [ "${#bundles[@]}" -ne 6 ]; then
-          echo "::error::Expected 6 update bundles to sign, found ${#bundles[@]}"
+        bundles=("$PWD"/dist/*.AppImage "$PWD"/dist/*-setup.exe "$PWD"/dist/*.app.tar.gz "$PWD"/dist/*.deb "$PWD"/dist/*.rpm)
+        # AppImage, .deb, .rpm, macOS and Windows, each on two architectures.
+        if [ "${#bundles[@]}" -ne 10 ]; then
+          echo "::error::Expected 10 update bundles to sign, found ${#bundles[@]}"
           exit 1
         fi
         cd apps/app
