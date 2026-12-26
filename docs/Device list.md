@@ -10,7 +10,7 @@
 	- A blank replica cannot authorise anyone, because an edit with nothing beneath it could not be applied by a compacted device. It has to join first, and the UI makes nothing in one (not even today's journal) until a graph has arrived.
 - The first device is let in some other way.
 	- `serve --allow <id>` admits a device that nothing lists yet. Where a node serves [[Several graphs]], `--allow <name>=<id>` admits it to one of them. A device that connects is listed, so one flag is enough to start.
-	- `serve --allow-any` admits every device that connects, and each is listed too, so it may go on connecting after `serve` is run without the flag. That is what the flag means, and it isn't a way to let a device in once: a device with a copy of the graph can edit it, the list included. Remove it from the Devices page when it is gone.
+	- `serve --allow-any` admits every device that connects, and each is listed too, so it may go on connecting after `serve` is run without the flag. That is what the flag means, and it isn't a way to let a device in once: a device with a copy of the graph can edit it, the list included. Remove it when it is gone.
 	- `serve` needs no `--allow` once the graph lists a device other than this one.
 - A device nothing lists yet can still be let in for now. `Peer::trust` lets one connect until the peer stops, without recording it in the graph.
 	- It is how a blank replica lets in the device it will join through: a blank replica has no history to list anyone in. The dialler keeps a connection up to a trusted device as well as to the listed ones, so a blank replica doesn't have to wait to be dialled. [[First run]]
@@ -27,14 +27,17 @@
 - Devices can be named, and removed, from the Devices page.
 	- Each device other than this one says whether it is connected now, and whether it is known to have something this device lacks, beside its name. A listed device that is not connected says so, which is how to see who is expected and missing. [[Sync status]]
 	- A name is what a person calls a device, so the list says which is which: the ID says only which device it is. Any device may name any other. It is kept in the device's entry beside what it stored, as an edit like any other, and the later of two names wins. A blank name clears it.
-	- Removing a device deletes its entry, which syncs like any edit. Devices that have the edit stop letting it connect, and it stops holding back [[Compaction]]. This device cannot be removed from its own list, since it would list itself again the next time it saved.
-	- A device that is still running, and saves, lists itself again, without the name it had: removal empties the entry, so the name is gone from the graph and from what a site publishes. Removal is for devices that are gone, not a way to lock one out: a device that has not yet received the edit still lets it in.
+	- Removing a device deletes its entry and records that it was removed, which syncs like any edit. Devices that have the edit close any connection to it, for sync or for files, take nothing more from it and send it nothing more, and let it in no more, and it stops holding back [[Compaction]]. This device cannot be removed from its own list, only from another's. On a node it is `quiddity-node remove <id>`.
+	- **It stays removed until somebody adds its ID again**, by the Devices page or `allow`. Saving the graph doesn't bring it back, nor does being named by `--allow` or `--allow-any`, so an ID left in a service's settings doesn't let in a lost phone. [[Undo]] doesn't take a removal back either. Its name is gone from the graph and from what a site publishes, and it is added back without one.
+	- The removed device is told why it was turned away, and its Sync page says so. What it has written since stays on it, and is synced if it is added again. If the others have dropped the history it needs by then, since they no longer wait for it, it is refused as too far behind and has to start again, which keeps most of what it wrote but not all. [[Rejoin]]
+	- What removing can't do:
+		- A device that hasn't received the edit still lets it in, and so do devices on 0.1.0, which don't know of removals. One that is let in like that can write to the graph, and somebody who had changed its software could write that it wasn't removed.
+		- It doesn't take back the copy it has.
 - Which device a [[Identity]] node belongs to is recorded beside the list, not in it: a map from node ID to device, which each device adds its own nodes to when it saves their changes. It is how the [[Audit log]] names who made a change. It can't show up two copies of one device, since both claim the same node as the same device; those are noticed when the other's changes arrive. [[Copied graphs]]
 - Things worth knowing
 	- One member's say-so authorises a device for all of them, so any member can add one. That is the model: it is a personal graph first.
-	- Removing a device from the list stops devices that have the edit letting it connect, but does not take back what it already has. [[Identity]]
 	- Eviction, for falling too far behind, affects compaction only. [[Compaction]] An evicted device is still listed, and may still connect.
-- Planned, not built: pairing with a QR code and a one-time token, where an existing device shows its endpoint ID and a token and the new one presents it, and revoking a device for good. [[Design]]
+- Planned, not built: pairing with a QR code and a one-time token, where an existing device shows its endpoint ID and a token and the new one presents it. [[Design]]
 - Device, graph and replica are told apart by identifiers of their own, with the device key kept out of the graph's directory. [[Identity]]
 - Devices that connect also tell each other which blocks they have open. [[Presence]]
 - The desktop app does this too. [[App sync]]

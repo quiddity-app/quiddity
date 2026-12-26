@@ -48,4 +48,4 @@ alias:: [device key, device ID, graph ID, node ID, identifiers]
 - Open questions
 	- How many nodes the UI has. Two windows on one graph would need an ID each: leased from the shell, and given back when the window closes.
 	- Whether the device list should be keyed by the device ID or by the node ID. It is by device ID now, which is what authorisation needs; compaction counts versions by peer, which is the node ID.
-	- What a person does when they lose the device key. The graph is still on their other devices, so the answer is probably to add the new device as a new one. Nothing revokes the old one yet. [[Device list]]
+	- What a person does when they lose the device key. The graph is still on their other devices, so the answer is probably to add the new device as a new one. The old one is removed from the list, so that the key lets nobody in at any device that has heard, which one on 0.1.0 never does. [[Device list]]

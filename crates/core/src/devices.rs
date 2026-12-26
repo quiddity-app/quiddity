@@ -11,6 +11,9 @@ use loro::{Container, LoroValue, ValueOrContainer};
 use crate::{Graph, Result, Version};
 
 pub(crate) const DEVICES: &str = "devices";
+/// The devices that have been removed, by ID, apart from the list so that what
+/// a removed device writes in its entry doesn't matter.
+const REMOVED: &str = "removed_devices";
 const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";
@@ -96,7 +99,12 @@ impl Graph {
     /// it reaches them, by dropping history up to it, so it must never run
     /// ahead of what the device has. That is why a save records the version
     /// the file held before it, not the one it is about to write.
+    ///
+    /// Nothing is written for a device that has been removed.
     pub fn record_stored_at(&self, id: &str, stored: &Version, now: Timestamp) -> Result<()> {
+        if self.is_removed(id) {
+            return Ok(());
+        }
         let entry = self.doc().get_map(DEVICES).ensure_mergeable_map(id)?;
         entry.insert(STORED, stored.encode())?;
         entry.insert(SEEN, now.as_millisecond())?;
@@ -108,16 +116,23 @@ impl Graph {
     /// date from `stored`, unless it is already known. Until a newcomer
     /// records itself, this is what stops devices compacting past what it
     /// has: every record this replica made before is included in what the
-    /// newcomer receives, and every later one arrives with this one.
+    /// newcomer receives, and every later one arrives with this one. A device
+    /// that has been removed is left out: see [`Graph::admit_device`].
     pub fn vouch_for(&self, id: &str, stored: &Version, now: Timestamp) -> Result<()> {
+        self.list(id, stored, now)?;
+        self.commit();
+        Ok(())
+    }
+
+    /// Writes what [`Graph::vouch_for`] records, for the caller to commit.
+    fn list(&self, id: &str, stored: &Version, now: Timestamp) -> Result<()> {
         let devices = self.doc().get_map(DEVICES);
-        if devices.get(id).is_some() {
+        if devices.get(id).is_some() || self.is_removed(id) {
             return Ok(());
         }
         let entry = devices.ensure_mergeable_map(id)?;
         entry.insert(STORED, stored.encode())?;
         entry.insert(SEEN, now.as_millisecond())?;
-        self.commit();
         Ok(())
     }
 
@@ -184,31 +199,56 @@ impl Graph {
         Ok(true)
     }
 
-    /// Takes the device `id` out of the list, which also stops it holding
-    /// compaction back and, since the list says who may connect, stops it
-    /// connecting. Returns whether it was listed.
+    /// Lists the device `id` because a person said to let it in, even if it was
+    /// removed before: it is only this that undoes [`Graph::remove_device`].
+    /// Like that, it isn't a step for [`Graph::undo`].
+    pub fn admit_device(&self, id: &str, now: Timestamp) -> Result<()> {
+        self.commit();
+        if self.is_removed(id) {
+            self.doc().get_map(REMOVED).delete(id)?;
+        }
+        self.list(id, &Version::default(), now)?;
+        self.commit_apart();
+        Ok(())
+    }
+
+    /// Whether the device `id` has been removed, and not let in again since.
+    #[must_use]
+    pub fn is_removed(&self, id: &str) -> bool {
+        self.doc().get_map(REMOVED).get(id).is_some()
+    }
+
+    /// Takes the device `id` out of the list for good, which also stops it
+    /// holding compaction back and, since the list says who may connect, stops
+    /// it connecting. Returns whether it was listed.
     ///
-    /// A device that is still running records itself again the next time it
-    /// saves, so removing one that is still in use only lasts until then. It
-    /// comes back without its name: the entry is a mergeable map, which Loro
+    /// A device that is still running goes on recording itself, and one from
+    /// before removals were kept would be listed again the next time it saved.
+    /// So the removal is recorded too, and stands whatever the device writes,
+    /// until somebody lets it in again ([`Graph::admit_device`]). Nor does
+    /// [`Graph::undo`] take it back: that is for edits, and somebody undoing
+    /// some would let the device in without knowing. It comes back
+    /// without its name: the entry is a mergeable map, which Loro
     /// keeps under its key after the key is deleted, so the map is emptied
     /// first, or the name would stay in the document for anyone who knew the
     /// ID to read back (and in what [`Graph::publishable_snapshot`] publishes).
     pub fn remove_device(&self, id: &str) -> Result<bool> {
         let devices = self.doc().get_map(DEVICES);
-        let Some(entry) = devices.get(id) else {
+        let Some(entry) = devices.get(id).filter(|_| !self.is_removed(id)) else {
             return Ok(false);
         };
+        self.commit();
         if let ValueOrContainer::Container(Container::Map(entry)) = entry {
             entry.clear()?;
         }
         devices.delete(id)?;
-        self.commit();
+        self.doc().get_map(REMOVED).insert(id, true)?;
+        self.commit_apart();
         Ok(true)
     }
 
-    /// Every device that has recorded itself, in no particular order.
-    /// Entries this build can't read are skipped.
+    /// Every device that has recorded itself and hasn't been removed, in no
+    /// particular order. Entries this build can't read are skipped.
     pub fn devices(&self) -> Vec<Device> {
         let mut devices = Vec::new();
         self.doc().get_map(DEVICES).for_each(|id, entry| {
@@ -229,7 +269,9 @@ impl Graph {
                 Some(ValueOrContainer::Value(LoroValue::String(n))) => Some(n.to_string()),
                 _ => None,
             };
-            if let (Some(stored), Some(seen)) = (stored, seen) {
+            if let (Some(stored), Some(seen)) = (stored, seen)
+                && !self.is_removed(id)
+            {
                 devices.push(Device {
                     id: id.to_owned(),
                     stored,
@@ -641,10 +683,11 @@ mod tests {
     }
 
     /// Removing a device takes its record and name, no longer holds back
-    /// compaction, and reaches other replicas like any edit. A device that
-    /// saves again is listed again, without the name it had.
+    /// compaction, and reaches other replicas like any edit. It stays removed
+    /// whatever it goes on to record, until it is let in again, without the name
+    /// it had.
     #[test]
-    fn removing_a_device_syncs_and_a_later_record_relists_it() -> Result<()> {
+    fn removing_a_device_syncs_and_lasts_until_it_is_let_in_again() -> Result<()> {
         let now = at("2026-10-26T00:00Z");
         let (a, b) = (Graph::new(), Graph::blank());
         a.record_stored("a", now)?;
@@ -663,9 +706,50 @@ mod tests {
         assert_eq!(b.devices().len(), 1);
         assert_eq!(b.devices()[0].id, "a");
 
+        // It saved before it heard, as 0.1.0 does after it has.
+        b.doc().get_map(REMOVED).delete("b")?;
+        b.record_stored("b", now)?;
+        assert_eq!(b.devices().len(), 2);
+        b.doc().get_map(REMOVED).insert("b", true)?;
+        b.commit();
+        a.import(&b.updates_since(&a.version())?)?;
+        assert!(a.doc().get_map(DEVICES).get("b").is_some());
+        assert_eq!(a.devices().len(), 1, "it is still removed");
+        assert!(!a.remove_device("b")?);
+
+        let before = a.version();
         a.record_stored("b", now)?;
+        a.vouch_for("b", &Version::default(), now)?;
+        assert_eq!(a.version(), before, "nothing is written for it");
+
+        a.admit_device("b", now)?;
+        assert!(!a.is_removed("b"));
         let again = a.devices().into_iter().find(|d| d.id == "b").unwrap();
         assert_eq!(again.name, None);
+        Ok(())
+    }
+
+    /// Undo goes past a device being removed or let in to the edit before it.
+    #[test]
+    fn undo_leaves_who_may_connect_alone() -> Result<()> {
+        let now = at("2026-10-26T00:00Z");
+        let graph = Graph::new();
+        graph.admit_device("b", now)?;
+        let page = graph.create_block(None, None, "P")?;
+        graph.commit();
+        graph.enable_undo();
+        graph.splice_text(page, 1, 0, "!")?;
+        graph.remove_device("b")?;
+        assert!(graph.undo()?);
+        assert_eq!(graph.text(page)?, "P");
+        assert!(graph.is_removed("b"));
+
+        graph.splice_text(page, 1, 0, "?")?;
+        graph.admit_device("b", now)?;
+        assert!(graph.undo()?);
+        assert_eq!(graph.text(page)?, "P");
+        assert!(!graph.is_removed("b"));
+        assert_eq!(graph.devices().len(), 1);
         Ok(())
     }
 }

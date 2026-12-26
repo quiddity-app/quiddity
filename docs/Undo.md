@@ -10,5 +10,6 @@
 - Things worth knowing
 	- Since Loro 1.21 a deleted block comes back under its old id when its deletion is undone (before, it was a new block and the old id was dead). The editor still treats a dead id as the end of editing, since another device can delete a block for good.
 	- What the app does itself, such as creating today's journal, is not on the stack.
+	- Removing a device, and adding one, aren't either: undoing back past one would change who can connect, with nothing to see. [[Device list]]
 	- Deleting entities from [[All entities]] is a step of its own, however many go, and undoing it takes them out of the [[Trash]] again.
 	- Saving a block, which can make an entity for a new link, is a step of its own, apart from the typing. Undoing it removes the entity and leaves the link. [[Links to nowhere]]

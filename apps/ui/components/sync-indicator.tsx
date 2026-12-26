@@ -82,6 +82,8 @@ export const refusals: Record<RefusalReason, string> = {
   'other-graph':
     "That device holds a different graph, and Quiddity won't merge two. Check you paired the right device.",
   twin: "That device carries changes under this device's own ID, which means the graph was copied and both copies have gone on separately. A fresh ID wouldn't repair what has already diverged. Keep anything you want from this copy, then start again from a clean snapshot.",
+  removed:
+    'This device was removed from the graph, so that one no longer lets it in. What is on this device is still here, but nothing more is shared either way. To share the graph again, add this device’s ID on that one.',
 };
 
 /** An ID short enough to read; the whole of it is the tooltip. */
