@@ -13,7 +13,7 @@ use crate::{Graph, Result, Version};
 pub(crate) const DEVICES: &str = "devices";
 /// The devices that have been removed, by ID, apart from the list so that what
 /// a removed device writes in its entry doesn't matter.
-const REMOVED: &str = "removed_devices";
+pub(crate) const REMOVED: &str = "removed_devices";
 const STORED: &str = "stored";
 const SEEN: &str = "seen";
 const NAME: &str = "name";

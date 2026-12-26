@@ -61,7 +61,7 @@ pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use entries::EntryError;
 pub use error::{Error, Result};
-pub use graph::{BlockId, Graph, SCHEMA_VERSION, Scanned, Version};
+pub use graph::{Arrived, BlockId, Graph, SCHEMA_VERSION, Scanned, Version};
 pub use history::{Commit, CommitKey, Session, parents};
 pub use horizon::Heads;
 pub use index::{

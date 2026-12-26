@@ -13,6 +13,9 @@ use loro::{
     ValueOrContainer, VersionVector,
 };
 
+use crate::devices::{DEVICES, REMOVED};
+use crate::history::{FOLDED, HISTORY};
+use crate::horizon::{HORIZONS, NODE_DEVICES};
 use crate::syntax::nfc;
 use crate::trash::is_trash;
 use crate::{Error, NodeId, Result};
@@ -124,6 +127,22 @@ impl Version {
             .map(|node| self.count_of(node).saturating_sub(base.count_of(node)))
             .sum()
     }
+}
+
+/// The maps that say something about the graph rather than being part of it.
+/// Nothing that reads blocks reads them, so a new one belongs here only if
+/// that is so of it.
+const RECORDS: [&str; 6] = [HISTORY, FOLDED, DEVICES, REMOVED, HORIZONS, NODE_DEVICES];
+
+/// What [`Graph::arrived_since`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arrived {
+    /// Nothing that changes a block: records about the graph, or nothing.
+    Records,
+    /// Only the text of these blocks, and records.
+    Text(BTreeSet<BlockId>),
+    /// Something else, so whatever was read may no longer be true.
+    Anything,
 }
 
 /// The origin of the commits that undo skips: see [`Graph::commit_apart`].
@@ -276,28 +295,77 @@ impl Graph {
             return Ok(Vec::new());
         }
         let mut edits = Vec::new();
-        for &peer in to.keys() {
+        self.each_change(&from, |id, len| {
+            if let Some(at) = self.recorded(id) {
+                let containers = self.doc.get_changed_containers_in(id, len);
+                edits.extend(
+                    containers
+                        .iter()
+                        .filter_map(|c| self.block_with_text(c))
+                        .map(|b| (b, at)),
+                );
+            }
+        });
+        Ok(edits)
+    }
+
+    /// Calls `visit` with where each change after `from` begins and how many
+    /// operations it has. `from` must reach to where history starts.
+    fn each_change(&self, from: &Version, mut visit: impl FnMut(ID, usize)) {
+        for &peer in self.doc.oplog_vv().keys() {
             let mut counter = from.0.get(&peer).copied().unwrap_or(0);
             // A peer's changes end where its history does, which stops this.
             while let Some(change) = self.doc.get_change(ID::new(peer, counter)) {
                 let until = change.id.counter
                     + i32::try_from(change.len).expect("Loro counts operations in an i32");
-                if let Some(at) = self.recorded(ID::new(peer, counter)) {
-                    let containers = self.doc.get_changed_containers_in(
-                        ID::new(peer, counter),
-                        usize::try_from(until - counter).expect("a change is not empty"),
-                    );
-                    edits.extend(
-                        containers
-                            .iter()
-                            .filter_map(|c| self.block_with_text(c))
-                            .map(|b| (b, at)),
-                    );
-                }
+                visit(
+                    ID::new(peer, counter),
+                    usize::try_from(until - counter).expect("a change is not empty"),
+                );
                 counter = until;
             }
         }
-        Ok(edits)
+    }
+
+    /// What arrived after `before`, as far as anything read from the blocks
+    /// goes, for a reader that keeps what it has read and would rather not
+    /// read it all again.
+    ///
+    /// Most of what one device sends another is records about the graph
+    /// (commits of history, what each device has seen), which change no block.
+    pub fn arrived_since(&self, before: &Version) -> Arrived {
+        // Nothing to compare with, or changes that compaction has swallowed.
+        if *before == Version::default() || !before.0.includes_vv(&self.history_start().0) {
+            return Arrived::Anything;
+        }
+        let mut blocks = BTreeSet::new();
+        let mut other = false;
+        self.each_change(before, |id, len| {
+            for container in self.doc.get_changed_containers_in(id, len) {
+                if let Some(block) = self.block_with_text(&container) {
+                    blocks.insert(block);
+                } else if !self.holds_records(&container) {
+                    other = true;
+                }
+            }
+        });
+        match (other, blocks.is_empty()) {
+            (true, _) => Arrived::Anything,
+            (false, false) => Arrived::Text(blocks),
+            (false, true) => Arrived::Records,
+        }
+    }
+
+    /// Whether `container` is one of those that only keep records about the
+    /// graph, or is inside one.
+    fn holds_records(&self, container: &ContainerID) -> bool {
+        let Some(path) = self.doc.get_path_to_container(container) else {
+            return false;
+        };
+        matches!(
+            path.first(),
+            Some((ContainerID::Root { name, .. }, _)) if RECORDS.contains(&name.as_str())
+        )
     }
 
     /// The live block whose text is this container, if it is one. Found by
@@ -1263,5 +1331,48 @@ mod tests {
             assert_eq!(edits.len(), 3, "{edits:?}");
             Ok(())
         }
+    }
+
+    #[test]
+    fn what_arrived_is_records_text_or_anything() {
+        let ours = Graph::new();
+        let block = ours.create_block(None, None, "a page").unwrap();
+        ours.commit();
+        let theirs = Graph::from_snapshot(&ours.snapshot().unwrap()).unwrap();
+        let arrive = |write: &dyn Fn()| {
+            write();
+            theirs.commit();
+            let before = ours.version();
+            ours.import(&theirs.updates_since(&before).unwrap())
+                .unwrap();
+            ours.arrived_since(&before)
+        };
+        assert_eq!(arrive(&|| {}), Arrived::Records);
+        assert_eq!(
+            arrive(&|| {
+                let heads = theirs.heads_of(&theirs.version());
+                theirs.record_horizon("theirs", "ours", &heads).unwrap();
+            }),
+            Arrived::Records
+        );
+        assert_eq!(
+            arrive(&|| theirs.set_text(block, "their page").unwrap()),
+            Arrived::Text(BTreeSet::from([block]))
+        );
+        assert_eq!(
+            arrive(&|| {
+                theirs.create_block(Some(block), None, "new").unwrap();
+            }),
+            Arrived::Anything
+        );
+        assert_eq!(ours.arrived_since(&Version::default()), Arrived::Anything);
+
+        // Compacted past where the reader was, nothing says what it missed.
+        let old = theirs.version();
+        theirs.set_text(block, "changed").unwrap();
+        theirs.commit();
+        let compacted =
+            Graph::from_snapshot(&theirs.shallow_snapshot(&theirs.version()).unwrap()).unwrap();
+        assert_eq!(compacted.arrived_since(&old), Arrived::Anything);
     }
 }
