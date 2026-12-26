@@ -56,8 +56,8 @@ pub use offers::Offer;
 use offers::{Answer, Offers};
 use picks::Picks;
 use quiddity_core::{
-    AvailabilityTier, Commit, CommitKey, DeviceId, Graph, IdError, Index, NodeId, Version,
-    join_properties_blocks, merge_duplicates, settle_names,
+    Arrived, Asset, AvailabilityTier, BlockId, Commit, CommitKey, DeviceId, Graph, IdError, Index,
+    NodeId, Version, join_properties_blocks, merge_duplicates, settle_names,
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
@@ -256,6 +256,30 @@ pub fn allow_device(graph: &Graph, device: &str, now: Timestamp) -> Result<(), A
     Ok(())
 }
 
+/// The files the graph names, kept from one look to the next.
+#[derive(Debug, Default)]
+struct NamedFiles {
+    /// The version they were read at.
+    seen: Version,
+    /// Each block that names a file, and the file.
+    named: HashMap<BlockId, blobs::Hash>,
+    /// How many times the whole graph has been read for them.
+    reads: u64,
+}
+
+impl NamedFiles {
+    /// Reads what the block `id`, holding `text`, names.
+    fn read(&mut self, id: BlockId, text: &str) {
+        let hash = Asset::in_block(text)
+            .and_then(Result::ok)
+            .and_then(|asset| asset.hash.parse().ok());
+        match hash {
+            Some(hash) => self.named.insert(id, hash),
+            None => self.named.remove(&id),
+        };
+    }
+}
+
 /// A graph, shared with every device it is connected to.
 #[derive(Debug, Clone)]
 pub struct Peer {
@@ -275,6 +299,8 @@ struct Inner {
     /// writes it back, so two merges at once could write back what the other
     /// had just moved. See [`Peer::tidy`].
     merging: Mutex<()>,
+    /// The files the graph names: see [`Peer::named_files`].
+    files: Mutex<NamedFiles>,
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
@@ -469,6 +495,7 @@ impl Peer {
                 recorder: Recorder::new(),
                 tidier: Tidier::new(),
                 merging: Mutex::new(()),
+                files: Mutex::new(NamedFiles::default()),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 offers: Mutex::new(Offers::default()),
@@ -1284,20 +1311,48 @@ impl Peer {
             .collect()
     }
 
+    /// The files the graph names. It is asked after every change, and reading
+    /// every block takes most of a second on a large graph, so it reads only
+    /// what arrived since it last did.
+    fn named_files(&self) -> BTreeSet<blobs::Hash> {
+        let graph = self.graph();
+        let mut files = self
+            .inner
+            .files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = graph.version();
+        match graph.arrived_since(&files.seen) {
+            Arrived::Records => files.seen = now,
+            Arrived::Text(blocks) => {
+                for block in blocks {
+                    // One that can't be read names nothing.
+                    files.read(block, &graph.text(block).unwrap_or_default());
+                }
+                files.seen = now;
+            }
+            // Left for next time if it can't be read.
+            Arrived::Anything => {
+                if let Ok(blocks) = graph.scan() {
+                    files.reads += 1;
+                    files.named.clear();
+                    for block in blocks {
+                        files.read(block.id, &block.text);
+                    }
+                    files.seen = now;
+                }
+            }
+        }
+        files.named.values().copied().collect()
+    }
+
     /// The hashes the graph names that `blobs` doesn't have and this device is
     /// to fetch without being asked: its files' bytes and history's contents,
     /// or on a phone or a short-lived MCP server the files alone, since old
     /// history is a good deal to download for something seldom looked at. There
     /// it is fetched when it is opened: see [`Peer::commit_changes`].
     pub async fn missing_blobs(&self, blobs: &blobs::Blobs) -> Vec<blobs::Hash> {
-        let mut wanted = BTreeSet::new();
-        if let Ok(index) = Index::build(self.graph()) {
-            wanted.extend(
-                index
-                    .assets()
-                    .filter_map(|(_, a)| a.hash.parse::<blobs::Hash>().ok()),
-            );
-        }
+        let wanted = self.named_files();
         let own = self.tiering().own;
         let commits = if own.is_none_or(history_blobs::keeps_all_history) {
             self.graph().commits()
@@ -3787,5 +3842,46 @@ mod tests {
         let endpoint = bind(key.clone(), None).await.unwrap();
         assert_eq!(endpoint.id(), key.public());
         endpoint.close().await;
+    }
+
+    /// Typing and records of history, which are what mostly arrives, don't
+    /// cost a read of the whole graph to find the files it names.
+    #[test]
+    fn the_files_named_are_kept_up_to_date_without_reading_it_all() {
+        let graph = Graph::new();
+        let page = graph.create_block(None, None, "a page").unwrap();
+        let block = graph.create_block(Some(page), None, "words").unwrap();
+        graph.commit();
+        let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+        let reads = || peer.inner.files.lock().unwrap().reads;
+        assert!(peer.named_files().is_empty());
+        assert_eq!(reads(), 1);
+
+        let hash = blobs::Hash::new(b"a file");
+        let asset = Asset::new(&hash.to_hex(), "image/png", 6, Some("a.png")).unwrap();
+        let line = asset.line();
+        peer.graph().set_text(block, &line).unwrap();
+        peer.graph().commit();
+        assert_eq!(peer.named_files(), BTreeSet::from([hash]));
+
+        peer.graph()
+            .record_horizon(
+                "me",
+                "other",
+                &peer.graph().heads_of(&peer.graph().version()),
+            )
+            .unwrap();
+        peer.graph().commit();
+        assert_eq!(peer.named_files(), BTreeSet::from([hash]));
+
+        peer.graph().set_text(block, "words again").unwrap();
+        peer.graph().commit();
+        assert!(peer.named_files().is_empty());
+        assert_eq!(reads(), 1, "none of that needed reading it all");
+
+        peer.graph().create_block(Some(page), None, &line).unwrap();
+        peer.graph().commit();
+        assert_eq!(peer.named_files(), BTreeSet::from([hash]));
+        assert_eq!(reads(), 2, "a new block");
     }
 }
