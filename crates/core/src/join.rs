@@ -8,10 +8,12 @@
 //! of tags say, which reads the same. History tells them apart: a block made
 //! by someone who could see the properties block was put after it on purpose.
 
+use std::collections::BTreeSet;
+
 use quiddity_syntax::parse_properties_block;
 
-use crate::merge::{active, append_lines, is_id, remove_lines, squash, writes};
-use crate::{BlockId, Graph, NodeId, Result, Scanned};
+use crate::merge::{active, append_lines, is_id, remove_lines, squash, swallows, writes};
+use crate::{BlockId, Graph, Index, NodeId, Result, Scanned};
 
 /// Moves the lines of each properties block that was made without knowing of
 /// its entity's first one into that first one, and returns how many moved.
@@ -49,9 +51,40 @@ pub fn join_properties_blocks(
     Ok(moved)
 }
 
+/// The blocks whose next change could give a merge something more to move,
+/// though nothing was made apart by it: the properties blocks and entities
+/// that have been merged into others, and any block too broken to merge into,
+/// an unclosed fence in it, until it is mended.
+pub fn left_to_merge(
+    graph: &Graph,
+    blocks: &[Scanned],
+    index: &Index,
+) -> Result<BTreeSet<BlockId>> {
+    let mut left = BTreeSet::new();
+    let mut into = Vec::new();
+    for (first, second) in rivals(blocks) {
+        if graph.made_apart(first, second) {
+            left.insert(second);
+            into.push(first);
+        }
+    }
+    for group in index.duplicates() {
+        if let Some((&keep, dups)) = group.split_first() {
+            left.extend(dups);
+            into.extend(graph.properties_block(keep)?);
+        }
+    }
+    for block in into {
+        if swallows(&graph.text(block)?) {
+            left.insert(block);
+        }
+    }
+    Ok(left)
+}
+
 /// Each entity's properties block, with every block after it that reads as
-/// one too. Blank blocks among them are passed over, being what is left of
-/// ones joined before.
+/// one too, and the blank ones among them, which are what is left of ones
+/// joined before.
 fn rivals(blocks: &[Scanned]) -> Vec<(BlockId, BlockId)> {
     // The entity being read, until its run of properties blocks ends, and the
     // first of the run.
@@ -66,7 +99,7 @@ fn rivals(blocks: &[Scanned]) -> Vec<(BlockId, BlockId)> {
             match first {
                 None if reads => first = Some(block.id),
                 Some(first) if reads => found.push((first, block.id)),
-                Some(_) if block.text.trim().is_empty() => {}
+                Some(first) if block.text.trim().is_empty() => found.push((first, block.id)),
                 _ => entity = None,
             }
         }

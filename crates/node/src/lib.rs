@@ -31,6 +31,7 @@ pub mod store;
 mod tidier;
 mod tiers;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -56,8 +57,8 @@ pub use offers::Offer;
 use offers::{Answer, Offers};
 use picks::Picks;
 use quiddity_core::{
-    AvailabilityTier, Commit, CommitKey, DeviceId, Graph, IdError, Index, NodeId, Version,
-    join_properties_blocks, merge_duplicates, settle_names,
+    AvailabilityTier, BlockId, Commit, CommitKey, DeviceId, Graph, IdError, Index, NodeId, Turns,
+    Version, join_properties_blocks, left_to_merge, merge_duplicates, settle_names,
 };
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
@@ -256,6 +257,21 @@ pub fn allow_device(graph: &Graph, device: &str, now: Timestamp) -> Result<(), A
     Ok(())
 }
 
+/// What [`Peer::tidy`] has looked at for things to merge.
+#[derive(Debug, Default)]
+struct Merged {
+    /// The version looked at.
+    seen: Version,
+    /// What a change made by this device has to have known for the graph not
+    /// to need reading again.
+    known: Version,
+    /// Blocks and entities which writing in could need a merge, however it is
+    /// written.
+    watched: BTreeSet<BlockId>,
+    /// How many times it has been read whole.
+    reads: u64,
+}
+
 /// A graph, shared with every device it is connected to.
 #[derive(Debug, Clone)]
 pub struct Peer {
@@ -274,7 +290,7 @@ struct Inner {
     /// Held while duplicates are merged: moving their lines reads text and
     /// writes it back, so two merges at once could write back what the other
     /// had just moved. See [`Peer::tidy`].
-    merging: Mutex<()>,
+    merging: Mutex<Merged>,
     allowed: Allowed,
     /// Devices let in for now, not listed in the graph: see [`Peer::trust`].
     trusted: Mutex<HashSet<EndpointId>>,
@@ -468,7 +484,7 @@ impl Peer {
                 graph,
                 recorder: Recorder::new(),
                 tidier: Tidier::new(),
-                merging: Mutex::new(()),
+                merging: Mutex::new(Merged::default()),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
                 offers: Mutex::new(Offers::default()),
@@ -1841,19 +1857,43 @@ impl Peer {
     fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
         let moved = {
-            let _merging = self
+            let mut merged = self
                 .inner
                 .merging
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let mine = graph.nodes_of(self.device());
+            let now = graph.version();
+            let mut mine = graph.nodes_of(self.device());
+            mine.push(graph.node_id());
+            // Reading the whole graph takes a second or so when it is large,
+            // and nothing this device wrote in turn can need it.
+            if let Turns::InTurn(known) =
+                graph.written_since(&merged.seen, &merged.known, &mine, &merged.watched)
+            {
+                (merged.seen, merged.known) = (now, known);
+                return Ok(false);
+            }
+            merged.reads += 1;
+            // What someone has open is left, and looked for again next time.
+            let left = Cell::new(false);
             let rescued = graph.rescue(Timestamp::now())?;
             let blocks = graph.scan()?;
             let joined = join_properties_blocks(graph, &blocks, &mine, |block| {
-                self.open(&block.to_string())
+                let open = self.open(&block.to_string());
+                if open {
+                    left.set(true);
+                }
+                open
             })?;
             let settled = settle_names(graph, &blocks, &mine)?;
-            rescued + joined + settled + merge_duplicates(graph, &Index::build(graph)?, &mine)? > 0
+            let index = Index::build(graph)?;
+            let moved = rescued + joined + settled + merge_duplicates(graph, &index, &mine)? > 0;
+            merged.watched = left_to_merge(graph, &blocks, &index)?;
+            if !left.get() {
+                merged.seen = now.clone();
+                merged.known = now;
+            }
+            moved
         };
         if moved {
             debug!("merged duplicates or rescued blocks");
@@ -3787,5 +3827,119 @@ mod tests {
         let endpoint = bind(key.clone(), None).await.unwrap();
         assert_eq!(endpoint.id(), key.public());
         endpoint.close().await;
+    }
+
+    /// What someone typed into a block this device had deleted meanwhile, its
+    /// own UI being behind, goes to the trash.
+    #[test]
+    fn writing_in_what_our_own_replica_deleted_is_rescued() {
+        let graph = Graph::new();
+        let page = graph.create_block(None, None, "a page").unwrap();
+        let line = graph.create_block(Some(page), None, "a line").unwrap();
+        graph.commit();
+        let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+        peer.tidy().unwrap();
+        let ui = Graph::from_snapshot(&peer.graph().snapshot().unwrap()).unwrap();
+        peer.graph().claim_node(ui.node_id(), "me").unwrap();
+
+        peer.graph().delete_block(line).unwrap();
+        peer.graph().commit();
+        peer.tidy().unwrap();
+        ui.set_text(line, "a line, finished").unwrap();
+        ui.commit();
+        peer.graph()
+            .import(&ui.updates_since(&peer.graph().version()).unwrap())
+            .unwrap();
+        assert!(peer.tidy().unwrap(), "something was rescued");
+    }
+
+    /// A properties block left unmerged, a fence being in the way, is merged
+    /// once the fence goes, and so is what is then typed in the one left.
+    #[test]
+    fn what_is_left_to_merge_is_merged_when_written_in() {
+        let graph = Graph::new();
+        let entity = graph.create_block(None, None, "a page").unwrap();
+        graph.commit();
+        let other = Graph::from_snapshot(&graph.snapshot().unwrap()).unwrap();
+        let first = graph
+            .create_block(Some(entity), None, "born:: 1970\n```")
+            .unwrap();
+        graph.commit();
+        let second = other
+            .create_block(Some(entity), None, "tag:: person")
+            .unwrap();
+        other.commit();
+        graph
+            .import(&other.updates_since(&graph.version()).unwrap())
+            .unwrap();
+        // Which of the two came first is by their nodes' IDs.
+        let children = graph.children(entity);
+        let (first, second) = if children == [first, second] {
+            (first, second)
+        } else {
+            graph.set_text(second, "tag:: person\n```").unwrap();
+            graph.set_text(first, "born:: 1970").unwrap();
+            graph.commit();
+            (second, first)
+        };
+        let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+        peer.graph().claim_node(other.node_id(), "me").unwrap();
+        let moving = peer.graph().text(second).unwrap();
+        peer.tidy().unwrap();
+        assert_eq!(peer.graph().text(second).unwrap(), moving, "fenced");
+
+        let kept = peer.graph().text(first).unwrap().replace("\n```", "");
+        peer.graph().set_text(first, &kept).unwrap();
+        peer.graph().commit();
+        peer.tidy().unwrap();
+        assert_eq!(peer.graph().text(second).unwrap(), "", "mended");
+
+        peer.graph().set_text(second, "more:: yes").unwrap();
+        peer.graph().commit();
+        peer.tidy().unwrap();
+        assert!(peer.graph().text(first).unwrap().contains("more:: yes"));
+    }
+
+    /// How many times `peer` has read the whole graph to tidy it.
+    fn reads(peer: &Peer) -> u64 {
+        peer.inner.merging.lock().unwrap().reads
+    }
+
+    /// Reading the whole graph costs a second or two when it is large, so what
+    /// only this device wrote, and records about the graph, don't cause it.
+    #[test]
+    fn the_graph_is_read_whole_only_for_what_could_need_merging() {
+        let graph = Graph::new();
+        let block = graph.create_block(None, None, "a page").unwrap();
+        graph.commit();
+        let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+        peer.tidy().unwrap();
+        assert_eq!(reads(&peer), 1, "nothing has been looked at yet");
+
+        peer.graph().set_text(block, "our page").unwrap();
+        peer.graph().commit();
+        peer.tidy().unwrap();
+        peer.tidy().unwrap();
+        assert_eq!(reads(&peer), 1, "our own typing and its records");
+
+        let other = Graph::from_snapshot(&peer.graph().snapshot().unwrap()).unwrap();
+        let heads = other.heads_of(&other.version());
+        other.record_horizon("other", "me", &heads).unwrap();
+        other.commit();
+        peer.graph()
+            .import(&other.updates_since(&peer.graph().version()).unwrap())
+            .unwrap();
+        peer.tidy().unwrap();
+        assert_eq!(reads(&peer), 1, "another device's records");
+
+        other.create_block(None, None, "their page").unwrap();
+        other.commit();
+        peer.graph()
+            .import(&other.updates_since(&peer.graph().version()).unwrap())
+            .unwrap();
+        peer.tidy().unwrap();
+        assert_eq!(reads(&peer), 2, "another device's page");
+        peer.tidy().unwrap();
+        assert_eq!(reads(&peer), 2, "once");
     }
 }
