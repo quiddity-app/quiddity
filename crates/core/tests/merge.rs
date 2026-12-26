@@ -4,13 +4,16 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{sync, sync_all};
 use jiff::civil::Date;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use quiddity_core::files::export_dir;
 use quiddity_core::{
-    Graph, Identity, Index, NodeId, ensure_journal, join_properties_blocks, merge_duplicates,
+    BlockId, Graph, Identity, Index, NodeId, ensure_journal, join_properties_blocks, left_to_merge,
+    merge_duplicates,
 };
 
 const REPLICAS: usize = 3;
@@ -135,7 +138,7 @@ const LINES: [&str; 5] = [
     "mood:: calm",
 ];
 
-fn journal_with(graph: &Graph, lines: &[&str]) -> quiddity_core::BlockId {
+fn journal_with(graph: &Graph, lines: &[&str]) -> BlockId {
     let journal = quiddity_core::create_journal(graph, "2026-11-12".parse().unwrap()).unwrap();
     let props = graph.properties_block(journal).unwrap().unwrap();
     let mut text = graph.text(props).unwrap();
@@ -456,7 +459,7 @@ fn a_duplicate_with_blocks_under_its_properties_is_not_spent() {
 /// An entity on two replicas, each of which has given it a first block that
 /// the other hasn't seen, and then both have both. Returns the replica that
 /// made the block that comes first, the other, and the entity.
-fn apart(one: &str, two: &str) -> (Graph, Graph, quiddity_core::BlockId) {
+fn apart(one: &str, two: &str) -> (Graph, Graph, BlockId) {
     let (a, b) = (Graph::new(), Graph::blank());
     let page = a.create_entity("Page", &[]).unwrap();
     a.create_block(Some(page), None, "a note").unwrap();
@@ -479,7 +482,7 @@ fn join(graph: &Graph) -> usize {
     join_properties_blocks(graph, &graph.scan().unwrap(), &[], |_| false).unwrap()
 }
 
-fn texts(graph: &Graph, page: quiddity_core::BlockId) -> Vec<String> {
+fn texts(graph: &Graph, page: BlockId) -> Vec<String> {
     let children = graph.children(page).into_iter();
     children.map(|b| graph.text(b).unwrap()).collect()
 }
@@ -600,6 +603,42 @@ fn blocks_older_than_the_history_are_left() {
     let joined = join_properties_blocks(&compacted, &scan, &[maker], |_| false).unwrap();
     assert_eq!(joined, 0);
     assert_eq!(texts(&compacted, page)[1], "#person");
+}
+
+/// What a later write could give a merge something to move: the blocks made
+/// apart, the entities merged away, and whatever is too broken to merge into.
+#[test]
+fn what_is_left_to_merge() {
+    let left = |graph: &Graph| {
+        let (scan, index) = (graph.scan().unwrap(), Index::build(graph).unwrap());
+        left_to_merge(graph, &scan, &index).unwrap()
+    };
+    for (one, mended) in [("born:: 1970", true), ("born:: 1970\n```", false)] {
+        let (graph, _, page) = apart(one, "#person");
+        let children = graph.children(page);
+        let (first, second) = (children[0], children[1]);
+        let mut expected = BTreeSet::from([second]);
+        if !mended {
+            expected.insert(first);
+        }
+        assert_eq!(left(&graph), expected, "{one:?}");
+        // Emptied, it is still watched.
+        join(&graph);
+        assert_eq!(left(&graph), expected, "{one:?} joined");
+    }
+
+    for (lines, broken) in [(&["mood:: calm"][..], false), (&["```"][..], true)] {
+        let graph = Graph::new();
+        let made = [(); 2].map(|()| journal_with(&graph, lines));
+        let index = Index::build(&graph).unwrap();
+        let group = index.duplicates().next().unwrap().to_vec();
+        assert!(made.contains(&group[1]));
+        let mut expected = BTreeSet::from([group[1]]);
+        if broken {
+            expected.insert(graph.properties_block(group[0]).unwrap().unwrap());
+        }
+        assert_eq!(left(&graph), expected, "{lines:?}");
+    }
 }
 
 /// A block someone is in isn't edited under them.

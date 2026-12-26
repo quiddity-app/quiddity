@@ -48,6 +48,11 @@ pub(crate) fn writes(graph: &Graph, block: BlockId, writes_as: &[NodeId]) -> boo
     maker == graph.node_id() || writes_as.contains(&maker)
 }
 
+/// Whether a line added to the end of `text` would be read as prose.
+pub(crate) fn swallows(text: &str) -> bool {
+    active(&format!("{text}\nx:: y")).len() == active(text).len()
+}
+
 /// Adds `lines` to the end of the properties block `block`, unless they would
 /// be read as prose there: an unclosed fence in it would swallow them. Says
 /// whether it did.

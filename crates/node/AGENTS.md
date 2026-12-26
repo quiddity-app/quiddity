@@ -376,6 +376,12 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 
 ## Recording history
 
+- **`tidy` runs on every save, so it must cost what changed, not what there
+  is.** The recorder remembers how much of each node's changes it has cut
+  (`cut_commits_after`), since a run of records is never itself recorded and
+  would otherwise be walked every time. The graph is read whole for things to
+  merge only when `Graph::written_since` finds changes made at once, or
+  writing in what `left_to_merge` names.
 - **The shell cuts commits, in `recorder.rs`** (`Peer::record_history`), since
   the editor has no clock or device ID. Cutting is `Graph::cut_commits`; the
   recorder adds what only a device knows: which nodes are its own, and sessions.
