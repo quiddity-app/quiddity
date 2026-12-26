@@ -125,6 +125,13 @@ enum Command {
         #[arg(value_parser = read_device)]
         device: EndpointId,
     },
+    /// Remove a device from the graph, so that no device with this edit lets it
+    /// connect until it is allowed again. It keeps what it already has. `devices`
+    /// lists them.
+    Remove {
+        #[arg(value_parser = read_device)]
+        device: EndpointId,
+    },
     /// Print this device's ID, for `allow`.
     Id,
     /// Print the graph's ID. A graph made before graphs had IDs is given one
@@ -676,6 +683,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             store.save(&graph)?;
             println!("{} may connect", written_device(&device));
         }
+        Command::Remove { device } => remove(store, &device)?,
         Command::Id => println!("{}", written_device(&store.key()?.public())),
         Command::Identify => identify(store)?,
         Command::Devices => devices(store)?,
@@ -1030,6 +1038,20 @@ fn identify(store: &Store) -> anyhow::Result<()> {
         id
     };
     println!("{id}");
+    Ok(())
+}
+
+/// Removes `device` from the graph, so that it is no longer let in.
+fn remove(store: &Store, device: &EndpointId) -> anyhow::Result<()> {
+    if *device == store.key()?.public() {
+        anyhow::bail!("that is this device: remove it from another");
+    }
+    let graph = store.load()?;
+    if !graph.remove_device(&device.to_string())? {
+        anyhow::bail!("the graph doesn't list {}", written_device(device));
+    }
+    store.save(&graph)?;
+    println!("{} may no longer connect", written_device(device));
     Ok(())
 }
 

@@ -85,7 +85,7 @@ pub struct Offer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Refused {
     pub device: String,
-    /// `behind`, `peer-behind`, `other-graph` or `twin`.
+    /// `behind`, `peer-behind`, `other-graph`, `twin` or `removed`.
     pub reason: &'static str,
 }
 

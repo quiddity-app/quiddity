@@ -159,8 +159,9 @@ function DeviceRow({
           className="flex flex-wrap items-center gap-3"
         >
           <span>
-            Remove {label}? It will no longer be let in, and comes back only if
-            it saves the graph again.
+            Remove {label}? It will no longer be let in, unless its ID is added
+            again. It keeps the copy it has, and other devices still let it in
+            until they next sync, or for good if they run version 0.1.0.
           </span>
           <Button
             autoFocus

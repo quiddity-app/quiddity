@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::endpoint::{Connection, presets};
+use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, presets};
 use iroh::protocol::Router;
 use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
@@ -20,6 +20,7 @@ use quiddity_node::picks::{Choice, Picks};
 use quiddity_node::store::Store;
 use quiddity_node::{ALPN, Allowed, ConnectedDevice, Peer, SyncState};
 use quiddity_sync::{Message, Session, write_frame};
+use tokio::sync::mpsc;
 
 /// The key of the test device called `name`.
 fn key(name: &str) -> SecretKey {
@@ -891,6 +892,197 @@ async fn being_listed_spreads_through_the_graph() {
     for router in [a_router, b_router, c_router] {
         router.shutdown().await.unwrap();
     }
+}
+
+/// Removing a device ends the connection it has, and it isn't let in again by
+/// having the graph or by what the peer was started with, only by somebody
+/// allowing it. Each time, it is told why.
+#[tokio::test]
+async fn a_removed_device_is_kept_out_until_it_is_allowed_again() {
+    let home_key = SecretKey::generate();
+    let (home_endpoint, home_addr) = bind(&home_key).await;
+    let home = Peer::new(Graph::new(), Allowed::Any, home_key.public().to_string());
+    let home_router = Router::builder(home_endpoint)
+        .accept(ALPN, home.clone())
+        .spawn();
+    edit(&home, "shared");
+    let (guest, guest_router, guest_addr) = member(Graph::blank()).await;
+    let id = guest_router.endpoint().id().to_string();
+    let (peer, endpoint, addr) = (
+        guest.clone(),
+        guest_router.endpoint().clone(),
+        home_addr.clone(),
+    );
+    let connected = tokio::spawn(async move { peer.connect(&endpoint, addr, None).await });
+    converged(&[&home, &guest]).await;
+    eventually("the guest to be listed", || {
+        home.graph().devices().iter().any(|d| d.id == id)
+    })
+    .await;
+
+    assert!(home.graph().remove_device(&id).unwrap());
+    home.changed();
+    let ended = tokio::time::timeout(Duration::from_secs(10), connected).await;
+    assert!(
+        matches!(ended, Ok(Ok(Err(quiddity_node::Error::Removed)))),
+        "{ended:?}"
+    );
+
+    // It is still running, and goes on saying that it has the graph.
+    guest.graph().record_stored(&id, Timestamp::now()).unwrap();
+    edit(&guest, "after being removed");
+    for _ in 0..2 {
+        let refused = dial(&guest, &guest_router, &home_addr).await;
+        assert!(
+            matches!(refused, Err(quiddity_node::Error::Removed)),
+            "{refused:?}"
+        );
+    }
+    let details = guest.sync_details();
+    assert_eq!(details.refused[0].reason.as_str(), "removed");
+    // Nor does the other device go to it.
+    let dialled = dial(&home, &home_router, &guest_addr).await;
+    assert!(matches!(dialled, Err(quiddity_node::Error::PeerRemoved)));
+    assert_eq!(home.graph().roots().len(), 1);
+
+    home.allow(&id).unwrap();
+    dial(&guest, &guest_router, &home_addr).await.unwrap();
+    assert_eq!(home.graph().roots().len(), 2, "with what it did meanwhile");
+
+    home_router.shutdown().await.unwrap();
+    guest_router.shutdown().await.unwrap();
+}
+
+/// A home and a guest that it lets in, connected and with the same graph, and
+/// what the guest's connection ends with.
+async fn home_and_guest() -> (
+    (Peer, Router),
+    (Peer, Router),
+    tokio::task::JoinHandle<Result<(), quiddity_node::Error>>,
+) {
+    let (home, home_router, home_addr) = member(Graph::new()).await;
+    edit(&home, "shared");
+    let (guest, guest_router, _) = member(Graph::blank()).await;
+    home.allow(&guest_router.endpoint().id().to_string())
+        .unwrap();
+    let (peer, endpoint) = (guest.clone(), guest_router.endpoint().clone());
+    let connected = tokio::spawn(async move { peer.connect(&endpoint, home_addr, None).await });
+    converged(&[&home, &guest]).await;
+    ((home, home_router), (guest, guest_router), connected)
+}
+
+/// What a removed device sends on the connection it already has isn't taken,
+/// even when that is the first thing to happen since it was removed.
+#[tokio::test]
+async fn nothing_is_taken_from_a_device_once_it_is_removed() {
+    let ((home, _home_router), (guest, guest_router), connected) = home_and_guest().await;
+    let id = guest_router.endpoint().id().to_string();
+
+    // Not announced, so it is what the guest sends that wakes the connection.
+    assert!(home.graph().remove_device(&id).unwrap());
+    edit(&guest, "after being removed");
+    let ended = tokio::time::timeout(Duration::from_secs(10), connected).await;
+    assert!(
+        matches!(ended, Ok(Ok(Err(quiddity_node::Error::Removed)))),
+        "{ended:?}"
+    );
+    assert_eq!(home.graph().roots().len(), 1);
+}
+
+/// A device that says hello, reads the start of what it is sent, and stops
+/// reading. It passes on the connection when it has stopped.
+#[derive(Debug)]
+struct StopsReading(String, mpsc::UnboundedSender<Connection>);
+
+impl StopsReading {
+    async fn talk(&self, connection: &Connection, mut send: SendStream, mut recv: RecvStream) {
+        let hello = Session::new(self.0.clone()).hello(&Graph::blank());
+        let mut framed = Vec::new();
+        write_frame(&mut framed, &hello.encode()).unwrap();
+        send.write_all(&framed).await.unwrap();
+        // More than a hello, so the graph is on its way.
+        recv.read_exact(&mut vec![0; 64 * 1024]).await.unwrap();
+        self.1.send(connection.clone()).unwrap();
+        connection.closed().await;
+    }
+}
+
+impl ProtocolHandler for StopsReading {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let (send, recv) = connection.accept_bi().await?;
+        self.talk(&connection, send, recv).await;
+        Ok(())
+    }
+}
+
+/// Removing a device ends its connection even while there is something waiting
+/// to be sent on it, whichever of the two dialled.
+#[tokio::test]
+async fn a_device_that_has_stopped_reading_is_cut_off_when_it_is_removed() {
+    let (home, home_router, home_addr) = member(Graph::new()).await;
+    // More than the network takes in before the other end reads it, and
+    // nothing that packs down small.
+    let long = (1..400_000_u64)
+        .map(|i| format!("{:x}", i.wrapping_mul(0x9e37_79b9_7f4a_7c15)))
+        .collect::<Vec<_>>()
+        .concat();
+    edit(&home, &long);
+
+    for name in ["one", "two"] {
+        home.allow(&id(name)).unwrap();
+        let (stopped, mut at) = mpsc::unbounded_channel();
+        let guest = StopsReading(id(name), stopped);
+        let (endpoint, addr) = bind(&key(name)).await;
+        let _open = endpoint.clone();
+        let _running = if name == "one" {
+            let connection = endpoint.connect(home_addr.clone(), ALPN).await.unwrap();
+            tokio::spawn(async move {
+                let (send, recv) = connection.open_bi().await.unwrap();
+                guest.talk(&connection, send, recv).await;
+                Ok(())
+            })
+        } else {
+            let router = Router::builder(endpoint).accept(ALPN, guest).spawn();
+            let (home, ours) = (home.clone(), home_router.endpoint().clone());
+            tokio::spawn(async move {
+                let ended = home.connect(&ours, addr, None).await;
+                drop(router);
+                ended
+            })
+        };
+        let connection = at.recv().await.unwrap();
+        assert!(home.graph().remove_device(&id(name)).unwrap());
+        home.changed();
+        let closed = tokio::time::timeout(Duration::from_secs(10), connection.closed()).await;
+        assert!(
+            matches!(&closed, Ok(ConnectionError::ApplicationClosed(why)) if &why.reason[..] == b"removed from the graph"),
+            "{name}: {closed:?}"
+        );
+    }
+}
+
+/// A device that is dialled by one that has removed it is told why, as it is
+/// when it dials.
+#[tokio::test]
+async fn a_removed_device_is_told_why_when_it_is_dialled() {
+    let ((home, home_router), (guest, guest_router), connected) = home_and_guest().await;
+    let id = guest_router.endpoint().id().to_string();
+    connected.abort();
+    guest
+        .allow(&home_router.endpoint().id().to_string())
+        .unwrap();
+    assert!(home.graph().remove_device(&id).unwrap());
+    assert!(guest.sync_details().refused.is_empty());
+
+    let to = EndpointAddr::new(guest_router.endpoint().id())
+        .with_ip_addr(guest_router.endpoint().bound_sockets()[0]);
+    let dialled = dial(&home, &home_router, &to).await;
+    assert!(matches!(dialled, Err(quiddity_node::Error::PeerRemoved)));
+    eventually("the guest to be told", || {
+        let refused = guest.sync_details().refused;
+        refused.iter().any(|r| r.reason.as_str() == "removed")
+    })
+    .await;
 }
 
 /// A blank device has no history to list anyone in: it must join first.

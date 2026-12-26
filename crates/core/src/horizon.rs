@@ -125,7 +125,7 @@ impl Graph {
         self.commit();
         let entry = self.doc().get_map(HORIZONS).ensure_mergeable_map(by)?;
         entry.insert(about, heads.to_string())?;
-        self.commit_history();
+        self.commit_apart();
         Ok(())
     }
 
@@ -156,7 +156,7 @@ impl Graph {
         }
         self.commit();
         claims.insert(&key, device)?;
-        self.commit_history();
+        self.commit_apart();
         Ok(true)
     }
 

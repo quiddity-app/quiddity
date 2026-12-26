@@ -260,7 +260,7 @@ impl Graph {
                 ),
             )?;
         }
-        self.commit_history();
+        self.commit_apart();
         Ok(())
     }
 

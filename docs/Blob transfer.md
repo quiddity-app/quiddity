@@ -4,7 +4,7 @@
 	- Every device keeps every file, and every device but a phone or an [[MCP server]] over standard input and output keeps all of [[History]]'s contents, so a device that sees a hash it lacks asks a device it is connected to. Nothing is added to the sync protocol: the graph is already the list of what is wanted.
 - Who may fetch
 	- Blobs travel on iroh-blobs' own protocol, on the same endpoint as [[Sync]] and so with the same device key. Its connections are accepted under the same rule as sync's: a device may connect if the graph lists it, if it was allowed on the command line, or if it is trusted for now. [[Device list]]
-	- The rule is asked on every connection, before anything is read, so a device taken off the list or never on it is turned away with a permission error. A device that knows a hash and an address gets nothing.
+	- The rule is asked on every connection, before anything is read, so a device taken off the list or never on it is turned away with a permission error. A device that knows a hash and an address gets nothing. The connection of a device that is removed while it has one is closed, with whatever is being sent on it, and so is a connection that this device is fetching from it on.
 	- Only fetching is served. Pushing blobs into a device's store is disabled, so a listed device cannot write to another's store.
 	- Each device has to list the other, as for pairing. A device that fetches is dialling the one that has the bytes, and that one checks its own list. [[Add a device]]
 - How a device fetches

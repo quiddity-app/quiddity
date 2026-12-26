@@ -74,7 +74,9 @@ export type RefusalReason =
   /** The other device holds a different graph. */
   | 'other-graph'
   /** Both have gone on from a copy that kept this device's ID. */
-  | 'twin';
+  | 'twin'
+  /** This device has been removed from the graph. */
+  | 'removed';
 
 /** A device that refused to sync, or was refused. */
 export interface RefusedDevice {

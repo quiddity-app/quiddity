@@ -126,8 +126,8 @@ impl Version {
     }
 }
 
-/// The origin of the commits that write history, which undo skips.
-const HISTORY_ORIGIN: &str = "history";
+/// The origin of the commits that undo skips: see [`Graph::commit_apart`].
+const APART: &str = "apart";
 
 /// One replica of a graph.
 #[derive(Debug)]
@@ -509,22 +509,23 @@ impl Graph {
         self.undoer().get_or_insert_with(|| {
             let mut undo = UndoManager::new(&self.doc);
             // History's own records are never undone: they say what
-            // happened, and what is folded stays folded.
-            undo.add_exclude_origin_prefix(HISTORY_ORIGIN);
+            // happened, and what is folded stays folded. Nor is who may
+            // connect, which nobody undoing an edit would mean to change.
+            undo.add_exclude_origin_prefix(APART);
             undo
         });
     }
 
-    /// Commits what was written to history's records, apart from the edits
-    /// before it, so that undo leaves it alone.
+    /// Commits what was written to history's records or the list of devices,
+    /// apart from the edits before it, so that undo leaves it alone.
     ///
     /// Loro merges an undo group's edits only while their counters run on, and
     /// this transaction takes some, so a write to history between two edits
     /// of one group splits it into two undo steps. Write history between
     /// groups, not inside one.
-    pub(crate) fn commit_history(&self) {
+    pub(crate) fn commit_apart(&self) {
         self.doc
-            .commit_with(loro::CommitOptions::new().origin(HISTORY_ORIGIN));
+            .commit_with(loro::CommitOptions::new().origin(APART));
     }
 
     /// Undoes the latest step. False if there was nothing to undo, or undo

@@ -19,7 +19,7 @@
 - Things to know
 	- Only a device whose ID you have added can connect. An ID reveals nothing else about the device.
 	- A device you add can add others: letting one in lets it in everywhere the graph is. Take care whose ID you add.
-	- A device that is gone can be removed from the Devices page: it stops being let in once the edit reaches the others. It does not take back what the device already has. [[Device list]]
+	- A device that is gone can be removed from the Devices page: it stops being let in once the edit reaches the others. It stays out until its ID is added again, and keeps the copy it has. [[Device list]]
 	- Typing is held back from other devices until you move on from the block, unless one of them has the same block open. [[Publish gate]]
 	- The app starts the connection when it opens. Setting `QUIDDITY_NO_SYNC` before starting it keeps it off.
 - How it works is under [[Device list]] and [[App sync]].

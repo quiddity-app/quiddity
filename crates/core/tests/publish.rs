@@ -95,6 +95,7 @@ fn a_publishable_snapshot_has_no_sync_metadata() -> Result<()> {
     assert_ne!(Graph::start_of(&published)?, Version::default());
     let read = Graph::from_snapshot(&published)?;
     assert!(read.devices().is_empty());
+    assert!(!read.is_removed("phone"));
     assert!(read.nodes_of("laptop").is_empty());
     assert_eq!(read.horizon("laptop", "laptop"), None);
     assert_eq!(read.rewrite_of(old), None);

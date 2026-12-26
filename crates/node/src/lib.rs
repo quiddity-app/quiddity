@@ -45,7 +45,8 @@ pub use history_blobs::{
 };
 use history_blobs::{Claim, Held};
 use iroh::endpoint::{
-    Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError, presets,
+    ApplicationClose, Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError,
+    presets,
 };
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
@@ -113,6 +114,11 @@ const OTHER_DEVICE: u32 = 4;
 /// node, so that both know they are copies and not only the first to notice.
 const TWIN: u32 = 5;
 
+/// What a connection closes with when the graph says that the other device has
+/// been removed, so that its person can be told, and not left to wonder why
+/// nothing syncs.
+const REMOVED: u32 = 6;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -155,6 +161,10 @@ pub enum Error {
     Behind,
     #[error("the peer is behind this device's history: it needs to start again from a snapshot")]
     PeerBehind,
+    #[error("this device has been removed from the graph, so the peer won't let it in")]
+    Removed,
+    #[error("the peer has been removed from the graph: `allow` it to let it in again")]
+    PeerRemoved,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -233,7 +243,7 @@ pub fn written_device(id: &EndpointId) -> String {
 }
 
 /// Lists `device` in the graph, so that every device that has this edit
-/// lets it connect. Nothing is recorded for a blank replica: an edit with
+/// lets it connect, even if it had been removed. Nothing is recorded for a blank replica: an edit with
 /// nothing beneath it couldn't be applied by a compacted device.
 ///
 /// Until the device has synced and recorded what it has stored, no device
@@ -242,7 +252,7 @@ pub fn allow_device(graph: &Graph, device: &str, now: Timestamp) -> Result<(), A
     if graph.version() == Version::default() {
         return Err(AllowError::NotJoined);
     }
-    graph.vouch_for(device, &Version::default(), now)?;
+    graph.admit_device(device, now)?;
     Ok(())
 }
 
@@ -851,6 +861,7 @@ impl Peer {
                 .trusted_devices()
                 .iter()
                 .map(|device| (device.to_string(), None))
+                .filter(|(device, _)| !self.graph().is_removed(device))
                 .collect();
             wanted.extend(self.graph().devices().into_iter().map(|d| (d.id, d.tier)));
             // The tier each is dialled as, those below this device's own left
@@ -1119,8 +1130,13 @@ impl Peer {
             .collect()
     }
 
-    /// Whether `device` may connect: for sync, and for fetching blobs.
+    /// Whether `device` may connect: for sync, and for fetching blobs. One that
+    /// has been removed from the graph may not, whatever this peer was started
+    /// with: an ID in a service's settings is easily forgotten.
     fn permits(&self, device: &EndpointId) -> bool {
+        if self.graph().is_removed(&device.to_string()) {
+            return false;
+        }
         match &self.inner.allowed {
             Allowed::Any => true,
             Allowed::Only(ids) => {
@@ -1335,7 +1351,10 @@ impl Peer {
             }
             for hash in &missing {
                 for device in self.connected_devices() {
-                    match fetch_from(endpoint, blobs, address(device), *hash).await {
+                    match self
+                        .fetch_from(endpoint, blobs, address(device), *hash)
+                        .await
+                    {
                         Ok(()) => break,
                         Err(e) if reported.insert((device, *hash)) => {
                             warn!(%hash, %device, error = %e, "fetching a blob failed");
@@ -1369,11 +1388,76 @@ impl Peer {
                 if hashes.is_empty() {
                     break;
                 }
-                hashes = fetch_all(endpoint, blobs, address(device), hashes).await;
+                hashes = self
+                    .fetch_all(endpoint, blobs, address(device), hashes)
+                    .await;
             }
             // Whoever asked may have stopped waiting.
             let _ = done.send(hashes.is_empty());
         }
+    }
+
+    /// Fetches `hashes` from one device over one connection, and returns those it
+    /// didn't give. A device that stalls is given up on, not waited for again for
+    /// each of the rest, and so is one that is removed from the graph.
+    async fn fetch_all(
+        &self,
+        endpoint: &Endpoint,
+        blobs: &blobs::Blobs,
+        addr: EndpointAddr,
+        hashes: Vec<blobs::Hash>,
+    ) -> Vec<blobs::Hash> {
+        let device = addr.id.to_string();
+        let connecting = tokio::time::timeout(HANDSHAKE, endpoint.connect(addr, blobs::ALPN));
+        let Ok(Ok(connection)) = connecting.await else {
+            return hashes;
+        };
+        let mut left = Vec::new();
+        for hash in hashes {
+            let fetch = self.until_removed(&device, blobs.fetch(connection.clone(), hash));
+            match tokio::time::timeout(STALLED, fetch).await {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(e))) => {
+                    debug!(%hash, error = %e, "a device didn't give a blob");
+                    left.push(hash);
+                }
+                Ok(Err(e)) => {
+                    // So that the rest fail at once, as below.
+                    close(&connection, &Err(e));
+                    left.push(hash);
+                }
+                Err(_) => {
+                    connection.close(0u32.into(), b"stalled");
+                    left.push(hash);
+                }
+            }
+        }
+        connection.close(0u32.into(), b"done");
+        left
+    }
+
+    /// Connects to a device for its blobs and fetches one, unless the device is
+    /// removed from the graph.
+    async fn fetch_from(
+        &self,
+        endpoint: &Endpoint,
+        blobs: &blobs::Blobs,
+        addr: EndpointAddr,
+        hash: blobs::Hash,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let device = addr.id.to_string();
+        self.check_not_removed(&device)?;
+        let connection = tokio::time::timeout(HANDSHAKE, endpoint.connect(addr, blobs::ALPN))
+            .await
+            .map_err(|_| Error::TimedOut)??;
+        let fetched = self
+            .until_removed(&device, blobs.fetch(connection.clone(), hash))
+            .await;
+        match &fetched {
+            Ok(_) => connection.close(0u32.into(), b"done"),
+            Err(_) => close(&connection, &Err(Error::PeerRemoved)),
+        }
+        Ok(fetched??)
     }
 
     fn trusted(&self, device: &EndpointId) -> bool {
@@ -1855,10 +1939,12 @@ impl Peer {
             }
         };
         let result = async {
+            self.check_not_removed(&device)?;
             let (send, recv) = connection.open_bi().await?;
-            self.sync(&device, send, recv, idle).await
+            self.sync_until_removed(&device, send, recv, idle).await
         }
-        .await;
+        .await
+        .map_err(told_why);
         close(&connection, &result);
         self.record_end(&device, "dialled connection", &result);
         result
@@ -1869,12 +1955,16 @@ impl Peer {
     /// While this device has no graph, and asks before it takes one, what the
     /// peer sends of its graph is held back, and what it is offered is put
     /// where a person can see it. See [`Peer::ask_before_joining`].
+    ///
+    /// Fails if `remote` has been removed from the graph, which it may be at
+    /// any time: a message already read may be the one after its removal.
     fn next_message(
         &self,
         link: &Link<'_>,
         remote: &str,
         incoming: &mut Incoming,
     ) -> Result<Option<Message>, Error> {
+        self.check_not_removed(remote)?;
         // Once there is a graph there is nothing to ask: another device's was
         // taken, and if this is a different one the session refuses it.
         let answer = if self.graph().version() == Version::default() {
@@ -1918,6 +2008,25 @@ impl Peer {
         Ok(None)
     }
 
+    /// Fails if `device` has been removed from the graph.
+    fn check_not_removed(&self, device: &str) -> Result<(), Error> {
+        if self.graph().is_removed(device) {
+            return Err(Error::PeerRemoved);
+        }
+        Ok(())
+    }
+
+    /// Waits until `device` has been removed from the graph.
+    async fn removal_of(&self, device: &str) {
+        let mut changes = self.subscribe();
+        while !self.graph().is_removed(device) {
+            if changes.changed().await.is_err() {
+                // Nothing can change it any more.
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
     /// Fails if `session` has ended because the two can't sync, with the
     /// reason, recording it where there is more to say than that.
     fn check_accepted(&self, session: &Session) -> Result<(), Error> {
@@ -1939,6 +2048,39 @@ impl Peer {
             State::PeerBehind => Err(Error::PeerBehind),
             State::Starting | State::Syncing => Ok(()),
         }
+    }
+
+    /// What `work` with `device` comes to, unless the device is removed from
+    /// the graph first: then the work is dropped where it was, which may be
+    /// waiting for a device that has stopped answering.
+    async fn until_removed<T>(
+        &self,
+        device: &str,
+        work: impl Future<Output = T>,
+    ) -> Result<T, Error> {
+        tokio::select! {
+            done = work => Ok(done),
+            () = self.removal_of(device) => Err(Error::PeerRemoved),
+        }
+    }
+
+    /// Syncs with `remote` for as long as the graph lets it in.
+    async fn sync_until_removed(
+        &self,
+        remote: &str,
+        send: SendStream,
+        recv: RecvStream,
+        idle: Option<Duration>,
+    ) -> Result<(), Error> {
+        let synced = self
+            .until_removed(remote, self.sync(remote, send, recv, idle))
+            .await;
+        if synced.is_err() {
+            // It may have been stopped after it took a change from the device
+            // and before it said so.
+            self.changed();
+        }
+        synced?
     }
 
     /// Syncs with `remote`, the device that the connection's other end has
@@ -1970,6 +2112,9 @@ impl Peer {
         let mut buf = vec![0u8; 64 * 1024];
         write(&mut send, &session.hello(graph)).await?;
 
+        // The device may be removed at any time, so each arm below that takes
+        // something from it or sends it something asks again first: the check
+        // in `next_message` is from before the wait.
         loop {
             while let Some(message) = self.next_message(&link, remote, &mut incoming)? {
                 if let Message::Presence(record) = message {
@@ -2077,6 +2222,7 @@ impl Peer {
                     if changed.is_err() {
                         return Ok(());
                     }
+                    self.check_not_removed(remote)?;
                     if let Some(device) = &link.device {
                         let records = self.presence().presence.outgoing(device);
                         for record in records {
@@ -2088,6 +2234,7 @@ impl Peer {
                     if changed.is_err() {
                         return Ok(());
                     }
+                    self.check_not_removed(remote)?;
                     if let Some(picks) = picks
                         && link.device.is_some()
                     {
@@ -2098,6 +2245,7 @@ impl Peer {
                     if changed.is_err() {
                         return Ok(());
                     }
+                    self.check_not_removed(remote)?;
                     if let Some(message) = session.flush(graph, Timestamp::now())? {
                         write(&mut send, &message).await?;
                     }
@@ -2195,6 +2343,8 @@ pub enum Refusal {
     /// The other device's changes carry this device's own node ID: the graph
     /// was copied and both copies have gone on.
     Twin,
+    /// This device has been removed from the graph.
+    Removed,
 }
 
 impl Refusal {
@@ -2204,6 +2354,7 @@ impl Refusal {
             Error::Behind => Some(Self::Behind),
             Error::PeerBehind => Some(Self::PeerBehind),
             Error::OtherGraph => Some(Self::OtherGraph),
+            Error::Removed => Some(Self::Removed),
             Error::Twin
             | Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(_))) => {
                 Some(Self::Twin)
@@ -2220,6 +2371,7 @@ impl Refusal {
             Self::PeerBehind => "peer-behind",
             Self::OtherGraph => "other-graph",
             Self::Twin => "twin",
+            Self::Removed => "removed",
         }
     }
 }
@@ -2414,6 +2566,7 @@ fn close_code(result: &Result<(), Error>) -> (u32, &'static [u8]) {
     match result {
         Err(Error::PeerBehind) => (BEHIND, b"behind this device's history"),
         Err(Error::OtherGraph) => (OTHER_GRAPH, b"another graph"),
+        Err(Error::PeerRemoved) => (REMOVED, b"removed from the graph"),
         Err(Error::OtherDevice(_)) => (OTHER_DEVICE, b"not the device it says it is"),
         Err(e) if Refusal::of(e) == Some(Refusal::Twin) => {
             (TWIN, b"a copy that edits as the same node")
@@ -2422,28 +2575,27 @@ fn close_code(result: &Result<(), Error>) -> (u32, &'static [u8]) {
     }
 }
 
-/// A peer that found this device behind its history closes with
-/// [`BEHIND`], one that holds another graph with [`OTHER_GRAPH`], and one that
-/// is a copy of it with [`TWIN`]: report that, not the lost connection.
+/// The error for a connection that the peer closed with the reason in
+/// [`close_code`]: that, not the lost connection.
 fn read_error(e: ReadError) -> Error {
-    match e {
-        ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close))
-            if close.error_code == OTHER_GRAPH.into() =>
-        {
-            Error::OtherGraph
-        }
-        ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close))
-            if close.error_code == BEHIND.into() =>
-        {
-            Error::Behind
-        }
-        ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close))
-            if close.error_code == TWIN.into() =>
-        {
-            Error::Twin
-        }
-        e => e.into(),
-    }
+    told_why(e.into())
+}
+
+/// `e`, or if it is only that the peer closed the connection, the reason it gave
+/// for that, if this build knows it. Which of reading and writing finds out first
+/// is chance.
+fn told_why(e: Error) -> Error {
+    let known = [
+        (BEHIND, Error::Behind),
+        (OTHER_GRAPH, Error::OtherGraph),
+        (TWIN, Error::Twin),
+        (REMOVED, Error::Removed),
+    ];
+    let code = closed_by_peer(&e).map(|closed| closed.error_code);
+    known
+        .into_iter()
+        .find(|(known, _)| code == Some((*known).into()))
+        .map_or(e, |(_, why)| why)
 }
 
 /// Why an endpoint could not be started.
@@ -2551,7 +2703,11 @@ pub async fn serve_at(
     let blobs = peer.blobs();
     if let Some(blobs) = &blobs {
         let gate = peer.clone();
-        router = router.accept(blobs::ALPN, blobs.provider(move |id| gate.permits(id)));
+        let files = Files {
+            peer: peer.clone(),
+            provider: blobs.provider(move |id| gate.permits(id)),
+        };
+        router = router.accept(blobs::ALPN, files);
     }
     let router = router.spawn();
     let known = Arc::new(known);
@@ -2593,53 +2749,6 @@ fn address_in(known: &HashMap<EndpointId, SocketAddr>, id: EndpointId) -> Endpoi
         Some(at) => addr.with_ip_addr(*at),
         None => addr,
     }
-}
-
-/// Fetches `hashes` from one device over one connection, and returns those it
-/// didn't give. A device that stalls is given up on, not waited for again for
-/// each of the rest.
-async fn fetch_all(
-    endpoint: &Endpoint,
-    blobs: &blobs::Blobs,
-    addr: EndpointAddr,
-    hashes: Vec<blobs::Hash>,
-) -> Vec<blobs::Hash> {
-    let connecting = tokio::time::timeout(HANDSHAKE, endpoint.connect(addr, blobs::ALPN));
-    let Ok(Ok(connection)) = connecting.await else {
-        return hashes;
-    };
-    let mut left = Vec::new();
-    for hash in hashes {
-        match tokio::time::timeout(STALLED, blobs.fetch(connection.clone(), hash)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                debug!(%hash, error = %e, "a device didn't give a blob");
-                left.push(hash);
-            }
-            Err(_) => {
-                // So that the rest fail at once.
-                connection.close(0u32.into(), b"stalled");
-                left.push(hash);
-            }
-        }
-    }
-    connection.close(0u32.into(), b"done");
-    left
-}
-
-/// Connects to a device for its blobs and fetches one.
-async fn fetch_from(
-    endpoint: &Endpoint,
-    blobs: &blobs::Blobs,
-    addr: EndpointAddr,
-    hash: blobs::Hash,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let connection = tokio::time::timeout(HANDSHAKE, endpoint.connect(addr, blobs::ALPN))
-        .await
-        .map_err(|_| Error::TimedOut)??;
-    let fetched = blobs.fetch(connection.clone(), hash).await;
-    connection.close(0u32.into(), b"done");
-    Ok(fetched?)
 }
 
 /// Reads where devices are, written `ID=ADDRESS` and separated by commas,
@@ -2777,6 +2886,16 @@ impl ProtocolHandler for Peer {
     #[instrument(level = "debug", skip_all, fields(remote = %connection.remote_id().fmt_short()))]
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let device = connection.remote_id().to_string();
+        if let Err(e) = self.check_not_removed(&device) {
+            warn!("refusing a device that has been removed from the graph");
+            self.record(
+                Level::Problem,
+                Some(&device),
+                "refused a connection: the device has been removed from the graph".to_owned(),
+            );
+            close(&connection, &Err(e));
+            return Ok(());
+        }
         if !self.permits(&connection.remote_id()) {
             warn!("refusing a device that isn't allowed: see `allow`");
             self.record(
@@ -2794,9 +2913,10 @@ impl ProtocolHandler for Peer {
         );
         let result = async {
             let (send, recv) = connection.accept_bi().await?;
-            self.sync(&device, send, recv, None).await
+            self.sync_until_removed(&device, send, recv, None).await
         }
-        .await;
+        .await
+        .map_err(told_why);
         close(&connection, &result);
         self.record_end(&device, "accepted connection", &result);
         match result {
@@ -2815,16 +2935,50 @@ impl ProtocolHandler for Peer {
     }
 }
 
+/// Gives blobs to the devices that may have them. iroh-blobs asks only when a
+/// device connects, so this ends the connection of one that is removed later,
+/// with whatever is being sent on it.
+#[derive(Debug)]
+struct Files {
+    peer: Peer,
+    provider: iroh_blobs::BlobsProtocol,
+}
+
+impl ProtocolHandler for Files {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let device = connection.remote_id().to_string();
+        tokio::select! {
+            ended = self.provider.accept(connection.clone()) => ended,
+            () = self.peer.removal_of(&device) => {
+                close(&connection, &Err(Error::PeerRemoved));
+                Ok(())
+            }
+        }
+    }
+
+    async fn shutdown(&self) {
+        self.provider.shutdown().await;
+    }
+}
+
 /// Why the other device closed the connection, if it did so deliberately and
 /// not as a goodbye: a refusal, or one of the reasons in [`close`].
 fn refused_by_peer(e: &Error) -> Option<String> {
-    let (Error::Connection(ConnectionError::ApplicationClosed(closed))
-    | Error::Read(ReadError::ConnectionLost(ConnectionError::ApplicationClosed(closed)))
-    | Error::Write(WriteError::ConnectionLost(ConnectionError::ApplicationClosed(closed)))) = e
-    else {
-        return None;
-    };
-    (closed.error_code != 0u32.into()).then(|| String::from_utf8_lossy(&closed.reason).into_owned())
+    closed_by_peer(e)
+        .filter(|closed| closed.error_code != 0u32.into())
+        .map(|closed| String::from_utf8_lossy(&closed.reason).into_owned())
+}
+
+/// What the peer closed the connection with, if that is why `e` happened.
+fn closed_by_peer(e: &Error) -> Option<&ApplicationClose> {
+    match e {
+        Error::Connection(ConnectionError::ApplicationClosed(closed))
+        | Error::Read(ReadError::ConnectionLost(ConnectionError::ApplicationClosed(closed)))
+        | Error::Write(WriteError::ConnectionLost(ConnectionError::ApplicationClosed(closed))) => {
+            Some(closed)
+        }
+        _ => None,
+    }
 }
 
 /// Whether a sync ended because the connection did, which is the peer's doing
@@ -2843,6 +2997,70 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    /// A device that is asked for files and never answers, and passes on the
+    /// connections it was asked on.
+    #[derive(Debug)]
+    struct Hangs(mpsc::UnboundedSender<Connection>);
+
+    impl ProtocolHandler for Hangs {
+        async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+            let _asked = connection.accept_bi().await?;
+            self.0.send(connection.clone()).unwrap();
+            connection.closed().await;
+            Ok(())
+        }
+    }
+
+    /// Removing a device ends what is being fetched from it, one file or
+    /// several, and nothing more is asked of it.
+    #[tokio::test]
+    async fn fetching_from_a_device_stops_when_it_is_removed() {
+        let local = Some(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let (connections, mut asked) = mpsc::unbounded_channel();
+        let other = Router::builder(bind(SecretKey::generate(), local).await.unwrap())
+            .accept(blobs::ALPN, Hangs(connections))
+            .spawn();
+        let id = other.endpoint().id();
+        let addr = EndpointAddr::new(id).with_ip_addr(other.endpoint().bound_sockets()[0]);
+        let endpoint = bind(SecretKey::generate(), local).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = blobs::Blobs::open(dir.path()).unwrap();
+        let hashes = vec![blobs::Hash::new(b"one"), blobs::Hash::new(b"two")];
+        let peer = Peer::new(Graph::new(), Allowed::Any, "us");
+        peer.allow(&id.to_string()).unwrap();
+
+        let remove = async {
+            let connections = [asked.recv().await.unwrap(), asked.recv().await.unwrap()];
+            assert!(peer.graph().remove_device(&id.to_string()).unwrap());
+            peer.changed();
+            for connection in connections {
+                let closed = connection.closed().await;
+                assert!(
+                    matches!(&closed, ConnectionError::ApplicationClosed(why) if why.error_code == REMOVED.into()),
+                    "{closed:?}"
+                );
+            }
+        };
+        let all = async {
+            tokio::join!(
+                peer.fetch_from(&endpoint, &store, addr.clone(), hashes[0]),
+                peer.fetch_all(&endpoint, &store, addr.clone(), hashes.clone()),
+                remove,
+            )
+        };
+        // Sooner than a device that says nothing is given up on.
+        let (one, left, ()) = tokio::time::timeout(STALLED / 2, all).await.unwrap();
+        assert!(one.is_err());
+        assert_eq!(left, hashes);
+
+        assert!(
+            peer.fetch_from(&endpoint, &store, addr, hashes[0])
+                .await
+                .is_err()
+        );
+        assert!(asked.try_recv().is_err(), "it isn't asked again");
+    }
 
     /// Tidying records what the device wrote as commits, claims its node, and
     /// has the graph saved once; with nothing new it does neither.
@@ -3362,11 +3580,13 @@ mod tests {
             (Error::OtherGraph, Refusal::OtherGraph, "other-graph"),
             (twin, Refusal::Twin, "twin"),
             (Error::Twin, Refusal::Twin, "twin"),
+            (Error::Removed, Refusal::Removed, "removed"),
         ] {
             assert_eq!(Refusal::of(&error), Some(refusal), "{error}");
             assert_eq!(refusal.as_str(), word);
         }
         assert_eq!(Refusal::of(&Error::TimedOut), None);
+        assert_eq!(Refusal::of(&Error::PeerRemoved), None, "as was asked");
 
         let peer = Peer::new(Graph::new(), Allowed::Any, "me");
         assert_eq!(peer.sync_state(), SyncState::Alone);
@@ -3402,6 +3622,8 @@ mod tests {
             (Err(Error::OtherGraph), OTHER_GRAPH),
             (Err(Error::OtherDevice("a".to_owned())), OTHER_DEVICE),
             (Err(Error::Twin), TWIN),
+            (Err(Error::PeerRemoved), REMOVED),
+            (Err(Error::Removed), 0),
         ] {
             assert_eq!(close_code(&result).0, code, "{result:?}");
         }

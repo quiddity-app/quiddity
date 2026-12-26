@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
-use iroh::endpoint::presets;
+use iroh::endpoint::{ConnectionError, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use quiddity_core::{Asset, AvailabilityTier, Content, Graph};
 use quiddity_node::blobs::{self, Blobs, Hash};
@@ -155,6 +155,45 @@ async fn a_device_the_graph_does_not_list_cannot_fetch() {
     assert!(!stranger.has(hash).await.unwrap());
 
     home_server.shutdown().await.unwrap();
+}
+
+/// Removing a device ends the connection it fetches files on, which is asked
+/// about only when it is made.
+#[tokio::test]
+async fn a_removed_device_loses_the_connection_it_fetches_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, home_server, home_blobs) = device(Graph::new(), dir.path()).await;
+    let first = home_blobs.put(&b"first"[..]).await.unwrap();
+    let key = SecretKey::generate();
+    let id = key.public().to_string();
+    home.allow(&id).unwrap();
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .secret_key(key)
+        .bind()
+        .await
+        .unwrap();
+    let connection = endpoint
+        .connect(address(&home_server), blobs::ALPN)
+        .await
+        .unwrap();
+    let guest_dir = tempfile::tempdir().unwrap();
+    let guest_blobs = Blobs::open(guest_dir.path()).unwrap();
+    // Other changes leave it be.
+    describe(&home, "first.bin", b"first");
+    guest_blobs.fetch(connection.clone(), first).await.unwrap();
+
+    assert!(home.graph().remove_device(&id).unwrap());
+    home.changed();
+    let closed = tokio::time::timeout(Duration::from_secs(10), connection.closed()).await;
+    assert!(
+        matches!(&closed, Ok(ConnectionError::ApplicationClosed(why)) if &why.reason[..] == b"removed from the graph"),
+        "{closed:?}"
+    );
+
+    // Stopping the server still stops the store.
+    home_server.shutdown().await.unwrap();
+    assert!(home_blobs.has(first).await.is_err());
 }
 
 /// Only what the graph names and the store lacks is looked for.

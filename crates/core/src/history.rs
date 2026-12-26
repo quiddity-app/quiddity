@@ -154,7 +154,7 @@ impl Graph {
             entry.insert(CONTENT, content.as_bytes().to_vec())?;
         }
         entry.insert(WALL, commit.wall.as_millisecond())?;
-        self.commit_history();
+        self.commit_apart();
         Ok(true)
     }
 
@@ -175,7 +175,7 @@ impl Graph {
         }
         self.commit();
         entry.insert(CONTENT, content.as_bytes().to_vec())?;
-        self.commit_history();
+        self.commit_apart();
         Ok(true)
     }
 
@@ -197,7 +197,7 @@ impl Graph {
         };
         self.commit();
         entry.insert(CONTENT, content.as_bytes().to_vec())?;
-        self.commit_history();
+        self.commit_apart();
         Ok(true)
     }
 
@@ -219,7 +219,7 @@ impl Graph {
         for key in &new {
             folded.insert(key, true)?;
         }
-        self.commit_history();
+        self.commit_apart();
         Ok(new.len())
     }
 

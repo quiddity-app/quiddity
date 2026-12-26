@@ -105,6 +105,18 @@ fn import_serve_sync_export() {
         run(node(&a).args(["allow", &b_id])),
         format!("{b_id} may connect")
     );
+    // Allowing it is what undoes removing it.
+    assert_eq!(
+        run(node(&a).args(["remove", &b_id])),
+        format!("{b_id} may no longer connect")
+    );
+    assert!(!run(node(&a).arg("devices")).contains(&b_id));
+    let again = node(&a).args(["remove", &b_id]).output().unwrap();
+    assert!(!again.status.success(), "it isn't listed any more");
+    let own = node(&a).args(["remove", &a_id]).output().unwrap();
+    assert!(!own.status.success(), "it would only shut itself out");
+    run(node(&a).args(["allow", &b_id]));
+    assert!(run(node(&a).arg("devices")).contains(&b_id));
     let mut server = node(&a)
         .args(["serve", "--local", "127.0.0.1:0"])
         .stdout(Stdio::piped())
