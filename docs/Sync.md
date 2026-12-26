@@ -15,7 +15,7 @@
 	- From then on each side sends new updates whenever its graph changes, whether by local edits or by updates from another peer. So live editing syncs character by character, and a device in the middle relays.
 		- Each session tracks what its peer has, including what the peer sent, so nothing is sent twice or echoed back.
 		- Typing that nobody else can see is held back until the edit is over. [[Publish gate]]
-	- Messages are length-prefixed frames on one QUIC stream. One may be up to 256 MiB, and a longer one is an error where it would be sent. Splitting a graph too large for one message is not built. Unknown message types are ignored, so newer versions can add messages.
+	- Messages are length-prefixed frames on one QUIC stream. One may be up to 1 GiB, and a longer one is an error where it would be sent. A first sync sends the whole graph in one, and the most that can be saved is a little less than that, so a graph that can be saved can be sent. 0.1.0 takes up to 256 MiB, and says so if it is sent more. Unknown message types are ignored, so newer versions can add messages.
 	- Acknowledgements aren't messages. Each device records what it has stored in the graph itself, which syncs like any edit. [[Compaction]]
 - After every sync, duplicate journals are merged. [[Duplicates]]
 - Using it: `quiddity-node serve` keeps a graph online, and `quiddity-node sync <id>` syncs with one device until neither has anything more to send. [[quiddity-node]]

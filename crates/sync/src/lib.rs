@@ -25,7 +25,7 @@ mod message;
 mod presence;
 mod session;
 
-pub use frame::{FrameError, FrameReader, MAX_FRAME, write_frame};
+pub use frame::{FrameError, FrameReader, MAX_FRAME, frame_header, write_frame};
 pub use habits::{Choice, Habits};
 pub use message::{DecodeError, Message};
 pub use presence::{Presence, Record};
