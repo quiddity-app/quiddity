@@ -114,8 +114,11 @@ missed. When a mutant survives:
 3. Only if neither applies, exclude it in `.cargo/mutants.toml`, with the
    reason in a comment.
 
-A timeout counts as caught, but costs the run 20 seconds a time: if a test
-sends a mutant into a loop, check for the fast failure first.
+A timeout means the mutant was noticed, but the pull request job still fails
+on it (`cargo mutants` exits 3), and it costs the run at least 20 seconds a
+time: if a test sends a mutant into a loop, make it fail fast. The weekly run
+over the whole tree lists timeouts without failing on them (see
+[Testing](docs/Testing.md)).
 
 ### Tools
 

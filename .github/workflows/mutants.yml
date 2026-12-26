@@ -1,0 +1,118 @@
+name: Full mutation run
+
+# CI only mutates the lines a pull request changes. This runs every mutant in
+# the crates (as there, not the Tauri shell and its plugins), to find what that leaves behind: code from before the job existed,
+# and tests that have since stopped noticing. docs/Testing.md has the rest.
+on:
+  schedule:
+  # Early on Saturday, UTC, when the pull request queue is least likely to
+  # want the runners.
+  - cron: "23 1 * * 6"
+  workflow_dispatch:
+    inputs:
+      test-webhook:
+        description: Only try the webhook that wakes Claude, without running any mutants
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time, and a run is never cancelled by the next.
+concurrency:
+  group: mutants-full
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # About 2 hours a shard, against a limit of 6. Raise it, and the matrix with
+  # it, as shards near the timeout.
+  SHARDS: 16
+
+jobs:
+  shard:
+    if: inputs.test-webhook != true
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      # Leaves most of the runners for pull requests, at the cost of the run
+      # taking the best part of a working day.
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: $/.github/actions/setup
+      with:
+        cache: build
+    - name: Mutate
+      env:
+        PROPTEST_CASES: 64
+        SHARD: ${{ matrix.shard }}
+      # The exit status is left beside the report: a shard cut short leaves
+      # none, which is how `report` tells.
+      run: |
+        status=0
+        cargo mutants --in-place --timeout-multiplier 3 \
+          --shard "$SHARD/$SHARDS" --sharding round-robin || status=$?
+        mkdir -p mutants.out
+        echo "$status" > mutants.out/exit-code
+        # Timeouts (3) don't fail the run, and a failed shard would: `failure()`
+        # in `report` counts the jobs it needs.
+        if [ "$status" -eq 3 ]; then status=0; fi
+        exit "$status"
+    - if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: mutants-shard-${{ matrix.shard }}
+        path: mutants.out/
+        overwrite: true
+
+  report:
+    # Runs whatever became of the shards: a broken run has to be noticed too.
+    needs: shard
+    if: always() && inputs.test-webhook != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # None to download is for the script to report, not a reason to stop.
+      continue-on-error: true
+      with:
+        pattern: mutants-shard-*
+        path: shards
+    - env:
+        GH_TOKEN: ${{ github.token }}
+        # A run from a branch reports in its summary, and leaves `main`'s issue
+        # alone.
+        PUBLISH: ${{ github.ref == 'refs/heads/main' }}
+      run: node scripts/mutants-report.mjs shards "$SHARDS"
+    # An unclean run, or anything above going wrong.
+    - name: Tell Claude
+      if: (failure() || cancelled()) && github.ref == 'refs/heads/main'
+      env:
+        CLAUDE_FIRE_URL: ${{ secrets.CLAUDE_FIRE_URL }}
+        CLAUDE_FIRE_TOKEN: ${{ secrets.CLAUDE_FIRE_TOKEN }}
+      run: sh scripts/wake-claude.sh
+
+  test-webhook:
+    if: inputs.test-webhook == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - env:
+        CLAUDE_FIRE_URL: ${{ secrets.CLAUDE_FIRE_URL }}
+        CLAUDE_FIRE_TOKEN: ${{ secrets.CLAUDE_FIRE_TOKEN }}
+      run: sh scripts/wake-claude.sh
