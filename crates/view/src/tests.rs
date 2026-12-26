@@ -5458,7 +5458,13 @@ mod arrivals {
             }
             Sent::Titled => {
                 let beta = Index::build(shell).unwrap().named("Beta")[0];
-                shell.set_text(beta, "Beta").unwrap();
+                // A change of case, so the title differs and the name still finds it.
+                let title = if shell.text(beta).unwrap() == "Beta" {
+                    "BETA"
+                } else {
+                    "Beta"
+                };
+                shell.set_text(beta, title).unwrap();
             }
             Sent::Aliased => {
                 shell
@@ -5476,6 +5482,8 @@ mod arrivals {
         let v = view_with(|g| {
             let page = g.create_entity("Beta", &[]).unwrap();
             note(g, page, "alpha beta");
+            // Listed, or what is recorded about it would not be written.
+            g.record_stored("shell", Timestamp::UNIX_EPOCH).unwrap();
         });
         let shell = Graph::from_snapshot(&v.graph().snapshot().unwrap()).unwrap();
         (v, shell)
@@ -5521,6 +5529,9 @@ mod arrivals {
     #[test]
     fn records_alone_read_nothing_again_and_typing_only_its_block() {
         let (v, shell) = pair();
+        // Something of the shell's own writing, for its commits to record.
+        send(&shell, Sent::Typed);
+        take(&v, &shell);
         v.entities().unwrap();
         let work = v.work();
         for what in [
@@ -5530,8 +5541,10 @@ mod arrivals {
             Sent::Held,
             Sent::Horizon,
         ] {
+            let before = v.graph().version();
             send(&shell, what);
             take(&v, &shell);
+            assert_ne!(v.graph().version(), before, "{what:?} wrote nothing");
             v.entities().unwrap();
             assert_eq!(v.work(), work, "{what:?}");
         }
