@@ -3,6 +3,16 @@ import { expect, openEntity, test } from './fixtures';
 // The entity history is the right pane's audit log for the main entity, shown
 // from the More menu beside the page graph.
 
+// The made-up graph is built as the page loads, and changes are dated to the
+// second: a load that ran across the turn of one would split the change that
+// made the graph, leaving only its start as the oldest in a history. The clock
+// is held still so that all of it happens in one second.
+const loaded = new Date('2026-01-15T12:00:00Z');
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(loaded);
+});
+
 test('entity history needs an entity to be about', async ({ page }) => {
   await page.goto('/journals/');
   await page.getByRole('button', { name: 'More' }).click();
@@ -15,6 +25,8 @@ test('entity history lists the edits made to the page, and closes', async ({
   page,
 }) => {
   await openEntity(page, 'Quiddity');
+  // Later, so that the edit is a change of its own and not part of the seeding.
+  await page.clock.setFixedTime(new Date(loaded.getTime() + 60_000));
   await page.locator('main article > ul').getByText('Local-first').click();
   await page.keyboard.press('End');
   // In one go: what is typed across the turn of a second is two changes.
