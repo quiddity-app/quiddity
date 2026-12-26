@@ -104,7 +104,7 @@ pub struct Work {
     pub scans: u32,
     /// Times the index was built from the whole graph.
     pub index_builds: u32,
-    /// Blocks whose text `summaries` has had to read the words and tags of.
+    /// Blocks whose text has had to be read for its words and tags.
     pub blocks_summed: u32,
     /// Times `summaries` has had to ask the graph when every block was put
     /// where it is.
