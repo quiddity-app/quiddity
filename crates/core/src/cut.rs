@@ -42,6 +42,20 @@ impl Graph {
     /// before importing what others changed: a move that arrived since would
     /// otherwise put an earlier edit in the entity the block went to.
     pub fn cut_commits(&self, node: NodeId, first: Session, now: Timestamp) -> Result<Vec<Commit>> {
+        self.cut_commits_after(node, 0, first, now)
+    }
+
+    /// [`Graph::cut_commits`], for a caller that knows that there is no commit
+    /// left to cut in the first `examined` of `node`'s changes. A run of
+    /// changes that only touched bookkeeping is never recorded, so without
+    /// this it is looked through again every time, and it only grows.
+    pub fn cut_commits_after(
+        &self,
+        node: NodeId,
+        examined: u64,
+        first: Session,
+        now: Timestamp,
+    ) -> Result<Vec<Commit>> {
         let peer = node.get();
         // Compaction can have thrown away changes no record covers. The first
         // commit then starts where the log does, so that a `since` which isn't
@@ -49,7 +63,7 @@ impl Graph {
         let begin = self
             .recorded_count(node)
             .max(self.history_start().count_of(node));
-        let mut counter = i32::try_from(begin).unwrap_or(i32::MAX);
+        let mut counter = i32::try_from(begin.max(examined)).unwrap_or(i32::MAX);
         let mut since = begin;
         let mut commits: Vec<Commit> = Vec::new();
         // The commit being built, and the block it is of if it can still grow.

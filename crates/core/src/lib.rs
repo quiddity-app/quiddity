@@ -61,14 +61,14 @@ pub use devices::{AvailabilityTier, Device};
 pub use effective::Item;
 pub use entries::EntryError;
 pub use error::{Error, Result};
-pub use graph::{Arrived, BlockId, Graph, SCHEMA_VERSION, Scanned, Version};
+pub use graph::{Arrived, BlockId, Graph, SCHEMA_VERSION, Scanned, Turns, Version};
 pub use history::{Commit, CommitKey, Session, parents};
 pub use horizon::Heads;
 pub use index::{
     Backlink, EntityInfo, Identity, Index, KeyUse, Mention, ReadCache, Reading, Resolution,
     canonical_value,
 };
-pub use join::join_properties_blocks;
+pub use join::{join_properties_blocks, left_to_merge};
 pub use journal::{create_journal, ensure_journal};
 pub use merge::merge_duplicates;
 pub use publish::{PublishError, page_names};

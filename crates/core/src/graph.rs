@@ -134,6 +134,18 @@ impl Version {
 /// that is so of it.
 const RECORDS: [&str; 6] = [HISTORY, FOLDED, DEVICES, REMOVED, HORIZONS, NODE_DEVICES];
 
+/// How what was written since a version was written: see
+/// [`Graph::written_since`].
+#[derive(Debug, PartialEq)]
+pub enum Turns {
+    /// Each change by this device knowing all before it. Holds what the next
+    /// change has to have known.
+    InTurn(Version),
+    /// Something was written not knowing of something else, or could need
+    /// merging anyway.
+    Apart,
+}
+
 /// What [`Graph::arrived_since`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrived {
@@ -295,7 +307,7 @@ impl Graph {
             return Ok(Vec::new());
         }
         let mut edits = Vec::new();
-        self.each_change(&from, |id, len| {
+        self.each_change(&from, |id, len, _, _| {
             if let Some(at) = self.recorded(id) {
                 let containers = self.doc.get_changed_containers_in(id, len);
                 edits.extend(
@@ -311,7 +323,7 @@ impl Graph {
 
     /// Calls `visit` with where each change after `from` begins and how many
     /// operations it has. `from` must reach to where history starts.
-    fn each_change(&self, from: &Version, mut visit: impl FnMut(ID, usize)) {
+    fn each_change(&self, from: &Version, mut visit: impl FnMut(ID, usize, u32, &Frontiers)) {
         for &peer in self.doc.oplog_vv().keys() {
             let mut counter = from.0.get(&peer).copied().unwrap_or(0);
             // A peer's changes end where its history does, which stops this.
@@ -321,6 +333,8 @@ impl Graph {
                 visit(
                     ID::new(peer, counter),
                     usize::try_from(until - counter).expect("a change is not empty"),
+                    change.lamport,
+                    &change.deps,
                 );
                 counter = until;
             }
@@ -340,7 +354,7 @@ impl Graph {
         }
         let mut blocks = BTreeSet::new();
         let mut other = false;
-        self.each_change(before, |id, len| {
+        self.each_change(before, |id, len, _, _| {
             for container in self.doc.get_changed_containers_in(id, len) {
                 if let Some(block) = self.block_with_text(&container) {
                     blocks.insert(block);
@@ -353,6 +367,63 @@ impl Graph {
             (true, _) => Arrived::Anything,
             (false, false) => Arrived::Text(blocks),
             (false, true) => Arrived::Records,
+        }
+    }
+
+    /// Whether what was written since `seen` was all written in turn, so that
+    /// nothing can have been made twice, or written where another replica had
+    /// deleted.
+    ///
+    /// It was if each change was made by one of `mine` knowing everything that
+    /// `known` holds and every change before it. Records about the graph never
+    /// matter. `mine` are the nodes of this device, whose UI is a replica of
+    /// its own that can lag. Writing in a block of `watched`, or in an entity
+    /// of it, counts as apart, being what is left to merge.
+    pub fn written_since(
+        &self,
+        seen: &Version,
+        known: &Version,
+        mine: &[NodeId],
+        watched: &BTreeSet<BlockId>,
+    ) -> Turns {
+        // Nothing to compare with, or changes that compaction has swallowed.
+        if *seen == Version::default() || !seen.0.includes_vv(&self.history_start().0) {
+            return Turns::Apart;
+        }
+        let mut changes = Vec::new();
+        let mut apart = false;
+        self.each_change(seen, |id, len, lamport, deps| {
+            let containers = self.doc.get_changed_containers_in(id, len);
+            if containers.iter().all(|c| self.holds_records(c)) {
+                return;
+            }
+            apart |= !watched.is_empty()
+                && containers
+                    .iter()
+                    .filter_map(|c| self.block_with_text(c))
+                    .any(|b| watched.contains(&b) || watched.contains(&self.entity_of(b)));
+            let end = id.counter + i32::try_from(len).expect("Loro counts operations in an i32");
+            changes.push((lamport, id.peer, end, deps.clone()));
+        });
+        // A change comes after everything it knew, in this order.
+        changes.sort_by_key(|&(lamport, peer, ..)| (lamport, peer));
+        let mut known = known.clone();
+        for (_, peer, end, deps) in changes {
+            let knew = self.doc.frontiers_to_vv(&deps);
+            apart |= !mine.contains(&NodeId::new(peer))
+                || knew.is_none_or(|knew| {
+                    known
+                        .0
+                        .iter()
+                        .any(|(&other, &to)| other != peer && knew.get(&other).copied() < Some(to))
+                });
+            let so_far = known.0.get(&peer).copied().unwrap_or(0);
+            known.0.insert(peer, so_far.max(end));
+        }
+        if apart {
+            Turns::Apart
+        } else {
+            Turns::InTurn(known)
         }
     }
 
@@ -1374,5 +1445,115 @@ mod tests {
         let compacted =
             Graph::from_snapshot(&theirs.shallow_snapshot(&theirs.version()).unwrap()).unwrap();
         assert_eq!(compacted.arrived_since(&old), Arrived::Anything);
+    }
+
+    /// Only another device's writing, or our own made without having seen it,
+    /// is apart. Records never are.
+    #[test]
+    fn what_was_written_apart() {
+        let ours = Graph::new();
+        let ui = Graph::from_snapshot(&ours.snapshot().unwrap()).unwrap();
+        let mine = [ours.node_id(), ui.node_id()];
+        let send = |from: &Graph, to: &Graph| {
+            to.import(&from.updates_since(&to.version()).unwrap())
+                .unwrap();
+        };
+        let known = ours.version();
+        let apart = |ours: &Graph, seen: &Version, known: &Version| {
+            ours.written_since(seen, known, &mine, &BTreeSet::new()) == Turns::Apart
+        };
+        assert!(
+            apart(&ours, &Version::default(), &known),
+            "nothing to go by"
+        );
+        assert!(!apart(&ours, &known, &known), "nothing new");
+
+        ui.create_block(None, None, "typed").unwrap();
+        ui.commit();
+        send(&ui, &ours);
+        assert!(!apart(&ours, &known, &known), "our UI, up to date");
+
+        // What it goes on to type needn't know what it typed before as a
+        // separate thing: Loro may join the two.
+        let typed = ours.version();
+        ui.create_block(None, None, "typed on").unwrap();
+        ui.commit();
+        send(&ui, &ours);
+        assert!(!apart(&ours, &typed, &typed), "our UI, typing on");
+
+        let theirs = Graph::from_snapshot(&ours.snapshot().unwrap()).unwrap();
+        let heads = theirs.heads_of(&theirs.version());
+        theirs.record_horizon("theirs", "ours", &heads).unwrap();
+        theirs.commit();
+        let before = ours.version();
+        send(&theirs, &ours);
+        assert!(!apart(&ours, &before, &before), "their records");
+
+        theirs.create_block(None, None, "theirs").unwrap();
+        theirs.commit();
+        let before = ours.version();
+        send(&theirs, &ours);
+        assert!(apart(&ours, &before, &before), "their writing");
+
+        // Our UI writes before it has been sent that.
+        let after = ours.version();
+        ui.create_block(None, None, "not knowing").unwrap();
+        ui.commit();
+        send(&ui, &ours);
+        assert!(apart(&ours, &after, &after), "our UI, behind");
+
+        // Two of our own replicas writing at once, both knowing what was last
+        // read whole.
+        send(&ours, &ui);
+        let known = ours.version();
+        ours.create_block(None, None, "here").unwrap();
+        ours.commit();
+        ui.create_block(None, None, "there").unwrap();
+        ui.commit();
+        send(&ui, &ours);
+        assert!(apart(&ours, &known, &known), "at once");
+
+        // And where the first of the two had already been looked at.
+        send(&ours, &ui);
+        let known = ours.version();
+        // A single operation, so that where it ends matters.
+        let gone = ours.roots()[0];
+        ours.delete_block(gone).unwrap();
+        ours.commit();
+        let Turns::InTurn(looked) = ours.written_since(&known, &known, &mine, &BTreeSet::new())
+        else {
+            panic!("in turn");
+        };
+        let seen = ours.version();
+        ui.create_block(None, None, "there again").unwrap();
+        ui.commit();
+        send(&ui, &ours);
+        assert!(
+            apart(&ours, &seen, &looked),
+            "after the other was looked at"
+        );
+    }
+
+    #[test]
+    fn writing_in_what_is_watched_counts_as_apart() {
+        let graph = Graph::new();
+        let entity = graph.create_block(None, None, "a page").unwrap();
+        let child = graph.create_block(Some(entity), None, "a line").unwrap();
+        let other = graph.create_block(None, None, "another").unwrap();
+        graph.commit();
+        let known = graph.version();
+        graph.set_text(child, "our line").unwrap();
+        graph.commit();
+        let apart = |watched: BlockId| {
+            graph.written_since(
+                &known,
+                &known,
+                &[graph.node_id()],
+                &BTreeSet::from([watched]),
+            ) == Turns::Apart
+        };
+        assert!(apart(child), "the block");
+        assert!(apart(entity), "its entity");
+        assert!(!apart(other), "another");
     }
 }
