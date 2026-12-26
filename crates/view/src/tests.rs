@@ -4381,6 +4381,24 @@ mod revisions {
         step("an import", 5, 1);
     }
 
+    #[test]
+    fn listing_journals_reads_only_what_changed() {
+        let Settled { view: v, notes, .. } = settled();
+        let today = "2026-01-05".parse().unwrap();
+        let summed = || v.work().blocks_summed;
+        v.journals(today).unwrap();
+        v.journal_days().unwrap();
+        let before = summed();
+        v.journals(today).unwrap();
+        v.journal_days().unwrap();
+        v.summaries().unwrap();
+        assert_eq!(summed(), before, "asked again");
+        v.splice_text(&notes[0].to_string(), 0, 0, "x").unwrap();
+        v.journals(today).unwrap();
+        v.journal_days().unwrap();
+        assert_eq!(summed(), before + 1, "a block typed in");
+    }
+
     /// The corpus can be brought up to date more than once before the index
     /// is: the index must still be told what the text was when it last looked,
     /// not what it was between.

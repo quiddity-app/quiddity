@@ -69,9 +69,9 @@ function Days() {
         <Day key={day.id} day={day} />
       ))}
       {hasMore ? (
-        <div ref={more} className="py-4">
-          <Skeleton className="h-4 w-1/3" />
-        </div>
+        // Only something to scroll to. A pulsing placeholder here would keep
+        // animating, below the fold, for as long as the page was open.
+        <div ref={more} className="h-12" />
       ) : (
         <p className="py-8 text-sm text-ink-muted">That's the lot.</p>
       )}

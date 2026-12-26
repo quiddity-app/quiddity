@@ -1,6 +1,6 @@
 //! The read side: entities, journals, favourites and references.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -10,7 +10,7 @@ use quiddity_core::syntax::{
     is_properties_block, natural_key, normalise_name, parse_block, parse_properties_block,
     text_with_links,
 };
-use quiddity_core::{BlockId, Day, Home, Identity, Index, Resolution, ensure_journal};
+use quiddity_core::{BlockId, Day, Home, Identity, Index, Resolution, Scanned, ensure_journal};
 use serde::Serialize;
 
 use crate::virtual_entity::Named;
@@ -735,17 +735,7 @@ impl View {
             if scanned.parent.is_none() {
                 continue;
             }
-            let text = texts.entry(block).or_insert_with(|| {
-                self.count(|w| w.blocks_summed += 1);
-                TextFacts {
-                    words: if is_properties_block(&scanned.text) {
-                        0
-                    } else {
-                        scanned.text.split_whitespace().count()
-                    },
-                    tags: tags_in(&scanned.text),
-                }
-            });
+            let text = self.text_facts(texts, scanned);
             if text.words > 0 {
                 *words.entry(entity).or_default() += text.words;
             }
@@ -1104,18 +1094,38 @@ impl View {
         })
     }
 
+    /// What `scanned`'s text says, read once and remembered until it may
+    /// have changed.
+    fn text_facts<'a>(
+        &self,
+        texts: &'a mut HashMap<BlockId, TextFacts>,
+        scanned: &Scanned,
+    ) -> &'a TextFacts {
+        texts.entry(scanned.id).or_insert_with(|| {
+            self.count(|w| w.blocks_summed += 1);
+            TextFacts {
+                words: if is_properties_block(&scanned.text) {
+                    0
+                } else {
+                    scanned.text.split_whitespace().count()
+                },
+                tags: tags_in(&scanned.text),
+            }
+        })
+    }
+
     /// The entities with a block of words that isn't a properties block.
     fn written(&self) -> Result<BTreeSet<String>> {
         let index = self.index()?;
         let corpus = self.corpus()?;
+        let mut facts = self.facts.borrow_mut();
         let mut current = None;
         let mut written = BTreeSet::new();
         for scanned in corpus.iter() {
             if scanned.parent.is_none() {
                 current = Some(index.canonical(scanned.id));
             } else if let Some(entity) = current
-                && !is_properties_block(&scanned.text)
-                && scanned.text.split_whitespace().next().is_some()
+                && self.text_facts(&mut facts.text, scanned).words > 0
             {
                 written.insert(entity.to_string());
             }
