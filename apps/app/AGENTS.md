@@ -191,6 +191,14 @@ holds its own replica and answers its own queries (see `apps/ui` and
   Robolectric has, which every test loads, when Robolectric moves on), and take the version
   suffix from `DefaultSdkProvider` when Robolectric moves on (it is `i7` for
   4.14.1, not the `i4` in Robolectric's own blog post).
+- **The back plugin (`plugins/back`, Kotlin) replaces Tauri's own `app` plugin
+  each time Android makes the activity again.** Tauri makes its plugins once a
+  process and its `AppPlugin` registers for back with the first activity only,
+  so without this the gesture leaves the app in any later one. It relies on
+  `PluginManager.load` taking a name again and on `onWebViewCreated` loading
+  what isn't loaded yet: check both when Tauri is updated, and delete the plugin
+  once tauri-apps/tauri#16855 or its like is released. Any other plugin that
+  holds its activity has the same trouble.
 - **The connectivity plugin (`plugins/connectivity`, Kotlin) tells the network
   when Android's default network changes** (`docs/Background.md`), through
   `Native.networkChanged`, which `android.rs` exports as
