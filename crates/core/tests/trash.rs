@@ -315,7 +315,8 @@ fn a_block_moved_under_a_deleted_one_is_rescued() {
     there.move_block(moved, Some(block), None).unwrap();
     sync(&here, &there).unwrap();
     assert_eq!(here.rescue(at(1)).unwrap(), 1);
-    assert_eq!(only(&here).0, moved);
+    let (entity, _, when, _) = only(&here);
+    assert_eq!((entity, when), (moved, Some(at(1))));
 }
 
 /// Text typed into the deleted block itself, or one that went with it, brings

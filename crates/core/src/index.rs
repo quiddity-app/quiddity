@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use jiff::civil::Date;
 use quiddity_syntax::{
     Block, Link, MetaProperty, Property, PropertyStyle, Qualifier, Value, is_broken_list,
-    normalise_name, parse_block, parse_properties_block, ref_items,
+    normalise_name, parse_block, parse_properties_block,
 };
 
 use crate::contact::ContactMapping;
@@ -196,14 +196,6 @@ impl EntityInfo {
             .iter()
             .filter(move |p| normalise_name(&p.key) == key)
             .filter_map(|p| p.value.as_ref())
-    }
-
-    /// The entity's types, from its `type` property.
-    pub fn types(&self) -> BTreeSet<String> {
-        self.values("type")
-            .flat_map(ref_items)
-            .map(|v| canonical_value(&v))
-            .collect()
     }
 
     /// For entities fully identified by their properties, that identity.

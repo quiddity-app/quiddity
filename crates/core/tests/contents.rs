@@ -353,6 +353,10 @@ fn an_entity_put_in_the_trash_and_taken_out_says_so() {
     };
     let text = graph.text(page).unwrap();
 
+    // Dates are another map keyed by block: writing one trashes nothing.
+    let then = jiff::Timestamp::UNIX_EPOCH;
+    assert_eq!(did(&|| graph.set_dates(page, then, then).unwrap()), []);
+
     let trashed = vec![(page, BlockChange::Trashed { text: text.clone() })];
     assert_eq!(did(&|| trash(1)), trashed);
     // It is in the trash already.

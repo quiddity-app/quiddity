@@ -143,11 +143,6 @@ impl Graph {
         }
     }
 
-    /// The properties written in a block's text.
-    pub fn block_properties(&self, block: BlockId) -> Result<Vec<Property>> {
-        Ok(parse_block(&self.text(block)?).properties)
-    }
-
     /// Returns the block's ID, adding a `##id` line with a new one if it has
     /// none, so that it can be referred to as `((id))`.
     pub fn ensure_ref_id(&self, block: BlockId) -> Result<String> {
