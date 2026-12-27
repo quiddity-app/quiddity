@@ -457,9 +457,8 @@ pub(crate) fn qualifier_options(
             name: title.to_owned(),
             qualifiers: chosen.clone(),
         };
-        match index.resolve(&made) {
-            Resolution::Unique(found) if index.canonical(found) == id => {}
-            _ => continue,
+        if !reaches(index, &made, id) {
+            continue;
         }
         if options
             .iter()
@@ -517,6 +516,14 @@ fn narrowings(own: &EntityInfo) -> BTreeMap<String, Qualifier> {
 
 /// The candidate that rules out most of the `rivals` still in the running,
 /// preferring a value to a bare key, and among equals the first as written.
+/// Whether `link` goes to `id` and nowhere else.
+pub(crate) fn reaches(index: &Index, link: &Link, id: BlockId) -> bool {
+    match index.resolve(link) {
+        Resolution::Unique(found) => index.canonical(found) == id,
+        _ => false,
+    }
+}
+
 /// With `only`, among the candidates of that normalised key. `None` if none
 /// rules out any.
 fn best_narrowing(

@@ -199,6 +199,7 @@ mod queries {
 
         v.set_journal_aliases(vec!["DD/MM/YYYY".to_owned()])
             .unwrap();
+        assert_eq!(v.journal_aliases(), ["DD/MM/YYYY"]);
         assert_eq!(linked(&v), 1);
         assert_eq!(v.check().unwrap().faults(), 0);
         v.splice_text(&ids[0], 4, 0, "see ").unwrap();
@@ -1921,6 +1922,39 @@ mod rename {
         ));
         assert_eq!(v.entity(&day.id).unwrap().title, "2026-10-26", "untouched");
         assert!(v.entity(&id_of(&v, "Ordinary")).unwrap().renamable);
+    }
+
+    /// A tag is a link, so it reaches a journal by any name a link does. A
+    /// property's definition is only ever found by name or alias.
+    #[test]
+    fn a_tag_chip_follows_a_journal_alias_as_a_link_would() {
+        let (v, page, _) = page(&["#25-12-2026"]);
+        v.set_journal_aliases(vec!["DD-MM-YYYY".to_owned()])
+            .unwrap();
+        let day = v.ensure_journal("2026-12-25".parse().unwrap()).unwrap().id;
+        let chip = &v.entity(&page).unwrap().blocks[0].properties[0];
+        assert_eq!(chip.definition.as_deref(), Some(day.as_str()));
+    }
+
+    /// Deleting every entity a tag could mean leaves it with nowhere to go, as
+    /// it would a link; a property's value is not such a use.
+    #[test]
+    fn a_tag_that_could_mean_only_what_is_deleted_depends_on_it() {
+        let v = view_with(|g| {
+            g.create_entity("Twin", &[]).unwrap();
+            g.create_entity("Twin", &[]).unwrap();
+            let page = g.create_entity("Page", &[]).unwrap();
+            note(g, page, "#Twin");
+        });
+        let twins: Vec<String> = v
+            .entities()
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.title == "Twin")
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(v.dependents(&twins).unwrap().links, 1);
+        assert_eq!(v.dependents(&twins[..1]).unwrap().links, 0);
     }
 
     /// A property entity is found by name, and a rename keeps the old name as

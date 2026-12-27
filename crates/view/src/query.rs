@@ -736,9 +736,7 @@ impl View {
                 continue;
             }
             let text = self.text_facts(texts, scanned);
-            if text.words > 0 {
-                *words.entry(entity).or_default() += text.words;
-            }
+            *words.entry(entity).or_default() += text.words;
             if !text.tags.is_empty() {
                 tags.entry(entity)
                     .or_default()
