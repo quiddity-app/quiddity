@@ -55,9 +55,13 @@ jobs:
       # The exit status is left beside the report: a shard cut short leaves
       # none, which is how `report` tells.
       run: |
+        # A mutant that allocates for ever must not take the runner with it.
+        sh scripts/limit-memory.sh $$
         status=0
         cargo mutants --in-place --timeout-multiplier 3 \
           --shard "$SHARD/$SHARDS" --sharding round-robin || status=$?
+        # How often the limit was needed.
+        grep oom_kill /sys/fs/cgroup/mutants/memory.events
         mkdir -p mutants.out
         echo "$status" > mutants.out/exit-code
         # Timeouts (3) don't fail the run, and a failed shard would: `failure()`
