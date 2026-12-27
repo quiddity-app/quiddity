@@ -18,4 +18,7 @@ exclude_globs = ["crates/wasm/**", "crates/bench/**"]
 exclude_re = [
   "replace Stop::listen -> std::io::Result<Self> with Ok\\(Default::default\\(\\)\\)",
   "replace Stop::wait -> anyhow::Result<\\(\\)> with Ok\\(\\(\\)\\)",
+  # Only a network with multicast and a second device could tell that the
+  # local lookup was never added.
+  "replace add_mdns with \\(\\)",
 ]

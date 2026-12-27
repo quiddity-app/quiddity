@@ -57,6 +57,15 @@ const OLD_REST: [&str; 3] = ["graph.loro.bak", OLD_KEY, "blobs"];
 /// process ID covers other processes sharing a directory.
 static STAGING: AtomicU64 = AtomicU64::new(0);
 
+/// Renames `from`, saying whether there was anything to rename.
+fn rename_if_there(from: &Path, to: &Path) -> io::Result<bool> {
+    match fs::rename(from, to) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Flushes a directory's entries, so a rename or a new link survives power
 /// loss. Windows can't open a directory to do so, and doesn't need it to.
 fn sync_dir(dir: &Path) -> io::Result<()> {
@@ -1026,11 +1035,8 @@ impl Store {
             for suffix in ["", "-journal", "-wal", "-shm", ".picks"] {
                 let from = with_suffix(&self.file(), suffix);
                 let to = with_suffix(&self.file(), &format!(".damaged-{stamp}{suffix}"));
-                match fs::rename(&from, &to) {
-                    Ok(()) if suffix.is_empty() => moved.push(to),
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
+                if rename_if_there(&from, &to)? && suffix.is_empty() {
+                    moved.push(to);
                 }
             }
             sync_dir(&self.folder())?;
@@ -3492,5 +3498,46 @@ mod tests {
         assert_ne!(other.node_id(), node);
         store.save(&other).unwrap();
         assert_eq!(store.node_id().unwrap(), node);
+    }
+
+    /// What isn't there is passed over; what can't be moved is said.
+    #[test]
+    fn only_a_missing_file_is_passed_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|name| tmp.path().join(name));
+        assert!(!rename_if_there(&from, &to).unwrap());
+        fs::write(&from, "").unwrap();
+        fs::create_dir_all(to.join("in the way")).unwrap();
+        assert!(rename_if_there(&from, &to).is_err());
+        assert!(rename_if_there(&from, &tmp.path().join("free")).unwrap());
+    }
+
+    /// Only finding the graph made already is as good as making it.
+    /// That the flush reaches the disk can't be tested, but that a directory
+    /// is there to flush can.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_is_not_there_cannot_be_flushed() {
+        let tmp = tempfile::tempdir().unwrap();
+        sync_dir(tmp.path()).unwrap();
+        assert!(sync_dir(&tmp.path().join("nothing")).is_err());
+    }
+
+    #[test]
+    fn linking_a_file_that_is_not_there_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_named(tmp.path().join("graph"), tmp.path());
+        fs::create_dir_all(store.dir()).unwrap();
+        assert!(store.link(&tmp.path().join("never built")).is_err());
+    }
+
+    /// The first layout to have a node ID is one to read it from.
+    #[test]
+    fn a_node_id_is_read_from_the_first_layout_to_have_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_named(tmp.path().join("graph"), tmp.path());
+        store.init(false).unwrap();
+        as_layout(&store, NODE_SINCE);
+        assert!(matches!(store.peek_node_id(), Peek::Holds(_)));
     }
 }

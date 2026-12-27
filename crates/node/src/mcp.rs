@@ -1262,7 +1262,13 @@ async fn unknown_graph<B>(
 
 #[cfg(test)]
 mod tests {
-    use super::percent_decoded;
+    use super::{failure, percent_decoded};
+
+    /// The model corrects itself from what a tool says went wrong.
+    #[test]
+    fn a_failure_says_what_went_wrong() {
+        assert_eq!(failure("no such page"), "no such page");
+    }
 
     #[test]
     fn escapes_are_undone_once_and_bad_ones_match_nothing() {

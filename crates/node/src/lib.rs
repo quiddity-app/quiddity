@@ -3014,19 +3014,24 @@ impl ProtocolHandler for Peer {
         .map_err(told_why);
         close(&connection, &result);
         self.record_end(&device, "accepted connection", &result);
-        match result {
-            // A phone that sleeps or leaves the network never says goodbye, and
-            // iroh would warn a second time if we returned the error.
-            Err(e) if peer_went_away(&e) => {
-                info!(error = %e, "sync ended: the peer went away");
-                Ok(())
-            }
-            Err(e) => {
-                warn!(error = %e, "sync ended");
-                Err(AcceptError::from_err(e))
-            }
-            Ok(()) => Ok(()),
+        accept_ended(result)
+    }
+}
+
+/// What iroh is told of how a connection it handed over ended.
+fn accept_ended(result: Result<(), Error>) -> Result<(), AcceptError> {
+    match result {
+        // A phone that sleeps or leaves the network never says goodbye, and
+        // iroh would warn a second time if we returned the error.
+        Err(e) if peer_went_away(&e) => {
+            info!(error = %e, "sync ended: the peer went away");
+            Ok(())
         }
+        Err(e) => {
+            warn!(error = %e, "sync ended");
+            Err(AcceptError::from_err(e))
+        }
+        Ok(()) => Ok(()),
     }
 }
 
@@ -3307,6 +3312,14 @@ mod tests {
         peer.syncs().insert(8, ("me".to_owned(), second));
         peer.record_horizons_by(1).unwrap();
         assert_eq!(peer.graph().horizon("me", "me"), None, "never itself");
+
+        // The step the node itself takes is a long one.
+        assert!(!peer.record_horizons().unwrap());
+        let long = "x".repeat(usize::try_from(HORIZON_STEP).unwrap());
+        peer.graph().create_block(None, None, &long).unwrap();
+        peer.graph().commit();
+        hears(&peer, &peer.graph().version());
+        assert!(peer.record_horizons().unwrap());
     }
 
     /// A replica that has joined no graph stays blank, though a device it is
@@ -3599,6 +3612,38 @@ mod tests {
                 .unwrap_err()
                 .contains("address")
         );
+    }
+
+    /// iroh logs an error it is handed, so only one worth reading is.
+    #[test]
+    fn iroh_hears_only_of_a_connection_that_failed() {
+        assert!(accept_ended(Ok(())).is_ok());
+        assert!(accept_ended(Err(Error::Connection(ConnectionError::TimedOut))).is_ok());
+        assert!(accept_ended(Err(Error::OtherGraph)).is_err());
+    }
+
+    /// Only a close that says all is well stands in for the end of the stream.
+    #[tokio::test]
+    async fn only_a_clean_close_confirms_a_farewell() {
+        let local = "127.0.0.1:0".parse().unwrap();
+        for (code, clean) in [(0u32, true), (1, false)] {
+            let [here, there] = [1, 2].map(|n| bind(SecretKey::from_bytes(&[n; 32]), Some(local)));
+            let (here, there) = (here.await.unwrap(), there.await.unwrap());
+            let other = there.clone();
+            let closes = tokio::spawn(async move {
+                let connection = other.accept().await.unwrap().await.unwrap();
+                let (_send, mut recv) = connection.accept_bi().await.unwrap();
+                recv.read_to_end(16).await.unwrap();
+                connection.close(code.into(), b"");
+                connection.closed().await;
+            });
+            let connection = here.connect(there.addr(), ALPN).await.unwrap();
+            let (mut send, recv) = connection.open_bi().await.unwrap();
+            send.write_all(b"bye").await.unwrap();
+            let said = farewell(send, recv, Duration::from_secs(10)).await;
+            assert_eq!(said.is_ok(), clean, "closed with {code}: {said:?}");
+            closes.await.unwrap();
+        }
     }
 
     #[test]

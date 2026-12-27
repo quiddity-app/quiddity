@@ -1512,4 +1512,15 @@ mod tests {
         assert_eq!(marker(&dir), "before");
         assert!(!old.exists());
     }
+
+    /// Something that can't be listed might be somebody's, so it is not taken
+    /// for nothing being there.
+    #[test]
+    fn what_cannot_be_listed_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("notes");
+        fs::write(&file, "mine").unwrap();
+        assert!(check_replaceable(&file).is_err());
+        assert!(check_replaceable(&tmp.path().join("nothing")).is_ok());
+    }
 }
