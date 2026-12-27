@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::companions::{Companion, Companions, Doing};
+#[cfg(desktop)]
+use crate::mcp_activity;
 use crate::private_file;
 use crate::session::Session;
 
@@ -335,15 +337,20 @@ impl Task {
         let (stop, stopped) = oneshot::channel::<()>();
         let peer = session.peer().clone();
         let saver = quiddity_node::save_on_change(peer.clone(), session.store().clone());
+        let watch = {
+            let (peer, dir, key) = (peer.clone(), session.store().dir().to_owned(), key.clone());
+            mcp::Watch::new(move |call| mcp_activity::record(&dir, peer.graph(), &key, call))
+        };
         let ended = tauri::async_runtime::spawn(async move {
             let stopped = async {
                 let _ = stopped.await;
             };
             // One graph, so its name is never asked for: any path reaches it.
             let graphs = vec![(String::new(), peer)];
-            if let Err(e) =
-                mcp::serve_http(graphs, access, listener, vec![], Auth::Key(key), stopped).await
-            {
+            let auth = Auth::Key(key);
+            let served =
+                mcp::serve_http(graphs, access, listener, vec![], auth, Some(watch), stopped);
+            if let Err(e) = served.await {
                 tracing::error!(error = %e, "the MCP server stopped");
             }
         });
@@ -910,5 +917,54 @@ mod tests {
     #[test]
     fn keys_differ() {
         assert_ne!(new_key().unwrap(), new_key().unwrap());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn what_an_assistant_calls_is_logged_without_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = session(dir.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = Task::serve(&session, listener, Access::AddOnly, "sesame".to_owned());
+        let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+        let reply = post(port, "sesame", "", initialise).await;
+        let id = reply
+            .lines()
+            .find_map(|line| line.strip_prefix("mcp-session-id: "))
+            .unwrap();
+        let id = format!("Mcp-Session-Id: {id}\r\n");
+        let initialised = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        post(port, "sesame", &id, initialised).await;
+        let append = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"append_to_journal","arguments":{"text":"my key is sesame"}}}"#;
+        post(port, "sesame", &id, append).await;
+        task.stop().await;
+
+        let logged = mcp_activity::read(session.store().dir());
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert_eq!(logged[0]["tool"], "append_to_journal");
+        assert_eq!(logged[0]["arguments"]["text"], "my key is [API key]");
+        assert!(logged[0]["contents"]["total"].as_u64().unwrap() > 0);
+        assert!(!serde_json::to_string(&logged).unwrap().contains("sesame"));
+    }
+
+    /// What the server answers to `body`.
+    #[cfg(desktop)]
+    async fn post(port: u16, key: &str, headers: &str, body: &str) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\
+             Authorization: Bearer {key}\r\n{headers}\
+             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-mcp-activity"
+description = "Enables the clear_mcp_activity command without any pre-configured scope."
+commands.allow = ["clear_mcp_activity"]
+
+[[permission]]
+identifier = "deny-clear-mcp-activity"
+description = "Denies the clear_mcp_activity command without any pre-configured scope."
+commands.deny = ["clear_mcp_activity"]

@@ -46,6 +46,8 @@
     "allow-install-update",
     "allow-mcp-settings",
     "allow-set-mcp-settings",
-    "allow-regenerate-mcp-key"
+    "allow-regenerate-mcp-key",
+    "allow-mcp-activity",
+    "allow-clear-mcp-activity"
   ]
 }

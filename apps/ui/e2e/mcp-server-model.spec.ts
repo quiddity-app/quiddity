@@ -2,7 +2,9 @@ import { expect, test } from '@playwright/test';
 
 import {
   chooseMcp,
+  clearMcpActivity,
   loadMcp,
+  loadMcpActivity,
   mcpUrl,
   parsePort,
   regenerateMcpKey,
@@ -34,4 +36,16 @@ test('each call says what the shell commands expect', async () => {
     ['set_mcp_settings', { enabled: true, port: 9000, mode: 'editable' }],
     ['regenerate_mcp_key', undefined],
   ]);
+});
+
+test('the log is read newest first, and can be cleared', async () => {
+  const asked: string[] = [];
+  const invoke: Invoke = (command) => {
+    asked.push(command);
+    return Promise.resolve([{ tool: 'older' }, { tool: 'newer' }] as never);
+  };
+  const calls = await loadMcpActivity(invoke);
+  expect(calls.map((call) => call.tool)).toEqual(['newer', 'older']);
+  await clearMcpActivity(invoke);
+  expect(asked).toEqual(['mcp_activity', 'clear_mcp_activity']);
 });

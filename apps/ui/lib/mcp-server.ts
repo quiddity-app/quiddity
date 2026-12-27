@@ -1,4 +1,11 @@
+import type { ChangeContents } from './model';
 import type { Invoke } from './updates';
+
+/** The app's shell. Imported when called, as there is none in a browser. */
+export const tauriInvoke: Invoke = async (command, args) => {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke(command, args);
+};
 
 /** What an assistant may do to the graph. */
 export type McpMode = 'read-only' | 'add-only' | 'edit-properties' | 'editable';
@@ -82,4 +89,29 @@ export function chooseMcp(
 /** Makes a new key: the old one stops working at once. */
 export function regenerateMcpKey(invoke: Invoke): Promise<McpSettings> {
   return invoke<McpSettings>('regenerate_mcp_key');
+}
+
+/** A tool call an assistant made, as the shell logged it. */
+export interface McpCall {
+  /** Milliseconds since the Unix epoch. */
+  at: number;
+  /** What the assistant's program calls itself, if it said. */
+  client: string | null;
+  tool: string;
+  arguments: Record<string, unknown>;
+  /** Why it was refused or failed. */
+  error: string | null;
+  /** What it changed, or null if that couldn't be read. */
+  contents: ChangeContents | null;
+}
+
+/** The calls made to the open graph, newest first. */
+export async function loadMcpActivity(invoke: Invoke): Promise<McpCall[]> {
+  const calls = await invoke<McpCall[]>('mcp_activity');
+  return calls.toReversed();
+}
+
+/** Forgets the calls made to the open graph. */
+export async function clearMcpActivity(invoke: Invoke): Promise<void> {
+  await invoke('clear_mcp_activity');
 }
