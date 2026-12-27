@@ -41,6 +41,8 @@ struct Phone {
     log: Vec<String>,
     /// How many more puts fail.
     failing: usize,
+    /// Set when the rows handed over can't be read, as one was edited.
+    busy: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +68,9 @@ impl Store for Phone {
     }
 
     fn held(&mut self) -> std::result::Result<Vec<Held>, Refused> {
+        if self.busy {
+            return Err(Refused);
+        }
         Ok(self
             .rows
             .iter()
@@ -770,6 +775,14 @@ fn the_user_says_what_a_waiting_contact_is() -> Result<()> {
     let second = phone.create(arrive("Acme", vec![mobile("2")]));
     sync(&graph, &mut phone);
     assert_eq!(phone.rows[&second].mark, Mark::Waiting);
+    let gone = person(&graph, "Gone", "type:: company")?;
+    graph.delete_block(gone)?;
+    assert_eq!(
+        choose(&graph, &mut phone, &second, Choice::Into(gone)).unwrap(),
+        Report::default()
+    );
+    assert_eq!(current(&graph).len(), 1, "no page is made in its place");
+    assert_eq!(phone.rows[&second].mark, Mark::Waiting);
     let report = choose(&graph, &mut phone, &second, Choice::New).unwrap();
     assert_eq!(report.made, vec!["Acme".to_owned()]);
     assert_eq!(current(&graph).len(), 2);
@@ -779,6 +792,20 @@ fn the_user_says_what_a_waiting_contact_is() -> Result<()> {
         Report::default(),
         "it waits no longer"
     );
+    Ok(())
+}
+
+#[test]
+fn a_choice_is_reported_though_the_other_rows_cant_be_read() -> Result<()> {
+    let graph = graph()?;
+    let acme = person(&graph, "Acme", "type:: company")?;
+    let mut phone = Phone::default();
+    let row = phone.create(arrive("Acme", vec![mobile("1")]));
+    sync(&graph, &mut phone);
+
+    phone.busy = true;
+    let report = choose(&graph, &mut phone, &row, Choice::Into(acme)).unwrap();
+    assert_eq!(report.matched, vec!["Acme".to_owned()]);
     Ok(())
 }
 

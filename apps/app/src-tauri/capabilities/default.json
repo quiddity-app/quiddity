@@ -41,6 +41,7 @@
     "allow-contacts-status",
     "allow-contacts-enable",
     "allow-contacts-disable",
+    "allow-contacts-choose",
     "allow-flushed",
     "allow-check-for-update",
     "allow-install-update",

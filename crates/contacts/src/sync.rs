@@ -159,7 +159,7 @@ pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error
 
 /// Makes a waiting row what the user says it is, and then makes the store have
 /// exactly the graph's contacts. A row that isn't waiting any longer is left
-/// for [`reconcile`].
+/// for [`reconcile`], and one said to be a page that has gone stays waiting.
 pub fn choose<S: Store>(
     graph: &Graph,
     store: &mut S,
@@ -172,6 +172,12 @@ pub fn choose<S: Store>(
         return Ok(report);
     };
     let mut index = Index::build(graph)?;
+    // Listed, and gone since: to make another would not be what was asked.
+    if let Choice::Into(id) = choice
+        && index.entity(index.canonical(id)).is_none()
+    {
+        return Ok(report);
+    }
     let edit = Edited {
         row: waiting.row.clone(),
         id: None,
@@ -185,7 +191,9 @@ pub fn choose<S: Store>(
     };
     put_into(graph, &mut index, store, edit, to, &mut report)?;
     let arrived = HashSet::from([waiting.row]);
-    hand_over(&index, store, &arrived, &mut report)?;
+    // The choice is made, and is reported. The rest of the store can be left
+    // to `reconcile` if it can't be had now, say for an edit made meanwhile.
+    drop(hand_over(&index, store, &arrived, &mut report));
     Ok(report)
 }
 

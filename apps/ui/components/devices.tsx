@@ -332,6 +332,9 @@ export function Add() {
   );
 }
 
+/** How long after an answer the phone's contacts are asked after again. */
+const contactsEvery = 5000;
+
 /**
  * Turns the graph's contacts into the phone's, where the system has some.
  *
@@ -353,7 +356,11 @@ function PhoneContacts() {
     // Only the answer to the last question counts, and none from before a change
     // was asked for.
     let latest = 0;
+    // Asked again after each answer: a contact made on the phone can start
+    // waiting without the graph changing.
+    let next: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
+      clearTimeout(next);
       if (document.visibilityState === 'hidden') {
         return;
       }
@@ -370,12 +377,18 @@ function PhoneContacts() {
           if (question === latest) {
             setUnanswered(error.message);
           }
+        })
+        .finally(() => {
+          if (question === latest) {
+            next = setTimeout(ask, contactsEvery);
+          }
         });
     };
     ask();
     document.addEventListener('visibilitychange', ask);
     return () => {
       latest += 1;
+      clearTimeout(next);
       document.removeEventListener('visibilitychange', ask);
     };
   }, [graph, busy]);
@@ -395,15 +408,15 @@ function PhoneContacts() {
   // They were on, and the user has since stopped Quiddity using them.
   const stopped = !enabled && owner !== null && permission !== 'granted';
   const off = stopped ? 'Stopped' : 'Off';
-  const set = (on: string | null) => {
+  const change = (changed: Promise<ContactsStatus>) => {
     setBusy(true);
     setFailure(null);
-    graph
-      .setContacts(on)
+    changed
       .then(setStatus)
       .catch((error: Error) => setFailure(error.message))
       .finally(() => setBusy(false));
   };
+  const set = (on: string | null) => change(graph.setContacts(on));
   return (
     <section aria-labelledby="phone-contacts" className="mb-8">
       <h2 id="phone-contacts" className={sectionTitle}>
@@ -418,7 +431,8 @@ function PhoneContacts() {
         graph’s contacts, and they are kept in step while Quiddity is open,
         whichever graph it is showing. Turning them off, or using another
         graph’s, removes them from the phone. Their graph takes in what was
-        edited there first, but anything it has no property for is lost.
+        edited there first. Turning them off also loses whatever is only on the
+        phone, such as a photo or a value no property holds.
       </p>
       <p className="mb-2 flex flex-wrap items-center gap-3">
         {enabled && !elsewhere ? null : (
@@ -433,6 +447,13 @@ function PhoneContacts() {
         ) : null}
         <span role="status">{enabled ? whose : off}</span>
       </p>
+      {status.enabled ? (
+        <Arrivals
+          status={status}
+          busy={busy}
+          choose={(row, page) => change(graph.chooseContact(owner!, row, page))}
+        />
+      ) : null}
       {stopped ? (
         <p className="mb-2">
           Quiddity is no longer allowed to use this phone’s contacts. Those it
@@ -444,6 +465,79 @@ function PhoneContacts() {
         <ErrorLine>{failure ?? unanswered}</ErrorLine>
       )}
     </section>
+  );
+}
+
+/** What has become of contacts made on the phone, and those still to be
+ * settled. */
+function Arrivals({
+  status: { waiting, recent },
+  busy,
+  choose,
+}: {
+  status: ContactsStatus;
+  busy: boolean;
+  choose: (row: string, page: string | null) => void;
+}) {
+  const kept = recent.kept.map(({ name, value }) => `${name}: ${value}`);
+  return (
+    <>
+      {waiting.length === 0 ? null : (
+        <>
+          <h3 id="waiting-contacts" className="mb-1 font-semibold">
+            Waiting for you
+          </h3>
+          <p className="mb-2">
+            These may or may not be pages you already have. Nothing changes
+            until you say.
+          </p>
+          <ul aria-labelledby="waiting-contacts" className="mb-4">
+            {waiting.map(({ row, name, values, pages }) => (
+              <li key={row} aria-label={name} className="mb-3">
+                <p className="mb-1">
+                  {name}
+                  {values.length === 0 ? '' : ` (${values.join(', ')})`}
+                </p>
+                <p className="flex flex-wrap gap-2">
+                  {pages.map((page, i) => (
+                    <Button
+                      key={page.id}
+                      disabled={busy}
+                      onClick={() => choose(row, page.id)}
+                    >
+                      Add to {page.name}
+                      {pages.length > 1 ? ` (${i + 1})` : ''}
+                    </Button>
+                  ))}
+                  <Button disabled={busy} onClick={() => choose(row, null)}>
+                    New page
+                  </Button>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <Named title="Added to pages you had" names={recent.matched} />
+      <Named title="New pages" names={recent.made} />
+      <Named title="Kept on the phone only" names={kept} />
+    </>
+  );
+}
+
+function Named({ title, names }: { title: string; names: string[] }) {
+  return names.length === 0 ? null : (
+    <details className="mb-2">
+      <summary>
+        {title}: {names.length}
+      </summary>
+      <ul className="ml-4 list-disc">
+        {names.map((name, i) => (
+          // Two contacts can have one name.
+          <li key={i}>{name}</li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

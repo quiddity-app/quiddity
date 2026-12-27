@@ -107,6 +107,13 @@ export interface Backend {
   /** Turns them off, whichever graph's they are (`contacts`). That graph first
    * takes in what was edited on the phone, if it can. */
   contactsDisable?(): Promise<ContactsStatus>;
+  /** Says which page a waiting contact is, or with null that it is a new one
+   * (`contacts`). */
+  contactsChoose?(
+    graph: string,
+    row: string,
+    page: string | null,
+  ): Promise<ContactsStatus>;
   /** Keeps a file's bytes and returns their hash, in hex, which is what the
    * graph then refers to them by (`files`). */
   putBlob?(bytes: Uint8Array): Promise<string>;
@@ -561,6 +568,22 @@ export class Graph {
       return await (graph === null
         ? this.backend.contactsDisable!()
         : this.backend.contactsEnable!(graph));
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error), {
+        cause: error,
+      });
+    }
+  }
+
+  /** Says which page a waiting contact of `graph` is, or with null that it is
+   * a new one. Rejects with a message the user can read. */
+  async chooseContact(
+    graph: string,
+    row: string,
+    page: string | null,
+  ): Promise<ContactsStatus> {
+    try {
+      return await this.backend.contactsChoose!(graph, row, page);
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error), {
         cause: error,
