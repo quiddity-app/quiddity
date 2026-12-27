@@ -709,4 +709,19 @@ mod tests {
         assert_eq!(claim(&late, "me", fetched), Claim::Stands);
         assert_eq!(claim(&late, "me", |_| false), Claim::Withdrawn);
     }
+
+    #[test]
+    fn a_block_that_is_as_it_was_is_no_change() {
+        let graph = Graph::new();
+        let entity = graph.create_block(None, None, "one").unwrap();
+        let content = [EntityContent {
+            entity,
+            blocks: vec![ChunkBlock {
+                id: entity,
+                depth: 0,
+                text: "one".to_owned(),
+            }],
+        }];
+        assert!(compare(&content, &content).is_empty());
+    }
 }

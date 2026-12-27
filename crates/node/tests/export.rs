@@ -134,6 +134,9 @@ async fn import_keeps_only_files_named_for_their_own_hash() {
         blobs.import_assets(none.path()).await.unwrap(),
         Imported::default()
     );
+    // One that can't be listed is not the same as none.
+    fs::write(none.path().join("assets"), b"not a directory").unwrap();
+    assert!(blobs.import_assets(none.path()).await.is_err());
     blobs.shutdown().await.unwrap();
 }
 
@@ -188,6 +191,15 @@ async fn files_survive_an_export_and_an_import_with_the_command_line() {
     // The entity's own file says what the file is, as text.
     let page = fs::read_to_string(out.join("entities/data.bin.md")).unwrap();
     assert!(page.contains(&asset.line()), "{page}");
+
+    // With every file here there is nothing to say is missing.
+    let blobs = Blobs::open(&a).unwrap();
+    blobs.put(b"on another device".to_vec()).await.unwrap();
+    blobs.shutdown().await.unwrap();
+    assert_eq!(
+        run(node(&a).arg("export").arg(tmp.path().join("whole"))),
+        "exported 2 entities\nexported 2 files"
+    );
 
     run(node(&b).arg("init"));
     assert_eq!(

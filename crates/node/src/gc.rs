@@ -273,3 +273,24 @@ pub async fn collect(
     ledger.save(graph_dir)?;
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device that was away for a few weeks may yet bring a reference back.
+    #[test]
+    fn a_file_is_kept_a_month_after_it_is_last_referred_to() {
+        let seen = Timestamp::UNIX_EPOCH;
+        let hash = Hash::new(b"file");
+        let version = Version::default();
+        let mut ledger = Ledger::default();
+        ledger.observe(&BTreeSet::from([hash]), seen, &version);
+        let due = |days: i64| {
+            let now = seen + SignedDuration::from_hours(24 * days);
+            ledger.due(now, GRACE, &version)
+        };
+        assert!(due(29).is_empty());
+        assert_eq!(due(30), BTreeSet::from([hash]));
+    }
+}
