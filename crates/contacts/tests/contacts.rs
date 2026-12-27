@@ -559,6 +559,24 @@ fn only_the_same_value_of_the_same_field_is_one_under_another_label() -> Result<
     Ok(())
 }
 
+/// What matches exactly is claimed before what matches by value alone, so the
+/// order the entries come in makes no difference.
+#[test]
+fn an_exact_match_isnt_taken_by_one_of_another_label() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane", "mobile:: 111")?;
+    let arriving = contact(
+        "Jane",
+        vec![
+            entry(F::Phone, Some("car"), "111"),
+            entry(F::Phone, Some("mobile"), "111"),
+        ],
+    );
+    apply(&graph, &index(&graph)?, Some(jane), None, &arriving)?;
+    assert_eq!(properties_text(&graph, jane)?, "mobile:: 111\nphone:: 111");
+    Ok(())
+}
+
 /// An entry the copy was handed, under a label the graph has since retired,
 /// is not the one the graph has now written under another.
 #[test]

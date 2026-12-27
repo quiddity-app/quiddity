@@ -9,10 +9,12 @@
 //! Nothing here knows about any platform. A [`Contact`] is plain data that
 //! serialises, for whatever carries it.
 
+mod matching;
 mod model;
 mod sync;
 mod write;
 
+pub use matching::{Match, find};
 pub use model::{Contact, Entry, contact_of, contacts};
-pub use sync::{Edited, Error, Held, Report, Store, reconcile};
+pub use sync::{Choice, Edited, Error, Held, Report, Store, Waiting, choose, reconcile};
 pub use write::{Applied, apply, forget};

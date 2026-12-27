@@ -31,7 +31,12 @@ alias:: contact, ##contact
 - Keeping a copy in step
 	- A phone's contacts are somebody else's copy of these, and are kept as the graph's by reconciling, which is what runs when either side changes. The copy is a `Store`: it has a row for each contact, says which rows were edited, made or deleted since they were last put, and remembers each as it was handed over.
 	- First the edits go into the graph, each as above, from the copy as it was handed over. Then the copy is made to have exactly the graph's contacts: a contact it lacks is put, one it has differently is replaced, and one the graph no longer has is released. A row that was edited is always put again, as the graph now has it, so that the phone shows what the graph made of the edit.
-	- A row made on the phone makes an entity, and from then on is that entity's. If there is nothing to make an entity of, because no property fills what was entered, the row stays as it is and what the graph didn't take is reported.
+	- A row made on the phone is looked for among the pages first, by its name and aliases. It joins one, adding only what the page lacks, if they share a value (a phone number or an email address, say) or the name is of two words or more. The page keeps its name.
+	- It **waits**, changing nothing, if several pages have the name, or one has it and may not be the same: a one-word name, a contact named for its own company, or a property, class or journal page. The user then says which page it is, or that it is a new one. A waiting row that is edited is looked at again.
+	- A phone number or email address is used only to confirm a name. It never joins a contact to a page of another name: households and offices share them.
+	- An entity has one row. A row for an entity that has one already takes what only the other had, and the other goes.
+	- A write to the phone that fails is safe to try again: the page made or added to the first time is found by its name and values.
+	- A row made on the phone that matches nothing makes an entity, and from then on is that entity's. If there is nothing to make an entity of, because no property fills what was entered, the row stays as it is and what the graph didn't take is reported.
 	- **Nothing is taken off a row that wasn't handed over to it.** A website no property fills, a label of the copy's own, a photo or a company's department stays with the copy. Releasing a row takes off what was handed over, and removes the row only if nothing else is on it. Deleting it on the phone still removes all of it.
 	- It converges: whatever was done on either side, a second reconcile finds nothing to do. That is the property the tests check, with edits and deletions on both sides in any order.
 - How it works

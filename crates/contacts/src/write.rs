@@ -51,6 +51,8 @@ pub fn apply(
         return create(graph, index, desired);
     };
 
+    // A contact with no copy of what it was handed over as is arriving.
+    let arriving = base.is_none();
     let empty = Contact {
         id: String::new(),
         name: String::new(),
@@ -83,14 +85,17 @@ pub fn apply(
     let removed = unaccounted;
     // What the entity gained by itself, which the copy adding it too doesn't
     // add again. One under another label counts only for a label of the
-    // copy's own.
+    // copy's own, or for one that arrived with no label at all.
     let mut gained = minus(&minus(&current, &removed), &minus(&base.entries, &removed));
     let mut dropped = Vec::new();
     let mut additions = Vec::new();
     let mut wanted = Vec::new();
+    // What matches exactly is claimed first, so that one that matches by value
+    // alone can't take it.
+    added.retain(|(_, written)| !take(&mut gained, |h| h.same(written)));
     for (e, written) in added {
-        if !take(&mut gained, |h| h.same(&written))
-            && (written.same(e) || !take(&mut gained, |h| same_value(h, e)))
+        if (written.same(e) && !(arriving && e.label.is_none()))
+            || !take(&mut gained, |h| same_value(h, e))
         {
             wanted.push(written);
         }
@@ -225,13 +230,8 @@ fn create(graph: &Graph, index: &Index, desired: &Contact) -> Result<Applied> {
     }
     // Without a value to fill a property it wouldn't be a contact, and
     // would be gone at the next look.
-    let name = desired.name.lines().next().unwrap_or("").trim();
-    let name = if name.is_empty() {
-        desired.entries.first().map_or("", |e| e.value.as_str())
-    } else {
-        name
-    };
-    if lines.is_empty() || name.trim().is_empty() {
+    let name = name_of(desired);
+    if lines.is_empty() || name.is_empty() {
         return Ok(Applied {
             id: None,
             changed: false,
@@ -239,12 +239,24 @@ fn create(graph: &Graph, index: &Index, desired: &Contact) -> Result<Applied> {
         });
     }
     let lines: Vec<_> = lines.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let id = graph.create_entity(name.trim(), &lines)?;
+    let id = graph.create_entity(name, &lines)?;
     Ok(Applied {
         id: Some(id),
         changed: true,
         dropped,
     })
+}
+
+/// The name a page made of a contact has: the first line of the contact's, or
+/// failing that its first value.
+pub(crate) fn name_of(contact: &Contact) -> &str {
+    let line = |s: &'_ str| -> usize { s.find('\n').unwrap_or(s.len()) };
+    let name = contact.name[..line(&contact.name)].trim();
+    if !name.is_empty() {
+        return name;
+    }
+    let value = contact.entries.first().map_or("", |e| e.value.as_str());
+    value[..line(value)].trim()
 }
 
 /// Removes from the entity's properties the entries in `removals`, one

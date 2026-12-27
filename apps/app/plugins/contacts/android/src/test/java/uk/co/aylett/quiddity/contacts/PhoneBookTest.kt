@@ -254,6 +254,52 @@ class PhoneBookTest {
     }
 
     @Test
+    fun aHeldContactWaitsUntilItIsEdited() {
+        val row = arrival()
+
+        book.hold(edited().single().getString("row"))
+
+        assertEquals(emptyList<JSONObject>(), edited())
+        assertEquals(0, book.held().length())
+        assertEquals(raw(row), raw(book.waiting().getJSONObject(0).getString("row")))
+        add(row, Website.CONTENT_ITEM_TYPE, Website.URL to "https://example.org")
+        assertEquals(1, edited().size)
+        assertEquals(0, book.waiting().length())
+    }
+
+    @Test
+    fun mergingMovesWhatOnlyTheOtherHasAndDeletesIt() {
+        put(jane)
+        arrival()
+        addPhoto(raw(edited().single().getString("row")))
+        book.put(edited().single().getString("row"), jane)
+        val rows = book.held()
+        val (kept, surplus) = List(2) { rows.getJSONObject(it).getString("row") }
+
+        book.merge(surplus, kept)
+
+        assertEquals(1, book.held().length())
+        assertEquals(listOf(listOf<String?>("https://example.com")), websites())
+        assertEquals(1, data(Photo.CONTENT_ITEM_TYPE, Data._ID).size)
+        assertEquals(2, numbers().size)
+    }
+
+    @Test
+    fun mergingKeepsTheFullerAccountOfOneJob() {
+        val acme = contact("jane", "Jane Doe", Triple("organisation", null, "Acme"))
+        put(acme)
+        // Made on the phone with the department, which was never handed over.
+        arrival()
+        book.put(edited().single().getString("row"), acme)
+        val rows = book.held()
+        val (kept, surplus) = List(2) { rows.getJSONObject(it).getString("row") }
+
+        book.merge(surplus, kept)
+
+        assertEquals(listOf(listOf<String?>("Acme", "Platform")), organisations())
+    }
+
+    @Test
     fun aReleasedContactKeepsWhatIsOnlyOnThePhone() {
         arrival()
 
