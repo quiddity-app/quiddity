@@ -505,11 +505,14 @@ mod tests {
     /// and not once tidying has folded it.
     #[test]
     fn a_change_made_on_top_of_another_in_the_same_second_is_the_newer() {
+        // In the future: Loro never dates a change before those it follows, so
+        // a past second would give way to the clock the graph was made at.
+        let same = 4_000_000_000;
         // Whichever of the two nodes sorts first.
         for (first, second) in [(1, 2), (2, 1)] {
             let graph = Graph::new_as(NodeId::new(first));
             let a = graph.create_block(None, None, "A").unwrap();
-            graph.doc().set_next_commit_timestamp(1_000_000_000);
+            graph.doc().set_next_commit_timestamp(same);
             graph.commit();
             let other = Graph::new_as(NodeId::new(second));
             other
@@ -517,11 +520,16 @@ mod tests {
                 .unwrap();
             other.commit();
             other.set_text(a, "A edited").unwrap();
-            other.doc().set_next_commit_timestamp(1_000_000_000);
+            other.doc().set_next_commit_timestamp(same);
             other.commit();
 
             let events = other.audit().events;
-            assert_eq!(events[0].at, events[1].at, "the times say nothing");
+            let at = Timestamp::from_second(same).ok();
+            assert_eq!(
+                [events[0].at, events[1].at],
+                [at; 2],
+                "the times say nothing"
+            );
             assert_eq!(
                 events.iter().map(|e| e.node.get()).collect::<Vec<_>>(),
                 [second, first]
