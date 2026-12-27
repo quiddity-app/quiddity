@@ -21,10 +21,10 @@ tauri = { version = "2", default-features = false }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-tokio = { version = "=1.55.0", features = ["time"] }
+tokio = { version = "=1.55.1", features = ["time"] }
 
 [dev-dependencies]
-tokio = { version = "=1.55.0", features = ["macros", "rt", "test-util", "time"] }
+tokio = { version = "=1.55.1", features = ["macros", "rt", "test-util", "time"] }
 
 [lints]
 workspace = true
