@@ -282,13 +282,14 @@ fn another_opened() -> Error {
     Error::Contacts("another graph has been opened since contacts were asked for".to_owned())
 }
 
-/// Takes every contact off the phone, and leaves the account. It fails on one
-/// that has been edited, rather than lose the edit.
+/// Takes what was handed over off the phone, and leaves the account and what
+/// is only on the phone. It fails on a contact that has been edited, rather
+/// than lose the edit.
 fn clear<P: Phone>(phone: &P) -> Result<(), Error> {
     let failed = |e: <P::Rows<'_> as Store>::Error| Error::Contacts(e.to_string());
     let mut rows = phone.rows();
     for held in rows.held().map_err(failed)? {
-        rows.remove(&held.row).map_err(failed)?;
+        rows.release(&held.row).map_err(failed)?;
     }
     Ok(())
 }
@@ -515,6 +516,10 @@ mod tests {
             on.rows.retain(|c| c.id != contact.id);
             on.rows.push(contact.clone());
             Ok(())
+        }
+
+        fn release(&mut self, row: &str) -> Result<(), Infallible> {
+            self.remove(row)
         }
 
         fn remove(&mut self, row: &str) -> Result<(), Infallible> {

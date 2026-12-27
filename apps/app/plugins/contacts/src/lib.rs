@@ -175,6 +175,12 @@ impl<R: Runtime> Store for Phone<'_, R> {
         Ok(())
     }
 
+    fn release(&mut self, row: &str) -> Result<(), Error> {
+        self.0
+            .call::<serde_json::Value>("release", serde_json::json!({ "row": row }))?;
+        Ok(())
+    }
+
     fn remove(&mut self, row: &str) -> Result<(), Error> {
         self.0
             .call::<serde_json::Value>("remove", serde_json::json!({ "row": row }))?;
@@ -195,6 +201,10 @@ impl<R: Runtime> Store for Phone<'_, R> {
     }
 
     fn put(&mut self, _: Option<&str>, _: &Contact) -> Result<(), Error> {
+        Err(Error::Unavailable)
+    }
+
+    fn release(&mut self, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 

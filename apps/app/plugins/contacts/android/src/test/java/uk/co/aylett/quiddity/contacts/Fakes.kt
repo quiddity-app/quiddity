@@ -33,12 +33,13 @@ class SystemContacts : ContentProvider() {
         db = SQLiteDatabase.create(null)
         db.execSQL(
             "CREATE TABLE raw_contacts (_id INTEGER PRIMARY KEY AUTOINCREMENT, account_name TEXT, " +
-                "account_type TEXT, sourceid TEXT, sync1 TEXT, dirty INTEGER NOT NULL DEFAULT 0, " +
+                "account_type TEXT, sourceid TEXT, sync1 TEXT, sync2 TEXT, dirty INTEGER NOT NULL DEFAULT 0, " +
                 "deleted INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1)",
         )
         db.execSQL(
             "CREATE TABLE data (_id INTEGER PRIMARY KEY AUTOINCREMENT, raw_contact_id INTEGER NOT NULL, " +
-                "mimetype TEXT NOT NULL, data1 TEXT, data2 TEXT, data3 TEXT, data4 TEXT, data15 BLOB)",
+                "mimetype TEXT NOT NULL, data1 TEXT, data2 TEXT, data3 TEXT, data4 TEXT, data5 TEXT, " +
+                "data6 TEXT, data7 TEXT, data8 TEXT, data9 TEXT, data10 TEXT, data15 BLOB)",
         )
         db.execSQL(
             "CREATE TABLE settings (account_name TEXT, account_type TEXT, ungrouped_visible INTEGER, " +

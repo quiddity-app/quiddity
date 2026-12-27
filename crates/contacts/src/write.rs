@@ -13,7 +13,7 @@ pub struct Applied {
     /// Whether the graph was changed.
     pub changed: bool,
     /// Entries that have no property to go in, because no property fills
-    /// their field. They are lost, and the caller can say so.
+    /// their field. The graph doesn't have them, and the caller can say so.
     pub dropped: Vec<Entry>,
 }
 
@@ -61,17 +61,40 @@ pub fn apply(
         .map(|c| c.entries)
         .unwrap_or_default();
 
-    let removed = minus(&base.entries, &desired.entries);
-    let added = minus(&desired.entries, &base.entries);
-    let remaining = minus(&current, &removed);
+    // What the copy still has of what it was handed. That is compared as the
+    // labels were then, whatever the graph's properties say now. An entry
+    // under a label the graph has nowhere for stands for one of its value.
+    let mut unaccounted = base.entries.clone();
+    let mut changes = Vec::new();
+    for e in &desired.entries {
+        if !take(&mut unaccounted, |h| h.same(e)) {
+            changes.push(e);
+        }
+    }
+    let mut added = Vec::new();
+    for e in changes {
+        let written = as_written(index, e);
+        if !take(&mut unaccounted, |h| h.same(&written))
+            && (written.same(e) || !take(&mut unaccounted, |h| same_value(h, e)))
+        {
+            added.push((e, written));
+        }
+    }
+    let removed = unaccounted;
+    // What the entity gained by itself, which the copy adding it too doesn't
+    // add again. One under another label counts only for a label of the
+    // copy's own.
+    let mut gained = minus(&minus(&current, &removed), &minus(&base.entries, &removed));
     let mut dropped = Vec::new();
     let mut additions = Vec::new();
-    // The copy's count of each entry it added, less what the entity already
-    // has: two of one number are two, but one the entity gained by itself
-    // isn't added again.
-    let wanted = minus(&desired.entries, &remaining)
-        .into_iter()
-        .filter(|e| added.iter().any(|a| a.same(e)));
+    let mut wanted = Vec::new();
+    for (e, written) in added {
+        if !take(&mut gained, |h| h.same(&written))
+            && (written.same(e) || !take(&mut gained, |h| same_value(h, e)))
+        {
+            wanted.push(written);
+        }
+    }
     for entry in wanted {
         if entry.value.trim().is_empty() {
             continue;
@@ -118,6 +141,20 @@ fn same_contact(a: &Contact, b: &Contact) -> bool {
         && minus(&a.entries, &b.entries).is_empty()
 }
 
+/// Removes the first of `from` that `matching` says, and says whether there
+/// was one.
+fn take(from: &mut Vec<Entry>, matching: impl Fn(&Entry) -> bool) -> bool {
+    let at = from.iter().position(matching);
+    if let Some(at) = at {
+        from.remove(at);
+    }
+    at.is_some()
+}
+
+fn same_value(a: &Entry, b: &Entry) -> bool {
+    a.field == b.field && a.value == b.value
+}
+
 /// What `a` has that `b` hasn't, counting repeats: `[x, x]` minus `[x]` is
 /// `[x]`.
 fn minus(a: &[Entry], b: &[Entry]) -> Vec<Entry> {
@@ -132,6 +169,21 @@ fn minus(a: &[Entry], b: &[Entry]) -> Vec<Entry> {
         })
         .cloned()
         .collect()
+}
+
+/// An entry as the graph would hand it over once written: its label is that
+/// of the property it goes in. One with nowhere to go is left as it is.
+fn as_written(index: &Index, entry: &Entry) -> Entry {
+    let label = key_for(index, entry.field, entry.label.as_deref()).and_then(|key| {
+        let keys = index.contact_keys();
+        keys.iter()
+            .find(|(k, _)| **k == key)
+            .map(|(_, m)| m.label.clone())
+    });
+    Entry {
+        label: label.unwrap_or_else(|| entry.label.clone()),
+        ..entry.clone()
+    }
 }
 
 /// The property a new entry goes in: one for its field and label, else one

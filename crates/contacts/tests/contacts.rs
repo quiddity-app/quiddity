@@ -534,3 +534,70 @@ fn forgetting_all_there_is_leaves_no_empty_block() -> Result<()> {
     assert_eq!(properties_text(&graph, jane)?, "mobile:: 222");
     Ok(())
 }
+
+/// A label with nowhere to go doesn't make an entry a second one of what the
+/// entity has, which takes the same field and the same value, and counts.
+#[test]
+fn only_the_same_value_of_the_same_field_is_one_under_another_label() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane", "mobile:: 111")?;
+    let arriving = contact(
+        "Jane",
+        vec![
+            // The others come first, while the graph's is still unclaimed.
+            entry(F::Email, Some("car"), "111"),
+            entry(F::Phone, Some("car"), "222"),
+            entry(F::Phone, Some("car"), "111"),
+            entry(F::Phone, Some("car"), "111"),
+        ],
+    );
+    apply(&graph, &index(&graph)?, Some(jane), None, &arriving)?;
+    assert_eq!(
+        properties_text(&graph, jane)?,
+        "mobile:: 111\nemail:: 111\nphone:: 222\nphone:: 111"
+    );
+    Ok(())
+}
+
+/// An entry the copy was handed, under a label the graph has since retired,
+/// is not the one the graph has now written under another.
+#[test]
+fn removing_under_a_retired_label_takes_nothing_newer() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane", "phone:: 111")?;
+    let base = Contact {
+        id: jane.to_string(),
+        ..contact("Jane", vec![entry(F::Phone, Some("pager"), "111")])
+    };
+    let edited = Contact {
+        entries: vec![],
+        ..base.clone()
+    };
+    apply(&graph, &index(&graph)?, Some(jane), Some(&base), &edited)?;
+    assert_eq!(properties_text(&graph, jane)?, "phone:: 111");
+    Ok(())
+}
+
+/// The copy's own label stands for what was handed over, and a second of the
+/// value is a second.
+#[test]
+fn a_label_of_the_copys_own_stands_for_what_was_handed_over_once() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane", "mobile:: 111")?;
+    let index_now = index(&graph)?;
+    let base = contact_of(&index_now, jane).expect("a contact");
+    let car = entry(F::Phone, Some("car"), "111");
+    let kept = Contact {
+        entries: vec![car.clone()],
+        ..base.clone()
+    };
+    assert!(!apply(&graph, &index_now, Some(jane), Some(&base), &kept)?.changed);
+
+    let twice = Contact {
+        entries: vec![car.clone(), car],
+        ..base.clone()
+    };
+    apply(&graph, &index_now, Some(jane), Some(&base), &twice)?;
+    assert_eq!(properties_text(&graph, jane)?, "mobile:: 111\nphone:: 111");
+    Ok(())
+}

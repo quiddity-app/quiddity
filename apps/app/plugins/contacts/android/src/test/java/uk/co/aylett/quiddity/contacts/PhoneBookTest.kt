@@ -12,6 +12,7 @@ import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
+import android.provider.ContactsContract.CommonDataKinds.Website
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
 import android.provider.ContactsContract.Settings
@@ -174,11 +175,136 @@ class PhoneBookTest {
 
         assertEquals(emptyList<JSONObject>(), edited())
         assertEquals(plain(merged), plain(book.held().getJSONObject(0).get("contact")))
+        // The row the phone edited keeps the label it has there.
         assertEquals(
-            listOf(listOf(raw(other), "0141 496 0000"), listOf(raw(row), "07700 900456")),
-            data(Phone.CONTENT_ITEM_TYPE, Data.RAW_CONTACT_ID, Phone.NUMBER),
+            listOf(
+                listOf(raw(row), "07700 900456", Phone.TYPE_MOBILE.toString()),
+                listOf(raw(other), "0141 496 0000", Phone.TYPE_OTHER.toString()),
+            ),
+            data(Phone.CONTENT_ITEM_TYPE, Data.RAW_CONTACT_ID, Phone.NUMBER, Phone.TYPE),
         )
         assertEquals("what the graph can't hold stays", 1, data(Photo.CONTENT_ITEM_TYPE, Data._ID).size)
+    }
+
+    /** A contact made on the phone, with what the graph may have nowhere for. */
+    private fun arrival(): String {
+        val row = make(PhoneBook.ACCOUNT_TYPE)
+        add(row, StructuredName.CONTENT_ITEM_TYPE, StructuredName.DISPLAY_NAME to "Jane Doe")
+        add(row, Phone.CONTENT_ITEM_TYPE, Phone.NUMBER to "07700 900123", Phone.TYPE to Phone.TYPE_CAR)
+        add(row, Website.CONTENT_ITEM_TYPE, Website.URL to "https://example.com")
+        add(
+            row,
+            Organization.CONTENT_ITEM_TYPE,
+            Organization.COMPANY to "Acme",
+            Organization.DEPARTMENT to "Platform",
+        )
+        return row
+    }
+
+    private fun numbers() = data(Phone.CONTENT_ITEM_TYPE, Phone.NUMBER, Phone.TYPE)
+
+    private fun websites() = data(Website.CONTENT_ITEM_TYPE, Website.URL)
+
+    private fun organisations() =
+        data(Organization.CONTENT_ITEM_TYPE, Organization.COMPANY, Organization.DEPARTMENT)
+
+    @Test
+    fun puttingTakesOffNothingThatWasNotHandedOver() {
+        arrival()
+        // The graph kept the number, under no label, and the company.
+        val taken = contact(
+            "jane",
+            "Jane Doe",
+            Triple("phone", null, "07700 900123"),
+            Triple("organisation", null, "Acme"),
+        )
+
+        book.put(edited().single().getString("row"), taken)
+
+        assertEquals(listOf(listOf("07700 900123", Phone.TYPE_CAR.toString())), numbers())
+        assertEquals(listOf(listOf<String?>("https://example.com")), websites())
+        assertEquals(listOf(listOf<String?>("Acme", "Platform")), organisations())
+        assertEquals(emptyList<JSONObject>(), edited())
+    }
+
+    @Test
+    fun whatWasHandedOverIsReplacedAndTheRestStays() {
+        arrival()
+        book.put(
+            edited().single().getString("row"),
+            contact(
+                "jane",
+                "Jane Doe",
+                Triple("phone", null, "07700 900123"),
+                Triple("organisation", null, "Acme"),
+            ),
+        )
+
+        val moved = contact(
+            "jane",
+            "Jane Doe",
+            Triple("phone", null, "07700 900456"),
+            Triple("organisation", null, "Initech"),
+        )
+        book.put(book.held().getJSONObject(0).getString("row"), moved)
+
+        assertEquals(listOf(listOf("07700 900456", Phone.TYPE_OTHER.toString())), numbers())
+        assertEquals(listOf(listOf<String?>("https://example.com")), websites())
+        assertEquals(listOf(listOf<String?>("Initech", "Platform")), organisations())
+    }
+
+    @Test
+    fun aReleasedContactKeepsWhatIsOnlyOnThePhone() {
+        arrival()
+
+        book.release(edited().single().getString("row"))
+
+        assertEquals(1, numbers().size)
+        assertEquals(1, websites().size)
+        assertEquals("not held, and no edit", 0, book.held().length())
+        assertEquals(emptyList<JSONObject>(), edited())
+    }
+
+    /** Its page may be another contact now, or in another graph's way. */
+    @Test
+    fun whatIsLeftOfAReleasedContactIsNoLongerThePages() {
+        val row = put(jane)
+        addPhoto(row)
+
+        book.release(edited().single().getString("row"))
+        addWebsite(row)
+        assertEquals(emptyList<JSONObject>(), edited())
+
+        delete(row)
+        assertTrue(edited().single().isNull("id"))
+    }
+
+    private fun addWebsite(row: String) =
+        add(row, Website.CONTENT_ITEM_TYPE, Website.URL to "https://example.org")
+
+    @Test
+    fun oneHandedOverEntryAccountsForOneRow() {
+        val once = contact("jane", "Jane Doe", Triple("phone", null, "111"))
+        val row = put(once)
+        add(row, Phone.CONTENT_ITEM_TYPE, Phone.NUMBER to "111", Phone.TYPE to Phone.TYPE_OTHER)
+        val read = edited().single().getString("row")
+
+        book.put(read, once)
+        assertEquals(2, numbers().size)
+
+        book.release(book.held().getJSONObject(0).getString("row"))
+        assertEquals(1, numbers().size)
+    }
+
+    @Test
+    fun aReleasedContactWithNothingElseIsDeleted() {
+        val row = put(jane)
+
+        book.release(row)
+
+        assertEquals(emptyList<List<String?>>(), numbers())
+        assertEquals(0, book.held().length())
+        assertThrows(Exception::class.java) { book.release(row) }
     }
 
     @Test

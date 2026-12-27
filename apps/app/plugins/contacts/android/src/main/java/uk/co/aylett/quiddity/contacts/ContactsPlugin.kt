@@ -99,6 +99,16 @@ class ContactsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun release(invoke: Invoke) {
+        try {
+            book.release(invoke.getArgs().getString("row"))
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "couldn't release the contact", e)
+        }
+    }
+
+    @Command
     fun remove(invoke: Invoke) {
         try {
             book.remove(invoke.getArgs().getString("row"))
