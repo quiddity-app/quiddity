@@ -323,35 +323,37 @@ mod tests {
             steps in proptest::collection::vec(0..4u8, 1..20),
         ) {
             let kept = Recorder::new();
-            let remembered = Graph::new_as(NodeId::new(1));
-            let afresh = Graph::from_snapshot(&remembered.snapshot().unwrap()).unwrap();
-            afresh.set_node_id(NodeId::new(1)).unwrap();
-            let blocks = [&remembered, &afresh].map(|g| {
-                g.create_block(None, None, "x").unwrap()
-            });
-            for (n, step) in steps.into_iter().enumerate() {
-                for (graph, block) in [&remembered, &afresh].into_iter().zip(blocks) {
-                    match step {
-                        0 => graph.splice_text(block, 0, 0, "a").unwrap(),
-                        1 => drop(graph.create_block(Some(block), None, "b").unwrap()),
-                        2 => drop(graph.name_device("d", &n.to_string()).unwrap()),
-                        _ => {}
-                    }
-                    graph.commit();
-                }
-                let wall = Timestamp::UNIX_EPOCH;
-                let nodes = [NodeId::new(1)];
-                let first = kept.record(&remembered, "d", &nodes, wall).unwrap();
-                let second = Recorder::new().record(&afresh, "d", &nodes, wall).unwrap();
-                prop_assert_eq!(first, second, "after step {}", n);
-            }
+            let graph = Graph::new_as(NodeId::new(1));
+            let block = graph.create_block(None, None, "x").unwrap();
+            // Claimed before any copy is made. Claimed by `record`, it would
+            // be written to the two at different moments.
+            graph.claim_node(NodeId::new(1), "d").unwrap();
             let cuts = |g: &Graph| {
                 g.commits()
                     .into_iter()
                     .map(|c| (c.key.count, c.since, c.block.is_some()))
                     .collect::<Vec<_>>()
             };
-            prop_assert_eq!(cuts(&remembered), cuts(&afresh));
+            for (n, step) in steps.into_iter().enumerate() {
+                match step {
+                    0 => graph.splice_text(block, 0, 0, "a").unwrap(),
+                    1 => drop(graph.create_block(Some(block), None, "b").unwrap()),
+                    2 => drop(graph.name_device("d", &n.to_string()).unwrap()),
+                    _ => {}
+                }
+                graph.commit();
+                // A copy, not a second graph given the same edits: Loro joins
+                // the changes made within a second, so two graphs would differ
+                // whenever a second turned between an edit and its twin.
+                let afresh = Graph::from_snapshot(&graph.snapshot().unwrap()).unwrap();
+                afresh.set_node_id(NodeId::new(1)).unwrap();
+                let wall = Timestamp::UNIX_EPOCH;
+                let nodes = [NodeId::new(1)];
+                let first = kept.record(&graph, "d", &nodes, wall).unwrap();
+                let second = Recorder::new().record(&afresh, "d", &nodes, wall).unwrap();
+                prop_assert_eq!(first, second, "after step {}", n);
+                prop_assert_eq!(cuts(&graph), cuts(&afresh), "after step {}", n);
+            }
         }
     }
 }
