@@ -239,7 +239,22 @@ fn a_deletion_that_would_take_a_new_block_with_it_is_not_made() {
     let done = theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
     assert!(theirs.contains(done.renamed[&made]));
     assert!(theirs.contains(other));
-    assert!(theirs.contains(page), "kept, with what ours made in it");
+    assert!(
+        theirs.roots().contains(&page),
+        "kept, with what ours made in it"
+    );
+}
+
+/// What ours only kept stops a deletion too, however far down it is.
+#[test]
+fn a_deletion_that_would_take_a_kept_block_with_it_is_not_made() {
+    let (ours, theirs, [page, block, other]) = three_blocks();
+    let base = ours.scan().unwrap();
+    ours.delete_block(page).unwrap();
+    theirs.move_block(other, Some(block), None).unwrap();
+    theirs.rebase(&base, &ours.scan().unwrap()).unwrap();
+    assert!(theirs.roots().contains(&page));
+    assert!(theirs.contains(other));
 }
 
 #[test]

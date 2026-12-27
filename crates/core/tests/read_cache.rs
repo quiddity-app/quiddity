@@ -96,6 +96,7 @@ fn a_block_that_stops_being_a_first_child_is_read_again() -> Result<()> {
     let (graph, blocks) = graph()?;
     let mut cache = ReadCache::default();
     drop(Index::from_scan_cached(&graph.scan()?, &mut cache));
+    let before = graph.scan()?;
     // Alpha's "type:: Alpha" goes below its note.
     graph.move_block(blocks[1], Some(blocks[0]), Some(1))?;
     graph.commit();
@@ -104,5 +105,6 @@ fn a_block_that_stops_being_a_first_child_is_read_again() -> Result<()> {
     let fresh = Index::from_scan(&scan);
     assert_eq!(said(&warm), said(&fresh));
     assert!(!warm.is_properties_block(blocks[1]));
+    assert!(Index::from_scan(&before).is_properties_block(blocks[1]));
     Ok(())
 }

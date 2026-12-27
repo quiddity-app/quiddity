@@ -226,3 +226,14 @@ fn text_that_is_not_utf8_is_refused() {
     *bytes.last_mut().unwrap() = 0x80;
     assert!(Chunk::read(&bytes).is_err());
 }
+
+/// Logs name content by its digest, so it has to be there to read.
+#[test]
+fn a_digest_is_written_as_its_hex() {
+    let graph = Graph::new();
+    graph.create_block(None, None, "Page").unwrap();
+    let digest = Content::of(&graph).unwrap().chunks()[0].hash();
+    let hex = digest.to_hex();
+    assert_eq!(digest.to_string(), hex);
+    assert_eq!(format!("{digest:?}"), format!("Digest({hex})"));
+}

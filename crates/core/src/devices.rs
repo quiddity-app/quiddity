@@ -477,6 +477,13 @@ mod tests {
         graph.record_stored_at("me", &stored, now)?;
         let behind = graph.changes_beyond_version(&old);
         assert!(behind >= 3);
+        let waited = graph.waited_for(behind, "me");
+        assert_eq!(waited.len(), 2);
+        assert!(waited.contains(&old) && waited.contains(&stored));
+        assert_eq!(
+            graph.waited_for(behind - 1, "me"),
+            std::slice::from_ref(&stored)
+        );
 
         assert_eq!(graph.compaction_point(behind), Some(old));
         let point = graph.compaction_point(behind - 1);

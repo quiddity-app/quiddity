@@ -846,6 +846,20 @@ fn an_entity_named_for_a_property_defines_it_by_name_alone() -> Result<()> {
 
 /// With two entities of a name there is no one entity to define the property,
 /// and neither's `##` lines apply.
+/// Some `##` lines say something of any entity, so are never out of place.
+#[test]
+fn tags_days_and_ids_belong_on_any_entity() -> Result<()> {
+    let graph = Graph::new();
+    let tagged = entity(&graph, "Tagged", "##tag(person)")?;
+    let dated = entity(&graph, "Dated", "##journal(2026-01-02)")?;
+    let named = entity(&graph, "Named", "##id(abc)")?;
+    let index = Index::build(&graph)?;
+    for id in [tagged, dated, named] {
+        assert!(!index.flags(id).contains(&Flag::MetaOutsideProperty));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_name_two_entities_share_defines_nothing() -> Result<()> {
     let graph = Graph::new();

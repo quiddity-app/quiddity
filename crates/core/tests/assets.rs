@@ -71,6 +71,14 @@ fn the_name_is_what_follows_the_third_comma() {
     );
 }
 
+/// A name typed by hand needn't be escaped: a backslash that escapes nothing
+/// is part of it.
+#[test]
+fn a_backslash_before_an_ordinary_character_is_kept() {
+    let a = Asset::parse(&format!("{HASH}, image/png, 1, a\\b")).unwrap();
+    assert_eq!(a.name.as_deref(), Some("a\\b"));
+}
+
 #[test]
 fn each_part_is_checked() {
     let bad = |p: &str| Asset::parse(p).unwrap_err();
