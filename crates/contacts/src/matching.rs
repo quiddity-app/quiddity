@@ -8,7 +8,7 @@ use quiddity_core::contact::ContactField;
 use quiddity_core::{BlockId, Index};
 
 use crate::model::{Contact, Entry, contact_of};
-use crate::write::name_of;
+use crate::write::{makes_a_page, name_of};
 
 /// Where an arriving contact goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,29 @@ pub enum Match {
     Unsure(Vec<BlockId>),
 }
 
+/// The pages of the name, or an alias, that `contact` would make a page under.
+#[must_use]
+pub fn pages_named(index: &Index, contact: &Contact) -> Vec<BlockId> {
+    let mut named: Vec<BlockId> = index
+        .named(name_of(contact))
+        .into_iter()
+        .map(|id| index.canonical(id))
+        .collect();
+    named.sort();
+    named.dedup();
+    named
+}
+
+/// What [`find`] says, as something to offer the user: a contact with nothing
+/// to make a page of isn't offered one.
+#[must_use]
+pub fn suggest(index: &Index, contact: &Contact) -> Match {
+    match find(index, contact) {
+        Match::New if !makes_a_page(index, contact) => Match::Unsure(Vec::new()),
+        to => to,
+    }
+}
+
 /// Finds the page `contact` is of, by the name it would make a page under.
 ///
 /// One page of that name or alias is it if they share a value, such as a phone
@@ -31,13 +54,7 @@ pub enum Match {
 #[must_use]
 pub fn find(index: &Index, contact: &Contact) -> Match {
     let name = name_of(contact);
-    let mut named: Vec<BlockId> = index
-        .named(name)
-        .into_iter()
-        .map(|id| index.canonical(id))
-        .collect();
-    named.sort();
-    named.dedup();
+    let named = pages_named(index, contact);
     let [id] = named[..] else {
         return if named.is_empty() {
             Match::New

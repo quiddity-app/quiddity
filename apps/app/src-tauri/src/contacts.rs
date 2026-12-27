@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use quiddity_contacts::{Choice, Report, Store, Waiting};
+use quiddity_contacts::{Arrivals, Choice, Match, Report, Store, Waiting};
 use quiddity_core::BlockId;
 use serde::Serialize;
 use tauri_plugin_quiddity_contacts::Status;
@@ -54,6 +54,9 @@ pub trait Phone: Send + Sync + 'static {
     /// The name of the graph whose contacts these are, if one's are.
     fn graph(&self) -> Option<String>;
     fn set_graph(&self, name: Option<&str>) -> Result<(), Error>;
+    /// What is to be done with contacts made on the phone.
+    fn arrivals(&self) -> Arrivals;
+    fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error>;
 }
 
 /// Where contacts stand, for the page.
@@ -70,6 +73,8 @@ pub struct View {
     current: String,
     /// Contacts made on the phone that the user is to say the page of.
     waiting: Vec<Arrival>,
+    /// Whether contacts made on the phone wait to be looked over.
+    review: bool,
     /// What has become of contacts made on the phone since contacts were
     /// turned on, or the app started.
     recent: Recent,
@@ -84,6 +89,17 @@ pub struct Arrival {
     values: Vec<String>,
     /// The pages it may be.
     pages: Vec<Page>,
+    /// What accepting it would do, if there is no doubt.
+    suggested: Option<Suggested>,
+}
+
+/// What would be done with a waiting contact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Suggested {
+    NewPage,
+    /// It joins the page with this ID.
+    Join(String),
 }
 
 /// A page a waiting contact may be.
@@ -206,6 +222,7 @@ impl<P: Phone> Contacts<P> {
             graph,
             current: self.name(session),
             waiting,
+            review: self.phone.arrivals() == Arrivals::Review,
             recent,
         })
     }
@@ -223,7 +240,7 @@ impl<P: Phone> Contacts<P> {
             if waiting.is_empty() {
                 return Ok(Vec::new());
             }
-            let pages = session.pages_named(waiting.iter().map(|w| w.contact.name.as_str()))?;
+            let pages = session.places(waiting.iter().map(|w| &w.contact))?;
             Ok(waiting.into_iter().zip(pages).map(arrival).collect())
         })
         .await
@@ -239,13 +256,55 @@ impl<P: Phone> Contacts<P> {
         row: String,
         page: Option<String>,
     ) -> Result<View, Error> {
-        let choice = match page {
-            Some(id) => Choice::Into(
-                id.parse::<BlockId>()
-                    .map_err(|_| Error::Contacts(format!("{id} isn't a page")))?,
-            ),
-            None => Choice::New,
-        };
+        let choice = choice(page)?;
+        self.settle(current, graph, move |session, phone, recent| {
+            session.choose_contact(&mut phone.rows(), &row, choice, |report| {
+                recent.add(report);
+            })
+        })
+        .await
+    }
+
+    /// Does what was suggested for waiting contacts of `graph`. `shown` is
+    /// what the user saw and said yes to: each row, and the page it was to
+    /// join, or none for a new one.
+    pub async fn accept(
+        &self,
+        current: &Session,
+        graph: String,
+        shown: Vec<(String, Option<String>)>,
+    ) -> Result<View, Error> {
+        let shown = shown
+            .into_iter()
+            .map(|(row, page)| Ok((row, choice(page)?)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        self.settle(current, graph, move |session, phone, recent| {
+            session.accept_contacts(&mut phone.rows(), &shown, |report| recent.add(report))
+        })
+        .await
+    }
+
+    /// Says what is to be done with contacts made on the phone from now on.
+    pub async fn review(&self, current: &Session, arrivals: Arrivals) -> Result<View, Error> {
+        let recent = Arc::clone(&self.recent);
+        self.call(move |phone| {
+            // In turn with the loop, which mustn't act on a setting that isn't
+            // kept yet, and with a move, which writes the same file.
+            let _turn = tally(&recent);
+            phone.set_arrivals(arrivals)
+        })
+        .await?;
+        self.view(current).await
+    }
+
+    /// Does `settle` to the contacts' graph and the phone, in turn with the
+    /// loop, if that graph is still `graph`, which the user was shown.
+    async fn settle(
+        &self,
+        current: &Session,
+        graph: String,
+        settle: impl FnOnce(&Session, &P, &mut Recent) -> Result<Report, Error> + Send + 'static,
+    ) -> Result<View, Error> {
         let session = (self.find)(&self.library.dir_listed(&graph), Lent::LeftOut);
         let recent = Arc::clone(&self.recent);
         self.call(move |phone| {
@@ -258,9 +317,7 @@ impl<P: Phone> Contacts<P> {
             }
             let session = session
                 .ok_or_else(|| Error::Contacts("the contacts' graph isn't open".to_owned()))?;
-            session.choose_contact(&mut phone.rows(), &row, choice, |report| {
-                recent.add(report);
-            })?;
+            settle(&session, phone, &mut recent)?;
             Ok(())
         })
         .await?;
@@ -344,6 +401,16 @@ impl<P: Phone> Contacts<P> {
                 let mut recent = tally(&recent);
                 if let Some(Err(e)) = of.map(|of| step(&of, phone, Look::Edits, &mut recent)) {
                     warn!(error = %e, "edits on the phone are lost with its contacts");
+                }
+                // Removing the account would take these with it, and they are
+                // nowhere else.
+                let waiting = phone.rows().waiting().map_or(0, |rows| rows.len());
+                if waiting > 0 {
+                    return Err(Error::Contacts(format!(
+                        "{waiting} contacts made on this phone are waiting for you, \
+                         and would be lost: add them, or delete them on the phone, \
+                         then turn this off"
+                    )));
                 }
                 if phone.disable()?.enabled {
                     return Err(Error::Contacts(
@@ -430,7 +497,12 @@ fn edited<P: Phone>(phone: &P) -> Result<bool, Error> {
         .is_empty())
 }
 
-fn arrival((waiting, pages): (Waiting, Vec<(String, String)>)) -> Arrival {
+fn arrival((waiting, (to, pages)): (Waiting, (Match, Vec<(String, String)>))) -> Arrival {
+    let suggested = match to {
+        Match::New => Some(Suggested::NewPage),
+        Match::Into(id) => Some(Suggested::Join(id.to_string())),
+        Match::Unsure(_) => None,
+    };
     Arrival {
         row: waiting.row,
         name: waiting.contact.name,
@@ -444,11 +516,23 @@ fn arrival((waiting, pages): (Waiting, Vec<(String, String)>)) -> Arrival {
             .into_iter()
             .map(|(id, name)| Page { id, name })
             .collect(),
+        suggested,
     }
 }
 
 fn another_opened() -> Error {
     Error::Contacts("another graph has been opened since contacts were asked for".to_owned())
+}
+
+/// What the user says a waiting contact is: the page `page`, or with none a
+/// new one.
+fn choice(page: Option<String>) -> Result<Choice, Error> {
+    let Some(id) = page else {
+        return Ok(Choice::New);
+    };
+    id.parse::<BlockId>()
+        .map(Choice::Into)
+        .map_err(|_| Error::Contacts(format!("{id} isn't a page")))
 }
 
 /// Takes what was handed over off the phone, and leaves the account and what
@@ -478,7 +562,9 @@ fn step<P: Phone>(
         return Ok(None);
     }
     session
-        .reconcile_contacts(&mut phone.rows(), |report| recent.add(report))
+        .reconcile_contacts(&mut phone.rows(), phone.arrivals(), |report| {
+            recent.add(report);
+        })
         .map(Some)
 }
 
@@ -630,6 +716,8 @@ mod tests {
         asked: usize,
         /// It leaves the account as it is, whatever it is told.
         stuck: bool,
+        /// Contacts made on the phone wait to be looked over.
+        review: bool,
     }
 
     #[derive(Clone, Default)]
@@ -749,6 +837,19 @@ mod tests {
             }
             drop(on);
             self.status()
+        }
+
+        fn arrivals(&self) -> Arrivals {
+            if self.on().review {
+                Arrivals::Review
+            } else {
+                Arrivals::Take
+            }
+        }
+
+        fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+            self.on().review = arrivals == Arrivals::Review;
+            Ok(())
         }
 
         fn graph(&self) -> Option<String> {
@@ -1121,6 +1222,11 @@ mod tests {
             self.contacts.keep(&change, asked, session).await
         }
 
+        async fn turn_off(&self, session: &Session) -> Result<View, Error> {
+            let change = self.companions.change().await;
+            self.contacts.turn_off(&change, session).await
+        }
+
         /// Shows `session`, as switching to it does.
         async fn show(&self, session: &Session) {
             let change = self.companions.change().await;
@@ -1388,7 +1494,9 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         let mut report = None;
-        let done = session.reconcile_contacts(&mut phone.rows(), |r| report = Some(r.changed));
+        let done = session.reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
+            report = Some(r.changed);
+        });
         assert!(done.is_err());
         assert_eq!(report, Some(true));
     }
@@ -1410,5 +1518,154 @@ mod tests {
         recent.add(&report);
         recent.add(&report);
         assert_eq!(recent.kept.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_change_of_mind_about_review_waits_its_turn() {
+        let two = Two::new();
+        // Another thread has the turn until it is told to let go.
+        let (took, taken) = mpsc::channel();
+        let (let_go, told) = mpsc::channel::<()>();
+        let recent = Arc::clone(&two.contacts.recent);
+        let other = std::thread::spawn(move || {
+            let _turn = recent.lock().unwrap();
+            took.send(()).unwrap();
+            told.recv().unwrap();
+        });
+        taken.recv().unwrap();
+        let review = two.contacts.review(&two.home, Arrivals::Review);
+        let waited = timeout(Duration::from_millis(100), review).await;
+        assert!(waited.is_err());
+        assert!(!two.phone.on().review, "kept only when its turn comes");
+        let_go.send(()).unwrap();
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn a_contact_with_no_name_is_listed_with_the_page_it_would_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "111");
+        let contact = Contact {
+            id: String::new(),
+            name: String::new(),
+            entries: vec![Entry {
+                field: ContactField::Phone,
+                label: Some("mobile".into()),
+                value: "111".into(),
+            }],
+        };
+        let places = session.places([&contact]).unwrap();
+        assert_eq!(places[0].1.len(), 1);
+    }
+
+    #[test]
+    fn a_pass_that_couldnt_be_finished_is_signalled() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let mut changes = session.peer().subscribe();
+        changes.borrow_and_update();
+        let mut phone = Fake::default().rows();
+        session
+            .accept_contacts(&mut Unfinished(&mut phone), &[], |_| {})
+            .unwrap();
+        assert!(changes.has_changed().unwrap());
+    }
+
+    /// A store that won't say what it holds.
+    struct Unfinished<'a>(&'a mut Fake);
+
+    impl Store for Unfinished<'_> {
+        type Error = std::io::Error;
+
+        fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
+            Ok(Vec::new())
+        }
+
+        fn held(&mut self) -> std::io::Result<Vec<Held>> {
+            Err(std::io::Error::other("busy"))
+        }
+
+        fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
+            Ok(self.0.on().waiting.clone())
+        }
+
+        fn hold(&mut self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn release(&mut self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn remove(&mut self, _: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_contacts_with_no_doubt_are_accepted_together() {
+        let two = Two::new();
+        {
+            let mut on = two.phone.on();
+            (on.account, on.graph) = (true, Some("Home".into()));
+            on.waiting = vec![Waiting {
+                row: "new".into(),
+                contact: Contact {
+                    id: String::new(),
+                    name: "Sam Hill".into(),
+                    entries: vec![Entry {
+                        field: ContactField::Phone,
+                        label: Some("mobile".into()),
+                        value: "999".into(),
+                    }],
+                },
+            }];
+        }
+        let view = two
+            .contacts
+            .review(&two.home, Arrivals::Review)
+            .await
+            .unwrap();
+        assert!(view.review);
+        assert_eq!(view.waiting[0].suggested, Some(Suggested::NewPage));
+
+        let shown = vec![("new".to_owned(), None)];
+        let another = two
+            .contacts
+            .accept(&two.home, "Work.v2".into(), shown.clone())
+            .await;
+        assert!(another.is_err(), "they were listed for the phone's graph");
+        let off = two.turn_off(&two.home).await;
+        assert!(off.is_err(), "the waiting one would be lost");
+        assert!(two.phone.on().account);
+        let bad = vec![("new".to_owned(), Some("nowhere".to_owned()))];
+        assert!(
+            two.contacts
+                .accept(&two.home, "Home".into(), bad)
+                .await
+                .is_err()
+        );
+        let view = two
+            .contacts
+            .accept(&two.home, "Home".into(), shown)
+            .await
+            .unwrap();
+        assert!(view.waiting.is_empty(), "{view:?}");
+        assert_eq!(view.recent.made, ["Sam Hill"]);
+        assert_eq!(contacts_in(&two.home).len(), 2);
+        let view = two
+            .contacts
+            .review(&two.home, Arrivals::Take)
+            .await
+            .unwrap();
+        assert!(!view.review);
     }
 }

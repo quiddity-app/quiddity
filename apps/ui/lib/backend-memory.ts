@@ -2,6 +2,7 @@ import { Replica } from './wasm/quiddity_wasm';
 import { wasmReady } from './wasm-ready';
 
 import type {
+  ContactArrival,
   ContactsStatus,
   Picked,
   Rejoined,
@@ -336,14 +337,23 @@ const shownGraph = () => library()?.current ?? 'Quiddity';
 /** The graph the made-up phone's contacts are of, once the page has said. */
 let contactsGraph: string | null | undefined;
 
-let contactsWaiting = [
+let contactsWaiting: ContactArrival[] = [
   {
     row: '1:1',
     name: 'Acme',
     values: ['0131 496 0000'],
     pages: [{ id: 'acme', name: 'Acme' }],
+    suggested: null,
+  },
+  {
+    row: '2:1',
+    name: 'Sam Hill',
+    values: ['0131 496 0001'],
+    pages: [],
+    suggested: 'new-page' as const,
   },
 ];
+let contactsUnderReview = true;
 let contactsMatched: string[] = [];
 let contactsMade: string[] = [];
 
@@ -363,6 +373,7 @@ function contactsNow(): ContactsStatus {
     enabled,
     graph: contactsGraph,
     waiting: enabled && query === 'arrivals' ? [...contactsWaiting] : [],
+    review: contactsUnderReview,
     recent: {
       matched: [...contactsMatched],
       made: [...contactsMade],
@@ -537,6 +548,7 @@ export const memoryBackend: Backend = {
         name,
         values: [],
         pages: [],
+        suggested: null,
       });
     };
     remote().removeContacts = () => {
@@ -566,6 +578,23 @@ export const memoryBackend: Backend = {
     remote().contacts.push(`choose:${row}:${page ?? 'new'}`);
     contactsWaiting = contactsWaiting.filter((w) => w.row !== row);
     (page === null ? contactsMade : contactsMatched).push('Acme');
+    return contactsNow();
+  },
+  async contactsAccept(_graph, shown) {
+    remote().contacts.push(`accept:${shown.map(([row]) => row).join(',')}`);
+    for (const { row, name, suggested } of contactsWaiting) {
+      if (shown.some(([of]) => of === row)) {
+        (suggested === 'new-page' ? contactsMade : contactsMatched).push(name);
+      }
+    }
+    contactsWaiting = contactsWaiting.filter((w) =>
+      shown.every(([of]) => of !== w.row),
+    );
+    return contactsNow();
+  },
+  async contactsReview(review) {
+    remote().contacts.push(`review:${review}`);
+    contactsUnderReview = review;
     return contactsNow();
   },
   // Nothing is shared outside the app: this device is alone, until a test

@@ -23,4 +23,7 @@ exclude_re = [
   "replace add_mdns with \\(\\)",
   # The app's entry point starts Tauri and its window: no test can call it.
   "lib\\.rs:\\d+:\\d+: replace run with \\(\\)",
+  # Calls into the Android plugin and the running app's settings: there is no
+  # app to build one from in a test. What it calls is tested where it lives.
+  "<impl Phone for ThisPhone>",
 ]

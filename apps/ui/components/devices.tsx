@@ -5,6 +5,7 @@ import { use, useEffect, useState } from 'react';
 import { Region, Skeleton } from './boundary';
 import { Button, ErrorLine, Input, Page, pageTitle, sectionTitle } from './ui';
 
+import type { Graph } from '@/lib/graph';
 import type { ContactsStatus, Device } from '@/lib/model';
 
 import { writtenId } from '@/lib/device-id';
@@ -451,7 +452,7 @@ function PhoneContacts() {
         <Arrivals
           status={status}
           busy={busy}
-          choose={(row, page) => change(graph.chooseContact(owner!, row, page))}
+          settle={(how) => change(graph.settleContacts(owner!, how))}
         />
       ) : null}
       {stopped ? (
@@ -471,32 +472,57 @@ function PhoneContacts() {
 /** What has become of contacts made on the phone, and those still to be
  * settled. */
 function Arrivals({
-  status: { waiting, recent },
+  status: { waiting, recent, review },
   busy,
-  choose,
+  settle,
 }: {
   status: ContactsStatus;
   busy: boolean;
-  choose: (row: string, page: string | null) => void;
+  settle: (how: Parameters<Graph['settleContacts']>[1]) => void;
 }) {
+  const choose = (row: string, page: string | null) => settle({ row, page });
+  const clear = waiting.flatMap(
+    ({ row, suggested }): [string, string | null][] =>
+      suggested === null
+        ? []
+        : [[row, suggested === 'new-page' ? null : suggested.join]],
+  );
   const kept = recent.kept.map(({ name, value }) => `${name}: ${value}`);
   return (
     <>
+      <label className="mb-2 flex items-center gap-2 coarse:min-h-11">
+        <input
+          type="checkbox"
+          checked={review}
+          disabled={busy}
+          onChange={(e) => settle({ review: e.target.checked })}
+        />
+        Ask me before adding contacts made on this phone
+      </label>
       {waiting.length === 0 ? null : (
         <>
           <h3 id="waiting-contacts" className="mb-1 font-semibold">
             Waiting for you
           </h3>
-          <p className="mb-2">
-            These may or may not be pages you already have. Nothing changes
-            until you say.
-          </p>
+          <p className="mb-2">Nothing changes until you say.</p>
+          {clear.length === 0 ? null : (
+            <p className="mb-2">
+              <Button disabled={busy} onClick={() => settle({ accept: clear })}>
+                Add all that are clear: {clear.length}
+              </Button>
+            </p>
+          )}
           <ul aria-labelledby="waiting-contacts" className="mb-4">
-            {waiting.map(({ row, name, values, pages }) => (
+            {waiting.map(({ row, name, values, pages, suggested }) => (
               <li key={row} aria-label={name} className="mb-3">
                 <p className="mb-1">
                   {name}
                   {values.length === 0 ? '' : ` (${values.join(', ')})`}
+                  {suggested === null ? ': which is it?' : ''}
+                  {suggested === 'new-page' ? ': a new page' : ''}
+                  {suggested === null || suggested === 'new-page'
+                    ? ''
+                    : `: joins ${pages.find((p) => p.id === suggested.join)?.name ?? 'a page'}`}
                 </p>
                 <p className="flex flex-wrap gap-2">
                   {pages.map((page, i) => (

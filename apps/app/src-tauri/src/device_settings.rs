@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
+use quiddity_contacts::Arrivals;
 use serde_json::Value;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::{Error, Store, StoreBuilder};
@@ -17,6 +18,8 @@ use crate::private_file;
 const FILE: &str = "device-settings.json";
 /// The name of the graph the phone's contacts are.
 const CONTACTS_GRAPH: &str = "contacts-graph";
+/// Whether contacts made on the phone wait to be looked over.
+const CONTACTS_REVIEW: &str = "contacts-review";
 
 /// The settings, with a method for each. A file that is missing or can't be
 /// read is one with nothing chosen.
@@ -46,6 +49,22 @@ impl<R: Runtime> DeviceSettings<R> {
 
     pub fn set_contacts_graph(&self, name: Option<&str>) -> Result<(), Error> {
         self.choose(CONTACTS_GRAPH, name.map(Value::from))
+    }
+
+    /// What is to be done with contacts made on the phone: they wait to be
+    /// looked over unless it has been said that they needn't.
+    pub fn contacts_arrivals(&self) -> Arrivals {
+        let chosen = self.store.get(CONTACTS_REVIEW).and_then(|v| v.as_bool());
+        if chosen.unwrap_or(true) {
+            Arrivals::Review
+        } else {
+            Arrivals::Take
+        }
+    }
+
+    pub fn set_contacts_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+        let review = arrivals == Arrivals::Review;
+        self.choose(CONTACTS_REVIEW, Some(Value::from(review)))
     }
 
     /// Keeps `value`, or nothing, under `key`. If it can't be saved, what was
@@ -105,10 +124,15 @@ mod tests {
         let settings = open(&first, &dir);
         assert_eq!(settings.contacts_graph(), None);
         settings.set_contacts_graph(Some("Work")).unwrap();
+        assert_eq!(settings.contacts_arrivals(), Arrivals::Review);
+        settings.set_contacts_arrivals(Arrivals::Take).unwrap();
 
         let second = app();
         let settings = open(&second, &dir);
         assert_eq!(settings.contacts_graph().as_deref(), Some("Work"));
+        assert_eq!(settings.contacts_arrivals(), Arrivals::Take);
+        settings.set_contacts_arrivals(Arrivals::Review).unwrap();
+        assert_eq!(settings.contacts_arrivals(), Arrivals::Review);
         settings.set_contacts_graph(None).unwrap();
 
         let third = app();
