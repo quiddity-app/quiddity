@@ -227,6 +227,8 @@ interface Remote {
   contacts: string[];
   /** Plays the user removing the account in the system's settings. */
   removeContacts(): void;
+  /** Plays a contact made on the phone coming to wait, with `?contacts`. */
+  arriveContact(name: string): void;
 }
 
 /** Files kept for the life of the page, by hash. The hash is SHA-256, not the
@@ -334,6 +336,17 @@ const shownGraph = () => library()?.current ?? 'Quiddity';
 /** The graph the made-up phone's contacts are of, once the page has said. */
 let contactsGraph: string | null | undefined;
 
+let contactsWaiting = [
+  {
+    row: '1:1',
+    name: 'Acme',
+    values: ['0131 496 0000'],
+    pages: [{ id: 'acme', name: 'Acme' }],
+  },
+];
+let contactsMatched: string[] = [];
+let contactsMade: string[] = [];
+
 function contactsNow(): ContactsStatus {
   const query = contactsQuery();
   if (contactsGraph === undefined) {
@@ -349,6 +362,15 @@ function contactsNow(): ContactsStatus {
     permission: refused ? 'denied' : allowed,
     enabled,
     graph: contactsGraph,
+    waiting: enabled && query === 'arrivals' ? [...contactsWaiting] : [],
+    recent: {
+      matched: [...contactsMatched],
+      made: [...contactsMade],
+      kept:
+        query === 'arrivals'
+          ? [{ name: 'Sam', value: 'https://sam.example' }]
+          : [],
+    },
     current: shownGraph(),
   };
 }
@@ -509,6 +531,14 @@ export const memoryBackend: Backend = {
   // `?contacts=revoked` one whose user has stopped allowing it, and
   // `?contacts=silent` one that doesn't answer.
   async contactsStatus() {
+    remote().arriveContact = (name) => {
+      contactsWaiting.push({
+        row: name,
+        name,
+        values: [],
+        pages: [],
+      });
+    };
     remote().removeContacts = () => {
       contactsGraph = null;
     };
@@ -523,11 +553,19 @@ export const memoryBackend: Backend = {
       throw new Error("Quiddity wasn't allowed to use contacts");
     }
     contactsGraph = graph;
+    [contactsMatched, contactsMade] = [[], []];
     return contactsNow();
   },
   async contactsDisable() {
     remote().contacts.push('disable');
     contactsGraph = null;
+    [contactsMatched, contactsMade] = [[], []];
+    return contactsNow();
+  },
+  async contactsChoose(_graph, row, page) {
+    remote().contacts.push(`choose:${row}:${page ?? 'new'}`);
+    contactsWaiting = contactsWaiting.filter((w) => w.row !== row);
+    (page === null ? contactsMade : contactsMatched).push('Acme');
     return contactsNow();
   },
   // Nothing is shared outside the app: this device is alone, until a test
@@ -680,6 +718,7 @@ function remote(): Remote {
     setStatus() {},
     contacts: [],
     removeContacts() {},
+    arriveContact() {},
   };
   return w.__quiddityRemote;
 }

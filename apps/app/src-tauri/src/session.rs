@@ -624,13 +624,76 @@ impl Session {
     pub fn reconcile_contacts<S: quiddity_contacts::Store>(
         &self,
         store: &mut S,
+        record: impl FnOnce(&quiddity_contacts::Report),
+    ) -> Result<quiddity_contacts::Report, Error> {
+        self.change_contacts(|graph| quiddity_contacts::reconcile(graph, store), record)
+    }
+
+    /// Makes a waiting contact what the user says it is (see
+    /// `quiddity_contacts::choose`), as [`Session::reconcile_contacts`] does.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    pub fn choose_contact<S: quiddity_contacts::Store>(
+        &self,
+        store: &mut S,
+        row: &str,
+        choice: quiddity_contacts::Choice,
+        record: impl FnOnce(&quiddity_contacts::Report),
+    ) -> Result<quiddity_contacts::Report, Error> {
+        self.change_contacts(
+            |graph| quiddity_contacts::choose(graph, store, row, choice),
+            record,
+        )
+    }
+
+    /// For each name, the pages a contact waiting on the user may be: those
+    /// of that name or an alias, as their IDs and names.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    pub fn pages_named<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<Vec<(String, String)>>, Error> {
+        let index = quiddity_core::Index::build(self.peer.graph())?;
+        Ok(names
+            .into_iter()
+            .map(|name| {
+                index
+                    .named(name)
+                    .into_iter()
+                    .map(|id| index.canonical(id))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .filter_map(|id| index.entity(id))
+                    .map(|page| (page.id.to_string(), page.name.clone()))
+                    .collect()
+            })
+            .collect())
+    }
+
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    fn change_contacts<E: std::error::Error + 'static>(
+        &self,
+        change: impl FnOnce(&Graph) -> Result<quiddity_contacts::Report, quiddity_contacts::Error<E>>,
+        record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
         let graph = self.peer.graph();
         let unsaved = self.unsaved();
-        let done = quiddity_contacts::reconcile(graph, store);
+        let done = change(graph);
         // An edit made before the store failed is in the graph all the same,
         // and is kept: it will be found made when the store is tried again.
         let changed = !matches!(&done, Ok(report) if !report.changed);
+        // Done whether or not it can be saved, and not reported again.
+        if let Ok(report) = &done {
+            record(report);
+        }
         if changed {
             graph.commit();
             self.peer.tidy()?;

@@ -120,3 +120,40 @@ test('contacts turned off in the system’s settings are off on coming back', as
   await expect(section.getByRole('status')).toHaveText('Off');
   await expect(section.getByRole('button', { name: 'Turn on' })).toBeEnabled();
 });
+
+test('a contact that may be a page waits for the user to say', async ({
+  page,
+}) => {
+  await page.goto('/devices/?contacts=arrivals');
+  const section = page.getByRole('region', { name: 'Contacts' });
+  await section.getByRole('button', { name: 'Turn on' }).click();
+  await expect(section).toContainText('Kept on the phone only: 1');
+
+  const waiting = section.getByRole('listitem', { name: 'Acme' });
+  await expect(waiting).toContainText('0131 496 0000');
+  await waiting.getByRole('button', { name: 'Add to Acme' }).click();
+
+  await expect(waiting).toHaveCount(0);
+  await expect(section).toContainText('Added to pages you had: 1');
+  expect(await page.evaluate(() => window.__quiddityRemote?.contacts)).toEqual([
+    'enable:Quiddity',
+    'choose:1:1:acme',
+  ]);
+});
+
+test('a new page is listed as one, and arrivals are noticed', async ({
+  page,
+}) => {
+  await page.goto('/devices/?contacts=arrivals');
+  const section = page.getByRole('region', { name: 'Contacts' });
+  await section.getByRole('button', { name: 'Turn on' }).click();
+  await section.getByRole('button', { name: 'New page' }).click();
+  await expect(section).toContainText('New pages: 1');
+  await expect(section).not.toContainText('Added to pages you had');
+
+  // Nothing in the graph or the window changes when one starts to wait.
+  await page.evaluate(() => window.__quiddityRemote?.arriveContact('Sam'));
+  await expect(section.getByRole('listitem', { name: 'Sam' })).toBeVisible({
+    timeout: 15_000,
+  });
+});

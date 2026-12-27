@@ -100,6 +100,13 @@ export const tauriBackend: Backend = {
   async contactsDisable() {
     return await invoke<ContactsStatus>('contacts_disable');
   },
+  async contactsChoose(graph, row, page) {
+    return await invoke<ContactsStatus>('contacts_choose', {
+      graph,
+      row,
+      page,
+    });
+  },
   /** How this device stands with the others, and why, arrives as an object. */
   async subscribeStatus(onStatus) {
     const channel = new Channel<SyncDetails>();

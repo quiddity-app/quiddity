@@ -36,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "contacts_status",
     "contacts_enable",
     "contacts_disable",
+    "contacts_choose",
     "flushed",
     "check_for_update",
     "install_update",

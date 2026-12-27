@@ -21,4 +21,6 @@ exclude_re = [
   # Only a network with multicast and a second device could tell that the
   # local lookup was never added.
   "replace add_mdns with \\(\\)",
+  # The app's entry point starts Tauri and its window: no test can call it.
+  "lib\\.rs:\\d+:\\d+: replace run with \\(\\)",
 ]

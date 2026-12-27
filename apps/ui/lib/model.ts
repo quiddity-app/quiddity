@@ -129,6 +129,24 @@ export interface ContactsStatus {
   graph: string | null;
   /** The graph shown. */
   current: string;
+  /** Contacts made on the phone that the user is to say the page of. */
+  waiting: ContactArrival[];
+  /** What has become of contacts made on the phone since they were turned on,
+   * or the app started, by name. */
+  recent: {
+    matched: string[];
+    made: string[];
+    /** Values that are on the phone and in no page. */
+    kept: { name: string; value: string }[];
+  };
+}
+
+/** A contact made on the phone that may or may not be a page there is. */
+export interface ContactArrival {
+  row: string;
+  name: string;
+  values: string[];
+  pages: { id: string; name: string }[];
 }
 
 /** A device the graph records: one that holds it, or has been let in to it. */

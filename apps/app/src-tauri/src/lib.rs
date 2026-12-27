@@ -477,6 +477,19 @@ async fn contacts_enable(
     contacts.keep(&change, asked, &session).await
 }
 
+/// Makes the waiting contact in `row` the page `page`, or with none a new one.
+#[tauri::command]
+async fn contacts_choose(
+    graph: String,
+    row: String,
+    page: Option<String>,
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+) -> Result<contacts::View, Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    contacts.choose(&session, graph, row, page).await
+}
+
 /// Turns contacts off, which removes the account and its contacts from the
 /// phone. The graph they are of takes in what was edited there first, if it can.
 #[tauri::command]
@@ -1034,6 +1047,7 @@ pub fn run() {
             contacts_status,
             contacts_enable,
             contacts_disable,
+            contacts_choose,
             flushed,
             updates::check_for_update,
             updates::install_update,

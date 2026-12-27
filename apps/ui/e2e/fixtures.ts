@@ -90,6 +90,7 @@ declare global {
       contacts: string[];
       /** Plays the user removing the account in the system's settings. */
       removeContacts(): void;
+      arriveContact(name: string): void;
     };
   }
 }
