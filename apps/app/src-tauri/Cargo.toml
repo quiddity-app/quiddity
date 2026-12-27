@@ -48,6 +48,7 @@ jni = "0.22"
 # Android keeps nothing a process writes to stderr: this is how tracing reaches
 # logcat, where `adb logcat -s Quiddity` reads it.
 tracing-android = "0.2"
+tauri-plugin-back = { path = "../plugins/back" }
 tauri-plugin-background-sync = { path = "../plugins/background-sync" }
 tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 

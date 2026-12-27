@@ -928,6 +928,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_background_sync::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_connectivity::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_back::init());
     // The menu bar only tells the page what was chosen.
     #[cfg(target_os = "macos")]
     let builder = builder.on_menu_event(menu::on_event);

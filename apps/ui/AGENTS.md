@@ -395,7 +395,8 @@ never writes the `##blob` line: Rust does.
   there is something to do. **In the Android app `pushState` is
   `replaceState`**, so the webview's own history stays empty and a gesture
   nobody listens for leaves the app. A test plays the shell with
-  `__quiddityBackGesture` (`e2e/back-gesture.spec.ts`).
+  `__quiddityBackGesture` (`e2e/back-gesture.spec.ts`), so it can't notice the
+  shell not hearing the gesture at all: that is `apps/app/plugins/back`.
 - **The main pane's scroll position is remembered per place** (`ScrollRestore`,
   `lib/scroll-memory.ts`), because `main` scrolls rather than the window, so the
   browser has nothing to restore. A place is `path` and `main`, as in
