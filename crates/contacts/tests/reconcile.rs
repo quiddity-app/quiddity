@@ -3,10 +3,11 @@
 //! lets the user edit its copy, and says which rows were touched.
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 
 use proptest::prelude::*;
-use quiddity_contacts::{Contact, Edited, Entry, Held, Report, Store, contacts, reconcile};
+use quiddity_contacts::{
+    Choice, Contact, Edited, Entry, Held, Report, Store, Waiting, choose, contacts, reconcile,
+};
 use quiddity_core::contact::ContactField as F;
 use quiddity_core::{BlockId, Graph, Index, Result};
 
@@ -18,8 +19,18 @@ struct Row {
     shown: Contact,
     dirty: bool,
     deleted: bool,
+    mark: Mark,
+}
+
+/// What a row is besides a contact, as Android's `SYNC2` says.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum Mark {
+    #[default]
+    None,
+    /// Left for the user to say which page it is.
+    Waiting,
     /// What is left of a contact the graph had: not taken in again.
-    released: bool,
+    Released,
 }
 
 #[derive(Debug, Default)]
@@ -28,16 +39,22 @@ struct Phone {
     next: usize,
     /// Rows put and removed, for the tests that count them.
     log: Vec<String>,
+    /// How many more puts fail.
+    failing: usize,
 }
 
-impl Store for Phone {
-    type Error = Infallible;
+#[derive(Debug, thiserror::Error)]
+#[error("the phone refused")]
+struct Refused;
 
-    fn edited(&mut self) -> std::result::Result<Vec<Edited>, Infallible> {
+impl Store for Phone {
+    type Error = Refused;
+
+    fn edited(&mut self) -> std::result::Result<Vec<Edited>, Refused> {
         Ok(self
             .rows
             .iter()
-            .filter(|(_, r)| r.dirty && (r.deleted || !r.released))
+            .filter(|(_, r)| r.dirty && (r.deleted || r.mark != Mark::Released))
             .map(|(name, r)| Edited {
                 row: name.clone(),
                 id: (!r.held.id.is_empty()).then(|| r.held.id.clone()),
@@ -48,7 +65,7 @@ impl Store for Phone {
             .collect())
     }
 
-    fn held(&mut self) -> std::result::Result<Vec<Held>, Infallible> {
+    fn held(&mut self) -> std::result::Result<Vec<Held>, Refused> {
         Ok(self
             .rows
             .iter()
@@ -60,7 +77,7 @@ impl Store for Phone {
             .collect())
     }
 
-    fn put(&mut self, row: Option<&str>, contact: &Contact) -> std::result::Result<(), Infallible> {
+    fn put(&mut self, row: Option<&str>, contact: &Contact) -> std::result::Result<(), Refused> {
         let name = row.map_or_else(
             || {
                 self.next += 1;
@@ -68,6 +85,10 @@ impl Store for Phone {
             },
             str::to_owned,
         );
+        if self.failing > 0 {
+            self.failing -= 1;
+            return Err(Refused);
+        }
         self.log.push(format!("put {name}"));
         let mut shown = contact.clone();
         if let Some(r) = self.rows.get(&name) {
@@ -80,29 +101,72 @@ impl Store for Phone {
                 shown,
                 dirty: false,
                 deleted: false,
-                released: false,
+                mark: Mark::None,
             },
         );
         Ok(())
     }
 
-    fn release(&mut self, row: &str) -> std::result::Result<(), Infallible> {
+    fn waiting(&mut self) -> std::result::Result<Vec<Waiting>, Refused> {
+        Ok(self
+            .rows
+            .iter()
+            .filter(|(_, r)| r.mark == Mark::Waiting && !r.dirty)
+            .map(|(row, r)| Waiting {
+                row: row.clone(),
+                contact: r.shown.clone(),
+            })
+            .collect())
+    }
+
+    fn hold(&mut self, row: &str) -> std::result::Result<(), Refused> {
+        self.log.push(format!("hold {row}"));
+        if let Some(r) = self.rows.get_mut(row) {
+            r.mark = Mark::Waiting;
+            r.dirty = false;
+        }
+        Ok(())
+    }
+
+    fn merge(&mut self, from: &str, into: &str) -> std::result::Result<(), Refused> {
+        self.log.push(format!("merge {from} {into}"));
+        let Some(from) = self.rows.remove(from) else {
+            return Ok(());
+        };
+        if let Some(into) = self.rows.get_mut(into) {
+            for e in from.shown.entries {
+                let has =
+                    |all: &[Entry]| all.iter().any(|h| h.field == e.field && h.value == e.value);
+                if !has(&into.shown.entries) && !has(&from.held.entries) {
+                    into.shown.entries.push(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn release(&mut self, row: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("release {row}"));
         let Some(r) = self.rows.get_mut(row) else {
             return Ok(());
         };
+        if r.mark == Mark::Waiting {
+            r.mark = Mark::None;
+        }
         r.shown.entries = replaced(&r.held.entries, &r.shown.entries, &[]);
         if r.shown.entries.is_empty() && (r.shown.name.is_empty() || r.shown.name == r.held.name) {
             self.rows.remove(row);
         } else {
-            r.released |= !r.held.id.is_empty();
+            if !r.held.id.is_empty() {
+                r.mark = Mark::Released;
+            }
             r.held = nothing();
             r.dirty = false;
         }
         Ok(())
     }
 
-    fn remove(&mut self, row: &str) -> std::result::Result<(), Infallible> {
+    fn remove(&mut self, row: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("remove {row}"));
         self.rows.remove(row);
         Ok(())
@@ -183,7 +247,7 @@ impl Phone {
                 shown: contact,
                 dirty: true,
                 deleted: false,
-                released: false,
+                mark: Mark::None,
             },
         );
         name
@@ -317,7 +381,7 @@ fn an_edit_on_the_phone_reaches_the_graph() -> Result<()> {
 
     assert!(report.changed);
     assert_eq!(
-        (report.made, report.put, report.removed),
+        (report.made.len(), report.put, report.removed),
         (0, 1, 0),
         "the row was edited, so it was put back as the graph has it, once"
     );
@@ -370,7 +434,7 @@ fn a_contact_made_on_the_phone_is_made_in_the_graph() -> Result<()> {
     });
     let report = sync(&graph, &mut phone);
 
-    assert_eq!((report.made, report.changed), (1, true));
+    assert_eq!((report.made.len(), report.changed), (1, true));
     assert_eq!(
         report.dropped.len(),
         1,
@@ -407,7 +471,7 @@ fn a_contact_the_graph_has_nowhere_for_stays_on_the_phone() -> Result<()> {
     });
     let report = sync(&graph, &mut phone);
     assert_eq!(report.dropped, vec![("Dee".to_owned(), website.clone())]);
-    assert_eq!((report.made, report.released), (0, 1));
+    assert_eq!((report.made.len(), report.released), (0, 1));
     assert_eq!(phone.rows[&row].shown.entries, vec![website]);
     assert_eq!(graph.roots().len(), 4, "no entity made");
 
@@ -516,7 +580,7 @@ fn a_contact_edited_down_to_nothing_is_no_contact() -> Result<()> {
     phone.edit(&row, |c| c.entries.clear());
     let report = sync(&graph, &mut phone);
 
-    assert_eq!((report.released, report.made, report.put), (1, 0, 0));
+    assert_eq!((report.released, report.made.len(), report.put), (1, 0, 0));
     assert!(report.changed);
     assert!(phone.rows.is_empty());
     assert_eq!(properties(&graph, jane), "type:: person");
@@ -558,7 +622,11 @@ fn an_edit_to_a_contact_deleted_in_the_graph_makes_it_again() -> Result<()> {
         c.entries.push(entry(F::Email, None, "j@x.example"));
     });
     let report = sync(&graph, &mut phone);
-    assert_eq!(report.made, 1, "a new entity, not the one that was edited");
+    assert_eq!(
+        report.made.len(),
+        1,
+        "a new entity, not the one that was edited"
+    );
     let now = current(&graph);
     assert_eq!(now.len(), 1);
     assert_eq!(now[0].entries.len(), 2);
@@ -604,6 +672,206 @@ fn what_is_left_of_a_released_contact_is_never_taken_in() -> Result<()> {
     Ok(())
 }
 
+fn arrive(name: &str, entries: Vec<Entry>) -> Contact {
+    Contact {
+        id: String::new(),
+        name: name.to_owned(),
+        entries,
+    }
+}
+
+fn mobile(value: &str) -> Entry {
+    entry(F::Phone, Some("mobile"), value)
+}
+
+#[test]
+fn a_contact_for_someone_with_a_page_adds_to_it() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane Doe", "alias:: Janey Doe\ntype:: person")?;
+    for name in ["jane doe", "Janey Doe"] {
+        let mut phone = Phone::default();
+        phone.create(arrive(name, vec![mobile("111")]));
+        let report = sync(&graph, &mut phone);
+        assert_eq!(
+            (report.matched, report.made.len()),
+            (vec![name.to_owned()], 0)
+        );
+        assert_eq!(phone.rows.len(), 1);
+    }
+    assert_eq!(current(&graph).len(), 1);
+    assert_eq!(
+        properties(&graph, jane),
+        "alias:: Janey Doe\ntype:: person\nmobile:: 111",
+        "and the second time adds nothing"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_contact_for_someone_who_is_one_already_leaves_one_row() -> Result<()> {
+    let graph = graph()?;
+    person(&graph, "Jane", "mobile:: 111 222")?;
+    let mut phone = Phone::default();
+    sync(&graph, &mut phone);
+    let website = entry(F::Website, None, "https://jane.example");
+    phone.create(arrive("Jane", vec![mobile("111 222"), website.clone()]));
+    let old = phone.row_of("Jane");
+    let report = sync(&graph, &mut phone);
+    assert_eq!((report.matched.len(), report.merged), (1, 1));
+    assert_eq!(phone.rows.len(), 1, "{phone:?} was {old}");
+    let row = phone.rows.values().next().unwrap();
+    assert!(row.shown.entries.contains(&website), "{row:?}");
+    assert_eq!(current(&graph)[0].entries.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_name_that_may_not_be_the_page_waits_for_the_user() -> Result<()> {
+    let graph = graph()?;
+    person(&graph, "Acme", "type:: company")?;
+    person(&graph, "Sam Hill", "type:: person")?;
+    person(&graph, "Sam Hill", "type:: hill")?;
+    person(&graph, "Big Widgets", "type:: company")?;
+    let before = graph.roots().len();
+    let mut phone = Phone::default();
+    let organisation = entry(F::Organisation, None, "Big Widgets");
+    let rows = [
+        phone.create(arrive("Acme", vec![mobile("1")])),
+        phone.create(arrive("Sam Hill", vec![mobile("2")])),
+        phone.create(arrive("Big Widgets", vec![mobile("3"), organisation])),
+    ];
+    let report = sync(&graph, &mut phone);
+
+    assert_eq!(report.held.len(), 3, "{report:?}");
+    assert!(!report.changed);
+    assert_eq!(graph.roots().len(), before);
+    assert!(
+        rows.iter()
+            .all(|r| phone.rows[r].mark == Mark::Waiting && !phone.rows[r].dirty)
+    );
+    phone.log.clear();
+    assert_eq!(sync(&graph, &mut phone), Report::default());
+    assert_eq!(phone.log, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn the_user_says_what_a_waiting_contact_is() -> Result<()> {
+    let graph = graph()?;
+    let acme = person(&graph, "Acme", "type:: company")?;
+    let mut phone = Phone::default();
+    let first = phone.create(arrive("Acme", vec![mobile("1")]));
+    sync(&graph, &mut phone);
+
+    let report = choose(&graph, &mut phone, &first, Choice::Into(acme)).unwrap();
+    assert_eq!(report.matched, vec!["Acme".to_owned()]);
+    assert_eq!(properties(&graph, acme), "type:: company\nmobile:: 1");
+
+    let second = phone.create(arrive("Acme", vec![mobile("2")]));
+    sync(&graph, &mut phone);
+    assert_eq!(phone.rows[&second].mark, Mark::Waiting);
+    let report = choose(&graph, &mut phone, &second, Choice::New).unwrap();
+    assert_eq!(report.made, vec!["Acme".to_owned()]);
+    assert_eq!(current(&graph).len(), 2);
+
+    assert_eq!(
+        choose(&graph, &mut phone, &second, Choice::New).unwrap(),
+        Report::default(),
+        "it waits no longer"
+    );
+    Ok(())
+}
+
+#[test]
+fn of_two_rows_for_one_page_the_one_just_arrived_is_kept() -> Result<()> {
+    let graph = graph()?;
+    let mut phone = Phone::default();
+    let first = phone.create(arrive("Jane Doe", vec![mobile("111")]));
+    sync(&graph, &mut phone);
+    // An edit to the old row doesn't make it the new one.
+    phone.edit(&first, |c| c.entries.push(mobile("222")));
+    let second = phone.create(arrive("Jane Doe", vec![mobile("111")]));
+    let report = sync(&graph, &mut phone);
+    assert_eq!(report.merged, 1);
+    assert_eq!(phone.rows.keys().collect::<Vec<_>>(), [&second]);
+    Ok(())
+}
+
+#[test]
+fn a_shared_number_is_one_however_it_is_spaced() -> Result<()> {
+    let graph = graph()?;
+    person(&graph, "Sam", "mobile:: 07700 900123")?;
+    let mut phone = Phone::default();
+    phone.create(arrive("Sam", vec![mobile("07700-900123")]));
+    let report = sync(&graph, &mut phone);
+    assert_eq!((report.matched.len(), report.held.len()), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn someone_elses_company_is_not_their_name() -> Result<()> {
+    let graph = graph()?;
+    person(&graph, "Jane Doe", "type:: person")?;
+    let mut phone = Phone::default();
+    let organisation = entry(F::Organisation, None, "Acme");
+    phone.create(arrive("Jane Doe", vec![organisation]));
+    let report = sync(&graph, &mut phone);
+    assert_eq!((report.matched.len(), report.held.len()), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn an_arrival_the_page_has_under_another_label_adds_nothing() -> Result<()> {
+    let graph = graph()?;
+    let jane = person(&graph, "Jane Doe", "mobile:: 111")?;
+    let mut phone = Phone::default();
+    // Nor under a label the graph has nowhere for.
+    for label in [None, Some("car")] {
+        phone.create(arrive("Jane Doe", vec![entry(F::Phone, label, "111")]));
+        sync(&graph, &mut phone);
+        assert_eq!(properties(&graph, jane), "mobile:: 111");
+    }
+    // One the graph has a property for is another entry.
+    let office = person(&graph, "Sam Hill", "phone:: 111")?;
+    phone.create(arrive("Sam Hill", vec![mobile("111")]));
+    sync(&graph, &mut phone);
+    assert_eq!(properties(&graph, office), "phone:: 111\nmobile:: 111");
+    Ok(())
+}
+
+#[test]
+fn a_refused_put_makes_no_second_page() -> Result<()> {
+    for name in ["Dee", "Dee Smith"] {
+        let graph = graph()?;
+        let mut phone = Phone::default();
+        phone.create(arrive(name, vec![mobile("444")]));
+        phone.failing = 1;
+        assert!(reconcile(&graph, &mut phone).is_err());
+        let pages = graph.roots().len();
+
+        sync(&graph, &mut phone);
+        assert_eq!(graph.roots().len(), pages);
+        assert_eq!(current(&graph)[0].entries.len(), 1);
+        assert_eq!(sync(&graph, &mut phone), Report::default());
+    }
+    Ok(())
+}
+
+#[test]
+fn two_of_one_name_arriving_together_make_one_page() -> Result<()> {
+    for (name, held) in [("Dee", 1), ("Dee Smith", 0)] {
+        let graph = graph()?;
+        let mut phone = Phone::default();
+        phone.create(arrive(name, vec![mobile("1")]));
+        phone.create(arrive(name, vec![mobile("2")]));
+        let report = sync(&graph, &mut phone);
+        assert_eq!((report.made.len(), report.held.len()), (1, held));
+        assert_eq!(current(&graph).len(), 1);
+        assert_eq!(phone.rows.len(), 1 + held);
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 enum Op {
     /// Something happens to the graph's `n`th entity.
@@ -618,7 +886,19 @@ enum Op {
     PhoneCreate(String, String),
     /// An entry of any field and label, the graph's or not.
     PhoneAddAny(usize, Entry),
+    /// The next write of a row fails.
+    Refuse,
     Sync,
+}
+
+/// A name for a contact made on the phone: often one a page has.
+fn name() -> impl Strategy<Value = String> {
+    prop_oneof![
+        Just("Ann".to_owned()),
+        Just("Ben Bo".to_owned()),
+        Just("Dee".to_owned()),
+        "[a-z]{1,4}( [a-z]{1,4})?",
+    ]
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -631,7 +911,8 @@ fn op() -> impl Strategy<Value = Op> {
         (0..4usize).prop_map(Op::PhoneRemoveFirst),
         (0..4usize, value.clone()).prop_map(|(i, v)| Op::PhoneRename(i, v)),
         (0..4usize).prop_map(Op::PhoneDelete),
-        (value.clone(), value).prop_map(|(n, v)| Op::PhoneCreate(n, v)),
+        (name(), value).prop_map(|(n, v)| Op::PhoneCreate(n, v)),
+        Just(Op::Refuse),
         ((0..4usize), arriving()).prop_map(|(i, e)| Op::PhoneAddAny(i, e)),
         Just(Op::Sync),
     ]
@@ -715,17 +996,27 @@ proptest! {
                         phone.edit(row, |c| c.entries.push(e));
                     }
                 }
-                Op::Sync => { sync(&graph, &mut phone); }
+                Op::Refuse => phone.failing = 1,
+                Op::Sync => drop(reconcile(&graph, &mut phone)),
             }
             people.retain(|&id| graph.contains(id));
         }
 
+        phone.failing = 0;
         sync(&graph, &mut phone);
-        prop_assert!(phone.rows.values().all(|r| !r.deleted && (r.released || !r.dirty)));
+        prop_assert!(phone.rows.values().all(|r| !r.deleted && (r.mark == Mark::Released || !r.dirty)));
+        let mut ids: Vec<_> = phone.rows.values().map(|r| &r.held.id).filter(|id| !id.is_empty()).collect();
+        let rows = ids.len();
+        ids.sort();
+        ids.dedup();
+        prop_assert_eq!(ids.len(), rows, "one row for an entity");
         for row in phone.rows.values().filter(|r| !r.held.id.is_empty()) {
             for e in &row.held.entries {
+                let count = |entries: &[Entry]| {
+                    entries.iter().filter(|s| s.field == e.field && s.value == e.value).count()
+                };
                 prop_assert!(
-                    row.shown.entries.iter().any(|s| s.field == e.field && s.value == e.value),
+                    count(&row.shown.entries) >= count(&row.held.entries),
                     "{e:?} isn't shown: {row:?}"
                 );
             }

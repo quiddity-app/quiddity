@@ -15,7 +15,7 @@ use std::marker::PhantomData;
 #[cfg(any(target_os = "android", test))]
 use std::time::Duration;
 
-use quiddity_contacts::{Contact, Edited, Held, Store};
+use quiddity_contacts::{Contact, Edited, Held, Store, Waiting};
 use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
@@ -175,6 +175,24 @@ impl<R: Runtime> Store for Phone<'_, R> {
         Ok(())
     }
 
+    fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
+        Ok(self.0.call::<Rows<Waiting>>("waiting", ())?.rows)
+    }
+
+    fn hold(&mut self, row: &str) -> Result<(), Error> {
+        self.0
+            .call::<serde_json::Value>("hold", serde_json::json!({ "row": row }))?;
+        Ok(())
+    }
+
+    fn merge(&mut self, from: &str, into: &str) -> Result<(), Error> {
+        self.0.call::<serde_json::Value>(
+            "merge",
+            serde_json::json!({ "from": from, "into": into }),
+        )?;
+        Ok(())
+    }
+
     fn release(&mut self, row: &str) -> Result<(), Error> {
         self.0
             .call::<serde_json::Value>("release", serde_json::json!({ "row": row }))?;
@@ -201,6 +219,18 @@ impl<R: Runtime> Store for Phone<'_, R> {
     }
 
     fn put(&mut self, _: Option<&str>, _: &Contact) -> Result<(), Error> {
+        Err(Error::Unavailable)
+    }
+
+    fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
+        Err(Error::Unavailable)
+    }
+
+    fn hold(&mut self, _: &str) -> Result<(), Error> {
+        Err(Error::Unavailable)
+    }
+
+    fn merge(&mut self, _: &str, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 

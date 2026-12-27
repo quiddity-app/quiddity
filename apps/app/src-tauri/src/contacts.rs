@@ -401,7 +401,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
-    use quiddity_contacts::{Contact, Edited, Entry, Held};
+    use quiddity_contacts::{Contact, Edited, Entry, Held, Waiting};
     use quiddity_core::contact::ContactField;
     use quiddity_core::syntax::Value;
     use quiddity_core::{Graph, Index};
@@ -516,6 +516,18 @@ mod tests {
             on.rows.retain(|c| c.id != contact.id);
             on.rows.push(contact.clone());
             Ok(())
+        }
+
+        fn waiting(&mut self) -> Result<Vec<Waiting>, Infallible> {
+            Ok(Vec::new())
+        }
+
+        fn hold(&mut self, _: &str) -> Result<(), Infallible> {
+            Ok(())
+        }
+
+        fn merge(&mut self, from: &str, _: &str) -> Result<(), Infallible> {
+            self.remove(from)
         }
 
         fn release(&mut self, row: &str) -> Result<(), Infallible> {

@@ -99,6 +99,30 @@ class ContactsPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun waiting(invoke: Invoke) = rows(invoke) { book.waiting() }
+
+    @Command
+    fun hold(invoke: Invoke) {
+        try {
+            book.hold(invoke.getArgs().getString("row"))
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "couldn't hold the contact", e)
+        }
+    }
+
+    @Command
+    fun merge(invoke: Invoke) {
+        try {
+            val args = invoke.getArgs()
+            book.merge(args.getString("from"), args.getString("into"))
+            invoke.resolve(JSObject())
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "couldn't merge the contacts", e)
+        }
+    }
+
+    @Command
     fun release(invoke: Invoke) {
         try {
             book.release(invoke.getArgs().getString("row"))

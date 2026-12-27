@@ -7,11 +7,12 @@
 //! there. [`reconcile`] takes the edits into the graph, then makes the store
 //! match the graph.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use quiddity_core::{BlockId, Graph, Index};
 use serde::{Deserialize, Serialize};
 
+use crate::matching::{Match, find};
 use crate::model::{Contact, Entry, contact_of, contacts};
 use crate::write::{apply, forget};
 
@@ -29,6 +30,24 @@ pub struct Edited {
     pub contact: Contact,
     /// Deleted in the store.
     pub deleted: bool,
+}
+
+/// A row made in the store that is waiting for the user to say which page it
+/// is of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub row: String,
+    /// The contact as it is in the store.
+    pub contact: Contact,
+}
+
+/// What the user says a waiting contact is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// A page of its own, whatever else has its name.
+    New,
+    /// This page.
+    Into(BlockId),
 }
 
 /// A row of the store, as it was handed over.
@@ -58,6 +77,17 @@ pub trait Store {
     /// edited since [`Store::edited`] was asked.
     fn held(&mut self) -> Result<Vec<Held>, Self::Error>;
 
+    /// The rows that are waiting. A row that is edited is no longer one of
+    /// them: it is among the edited.
+    fn waiting(&mut self) -> Result<Vec<Waiting>, Self::Error>;
+
+    /// Leaves a row as it is, waiting, and no longer edited.
+    fn hold(&mut self, row: &str) -> Result<(), Self::Error>;
+
+    /// Moves what only the row `from` has on to the row `into`, which is of
+    /// the same contact, and removes `from`.
+    fn merge(&mut self, from: &str, into: &str) -> Result<(), Self::Error>;
+
     /// Makes a row, or replaces what `row` was handed over as with `contact`:
     /// the row is no longer edited, and `contact` is what it was handed over
     /// as. Whatever else is on the row stays.
@@ -86,8 +116,14 @@ pub struct Report {
     /// Whether the graph was changed, which is for the caller to save and
     /// send on.
     pub changed: bool,
-    /// Entities made from contacts made in the store.
-    pub made: usize,
+    /// Entities made from contacts made in the store, by name.
+    pub made: Vec<String>,
+    /// Contacts made in the store that were of a page there already, by name.
+    pub matched: Vec<String>,
+    /// Contacts made in the store that are now waiting, by name.
+    pub held: Vec<String>,
+    /// Rows merged into another of the same contact.
+    pub merged: usize,
     /// Rows put, because they were new or the graph's contact differed.
     pub put: usize,
     /// Rows deleted in the store and so removed from it.
@@ -108,23 +144,80 @@ pub struct Report {
 pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error<S::Error>> {
     let mut report = Report::default();
     let edits = store.edited().map_err(Error::Store)?;
-    if !edits.is_empty() {
-        let index = Index::build(graph)?;
-        for edit in edits {
-            take(graph, &index, store, edit, &mut report)?;
+    // The rows that arrived this time, which have all the user gave them.
+    let mut arrived = HashSet::new();
+    let mut index = Index::build(graph)?;
+    for edit in edits {
+        if edit.id.is_none() && !edit.deleted {
+            arrived.insert(edit.row.clone());
+        }
+        take(graph, &mut index, store, edit, &mut report)?;
+    }
+    hand_over(&index, store, &arrived, &mut report)?;
+    Ok(report)
+}
+
+/// Makes a waiting row what the user says it is, and then makes the store have
+/// exactly the graph's contacts. A row that isn't waiting any longer is left
+/// for [`reconcile`].
+pub fn choose<S: Store>(
+    graph: &Graph,
+    store: &mut S,
+    row: &str,
+    choice: Choice,
+) -> Result<Report, Error<S::Error>> {
+    let mut report = Report::default();
+    let waiting = store.waiting().map_err(Error::Store)?;
+    let Some(waiting) = waiting.into_iter().find(|w| w.row == row) else {
+        return Ok(report);
+    };
+    let mut index = Index::build(graph)?;
+    let edit = Edited {
+        row: waiting.row.clone(),
+        id: None,
+        base: None,
+        contact: waiting.contact,
+        deleted: false,
+    };
+    let to = match choice {
+        Choice::New => Match::New,
+        Choice::Into(id) => Match::Into(id),
+    };
+    put_into(graph, &mut index, store, edit, to, &mut report)?;
+    let arrived = HashSet::from([waiting.row]);
+    hand_over(&index, store, &arrived, &mut report)?;
+    Ok(report)
+}
+
+/// Makes the store have exactly the graph's contacts, one row for each.
+fn hand_over<S: Store>(
+    index: &Index,
+    store: &mut S,
+    arrived: &HashSet<String>,
+    report: &mut Report,
+) -> Result<(), Error<S::Error>> {
+    let wanted = contacts(index);
+    let mut rows: HashMap<String, Vec<Held>> = HashMap::new();
+    for h in store.held().map_err(Error::Store)? {
+        if !h.contact.id.is_empty() {
+            rows.entry(h.contact.id.clone()).or_default().push(h);
         }
     }
+    let mut held = HashMap::new();
+    for (id, mut of_one) in rows {
+        // One just arrived is kept, as it has the most that is nowhere else.
+        of_one.sort_by_key(|h| (!arrived.contains(&h.row), h.row.clone()));
+        let mut of_one = of_one.into_iter();
+        let Some(keep) = of_one.next() else { continue };
+        for surplus in of_one {
+            store.merge(&surplus.row, &keep.row).map_err(Error::Store)?;
+            report.merged += 1;
+        }
+        held.insert(id, keep);
+    }
 
-    let index = Index::build(graph)?;
-    let wanted = contacts(&index);
-    let held: HashMap<String, Held> = store
-        .held()
-        .map_err(Error::Store)?
-        .into_iter()
-        .filter(|h| !h.contact.id.is_empty())
-        .map(|h| (h.contact.id.clone(), h))
-        .collect();
-
+    // Merging changes the row merged into, so it is put even if it says what
+    // is wanted already.
     for contact in &wanted {
         match held.get(&contact.id) {
             Some(h) if h.contact == *contact => {}
@@ -138,44 +231,78 @@ pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error
             }
         }
     }
-    let kept: std::collections::HashSet<_> = wanted.iter().map(|c| c.id.as_str()).collect();
+    let kept: HashSet<_> = wanted.iter().map(|c| c.id.as_str()).collect();
     for (id, h) in &held {
         if !kept.contains(id.as_str()) {
             store.release(&h.row).map_err(Error::Store)?;
             report.released += 1;
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 /// One edit in the store, made to the graph. The row it came from is put or
 /// removed after, by the pass over the whole store, unless it has no entity
-/// yet to be found by.
+/// yet to be found by. `index` is of the graph, and is kept so.
 fn take<S: Store>(
     graph: &Graph,
-    index: &Index,
+    index: &mut Index,
     store: &mut S,
     edit: Edited,
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
     let id: Option<BlockId> = edit.id.as_deref().and_then(|id| id.parse().ok());
     if edit.deleted {
-        if let Some(id) = id {
-            report.changed |= forget(graph, index, id)?;
+        if let Some(id) = id
+            && forget(graph, index, id)?
+        {
+            report.changed = true;
+            *index = Index::build(graph)?;
         }
         store.remove(&edit.row).map_err(Error::Store)?;
         report.removed += 1;
         return Ok(());
     }
+    // A row with no entity was made in the store, and may be of a page that is
+    // there already: one of an earlier try, if this one is a second.
+    let to = match id {
+        Some(id) => Match::Into(id),
+        None => find(index, &edit.contact),
+    };
+    put_into(graph, index, store, edit, to, report)
+}
 
-    let applied = apply(graph, index, id, edit.base.as_ref(), &edit.contact)?;
+/// Makes an edit to the page it is of, and puts the row as the graph then has
+/// it.
+fn put_into<S: Store>(
+    graph: &Graph,
+    index: &mut Index,
+    store: &mut S,
+    edit: Edited,
+    to: Match,
+    report: &mut Report,
+) -> Result<(), Error<S::Error>> {
+    let name = edit.contact.name.clone();
+    let into = match to {
+        Match::Into(id) => Some(id),
+        Match::New => None,
+        Match::Unsure(_) => {
+            store.hold(&edit.row).map_err(Error::Store)?;
+            report.held.push(name);
+            return Ok(());
+        }
+    };
+    let applied = apply(graph, index, into, edit.base.as_ref(), &edit.contact)?;
     report.changed |= applied.changed;
     report.dropped.extend(
         applied
             .dropped
             .into_iter()
-            .map(|entry| (edit.contact.name.clone(), entry)),
+            .map(|entry| (name.clone(), entry)),
     );
+    if applied.changed {
+        *index = Index::build(graph)?;
+    }
     let Some(entity) = applied.id else {
         // Nothing to make an entity of. What is on the row stays there.
         store.release(&edit.row).map_err(Error::Store)?;
@@ -184,11 +311,12 @@ fn take<S: Store>(
     };
     // The entity is the row's now, however it got here: put it as what the
     // graph says it is, which also clears what was edited.
-    if Some(entity) != id {
-        report.made += 1;
+    if edit.id.is_none() && into.is_some() {
+        report.matched.push(name);
+    } else if Some(entity) != into {
+        report.made.push(name);
     }
-    let fresh = Index::build(graph)?;
-    if let Some(contact) = contact_of(&fresh, entity) {
+    if let Some(contact) = contact_of(index, entity) {
         store.put(Some(&edit.row), &contact).map_err(Error::Store)?;
         report.put += 1;
     } else {

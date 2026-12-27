@@ -39,7 +39,8 @@ class SystemContacts : ContentProvider() {
         db.execSQL(
             "CREATE TABLE data (_id INTEGER PRIMARY KEY AUTOINCREMENT, raw_contact_id INTEGER NOT NULL, " +
                 "mimetype TEXT NOT NULL, data1 TEXT, data2 TEXT, data3 TEXT, data4 TEXT, data5 TEXT, " +
-                "data6 TEXT, data7 TEXT, data8 TEXT, data9 TEXT, data10 TEXT, data15 BLOB)",
+                "data6 TEXT, data7 TEXT, data8 TEXT, data9 TEXT, data10 TEXT, data11 TEXT, data12 TEXT, " +
+                "data13 TEXT, data14 TEXT, data15 BLOB)",
         )
         db.execSQL(
             "CREATE TABLE settings (account_name TEXT, account_type TEXT, ungrouped_visible INTEGER, " +

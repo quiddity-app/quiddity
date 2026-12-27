@@ -14,6 +14,7 @@ import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.CommonDataKinds.Photo
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import android.provider.ContactsContract.CommonDataKinds.Website
@@ -119,6 +120,120 @@ class PhoneBook(private val context: Context) {
     }
 
     /**
+     * The contacts made on the phone that are waiting for the user to say which
+     * page they are. One edited since is among [edited] and not these.
+     */
+    fun waiting(): JSONArray {
+        val rows = JSONArray()
+        rawContacts("${RawContacts.SYNC2}='$WAITING' AND ${RawContacts.DIRTY}=0 AND ${RawContacts.DELETED}=0") { raw ->
+            rows.put(
+                JSONObject()
+                    .put("row", raw.row.toString())
+                    .put("contact", readContact(raw.row.id, raw.sourceId)),
+            )
+        }
+        return rows
+    }
+
+    /** Leaves a contact as it is, waiting, and no longer edited. */
+    fun hold(row: String) {
+        val read = Row.parse(row)
+        val held = ContentProviderOperation.newUpdate(asSyncAdapter(RawContacts.CONTENT_URI))
+            .withSelection("${RawContacts._ID}=?", arrayOf(read.id.toString()))
+            .withValue(RawContacts.SYNC2, WAITING)
+            .withValue(RawContacts.DIRTY, 0)
+            .build()
+        resolver.applyBatch(ContactsContract.AUTHORITY, arrayListOf(unchanged(read), held))
+    }
+
+    /**
+     * Moves what only the contact in `from` has on to the one in `into`, which
+     * is the same entity's, and deletes `from`. What `from` was handed over is
+     * the graph's, and `into` is given that.
+     */
+    fun merge(from: String, into: String) {
+        val source = Row.parse(from)
+        val target = Row.parse(into)
+        val handed = items(handedOver(source.id))
+        val rows = data(target.id)
+        val has = items(readContact(target.id, null))
+        val ops = arrayListOf(unchanged(source), unchanged(target))
+        for (values in copies(source.id)) {
+            val mimeType = values.getAsString(Data.MIMETYPE)
+            val datum = data(source.id).first { it.id == values.getAsLong(Data._ID) }
+            val item = item(datum)
+            val wanted = when {
+                // One name and one photo: those of the contact kept win.
+                mimeType == StructuredName.CONTENT_ITEM_TYPE || mimeType == Photo.CONTENT_ITEM_TYPE ->
+                    rows.none { it.mimeType == mimeType }
+                item != null -> handed.none { it.sameValue(item) } && has.none { it.sameValue(item) }
+                else -> rows.none {
+                    it.mimeType == mimeType && it.data1 == datum.data1 && it.data4 == datum.data4
+                }
+            }
+            // The same job, but the one going says more of it: its department, say.
+            val same = rows.firstOrNull {
+                mimeType == Organization.CONTENT_ITEM_TYPE && it.mimeType == mimeType &&
+                    it.data1 == datum.data1 && it.data4 == datum.data4
+            }
+            if (same != null && datum.more && !same.more) {
+                val extra = ContentValues()
+                (5..10).map { "data$it" }.forEach { extra.put(it, values.getAsString(it)) }
+                ops.add(
+                    ContentProviderOperation.newUpdate(asSyncAdapter(Data.CONTENT_URI))
+                        .withSelection("${Data._ID}=?", arrayOf(same.id.toString()))
+                        .withValues(extra)
+                        .build(),
+                )
+            }
+            if (!wanted) continue
+            values.remove(Data._ID)
+            ops.add(
+                ContentProviderOperation.newInsert(asSyncAdapter(Data.CONTENT_URI))
+                    .withValues(values)
+                    .withValue(Data.RAW_CONTACT_ID, target.id)
+                    .build(),
+            )
+        }
+        ops.add(
+            ContentProviderOperation.newDelete(asSyncAdapter(RawContacts.CONTENT_URI))
+                .withSelection("${RawContacts._ID}=?", arrayOf(source.id.toString()))
+                .build(),
+        )
+        resolver.applyBatch(ContactsContract.AUTHORITY, ops)
+    }
+
+    /** Each row of a contact's data, with every column it can be copied by. */
+    private fun copies(rawId: Long): List<ContentValues> {
+        val columns = arrayOf(Data._ID, Data.MIMETYPE) + (1..15).map { "data$it" }
+        val cursor = query(
+            Data.CONTENT_URI,
+            columns,
+            "${Data.RAW_CONTACT_ID}=?",
+            arrayOf(rawId.toString()),
+            "${Data._ID} ASC",
+        )
+        return cursor.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val values = ContentValues()
+                    columns.forEachIndexed { i, column ->
+                        // `data14` is the provider's own name for a photo's file.
+                        if (column != "data14" && !it.isNull(i)) {
+                            if (it.getType(i) == Cursor.FIELD_TYPE_BLOB) {
+                                values.put(column, it.getBlob(i))
+                            } else {
+                                values.put(column, it.getString(i))
+                            }
+                        }
+                    }
+                    add(values)
+                }
+            }
+        }
+    }
+
+    /**
      * Makes a contact, or replaces what the one in `row` was handed over as with
      * `contact`, and says it was handed over as that. Only what was handed over
      * is ever taken off a contact: a photo, a website the graph has nowhere for,
@@ -153,6 +268,7 @@ class PhoneBook(private val context: Context) {
                     .withSelection("${RawContacts._ID}=?", arrayOf(read.id.toString()))
                     .withValue(RawContacts.SOURCE_ID, sourceId)
                     .withValue(RawContacts.SYNC1, contact.toString())
+                    .withValue(RawContacts.SYNC2, null)
                     .withValue(RawContacts.DIRTY, 0)
                     .withValue(RawContacts.DELETED, 0)
                     .build(),
@@ -180,11 +296,12 @@ class PhoneBook(private val context: Context) {
             val update = ContentProviderOperation.newUpdate(asSyncAdapter(RawContacts.CONTENT_URI))
                 .withSelection("${RawContacts._ID}=?", arrayOf(read.id.toString()))
                 .withValue(RawContacts.SYNC1, null)
+                .withValue(RawContacts.SYNC2, if (handed != null) RELEASED else null)
                 .withValue(RawContacts.DIRTY, 0)
             // One that was a page's is no longer: deleting it takes nothing
             // off the page, and another graph never hears of it.
             if (handed != null) {
-                update.withValue(RawContacts.SOURCE_ID, null).withValue(RawContacts.SYNC2, RELEASED)
+                update.withValue(RawContacts.SOURCE_ID, null)
             }
             ops.add(update.build())
         } else {
@@ -641,6 +758,9 @@ class PhoneBook(private val context: Context) {
 
         /** `SYNC2` of what is left of a contact the graph had. */
         private const val RELEASED = "released"
+
+        /** `SYNC2` of a contact that is waiting for the user. */
+        private const val WAITING = "waiting"
 
         /** The kinds of row that are placed apart from the entries they make. */
         private val PLACED = arrayOf(
