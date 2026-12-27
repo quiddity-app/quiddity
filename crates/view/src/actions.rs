@@ -19,7 +19,7 @@ use crate::links::parse_link_key;
 use crate::query::{EntityRef, link_key, link_qualifiers};
 use crate::rank;
 use crate::search::{
-    HitProperty, MAX_OPTIONS, picked_keys, plain, properties_of, qualifier_options,
+    HitProperty, MAX_OPTIONS, picked_keys, plain, properties_of, qualifier_options, reaches,
 };
 use crate::{Result, View};
 
@@ -143,9 +143,8 @@ impl View {
                     // link reaches this entity and no other before offering
                     // it. None is offered where nothing tells the entities
                     // apart.
-                    match index.resolve(&made) {
-                        Resolution::Unique(found) if index.canonical(found) == id => {}
-                        _ => continue,
+                    if !reaches(&index, &made, id) {
+                        continue;
                     }
                     out.push(LinkChoice {
                         entity: entity.clone(),

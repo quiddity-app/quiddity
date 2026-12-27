@@ -457,6 +457,8 @@ mod tests {
         assert_eq!(log.entities[0].nodes, [log.nodes[0].node.clone()]);
         assert_eq!(log.events_total, log.events.len());
         assert_eq!(log.events[0].entities[0].title, "Page");
+        let at = log.events[0].at.as_deref().expect("a timed change");
+        assert!(at.parse::<jiff::Timestamp>().is_ok(), "{at}");
         assert!(log.nodes[0].device.is_none());
     }
 

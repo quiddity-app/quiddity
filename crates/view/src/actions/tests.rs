@@ -143,6 +143,43 @@ fn an_alias_shared_with_another_entity_needs_qualifiers() {
     );
 }
 
+/// A key every candidate shares tells nobody apart, so it is no part of any
+/// way of writing a link.
+#[test]
+fn a_key_that_rules_nobody_out_qualifies_nothing() {
+    let v = view_with(|g| {
+        // Three, so that there is room in a way for a second qualifier.
+        for born in ["1970", "1980", "1990"] {
+            g.create_entity("Jane", &[("type", text("person")), ("born", text(born))])
+                .unwrap();
+        }
+    });
+    let choices = v.link_choices("Jane").unwrap();
+    assert_eq!(
+        links(&choices),
+        [
+            ("Jane", "Jane#born(1970)"),
+            ("Jane", "Jane#born(1980)"),
+            ("Jane", "Jane#born(1990)")
+        ]
+    );
+}
+
+/// An alias that is a block reference isn't looked up as a link writes it, so
+/// the link written from it can go to another entity: it is not offered.
+#[test]
+fn a_link_that_goes_to_another_entity_is_not_offered() {
+    let v = view_with(|g| {
+        g.create_entity("Ann", &[("alias", Some(Value::BlockRef("Abc".into())))])
+            .unwrap();
+        // It has an alias too, so no property tells the two apart.
+        g.create_entity("((abc))", &[("alias", text("other"))])
+            .unwrap();
+    });
+    let choices = v.link_choices("Ann").unwrap();
+    assert_eq!(links(&choices), [("Ann", "Ann")]);
+}
+
 #[test]
 fn a_link_to_nowhere_offers_nothing() {
     let v = view_with(|g| {

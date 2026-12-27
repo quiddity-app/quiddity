@@ -1027,6 +1027,29 @@ mod tests {
         (key.to_owned(), value)
     }
 
+    /// A key is skipped whole, even a bracketed one that would not do as a
+    /// link: the parameter ends where the query parser would end it.
+    #[test]
+    fn a_bracketed_key_in_a_parameter_is_read_as_a_key() {
+        assert_eq!(
+            parse_meta_line("##k(#[[#a#(]])"),
+            Some(("k".to_owned(), Some("#[[#a#(]]".to_owned())))
+        );
+    }
+
+    /// A comma inside brackets is part of the value; one after they close
+    /// ends it.
+    #[test]
+    fn a_list_splits_after_brackets_close() {
+        assert_eq!(
+            props("k:: [(a, b), c]"),
+            [prop(
+                "k",
+                Some(Value::List(vec![text("(a, b)"), text("c")]))
+            )]
+        );
+    }
+
     /// A link's qualifier can hold `]]` and `::` in its value, and a bracketed
     /// key ends at the first `]]`, so a line that began with such a link was
     /// read as a key and a value, and the link was lost. The `block` fuzz
