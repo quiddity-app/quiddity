@@ -22,15 +22,17 @@ alias:: contact, ##contact
 		- an entry the copy gained is added, unless the entity has gained it too;
 		- an entry the copy lost is removed, and what the copy never saw is left alone;
 		- the name is changed only if the entity still has the name the copy started with, and the old name is kept as an [[alias]]. [[Renaming]]
-	- A new entry goes in the property for its field and label. Failing that, the one for its field with no label, then any for the field. With none, it is dropped and the caller is told. A property whose name can't be written as a line's key is never used.
+	- A new entry goes in the property for its field and label. Failing that, the one for its field with no label, then any for the field. With none, the graph doesn't take it, and the caller is told. A property whose name can't be written as a line's key is never used.
+	- A copy may keep a label the graph has nowhere for: the phone's `car` number goes in `mobile::` or `phone::`, say, and the two are still one entry, so it isn't written twice.
 	- A value is written as text, one `key:: value` line for each, quoted where it needs to be: an address with line breaks is one value.
 	- A removed value comes out of the line it is on, and a list that loses some of its items keeps the rest. A line left with nothing goes.
 	- A contact with no entity, or whose entity has gone but was edited, makes one: named as it is (or for its first value, if it has no name) with its entries in the properties that fill them. A contact with nothing to put in a property makes nothing.
 	- A contact deleted elsewhere removes its values and not the entity, so that deleting a contact never deletes a page. It is then no contact.
 - Keeping a copy in step
 	- A phone's contacts are somebody else's copy of these, and are kept as the graph's by reconciling, which is what runs when either side changes. The copy is a `Store`: it has a row for each contact, says which rows were edited, made or deleted since they were last put, and remembers each as it was handed over.
-	- First the edits go into the graph, each as above, from the copy as it was handed over. Then the copy is made to have exactly the graph's contacts: a contact it lacks is put, one it has differently is replaced, and one the graph no longer has is removed. A row that was edited is always put again, as the graph now has it, so that the phone shows what the graph made of the edit.
-	- A row made on the phone makes an entity, and from then on is that entity's. If there is nothing to make an entity of, because no property fills what was entered, the row is removed and what was lost is reported.
+	- First the edits go into the graph, each as above, from the copy as it was handed over. Then the copy is made to have exactly the graph's contacts: a contact it lacks is put, one it has differently is replaced, and one the graph no longer has is released. A row that was edited is always put again, as the graph now has it, so that the phone shows what the graph made of the edit.
+	- A row made on the phone makes an entity, and from then on is that entity's. If there is nothing to make an entity of, because no property fills what was entered, the row stays as it is and what the graph didn't take is reported.
+	- **Nothing is taken off a row that wasn't handed over to it.** A website no property fills, a label of the copy's own, a photo or a company's department stays with the copy. Releasing a row takes off what was handed over, and removes the row only if nothing else is on it. Deleting it on the phone still removes all of it.
 	- It converges: whatever was done on either side, a second reconcile finds nothing to do. That is the property the tests check, with edits and deletions on both sides in any order.
 - How it works
 	- [[quiddity-contacts]] reads contacts from the index and applies an edit, as plain data that serialises.

@@ -40,6 +40,10 @@ pub struct Held {
 
 /// Somebody's copy of the contacts.
 ///
+/// Its user can give a row more than the graph can say: a kind of data no
+/// property fills, or one Quiddity has no notion of. That is theirs, and a
+/// store never takes off a row what it didn't hand over to it.
+///
 /// Its user can edit it while it is being reconciled. A row is named as it was
 /// read, and a store whose rows can change meanwhile fails a write to one that
 /// has, rather than lose an edit that nothing has read. The next [`reconcile`]
@@ -54,11 +58,17 @@ pub trait Store {
     /// edited since [`Store::edited`] was asked.
     fn held(&mut self) -> Result<Vec<Held>, Self::Error>;
 
-    /// Makes a row, or replaces `row`, with `contact`: the row is no longer
-    /// edited, and `contact` is what it was handed over as.
+    /// Makes a row, or replaces what `row` was handed over as with `contact`:
+    /// the row is no longer edited, and `contact` is what it was handed over
+    /// as. Whatever else is on the row stays.
     fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Self::Error>;
 
-    /// Removes a row.
+    /// Takes off a row what it was handed over as, when the graph has no
+    /// contact for it. A row with anything else on it stays, no longer edited
+    /// and handed over as nothing, and one with nothing else is removed.
+    fn release(&mut self, row: &str) -> Result<(), Self::Error>;
+
+    /// Removes a row, and all that is on it: it was deleted in the store.
     fn remove(&mut self, row: &str) -> Result<(), Self::Error>;
 }
 
@@ -80,11 +90,12 @@ pub struct Report {
     pub made: usize,
     /// Rows put, because they were new or the graph's contact differed.
     pub put: usize,
-    /// Rows removed, because the contact was deleted in the store or isn't
-    /// one any longer.
+    /// Rows deleted in the store and so removed from it.
     pub removed: usize,
-    /// Entries that were in the store and are not in the graph, because no
-    /// property fills their field, with the name of the contact.
+    /// Rows released, because the graph has no contact for them.
+    pub released: usize,
+    /// Entries that are in the store and not in the graph, because no property
+    /// fills their field, with the name of the contact. The store keeps them.
     pub dropped: Vec<(String, Entry)>,
 }
 
@@ -130,8 +141,8 @@ pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error
     let kept: std::collections::HashSet<_> = wanted.iter().map(|c| c.id.as_str()).collect();
     for (id, h) in &held {
         if !kept.contains(id.as_str()) {
-            store.remove(&h.row).map_err(Error::Store)?;
-            report.removed += 1;
+            store.release(&h.row).map_err(Error::Store)?;
+            report.released += 1;
         }
     }
     Ok(report)
@@ -166,9 +177,9 @@ fn take<S: Store>(
             .map(|entry| (edit.contact.name.clone(), entry)),
     );
     let Some(entity) = applied.id else {
-        // Nothing to make an entity of: the row can't be kept.
-        store.remove(&edit.row).map_err(Error::Store)?;
-        report.removed += 1;
+        // Nothing to make an entity of. What is on the row stays there.
+        store.release(&edit.row).map_err(Error::Store)?;
+        report.released += 1;
         return Ok(());
     };
     // The entity is the row's now, however it got here: put it as what the
@@ -182,8 +193,8 @@ fn take<S: Store>(
         report.put += 1;
     } else {
         // Edited down to nothing: it is no contact any longer.
-        store.remove(&edit.row).map_err(Error::Store)?;
-        report.removed += 1;
+        store.release(&edit.row).map_err(Error::Store)?;
+        report.released += 1;
     }
     Ok(())
 }

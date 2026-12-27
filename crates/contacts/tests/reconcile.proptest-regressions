@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc bd0a411df1859abd55edca03170a2c749b7f8fcee29438b4d358213f4f460025 # shrinks to ops = [PhoneCreate("0", "a"), PhoneDelete(1), Sync, GraphAdd(0, "a")]
+cc e5ac26e69b9a9ac8f82e28050f8a23008759538321c630ec31500292a14609a6 # shrinks to entries = [Entry { field: Phone, label: Some("car"), value: "b" }], later = Entry { field: Phone, label: None, value: "b" }
