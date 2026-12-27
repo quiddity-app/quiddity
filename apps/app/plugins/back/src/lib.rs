@@ -19,3 +19,17 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         })
         .build()
 }
+
+#[cfg(test)]
+mod tests {
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    // Tauri refuses to build an app whose plugin fails to start.
+    #[test]
+    fn starts_where_there_is_no_activity_to_watch() {
+        let app = mock_builder()
+            .plugin(super::init())
+            .build(mock_context(noop_assets()));
+        assert!(app.is_ok(), "{:?}", app.err());
+    }
+}

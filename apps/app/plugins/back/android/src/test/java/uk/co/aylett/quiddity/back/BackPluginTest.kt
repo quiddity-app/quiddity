@@ -6,6 +6,7 @@ import androidx.appcompat.app.AppCompatActivity
 import app.tauri.plugin.PluginManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,9 +40,13 @@ class BackPluginTest {
 
     @Test
     fun anActivityMadeAgainHearsTheBackGesture() {
-        BackPlugin(open<Page>())
+        val controller = Robolectric.buildActivity(Page::class.java).setup()
+        val first = controller.get()
+        BackPlugin(first)
 
-        val again = open<Page>()
+        // What Android does for a change of font size, and in the same process.
+        val again = controller.recreate().get()
+        assertNotSame(first, again)
         assertFalse("nothing to go back to yet", again.onBackPressedDispatcher.hasEnabledCallbacks())
         val webView = webView(again)
         assertTrue(again.onBackPressedDispatcher.hasEnabledCallbacks())
