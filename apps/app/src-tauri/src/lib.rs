@@ -490,6 +490,34 @@ async fn contacts_choose(
     contacts.choose(&session, graph, row, page).await
 }
 
+/// Takes every waiting contact that there is no doubt about.
+#[tauri::command]
+async fn contacts_accept(
+    graph: String,
+    shown: Vec<(String, Option<String>)>,
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+) -> Result<contacts::View, Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    contacts.accept(&session, graph, shown).await
+}
+
+/// Says whether contacts made on the phone wait to be looked over.
+#[tauri::command]
+async fn contacts_review(
+    review: bool,
+    state: Shared<'_>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+) -> Result<contacts::View, Error> {
+    let session = state.lock().expect("session lock poisoned").clone();
+    let arrivals = if review {
+        quiddity_contacts::Arrivals::Review
+    } else {
+        quiddity_contacts::Arrivals::Take
+    };
+    contacts.review(&session, arrivals).await
+}
+
 /// Turns contacts off, which removes the account and its contacts from the
 /// phone. The graph they are of takes in what was edited there first, if it can.
 #[tauri::command]
@@ -1048,6 +1076,8 @@ pub fn run() {
             contacts_enable,
             contacts_disable,
             contacts_choose,
+            contacts_accept,
+            contacts_review,
             flushed,
             updates::check_for_update,
             updates::install_update,

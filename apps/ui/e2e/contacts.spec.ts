@@ -135,9 +135,26 @@ test('a contact that may be a page waits for the user to say', async ({
 
   await expect(waiting).toHaveCount(0);
   await expect(section).toContainText('Added to pages you had: 1');
+
+  await expect(
+    section.getByRole('listitem', { name: 'Sam Hill' }),
+  ).toContainText('a new page');
+  await section
+    .getByRole('button', { name: 'Add all that are clear: 1' })
+    .click();
+  await expect(section.getByRole('listitem', { name: 'Sam Hill' })).toHaveCount(
+    0,
+  );
+  await expect(section).toContainText('New pages: 1');
+  const review = section.getByRole('checkbox', { name: /Ask me before/ });
+  await expect(review).toBeChecked();
+  await review.click();
+  await expect(review).not.toBeChecked();
   expect(await page.evaluate(() => window.__quiddityRemote?.contacts)).toEqual([
     'enable:Quiddity',
     'choose:1:1:acme',
+    'accept:2:1',
+    'review:false',
   ]);
 });
 
@@ -147,7 +164,10 @@ test('a new page is listed as one, and arrivals are noticed', async ({
   await page.goto('/devices/?contacts=arrivals');
   const section = page.getByRole('region', { name: 'Contacts' });
   await section.getByRole('button', { name: 'Turn on' }).click();
-  await section.getByRole('button', { name: 'New page' }).click();
+  await section
+    .getByRole('listitem', { name: 'Acme' })
+    .getByRole('button', { name: 'New page' })
+    .click();
   await expect(section).toContainText('New pages: 1');
   await expect(section).not.toContainText('Added to pages you had');
 

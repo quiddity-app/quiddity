@@ -114,6 +114,15 @@ export interface Backend {
     row: string,
     page: string | null,
   ): Promise<ContactsStatus>;
+  /** Takes every waiting contact of `graph` there is no doubt about
+   * (`contacts`). */
+  contactsAccept?(
+    graph: string,
+    shown: [string, string | null][],
+  ): Promise<ContactsStatus>;
+  /** Says whether contacts made on the phone wait to be looked over
+   * (`contacts`). */
+  contactsReview?(review: boolean): Promise<ContactsStatus>;
   /** Keeps a file's bytes and returns their hash, in hex, which is what the
    * graph then refers to them by (`files`). */
   putBlob?(bytes: Uint8Array): Promise<string>;
@@ -575,15 +584,24 @@ export class Graph {
     }
   }
 
-  /** Says which page a waiting contact of `graph` is, or with null that it is
-   * a new one. Rejects with a message the user can read. */
-  async chooseContact(
+  /** Settles contacts of `graph` waiting on the user: says which page one is
+   * (or with null that it is a new one), takes all there is no doubt about, or
+   * says whether they are to wait. Rejects with a message the user can
+   * read. */
+  async settleContacts(
     graph: string,
-    row: string,
-    page: string | null,
+    settle:
+      | { accept: [string, string | null][] }
+      | { row: string; page: string | null }
+      | { review: boolean },
   ): Promise<ContactsStatus> {
     try {
-      return await this.backend.contactsChoose!(graph, row, page);
+      if ('accept' in settle) {
+        return await this.backend.contactsAccept!(graph, settle.accept);
+      }
+      return await ('row' in settle
+        ? this.backend.contactsChoose!(graph, settle.row, settle.page)
+        : this.backend.contactsReview!(settle.review));
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error), {
         cause: error,

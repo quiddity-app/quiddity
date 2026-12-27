@@ -2,6 +2,7 @@
 //! plugin for what is on the phone, and the device's settings for which graph
 //! it is of. Off Android the plugin says that there are no contacts.
 
+use quiddity_contacts::Arrivals;
 use tauri::{AppHandle, Wry};
 use tauri_plugin_quiddity_contacts::{ContactsExt as _, Phone as Rows, Status};
 
@@ -49,5 +50,15 @@ impl Phone for ThisPhone {
 
     fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
         self.settings.set_contacts_graph(name).map_err(failed)
+    }
+
+    fn arrivals(&self) -> Arrivals {
+        self.settings.contacts_arrivals()
+    }
+
+    fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+        self.settings
+            .set_contacts_arrivals(arrivals)
+            .map_err(failed)
     }
 }

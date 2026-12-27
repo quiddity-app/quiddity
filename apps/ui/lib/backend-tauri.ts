@@ -107,6 +107,12 @@ export const tauriBackend: Backend = {
       page,
     });
   },
+  async contactsAccept(graph, shown) {
+    return await invoke<ContactsStatus>('contacts_accept', { graph, shown });
+  },
+  async contactsReview(review) {
+    return await invoke<ContactsStatus>('contacts_review', { review });
+  },
   /** How this device stands with the others, and why, arrives as an object. */
   async subscribeStatus(onStatus) {
     const channel = new Channel<SyncDetails>();

@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc bd0a411df1859abd55edca03170a2c749b7f8fcee29438b4d358213f4f460025 # shrinks to ops = [PhoneCreate("0", "a"), PhoneDelete(1), Sync, GraphAdd(0, "a")]
 cc e5ac26e69b9a9ac8f82e28050f8a23008759538321c630ec31500292a14609a6 # shrinks to entries = [Entry { field: Phone, label: Some("car"), value: "b" }], later = Entry { field: Phone, label: None, value: "b" }
+cc 7d406786afbd725e1f80c05bb5e050e9a0c7b266101a3d40d6fa4ba7540e5220 # shrinks to ops = [PhoneDelete(1), GraphDelete(1), PhoneAdd(1, "a"), Accept]

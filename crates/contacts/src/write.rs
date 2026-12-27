@@ -247,6 +247,14 @@ fn create(graph: &Graph, index: &Index, desired: &Contact) -> Result<Applied> {
     })
 }
 
+/// Whether there is enough to `contact` to make a page of it.
+pub(crate) fn makes_a_page(index: &Index, contact: &Contact) -> bool {
+    !name_of(contact).is_empty()
+        && contact.entries.iter().any(|e| {
+            !e.value.trim().is_empty() && key_for(index, e.field, e.label.as_deref()).is_some()
+        })
+}
+
 /// The name a page made of a contact has: the first line of the contact's, or
 /// failing that its first value.
 pub(crate) fn name_of(contact: &Contact) -> &str {

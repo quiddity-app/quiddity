@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-contacts-review"
+description = "Enables the contacts_review command without any pre-configured scope."
+commands.allow = ["contacts_review"]
+
+[[permission]]
+identifier = "deny-contacts-review"
+description = "Denies the contacts_review command without any pre-configured scope."
+commands.deny = ["contacts_review"]

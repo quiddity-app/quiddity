@@ -131,6 +131,8 @@ export interface ContactsStatus {
   current: string;
   /** Contacts made on the phone that the user is to say the page of. */
   waiting: ContactArrival[];
+  /** Whether contacts made on the phone wait to be looked over. */
+  review: boolean;
   /** What has become of contacts made on the phone since they were turned on,
    * or the app started, by name. */
   recent: {
@@ -147,6 +149,9 @@ export interface ContactArrival {
   name: string;
   values: string[];
   pages: { id: string; name: string }[];
+  /** What accepting it would do, if there is no doubt: a new page, or joining
+   * the page with this ID. */
+  suggested: 'new-page' | { join: string } | null;
 }
 
 /** A device the graph records: one that holds it, or has been let in to it. */

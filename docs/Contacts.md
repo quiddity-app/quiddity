@@ -36,6 +36,7 @@ alias:: contact, ##contact
 	- A phone number or email address is used only to confirm a name. It never joins a contact to a page of another name: households and offices share them.
 	- An entity has one row. A row for an entity that has one already takes what only the other had, and the other goes.
 	- A write to the phone that fails is safe to try again: the page made or added to the first time is found by its name and values.
+	- The copy can be asked to hold every new row for review instead, and then the user accepts all but the doubtful in one go.
 	- A row made on the phone that matches nothing makes an entity, and from then on is that entity's. If there is nothing to make an entity of, because no property fills what was entered, the row stays as it is and what the graph didn't take is reported.
 	- **Nothing is taken off a row that wasn't handed over to it.** A website no property fills, a label of the copy's own, a photo or a company's department stays with the copy. Releasing a row takes off what was handed over, and removes the row only if nothing else is on it. Deleting it on the phone still removes all of it.
 	- It converges: whatever was done on either side, a second reconcile finds nothing to do. That is the property the tests check, with edits and deletions on both sides in any order.

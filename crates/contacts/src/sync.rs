@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use quiddity_core::{BlockId, Graph, Index};
 use serde::{Deserialize, Serialize};
 
-use crate::matching::{Match, find};
+use crate::matching::{Match, find, suggest};
 use crate::model::{Contact, Entry, contact_of, contacts};
 use crate::write::{apply, forget};
 
@@ -39,6 +39,15 @@ pub struct Waiting {
     pub row: String,
     /// The contact as it is in the store.
     pub contact: Contact,
+}
+
+/// What [`reconcile`] does with a contact made in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrivals {
+    /// Takes it in, unless which page it is of is in doubt.
+    Take,
+    /// Leaves it waiting, for the user to look over what would be done.
+    Review,
 }
 
 /// What the user says a waiting contact is.
@@ -133,6 +142,9 @@ pub struct Report {
     /// Entries that are in the store and not in the graph, because no property
     /// fills their field, with the name of the contact. The store keeps them.
     pub dropped: Vec<(String, Entry)>,
+    /// The store couldn't be brought up to date after what was done, and is
+    /// for another [`reconcile`] to finish.
+    pub unfinished: bool,
 }
 
 /// Takes what was edited in the store into the graph, then makes the store
@@ -141,7 +153,11 @@ pub struct Report {
 /// Edits go first, as a three-way merge ([`apply`]), so that what the graph
 /// gained since it handed a contact over survives an edit made to an older
 /// copy, and the store is then given the result.
-pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error<S::Error>> {
+pub fn reconcile<S: Store>(
+    graph: &Graph,
+    store: &mut S,
+    arrivals: Arrivals,
+) -> Result<Report, Error<S::Error>> {
     let mut report = Report::default();
     let edits = store.edited().map_err(Error::Store)?;
     // The rows that arrived this time, which have all the user gave them.
@@ -151,7 +167,7 @@ pub fn reconcile<S: Store>(graph: &Graph, store: &mut S) -> Result<Report, Error
         if edit.id.is_none() && !edit.deleted {
             arrived.insert(edit.row.clone());
         }
-        take(graph, &mut index, store, edit, &mut report)?;
+        take(graph, &mut index, store, edit, arrivals, &mut report)?;
     }
     hand_over(&index, store, &arrived, &mut report)?;
     Ok(report)
@@ -193,8 +209,54 @@ pub fn choose<S: Store>(
     let arrived = HashSet::from([waiting.row]);
     // The choice is made, and is reported. The rest of the store can be left
     // to `reconcile` if it can't be had now, say for an edit made meanwhile.
-    drop(hand_over(&index, store, &arrived, &mut report));
+    report.unfinished = hand_over(&index, store, &arrived, &mut report).is_err();
     Ok(report)
+}
+
+/// Does what the user was `shown` for waiting rows and said yes to, and then
+/// makes the store have exactly the graph's contacts. A row that wasn't shown,
+/// or that would now be suggested something else, stays waiting.
+///
+/// `report` is added to as rows are done, so that it tells of those even if a
+/// later one fails.
+pub fn accept<S: Store>(
+    graph: &Graph,
+    store: &mut S,
+    shown: &[(String, Choice)],
+    report: &mut Report,
+) -> Result<(), Error<S::Error>> {
+    let mut index = Index::build(graph)?;
+    // All judged before any is taken, as taking one can settle the doubt about
+    // another, which the user was never asked about.
+    let mut agreed = store.waiting().map_err(Error::Store)?;
+    agreed.retain(|w| {
+        let to = match suggest(&index, &w.contact) {
+            Match::New => Choice::New,
+            Match::Into(id) => Choice::Into(id),
+            Match::Unsure(_) => return false,
+        };
+        shown.iter().any(|(row, of)| *row == w.row && *of == to)
+    });
+    let mut arrived = HashSet::new();
+    for waiting in agreed {
+        // Found again, so that two of one new name make one page.
+        let to = find(&index, &waiting.contact);
+        if matches!(to, Match::Unsure(_)) {
+            continue;
+        }
+        arrived.insert(waiting.row.clone());
+        let edit = Edited {
+            row: waiting.row,
+            id: None,
+            base: None,
+            contact: waiting.contact,
+            deleted: false,
+        };
+        put_into(graph, &mut index, store, edit, to, report)?;
+    }
+    // As in `choose`.
+    report.unfinished = hand_over(&index, store, &arrived, report).is_err();
+    Ok(())
 }
 
 /// Makes the store have exactly the graph's contacts, one row for each.
@@ -257,6 +319,7 @@ fn take<S: Store>(
     index: &mut Index,
     store: &mut S,
     edit: Edited,
+    arrivals: Arrivals,
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
     let id: Option<BlockId> = edit.id.as_deref().and_then(|id| id.parse().ok());
@@ -275,6 +338,7 @@ fn take<S: Store>(
     // there already: one of an earlier try, if this one is a second.
     let to = match id {
         Some(id) => Match::Into(id),
+        None if arrivals == Arrivals::Review => Match::Unsure(Vec::new()),
         None => find(index, &edit.contact),
     };
     put_into(graph, index, store, edit, to, report)

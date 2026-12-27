@@ -210,6 +210,10 @@ pub enum Start {
     Join,
 }
 
+/// Where a waiting contact would go, and the pages of its name, as their IDs
+/// and names.
+pub type Place = (quiddity_contacts::Match, Vec<(String, String)>);
+
 /// The open graph. Cloning shares it.
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -624,9 +628,34 @@ impl Session {
     pub fn reconcile_contacts<S: quiddity_contacts::Store>(
         &self,
         store: &mut S,
+        arrivals: quiddity_contacts::Arrivals,
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
-        self.change_contacts(|graph| quiddity_contacts::reconcile(graph, store), record)
+        self.change_contacts(
+            |graph, report| {
+                *report = quiddity_contacts::reconcile(graph, store, arrivals)?;
+                Ok(())
+            },
+            record,
+        )
+    }
+
+    /// Takes every waiting contact that there is no doubt about (see
+    /// `quiddity_contacts::accept`).
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    pub fn accept_contacts<S: quiddity_contacts::Store>(
+        &self,
+        store: &mut S,
+        shown: &[(String, quiddity_contacts::Choice)],
+        record: impl FnOnce(&quiddity_contacts::Report),
+    ) -> Result<quiddity_contacts::Report, Error> {
+        self.change_contacts(
+            |graph, report| quiddity_contacts::accept(graph, store, shown, report),
+            record,
+        )
     }
 
     /// Makes a waiting contact what the user says it is (see
@@ -643,34 +672,34 @@ impl Session {
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
         self.change_contacts(
-            |graph| quiddity_contacts::choose(graph, store, row, choice),
+            |graph, report| {
+                *report = quiddity_contacts::choose(graph, store, row, choice)?;
+                Ok(())
+            },
             record,
         )
     }
 
-    /// For each name, the pages a contact waiting on the user may be: those
-    /// of that name or an alias, as their IDs and names.
+    /// For each waiting contact, where accepting it would put it, and the
+    /// pages it may be: those of its name or an alias, as their IDs and names.
     #[cfg_attr(
         not(target_os = "android"),
         allow(dead_code, reason = "only Android has contacts to keep")
     )]
-    pub fn pages_named<'a>(
+    pub fn places<'a>(
         &self,
-        names: impl IntoIterator<Item = &'a str>,
-    ) -> Result<Vec<Vec<(String, String)>>, Error> {
+        contacts: impl IntoIterator<Item = &'a quiddity_contacts::Contact>,
+    ) -> Result<Vec<Place>, Error> {
         let index = quiddity_core::Index::build(self.peer.graph())?;
-        Ok(names
+        Ok(contacts
             .into_iter()
-            .map(|name| {
-                index
-                    .named(name)
-                    .into_iter()
-                    .map(|id| index.canonical(id))
-                    .collect::<std::collections::BTreeSet<_>>()
+            .map(|contact| {
+                let pages = quiddity_contacts::pages_named(&index, contact)
                     .into_iter()
                     .filter_map(|id| index.entity(id))
                     .map(|page| (page.id.to_string(), page.name.clone()))
-                    .collect()
+                    .collect();
+                (quiddity_contacts::suggest(&index, contact), pages)
             })
             .collect())
     }
@@ -681,37 +710,43 @@ impl Session {
     )]
     fn change_contacts<E: std::error::Error + 'static>(
         &self,
-        change: impl FnOnce(&Graph) -> Result<quiddity_contacts::Report, quiddity_contacts::Error<E>>,
+        change: impl FnOnce(
+            &Graph,
+            &mut quiddity_contacts::Report,
+        ) -> Result<(), quiddity_contacts::Error<E>>,
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
         let graph = self.peer.graph();
         let unsaved = self.unsaved();
-        let done = change(graph);
+        let mut report = quiddity_contacts::Report::default();
+        let done = change(graph, &mut report);
         // An edit made before the store failed is in the graph all the same,
         // and is kept: it will be found made when the store is tried again.
-        let changed = !matches!(&done, Ok(report) if !report.changed);
-        // Done whether or not it can be saved, and not reported again.
-        if let Ok(report) = &done {
-            record(report);
-        }
+        let changed = done.is_err() || report.changed;
+        // Done whether or not it can be saved, and not reported again. What
+        // was done before a failure is told of too.
+        record(&report);
         if changed {
             graph.commit();
             self.peer.tidy()?;
         }
         // The phone no longer has an edit it gave when the last save failed, so
         // that is tried again though nothing is new.
+        let mut saved = Ok(());
         if changed || unsaved {
-            let saved = self.store.save(graph);
+            saved = self.store.save(graph);
             self.peer
                 .set_save_problem(saved.as_ref().err().map(ToString::to_string));
-            // Heard by the other devices whether or not the disk takes it, as
-            // an edit from the UI is.
-            if changed {
-                self.peer.changed();
-            }
-            saved?;
         }
-        done.map_err(|e| Error::Contacts(e.to_string()))
+        // Heard by the other devices whether or not the disk takes it, as an
+        // edit from the UI is. What keeps the phone in step hears it too, and
+        // so finishes what couldn't be.
+        if changed || report.unfinished {
+            self.peer.changed();
+        }
+        saved?;
+        done.map_err(|e| Error::Contacts(e.to_string()))?;
+        Ok(report)
     }
 
     /// Lets the device `device` connect: lists it in the graph, or, if this
