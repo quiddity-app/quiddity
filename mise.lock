@@ -127,44 +127,44 @@ url = "https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-
 url_api = "https://api.github.com/repos/jj-vcs/jj/releases/assets/828663008"
 
 [[tools.mr-boxington]]
-version = "2.6.0"
+version = "2.6.1"
 backend = "packslip:github.com/jdx/mr-boxington"
-specifiers = ["v2.6.0"]
+specifiers = ["v2.6.1"]
 unsupported_platforms = ["macos-x64"]
 
 [tools.mr-boxington."platforms.linux-arm64"]
-checksum = "sha256:fce628addd6094518a4df954122e7021b012d586e8067135a8eb5b2ed7912ab2"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-aarch64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:044565c996bbb546239feb792f567256609b9acb26fc2fa5d98a253173eb1cfb"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-aarch64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-arm64-musl"]
-checksum = "sha256:738b7463678876792866ac1480ffbe56ce519cc5591b947e7918d2f551658ddb"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-aarch64-unknown-linux-musl.tar.gz"
+checksum = "sha256:5ccd3611ae484c3670b1b9299136ed66069f3536f15f9cb16743fbb3ba0a99fc"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-aarch64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64"]
-checksum = "sha256:336bad294f3fbaf1e2a394539622a56cd20674e15048f32287129bdda6206305"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-x86_64-unknown-linux-gnu.tar.gz"
+checksum = "sha256:312a9c80a47797055e9f6ceea6cc714dc4e649a0ff835ca004abac51fe2fe53b"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-x86_64-unknown-linux-gnu.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.linux-x64-musl"]
-checksum = "sha256:7e27db6a951cafbc25940716825b7e1c147d730d3144a29b2b0a6039312adb9e"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-x86_64-unknown-linux-musl.tar.gz"
+checksum = "sha256:4f766d10d808196d0aa54205e75c1357a2bfe33714a52278fab0731092675017"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-x86_64-unknown-linux-musl.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.macos-arm64"]
-checksum = "sha256:d847e58dfbe6c5948a5b5595c937d7660aed541d1da28b623a76b2db1e8f40cd"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-aarch64-apple-darwin.tar.gz"
+checksum = "sha256:140a26857ca580c6dc8623a7112db23b9378dc4741913abeda9260bf45e9bb19"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-aarch64-apple-darwin.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
 [tools.mr-boxington."platforms.windows-x64"]
-checksum = "sha256:521295b7d708e06c6f7ee99bf7118b3f7d7b36baea7917e952f9478f5a6a2d89"
-url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.0/mbx-x86_64-pc-windows-msvc.zip"
+checksum = "sha256:1026cddb6826217df55eb46771333dd353b104cdc4bd4892ee902728090a8eb9"
+url = "https://github.com/jdx/mr-boxington/releases/download/v2.6.1/mbx-x86_64-pc-windows-msvc.zip"
 signer = "sigstore-oidc:https://github.com/jdx/mr-boxington/.github/workflows/release.yml"
 repository_ids = { repository = "1340721957" }
 
