@@ -25,6 +25,7 @@ test('a published site offers nothing of who edited it, nor files', async () => 
   expect(titles.filter((t) => !there.has(t))).toEqual([
     'Audit log',
     'Missing files',
+    'MCP activity',
     'Entity History',
   ]);
 });

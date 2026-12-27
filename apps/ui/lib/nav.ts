@@ -216,6 +216,14 @@ export const entrypoints: readonly AppPage[] = [
       'The files in the graph that aren’t on this device yet, and which device each came from.',
   },
   {
+    title: 'MCP activity',
+    href: '/mcp-activity/',
+    in: 'debugging',
+    needs: 'mcp-server',
+    purpose:
+      'What an assistant has asked of this graph over MCP, and what each call changed.',
+  },
+  {
     title: 'Consistency check',
     href: '/check/',
     in: 'debugging',

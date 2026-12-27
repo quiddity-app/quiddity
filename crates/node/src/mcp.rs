@@ -28,8 +28,9 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
 use quiddity_core::syntax::{fold, natural_cmp, parse_query};
-use quiddity_core::{BlockId, EntryError, Graph, Index, Version, ensure_journal};
+use quiddity_core::{BlockId, ChangedBlock, EntryError, Graph, Index, Version, ensure_journal};
 use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
@@ -45,6 +46,7 @@ use rmcp::{
 };
 use serde::Deserialize;
 use tokio::net::TcpListener;
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
@@ -214,11 +216,53 @@ pub enum Access {
     Editable,
 }
 
+/// A tool call an assistant made, and what it did to the graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    /// What the client says it is called, if it has said.
+    pub client: Option<String>,
+    pub tool: String,
+    /// As the client sent them.
+    pub arguments: Map<String, Value>,
+    /// Why it was refused or failed, if it was.
+    pub error: Option<String>,
+    /// What it did to the graph: nothing for a call that only read. `None` if
+    /// it wrote and what it wrote couldn't be read back.
+    pub changes: Option<Vec<ChangedBlock>>,
+}
+
+/// Who is told of each tool call.
+///
+/// While a graph is watched its calls are answered one at a time, so that what
+/// one wrote isn't put down to another.
+#[derive(Clone)]
+pub struct Watch {
+    turn: Arc<Mutex<()>>,
+    told: Arc<dyn Fn(Call) + Send + Sync>,
+}
+
+impl Watch {
+    /// Tells `told` of each call once it has been answered.
+    pub fn new(told: impl Fn(Call) + Send + Sync + 'static) -> Self {
+        Self {
+            turn: Arc::default(),
+            told: Arc::new(told),
+        }
+    }
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch").finish_non_exhaustive()
+    }
+}
+
 /// The tools an assistant is given, over one peer's graph.
 #[derive(Debug, Clone)]
 pub struct Mcp {
     peer: Peer,
     tool_router: ToolRouter<Self>,
+    watch: Option<Watch>,
 }
 
 impl Mcp {
@@ -232,7 +276,18 @@ impl Mcp {
                 Self::reading() + Self::adding() + Self::describing() + Self::editing()
             }
         };
-        Self { peer, tool_router }
+        Self {
+            peer,
+            tool_router,
+            watch: None,
+        }
+    }
+
+    /// Has `watch` told of each call.
+    #[must_use]
+    pub fn watched(mut self, watch: Watch) -> Self {
+        self.watch = Some(watch);
+        self
     }
 
     fn graph(&self) -> &Graph {
@@ -775,7 +830,63 @@ fn list(graph: &Graph, block: BlockId, depth: usize, out: &mut String) -> Result
     clippy::unused_async_trait_impl,
     reason = "the macro writes `async fn` for handlers that, here, never await"
 )]
-impl ServerHandler for Mcp {}
+impl ServerHandler for Mcp {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let Some(watch) = &self.watch else {
+            let call = ToolCallContext::new(self, request, context);
+            return self.tool_router.call(call).await;
+        };
+        let client = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone());
+        let tool = request.name.to_string();
+        let arguments = request.arguments.clone().unwrap_or_default();
+        let turn = watch.turn.lock().await;
+        let graph = self.graph();
+        graph.commit();
+        let node = graph.node_id();
+        let before = graph.version().count_of(node);
+        let answer = self
+            .tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await;
+        let changes = graph
+            .contents_by(node, before)
+            .inspect_err(|e| warn!(%tool, "couldn't read what a tool call changed: {e}"))
+            .ok();
+        drop(turn);
+        (watch.told)(Call {
+            client,
+            tool,
+            arguments,
+            error: refusal(&answer),
+            changes,
+        });
+        answer
+    }
+}
+
+/// Why a call didn't do what it was asked, if it didn't.
+fn refusal(answer: &Result<CallToolResponse, ErrorData>) -> Option<String> {
+    match answer {
+        Err(e) => Some(e.message.to_string()),
+        Ok(CallToolResponse::Complete(result)) if result.is_error == Some(true) => Some(
+            result
+                .content
+                .iter()
+                .filter_map(|c| c.as_text())
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Ok(_) => None,
+    }
+}
 
 /// The tools over several graphs at once, for a client that has one
 /// connection to talk to them all.
@@ -988,6 +1099,7 @@ pub async fn serve_http(
     listener: TcpListener,
     allowed_hosts: Vec<String>,
     auth: Auth,
+    watch: Option<Watch>,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let mut config = StreamableHttpServerConfig::default();
@@ -999,8 +1111,15 @@ pub async fn serve_http(
         graphs
             .into_iter()
             .map(|(name, peer)| {
+                let watch = watch.clone();
                 let service = StreamableHttpService::new(
-                    move || Ok(Mcp::new(peer.clone(), access)),
+                    move || {
+                        let mcp = Mcp::new(peer.clone(), access);
+                        Ok(match &watch {
+                            Some(watch) => mcp.watched(watch.clone()),
+                            None => mcp,
+                        })
+                    },
                     Arc::new(LocalSessionManager::default()),
                     config.clone(),
                 );

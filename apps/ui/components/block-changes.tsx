@@ -166,14 +166,14 @@ function byEntity(changes: BlockChanged[]): BlockChanged[][] {
 }
 
 /** The blocks a change touched, under the entity each is in. */
-function BlockChanges({
+export function BlockChanges({
   contents,
   only,
   note,
 }: Readonly<{
   contents: ChangeContents;
-  only: EntityId | undefined;
-  note: ReactNode;
+  only?: EntityId;
+  note?: ReactNode;
 }>) {
   const [shown, setShown] = useState(ROWS);
   const { changes, total, elsewhere } = contents;

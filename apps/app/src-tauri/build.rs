@@ -42,6 +42,8 @@ const COMMANDS: &[&str] = &[
     "mcp_settings",
     "set_mcp_settings",
     "regenerate_mcp_key",
+    "mcp_activity",
+    "clear_mcp_activity",
 ];
 
 fn main() {

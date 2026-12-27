@@ -30,6 +30,7 @@ mod instance;
 )]
 mod leaving;
 mod library;
+mod mcp_activity;
 mod mcp_server;
 mod menu;
 mod multicast;
@@ -604,6 +605,23 @@ async fn regenerate_mcp_key(
     change.await
 }
 
+/// What assistants have done to the open graph through the MCP server, oldest
+/// first.
+#[tauri::command]
+async fn mcp_activity(app: tauri::AppHandle) -> Vec<serde_json::Value> {
+    open_session(&app)
+        .map(|session| mcp_activity::read(session.store().dir()))
+        .unwrap_or_default()
+}
+
+/// Forgets what assistants have done to the open graph.
+#[tauri::command]
+async fn clear_mcp_activity(app: tauri::AppHandle) -> Result<(), String> {
+    open_session(&app).map_or(Ok(()), |session| {
+        mcp_activity::clear(session.store().dir()).map_err(|e| e.to_string())
+    })
+}
+
 /// Opens another graph on this device.
 #[tauri::command]
 async fn switch_graph(
@@ -1019,7 +1037,9 @@ pub fn run() {
             updates::install_update,
             mcp_settings,
             set_mcp_settings,
-            regenerate_mcp_key
+            regenerate_mcp_key,
+            mcp_activity,
+            clear_mcp_activity
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Quiddity app")

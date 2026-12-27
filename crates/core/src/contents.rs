@@ -387,6 +387,32 @@ impl Graph {
         self.changed_by(route, &before, &after)
     }
 
+    /// What `node` has done since it had made `from` operations (a
+    /// [`Version::count_of`]), change by change, each as
+    /// [`Graph::change_contents`] says it. It is for reading back what has
+    /// just been written: what other nodes did meanwhile is no part of it.
+    pub fn contents_by(&self, node: NodeId, from: u64) -> Result<Vec<ChangedBlock>> {
+        self.commit();
+        let to = i32::try_from(self.version().count_of(node)).map_err(|_| Error::NotApplied)?;
+        let mut counter = i32::try_from(from).map_err(|_| Error::NotApplied)?;
+        let mut changes = Vec::new();
+        while counter < to {
+            let change = self
+                .doc()
+                .get_change(ID::new(node.get(), counter))
+                .ok_or(Error::NotApplied)?;
+            // Loro's changes don't stop where the caller's began or end.
+            let end = i32::try_from(change.len)
+                .ok()
+                .and_then(|len| change.id.counter.checked_add(len))
+                .map_or(to, |end| end.min(to));
+            let ops = usize::try_from(end - counter).map_err(|_| Error::NotApplied)?;
+            changes.extend(self.change_contents(node, counter, ops)?);
+            counter = end;
+        }
+        Ok(changes)
+    }
+
     fn changed_by(
         &self,
         route: Route,
@@ -532,6 +558,36 @@ mod tests {
         assert_eq!(Route::past(0), Route::Back);
         assert_eq!(Route::past(NEAR), Route::Back);
         assert_eq!(Route::past(NEAR + 1), Route::Copy);
+    }
+
+    #[test]
+    fn what_a_node_has_just_written_is_read_change_by_change() {
+        let one = Graph::new_as(NodeId::new(1));
+        let page = one.create_block(None, None, "page").unwrap();
+        one.commit();
+        let two = Graph::from_snapshot(&one.snapshot().unwrap()).unwrap();
+        two.set_node_id(NodeId::new(2)).unwrap();
+        let from = one.version().count_of(one.node_id());
+        assert_eq!(one.contents_by(one.node_id(), from).unwrap(), []);
+        one.create_block(Some(page), None, "first").unwrap();
+        one.commit();
+        // What another writes between splits the node's changes in two.
+        two.create_block(Some(page), None, "theirs").unwrap();
+        two.commit();
+        one.import(&two.updates_since(&one.version()).unwrap())
+            .unwrap();
+        one.create_block(Some(page), None, "second").unwrap();
+        // Not yet committed, which is no reason to leave it out.
+        let added: Vec<_> = one
+            .contents_by(one.node_id(), from)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.change)
+            .collect();
+        let text = |text: &str| BlockChange::Added {
+            text: text.to_owned(),
+        };
+        assert_eq!(added, [text("first"), text("second")]);
     }
 
     #[test]

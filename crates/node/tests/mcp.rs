@@ -2,15 +2,17 @@
 #![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use quiddity_core::{Graph, Index, create_journal};
-use quiddity_node::mcp::{Access, Mcp, Several};
+use quiddity_core::{BlockChange, Graph, Index, create_journal};
+use quiddity_node::mcp::{Access, Call, Mcp, Several, Watch};
 use quiddity_node::{Allowed, Peer};
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt, object};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -701,7 +703,7 @@ async fn read_only_offers_nothing_that_writes() {
 }
 
 /// One HTTP/1.1 POST to `addr` with an optional `Authorization`: the status line.
-async fn status_of(addr: std::net::SocketAddr, authorization: Option<&str>) -> String {
+async fn status_of(addr: SocketAddr, authorization: Option<&str>) -> String {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
     let auth =
@@ -731,6 +733,7 @@ async fn the_http_server_wants_its_key() {
         listener,
         vec![],
         quiddity_node::mcp::Auth::Key("sesame".to_owned()),
+        None,
         async move {
             drop(stopped.await);
         },
@@ -858,4 +861,119 @@ async fn over_one_graph_the_tools_are_as_they_were() {
     assert!(!info.instructions.as_deref().unwrap().contains("several"));
     let found = ok(&client, "search", serde_json::json!({"query": "Jane"})).await;
     assert!(found.contains("Jane"), "{found}");
+}
+
+/// A watched server over `graph`, a client of it, and what it is told.
+async fn watched(graph: Graph) -> (Peer, Client, Arc<Mutex<Vec<Call>>>) {
+    let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&calls);
+    let watch = Watch::new(move |call| told.lock().unwrap().push(call));
+    assert!(format!("{watch:?}").starts_with("Watch"));
+    let (server, client) = tokio::io::duplex(64 * 1024);
+    let handler = Mcp::new(peer.clone(), Access::AddOnly).watched(watch);
+    tokio::spawn(async move { handler.serve(server).await.unwrap().waiting().await });
+    (peer, ().serve(client).await.unwrap(), calls)
+}
+
+#[tokio::test]
+async fn a_watched_server_tells_of_each_call_and_what_it_changed() {
+    let (_, client, calls) = watched(graph()).await;
+    ok(&client, "get_page", serde_json::json!({"name": "Jane"})).await;
+    let args = serde_json::json!({"page": "Jane", "text": "Likes haggis"});
+    ok(&client, "append_to_page", args.clone()).await;
+    let (failed, said) = call(&client, "get_page", serde_json::json!({"name": "Nobody"})).await;
+    assert!(failed);
+    let unknown = CallToolRequestParams::new("delete_page").with_arguments(object!({}));
+    let refused = client.call_tool(unknown).await.unwrap_err().to_string();
+
+    let calls = calls.lock().unwrap();
+    let tools: Vec<&str> = calls.iter().map(|c| c.tool.as_str()).collect();
+    assert_eq!(
+        tools,
+        ["get_page", "append_to_page", "get_page", "delete_page"]
+    );
+    assert_eq!(calls[0].client.as_deref(), Some("rmcp"));
+    assert_eq!(calls[0].error, None);
+    assert_eq!(calls[0].changes, Some(vec![]));
+    assert_eq!(serde_json::Value::Object(calls[1].arguments.clone()), args);
+    let changes = calls[1].changes.as_ref().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(
+        changes[0].change,
+        BlockChange::Added {
+            text: "Likes haggis".to_owned()
+        }
+    );
+    assert_eq!(calls[2].error.as_ref(), Some(&said));
+    assert!(refused.contains(calls[3].error.as_ref().unwrap().as_str()));
+}
+
+#[tokio::test]
+async fn the_http_server_tells_its_watch() {
+    let peer = Peer::new(graph(), Allowed::Only(HashSet::new()), "me");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(quiddity_node::mcp::serve_http(
+        vec![("g".to_owned(), peer)],
+        Access::ReadOnly,
+        listener,
+        vec![],
+        quiddity_node::mcp::Auth::Open,
+        Some(Watch::new(move |call| drop(tell.send(call)))),
+        async move {
+            drop(stopped.await);
+        },
+    ));
+    let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}"#;
+    let reply = post(addr, "", initialise).await;
+    let session = reply
+        .lines()
+        .find_map(|line| line.strip_prefix("mcp-session-id: "))
+        .unwrap();
+    let session = format!("Mcp-Session-Id: {session}\r\n");
+    post(
+        addr,
+        &session,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    )
+    .await;
+    post(
+        addr,
+        &session,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_pages","arguments":{}}}"#,
+    )
+    .await;
+    let call = tokio::time::timeout(Duration::from_secs(10), told.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (call.tool.as_str(), call.client.as_deref()),
+        ("list_pages", Some("curl"))
+    );
+    stop.send(()).ok();
+    server.await.unwrap().unwrap();
+}
+
+/// What the server answers to `body`, posted with `headers`.
+async fn post(addr: SocketAddr, headers: &str, body: &str) -> String {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n{headers}\
+         Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        addr.port(),
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    reply
 }

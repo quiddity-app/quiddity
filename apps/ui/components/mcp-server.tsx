@@ -4,8 +4,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { Button, ErrorLine, Input, sectionTitle } from './ui';
 
-import type { Invoke } from '@/lib/updates';
-
 import { useCapabilities } from '@/lib/capabilities';
 import {
   chooseMcp,
@@ -14,14 +12,10 @@ import {
   mcpUrl,
   parsePort,
   regenerateMcpKey,
+  tauriInvoke,
   type McpChoice,
   type McpSettings,
 } from '@/lib/mcp-server';
-
-const tauriInvoke: Invoke = async (command, args) => {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke(command, args);
-};
 
 /**
  * Changes already asked for, which go on after Settings is left. It is shared
