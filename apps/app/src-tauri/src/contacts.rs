@@ -1592,6 +1592,220 @@ mod tests {
         assert_eq!(recent.made, ["Sam Hill"]);
     }
 
+    /// A phone that reads, and takes no writes to a row.
+    struct Refusing(Fake);
+
+    impl Store for Refusing {
+        type Error = std::io::Error;
+
+        fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
+            Ok(self.0.edited().unwrap())
+        }
+
+        fn held(&mut self) -> std::io::Result<Vec<Held>> {
+            Ok(self.0.held().unwrap())
+        }
+
+        fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
+            Ok(self.0.waiting().unwrap())
+        }
+
+        fn hold(&mut self, _: &str) -> std::io::Result<()> {
+            Err(std::io::Error::other("full"))
+        }
+
+        fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
+            Err(std::io::Error::other("full"))
+        }
+
+        fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
+            Err(std::io::Error::other("full"))
+        }
+
+        fn release(&mut self, _: &str) -> std::io::Result<()> {
+            Err(std::io::Error::other("full"))
+        }
+
+        fn remove(&mut self, _: &str) -> std::io::Result<()> {
+            Err(std::io::Error::other("full"))
+        }
+    }
+
+    fn waiting_for(name: &str) -> Vec<Waiting> {
+        vec![Waiting {
+            row: "new".into(),
+            contact: made_on_the_phone(name),
+        }]
+    }
+
+    fn pages_called(session: &Session, name: &str) -> usize {
+        let index = Index::build(session.peer().graph()).unwrap();
+        index.named(name).len()
+    }
+
+    /// The first try makes the page and then can't write the row, which is
+    /// left waiting. The app may have been closed before the second.
+    #[test]
+    fn a_new_page_asked_for_again_is_the_one_already_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().waiting = waiting_for("Sam Hill");
+        let mut refusing = Refusing(phone.clone());
+        let chosen = session.choose_contact(&mut refusing, "new", Choice::New, |_| {});
+        assert!(chosen.is_err());
+        assert_eq!(pages_called(&session, "Sam Hill"), 1);
+
+        let keys = Keyring::new(dir.path().join("keys"));
+        drop(session);
+        let session = Session::open(dir.path(), keys).unwrap();
+        session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam Hill"), 1);
+        assert!(phone.on().waiting.is_empty());
+
+        // The row was written, so what it was given is no longer kept.
+        phone.on().waiting = waiting_for("Sam Hill");
+        session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam Hill"), 2);
+    }
+
+    #[test]
+    fn a_new_page_is_made_again_if_the_one_made_has_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().waiting = waiting_for("Sam Hill");
+        let mut refusing = Refusing(phone.clone());
+        let chosen = session.choose_contact(&mut refusing, "new", Choice::New, |_| {});
+        assert!(chosen.is_err());
+        let graph = session.peer().graph();
+        let made = Index::build(graph).unwrap().named("Sam Hill")[0];
+        graph.delete_block(made).unwrap();
+
+        session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam Hill"), 1);
+        assert!(phone.on().waiting.is_empty());
+    }
+
+    /// A contact taken in without being asked about, whose row then changes
+    /// and is left to be looked over.
+    #[test]
+    fn a_new_page_asked_for_after_one_was_taken_in_is_that_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().edited = vec![Edited {
+            row: "new".into(),
+            id: None,
+            base: None,
+            contact: made_on_the_phone("Sam Hill"),
+            deleted: false,
+        }];
+        let mut refusing = Refusing(phone.clone());
+        let done = session.reconcile_contacts(&mut refusing, Arrivals::Take, |_| {});
+        assert!(done.is_err());
+
+        phone.on().edited.clear();
+        phone.on().waiting = waiting_for("Sam Hill");
+        session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam Hill"), 1);
+    }
+
+    /// A row is named with its version, which an edit moves on.
+    #[test]
+    fn a_new_page_asked_for_again_is_found_though_the_row_has_been_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        let at = |row: &str| {
+            vec![Waiting {
+                row: row.into(),
+                contact: made_on_the_phone("Sam"),
+            }]
+        };
+        phone.on().waiting = at("7:1");
+        let mut refusing = Refusing(phone.clone());
+        let chosen = session.choose_contact(&mut refusing, "7:1", Choice::New, |_| {});
+        assert!(chosen.is_err());
+
+        phone.on().waiting = at("7:2");
+        session
+            .choose_contact(&mut phone.rows(), "7:2", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam"), 1);
+    }
+
+    #[test]
+    fn each_row_is_given_back_its_own_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().waiting = [("1:1", "Sam"), ("2:1", "Kim")]
+            .map(|(row, name)| Waiting {
+                row: row.into(),
+                contact: made_on_the_phone(name),
+            })
+            .into();
+        let mut refusing = Refusing(phone.clone());
+        for row in ["1:1", "2:1"] {
+            let chosen = session.choose_contact(&mut refusing, row, Choice::New, |_| {});
+            assert!(chosen.is_err());
+        }
+        // Kim's row was given no page yet, whatever Sam's was.
+        assert_eq!(pages_called(&session, "Kim"), 1);
+
+        for row in ["1:1", "2:1"] {
+            session
+                .choose_contact(&mut phone.rows(), row, Choice::New, |_| {})
+                .unwrap();
+        }
+        assert_eq!(pages_called(&session, "Sam"), 1);
+        assert_eq!(pages_called(&session, "Kim"), 1);
+    }
+
+    /// Joining a page made nothing, so it is no page to go back to.
+    #[test]
+    fn a_new_page_is_made_after_joining_another_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().waiting = waiting_for("Sam Hill");
+        let jane = Index::build(session.peer().graph()).unwrap().named("Jane")[0];
+        let mut refusing = Refusing(phone.clone());
+        let chosen = session.choose_contact(&mut refusing, "new", Choice::Into(jane), |_| {});
+        assert!(chosen.is_err());
+
+        session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .unwrap();
+        assert_eq!(pages_called(&session, "Sam Hill"), 1);
+    }
+
+    #[test]
+    fn writing_rows_the_graph_made_keeps_no_note_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        session
+            .reconcile_contacts(&mut phone.rows(), Arrivals::Take, |_| {})
+            .unwrap();
+        assert_eq!(phone.names(), ["Jane"]);
+        // Nor does an edit to one of them, though it can't be written back.
+        phone.edit("Jane");
+        let mut refusing = Refusing(phone.clone());
+        let done = session.reconcile_contacts(&mut refusing, Arrivals::Take, |_| {});
+        assert!(done.is_err());
+        assert!(!dir.path().join("contact-pages.json").exists());
+    }
+
     #[test]
     fn no_page_is_made_for_a_choice_that_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
