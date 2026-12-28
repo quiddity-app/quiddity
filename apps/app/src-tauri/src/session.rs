@@ -22,7 +22,7 @@ use quiddity_node::store::Store;
 use quiddity_node::{Allowed, Peer, SyncState};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tracing::error;
+use tracing::{error, warn};
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
 /// other device), `connecting` (others, none connected, and no attempt to connect
@@ -219,6 +219,75 @@ pub enum Start {
 struct SavingFirst<'a, S> {
     store: &'a mut S,
     session: &'a Session,
+    /// The rows read as made on the phone, which have no page yet.
+    arriving: HashSet<String>,
+    /// The graph as it was, to tell a page made since from one joined.
+    before: quiddity_core::Index,
+}
+
+/// The page made for each contact made on the phone, by its row, for as long
+/// as the row is yet to be written. Until then nothing on the phone says so,
+/// and asking again for a new page would make a second.
+///
+/// Kept beside the graph, to outlast the app. A disk that won't take it leaves
+/// it known until the app closes.
+#[derive(Debug, Clone)]
+struct Given {
+    file: PathBuf,
+    rows: Arc<Mutex<BTreeMap<String, String>>>,
+}
+
+impl Given {
+    fn open(dir: &Path) -> Self {
+        let file = dir.join("contact-pages.json");
+        let rows = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            file,
+            rows: Arc::new(Mutex::new(rows)),
+        }
+    }
+
+    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
+        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A row is named `id:version`, and the version moves on with each edit.
+    fn key(row: &str) -> &str {
+        row.split_once(':').map_or(row, |(id, _)| id)
+    }
+
+    fn page(&self, row: &str) -> Option<String> {
+        self.rows().get(Self::key(row)).cloned()
+    }
+
+    fn remember(&self, row: &str, page: &str) {
+        let mut rows = self.rows();
+        rows.insert(Self::key(row).to_owned(), page.to_owned());
+        self.write(&rows);
+    }
+
+    fn forget(&self, row: &str) {
+        let mut rows = self.rows();
+        if rows.remove(Self::key(row)).is_some() {
+            self.write(&rows);
+        }
+    }
+
+    fn write(&self, rows: &BTreeMap<String, String>) {
+        // Written aside and renamed, so that a write cut short loses nothing
+        // that was kept.
+        let aside = self.file.with_extension("json.tmp");
+        let written = serde_json::to_vec(rows)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| std::fs::write(&aside, bytes))
+            .and_then(|()| std::fs::rename(&aside, &self.file));
+        if let Err(e) = written {
+            warn!(error = %e, "which pages the phone's new contacts have couldn't be kept");
+        }
+    }
 }
 
 impl<S> SavingFirst<'_, S> {
@@ -246,7 +315,10 @@ impl<S: quiddity_contacts::Store> quiddity_contacts::Store for SavingFirst<'_, S
     type Error = Unwritten<S::Error>;
 
     fn edited(&mut self) -> Result<Vec<quiddity_contacts::Edited>, Self::Error> {
-        Ok(self.store.edited()?)
+        let edited = self.store.edited()?;
+        let made = edited.iter().filter(|e| e.id.is_none());
+        self.arriving.extend(made.map(|e| e.row.clone()));
+        Ok(edited)
     }
 
     fn held(&mut self) -> Result<Vec<quiddity_contacts::Held>, Self::Error> {
@@ -254,7 +326,9 @@ impl<S: quiddity_contacts::Store> quiddity_contacts::Store for SavingFirst<'_, S
     }
 
     fn waiting(&mut self) -> Result<Vec<quiddity_contacts::Waiting>, Self::Error> {
-        Ok(self.store.waiting()?)
+        let waiting = self.store.waiting()?;
+        self.arriving.extend(waiting.iter().map(|w| w.row.clone()));
+        Ok(waiting)
     }
 
     fn hold(&mut self, row: &str) -> Result<(), Self::Error> {
@@ -270,8 +344,19 @@ impl<S: quiddity_contacts::Store> quiddity_contacts::Store for SavingFirst<'_, S
         row: Option<&str>,
         contact: &quiddity_contacts::Contact,
     ) -> Result<(), Self::Error> {
+        let arriving = row.filter(|&row| self.arriving.contains(row));
+        // Before the save and the write, either of which can fail.
+        let made = contact.id.parse().ok();
+        let made = made.is_some_and(|id| self.before.entity(id).is_none());
+        if let Some(row) = arriving.filter(|_| made) {
+            self.session.given.remember(row, &contact.id);
+        }
         self.save().map_err(|e| Unwritten::Unsaved(e.to_string()))?;
-        Ok(self.store.put(row, contact)?)
+        self.store.put(row, contact)?;
+        if let Some(row) = arriving {
+            self.session.given.forget(row);
+        }
+        Ok(())
     }
 
     fn release(&mut self, row: &str) -> Result<(), Self::Error> {
@@ -299,6 +384,11 @@ pub struct Session {
     /// this is what the UI lacks.
     ui: Arc<Mutex<Version>>,
     picks: Arc<Picks>,
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    given: Given,
 }
 
 /// What the UI calls a sync state.
@@ -339,6 +429,7 @@ impl Session {
         // A person is here to ask.
         peer.ask_before_joining();
         Ok(Self {
+            given: Given::open(store.dir()),
             picks,
             store: store.with_contents(quiddity_node::store::Contents::Kept),
             peer,
@@ -706,7 +797,7 @@ impl Session {
         arrivals: quiddity_contacts::Arrivals,
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
-        let mut store = self.saving_first(store);
+        let mut store = self.saving_first(store)?;
         self.change_contacts(
             |graph, report| quiddity_contacts::reconcile(graph, &mut store, arrivals, report),
             record,
@@ -726,7 +817,7 @@ impl Session {
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
         self.check_saving()?;
-        let mut store = self.saving_first(store);
+        let mut store = self.saving_first(store)?;
         self.change_contacts(
             |graph, report| quiddity_contacts::accept(graph, &mut store, shown, report),
             record,
@@ -747,7 +838,8 @@ impl Session {
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
         self.check_saving()?;
-        let mut store = self.saving_first(store);
+        let choice = self.given_already(row, choice)?;
+        let mut store = self.saving_first(store)?;
         self.change_contacts(
             |graph, report| quiddity_contacts::choose(graph, &mut store, row, choice, report),
             record,
@@ -758,11 +850,38 @@ impl Session {
         not(target_os = "android"),
         allow(dead_code, reason = "only Android has contacts to keep")
     )]
-    fn saving_first<'a, S>(&'a self, store: &'a mut S) -> SavingFirst<'a, S> {
-        SavingFirst {
+    fn saving_first<'a, S>(&'a self, store: &'a mut S) -> Result<SavingFirst<'a, S>, Error> {
+        Ok(SavingFirst {
             store,
             session: self,
-        }
+            arriving: HashSet::new(),
+            before: quiddity_core::Index::build(self.peer.graph())?,
+        })
+    }
+
+    /// `choice`, but that a new page for a row that has been given one already
+    /// is that page, if it is still there.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    fn given_already(
+        &self,
+        row: &str,
+        choice: quiddity_contacts::Choice,
+    ) -> Result<quiddity_contacts::Choice, Error> {
+        use quiddity_contacts::Choice;
+
+        let page = match choice {
+            Choice::New => self.given.page(row).and_then(|page| page.parse().ok()),
+            Choice::Into(_) => None,
+        };
+        let Some(page) = page else {
+            return Ok(choice);
+        };
+        let index = quiddity_core::Index::build(self.peer.graph())?;
+        let there = index.entity(index.canonical(page)).is_some();
+        Ok(if there { Choice::Into(page) } else { choice })
     }
 
     /// Fails if the graph can't be saved now. For before a choice is made:
@@ -949,7 +1068,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
         let mut asked = Asked::default();
-        let mut store = session.saving_first(&mut asked);
+        let mut store = session.saving_first(&mut asked).unwrap();
         store.edited().unwrap();
         store.held().unwrap();
         store.waiting().unwrap();
@@ -996,7 +1115,7 @@ mod tests {
         session.peer().graph().create_entity("Jane", &[]).unwrap();
         unsaveable(dir.path());
         let mut asked = Asked::default();
-        let mut store = session.saving_first(&mut asked);
+        let mut store = session.saving_first(&mut asked).unwrap();
         let contact = nobody();
         assert!(store.put(None, &contact).is_err());
         assert!(store.release("a").is_err());
@@ -1012,7 +1131,7 @@ mod tests {
         let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
         session.peer().graph().create_entity("Jane", &[]).unwrap();
         let mut asked = Asked::default();
-        let mut store = session.saving_first(&mut asked);
+        let mut store = session.saving_first(&mut asked).unwrap();
         let contact = nobody();
         store.put(None, &contact).unwrap();
         unsaveable(dir.path());

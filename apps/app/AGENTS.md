@@ -97,8 +97,10 @@ holds its own replica and answers its own queries (see `apps/ui` and
   already made to the graph is in it. **The graph is saved before a row is
   written, released or removed** (`SavingFirst`), as the phone then stops
   holding what it had; `turn_off` therefore keeps the account while a row is
-  still edited. It is all tested natively against a fake
-  phone; off Android the plugin says there are no contacts, so nothing turns them
+  still edited. `SavingFirst` also notes the page made for a row made on the
+  phone (`Given`, `contact-pages.json`) until the row is written, so that a
+  second "new page" for it doesn't make another. It is all tested natively
+  against a fake phone; off Android the plugin says there are no contacts, so nothing turns them
   on.
 - **The MCP server is `mcp_server.rs`**: `quiddity_node::mcp::serve_http` over the open session's peer, in the app because only one process may edit a graph (`docs/MCP server.md`). It is off by default, binds `127.0.0.1` only, and answers `401` without `Authorization: Bearer KEY` (`Auth::Key`, compared in constant time). `Config` is `mcp-server.json` in the config directory (mode 0600, written aside and renamed), not in the graph; **a file that exists but can't be read or parsed is left as it is** (`Error::Damaged`: the server stays off and every settings command refuses until the user fixes or deletes it), never overwritten with defaults. It is a companion (above), so a background sync never serves. **`Settings::decide` says whether to serve and how (`Serve`)**, and what serves is given only that, so it never sees "off". `Server` holds the config, the task and the status. **The server saves for itself** (`save_on_change`, and a save when it stops), since the network's saver isn't there with `QUIDDITY_NO_SYNC`. **Known gap:** rmcp runs each request in a task of its own, so a tool call from a client that hung up just as the server stopped could still land after the save. What Settings asks of it is `Server::look` and `Server::change`, which the commands only pass on to. A change restarts it, which is how a new key takes hold (the key is captured when it starts). A port that is taken is a `Failed` status for Settings, not an error. Desktop only (`SUPPORTED`). The three commands are in `build.rs` and the capabilities file as any are.
 - **A device with no graph is not given one** (`docs/First run.md`).
