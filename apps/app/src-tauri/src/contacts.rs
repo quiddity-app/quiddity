@@ -400,7 +400,15 @@ impl<P: Phone> Contacts<P> {
             .call(move |phone| {
                 let mut recent = tally(&recent);
                 if let Some(Err(e)) = of.map(|of| step(&of, phone, Look::Edits, &mut recent)) {
-                    warn!(error = %e, "edits on the phone are lost with its contacts");
+                    // A row is cleared only once the graph has what it said,
+                    // so one still dirty has what is nowhere else.
+                    if edited(phone)? {
+                        return Err(Error::Contacts(format!(
+                            "edits made on this phone couldn't be taken in, and would be \
+                             lost: {e}"
+                        )));
+                    }
+                    warn!(error = %e, "the phone's contacts couldn't be brought up to date");
                 }
                 // Removing the account would take these with it, and they are
                 // nowhere else.
@@ -704,6 +712,19 @@ mod tests {
             .collect()
     }
 
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let to = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+
     /// What is on the pretend phone, and what has been asked of it.
     #[derive(Default)]
     struct On {
@@ -718,6 +739,9 @@ mod tests {
         stuck: bool,
         /// Contacts made on the phone wait to be looked over.
         review: bool,
+        /// A graph's directory, and where to copy it as it stands at the next
+        /// write to the phone: what an app that died then would leave.
+        dies_writing: Option<(PathBuf, PathBuf)>,
     }
 
     #[derive(Clone, Default)]
@@ -777,6 +801,9 @@ mod tests {
 
         fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Infallible> {
             let mut on = self.on();
+            if let Some((dir, to)) = on.dies_writing.take() {
+                copy(&dir, &to);
+            }
             on.waiting.retain(|w| Some(w.row.as_str()) != row);
             on.edited.retain(|e| e.row != contact.id);
             on.rows.retain(|c| c.id != contact.id);
@@ -938,12 +965,17 @@ mod tests {
         std::fs::rename(&file, &kept).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
-        assert!(phone.on().edited.is_empty(), "the graph has it");
+        assert_eq!(
+            phone.on().edited.len(),
+            1,
+            "the phone keeps it until the graph does"
+        );
 
         // While it can't be, trying again isn't news, or each would wake the next.
         let changes = session.peer().subscribe();
         assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
         assert!(!changes.has_changed().unwrap());
+        assert_eq!(phone.on().edited.len(), 1, "nor is it given up");
 
         std::fs::remove_dir(&file).unwrap();
         std::fs::rename(&kept, &file).unwrap();
@@ -951,6 +983,22 @@ mod tests {
         assert!(!session.unsaved());
         drop((changes, session));
         assert_eq!(contacts_in(&open(dir.path())), [("Jane".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().account = true;
+        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        phone.edit("Jane");
+
+        let left = tempfile::tempdir().unwrap();
+        phone.on().dies_writing = Some((dir.path().to_owned(), left.path().to_owned()));
+        step(&session, &phone, Look::Edits, &mut Recent::default()).unwrap();
+        assert!(phone.on().dies_writing.is_none(), "the phone was written");
+        assert_eq!(contacts_in(&open(left.path())), [("Jane".to_owned(), 2)]);
     }
 
     async fn until(what: &str, done: impl Fn() -> bool) {
@@ -1483,13 +1531,15 @@ mod tests {
     }
 
     #[test]
-    fn what_was_made_is_listed_though_it_couldnt_be_saved() {
+    fn what_was_done_is_recorded_though_it_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
         step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
         phone.edit("Jane");
+        // Deleting takes nothing to the phone, so only the save is left to fail.
+        phone.on().edited[0].deleted = true;
         let file = dir.path().join("graph.quiddity");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
@@ -1499,6 +1549,83 @@ mod tests {
         });
         assert!(done.is_err());
         assert_eq!(report, Some(true));
+    }
+
+    fn unsaveable(dir: &Path) {
+        let file = dir.join("graph.quiddity");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }
+
+    fn made_on_the_phone(name: &str) -> Contact {
+        Contact {
+            id: String::new(),
+            name: name.into(),
+            entries: vec![Entry {
+                field: ContactField::Phone,
+                label: Some("mobile".into()),
+                value: "999".into(),
+            }],
+        }
+    }
+
+    /// The page is made before the row is written, so a later pass would call
+    /// it one the contact joined.
+    #[test]
+    fn a_new_page_is_recorded_as_made_though_its_row_cant_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().edited = vec![Edited {
+            row: "new".into(),
+            id: None,
+            base: None,
+            contact: made_on_the_phone("Sam Hill"),
+            deleted: false,
+        }];
+        unsaveable(dir.path());
+        let mut recent = Recent::default();
+        let done = session.reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
+            recent.add(r);
+        });
+        assert!(done.is_err());
+        assert_eq!(recent.made, ["Sam Hill"]);
+    }
+
+    #[test]
+    fn no_page_is_made_for_a_choice_that_cant_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = with(dir.path(), "Jane");
+        let phone = Fake::default();
+        phone.on().waiting = vec![Waiting {
+            row: "new".into(),
+            contact: made_on_the_phone("Sam Hill"),
+        }];
+        unsaveable(dir.path());
+        let chosen = session.choose_contact(&mut phone.rows(), "new", Choice::New, |_| {});
+        assert!(chosen.is_err());
+        let shown = [("new".to_owned(), Choice::New)];
+        let accepted = session.accept_contacts(&mut phone.rows(), &shown, |_| {});
+        assert!(accepted.is_err());
+        assert_eq!(contacts_in(&session), [("Jane".to_owned(), 1)]);
+    }
+
+    #[tokio::test]
+    async fn contacts_stay_on_while_the_phone_has_edits_that_cant_be_saved() {
+        let two = Two::new();
+        two.show(&two.home).await;
+        two.keep(&two.home).await.unwrap();
+        two.phone_has("Jane").await;
+        unsaveable(two.home.store().dir());
+        two.phone.edit("Jane");
+        assert!(two.turn_off(&two.home).await.is_err());
+        assert!(two.phone.on().account);
+        assert_eq!(two.phone.on().edited.len(), 1);
+
+        // With nothing left that is only on the phone, the failure is no bar.
+        two.phone.on().edited.clear();
+        two.turn_off(&two.home).await.unwrap();
+        assert!(!two.phone.on().account);
     }
 
     #[test]
