@@ -310,8 +310,31 @@ fn entry(field: F, label: Option<&str>, value: &str) -> Entry {
     }
 }
 
+/// [`reconcile`], with the report it gives when nothing fails.
+fn reconciled<S: Store>(
+    graph: &Graph,
+    store: &mut S,
+    arrivals: Arrivals,
+) -> std::result::Result<Report, Error<S::Error>> {
+    let mut report = Report::default();
+    reconcile(graph, store, arrivals, &mut report)?;
+    Ok(report)
+}
+
+/// As [`reconciled`], for [`choose`].
+fn chosen<S: Store>(
+    graph: &Graph,
+    store: &mut S,
+    row: &str,
+    choice: Choice,
+) -> std::result::Result<Report, Error<S::Error>> {
+    let mut report = Report::default();
+    choose(graph, store, row, choice, &mut report)?;
+    Ok(report)
+}
+
 fn sync(graph: &Graph, phone: &mut Phone) -> Report {
-    reconcile(graph, phone, Arrivals::Take).expect("the fake store doesn't fail")
+    reconciled(graph, phone, Arrivals::Take).expect("the fake store doesn't fail")
 }
 
 fn current(graph: &Graph) -> Vec<Contact> {
@@ -772,7 +795,7 @@ fn the_user_says_what_a_waiting_contact_is() -> Result<()> {
     let first = phone.create(arrive("Acme", vec![mobile("1")]));
     sync(&graph, &mut phone);
 
-    let report = choose(&graph, &mut phone, &first, Choice::Into(acme)).unwrap();
+    let report = chosen(&graph, &mut phone, &first, Choice::Into(acme)).unwrap();
     assert_eq!(report.matched, vec!["Acme".to_owned()]);
     assert_eq!(properties(&graph, acme), "type:: company\nmobile:: 1");
 
@@ -782,17 +805,17 @@ fn the_user_says_what_a_waiting_contact_is() -> Result<()> {
     let gone = person(&graph, "Gone", "type:: company")?;
     graph.delete_block(gone)?;
     assert_eq!(
-        choose(&graph, &mut phone, &second, Choice::Into(gone)).unwrap(),
+        chosen(&graph, &mut phone, &second, Choice::Into(gone)).unwrap(),
         Report::default()
     );
     assert_eq!(current(&graph).len(), 1, "no page is made in its place");
     assert_eq!(phone.rows[&second].mark, Mark::Waiting);
-    let report = choose(&graph, &mut phone, &second, Choice::New).unwrap();
+    let report = chosen(&graph, &mut phone, &second, Choice::New).unwrap();
     assert_eq!(report.made, vec!["Acme".to_owned()]);
     assert_eq!(current(&graph).len(), 2);
 
     assert_eq!(
-        choose(&graph, &mut phone, &second, Choice::New).unwrap(),
+        chosen(&graph, &mut phone, &second, Choice::New).unwrap(),
         Report::default(),
         "it waits no longer"
     );
@@ -808,7 +831,7 @@ fn a_choice_is_reported_though_the_other_rows_cant_be_read() -> Result<()> {
     sync(&graph, &mut phone);
 
     phone.busy = true;
-    let report = choose(&graph, &mut phone, &row, Choice::Into(acme)).unwrap();
+    let report = chosen(&graph, &mut phone, &row, Choice::Into(acme)).unwrap();
     assert_eq!(report.matched, vec!["Acme".to_owned()]);
     Ok(())
 }
@@ -877,7 +900,7 @@ fn a_refused_put_makes_no_second_page() -> Result<()> {
         let mut phone = Phone::default();
         phone.create(arrive(name, vec![mobile("444")]));
         phone.failing = 1;
-        assert!(reconcile(&graph, &mut phone, Arrivals::Take).is_err());
+        assert!(reconciled(&graph, &mut phone, Arrivals::Take).is_err());
         let pages = graph.roots().len();
 
         sync(&graph, &mut phone);
@@ -933,10 +956,10 @@ fn only_what_was_shown_and_is_still_so_is_accepted() -> Result<()> {
     // Clear, by the number it shares; the next is only so once that is in.
     phone.create(arrive("Acme", vec![mobile("1"), mobile("2")]));
     let doubtful = phone.create(arrive("Acme", vec![mobile("2"), mobile("3")]));
-    reconcile(&graph, &mut phone, Arrivals::Review).unwrap();
+    reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
     let seen = shown(&graph, &mut phone);
     let late = phone.create(arrive("Sam Hill", vec![mobile("4")]));
-    reconcile(&graph, &mut phone, Arrivals::Review).unwrap();
+    reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
 
     let mut report = Report::default();
     accept(&graph, &mut phone, &seen, &mut report).unwrap();
@@ -988,7 +1011,7 @@ fn what_is_accepted_before_a_failure_is_reported() -> Result<()> {
     let mut phone = Phone::default();
     phone.create(arrive("Ann Lee", vec![mobile("1")]));
     phone.create(arrive("Bob Ray", vec![mobile("2")]));
-    reconcile(&graph, &mut phone, Arrivals::Review).unwrap();
+    reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
     let seen = shown(&graph, &mut phone);
     phone.failing = 1;
     let mut report = Report::default();
@@ -1009,7 +1032,7 @@ fn under_review_nothing_is_done_until_the_user_says() -> Result<()> {
     phone.create(arrive("Sam Hill", vec![mobile("2")]));
     let doubtful = phone.create(arrive("Acme", vec![mobile("3")]));
 
-    let report = reconcile(&graph, &mut phone, Arrivals::Review).unwrap();
+    let report = reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
     assert_eq!((report.held.len(), report.changed), (3, false));
     assert_eq!(graph.roots().len(), before);
 
@@ -1027,7 +1050,7 @@ fn under_review_nothing_is_done_until_the_user_says() -> Result<()> {
     // What was handed over is edited as ever, review or not.
     let row = phone.row_of("Sam Hill");
     phone.edit(&row, |c| c.entries.push(mobile("4")));
-    let report = reconcile(&graph, &mut phone, Arrivals::Review).unwrap();
+    let report = reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
     assert!(report.changed && report.held.is_empty());
     Ok(())
 }
@@ -1163,9 +1186,9 @@ proptest! {
                     }
                 }
                 Op::Refuse => phone.failing = 1,
-                Op::Review => drop(reconcile(&graph, &mut phone, Arrivals::Review)),
+                Op::Review => drop(reconciled(&graph, &mut phone, Arrivals::Review)),
                 Op::Accept => drop(accept_all(&graph, &mut phone)),
-                Op::Sync => drop(reconcile(&graph, &mut phone, Arrivals::Take)),
+                Op::Sync => drop(reconciled(&graph, &mut phone, Arrivals::Take)),
             }
             people.retain(|&id| graph.contains(id));
         }

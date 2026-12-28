@@ -153,12 +153,15 @@ pub struct Report {
 /// Edits go first, as a three-way merge ([`apply`]), so that what the graph
 /// gained since it handed a contact over survives an edit made to an older
 /// copy, and the store is then given the result.
+///
+/// `report` is added to as rows are done, so that it tells of those even if a
+/// later one fails.
 pub fn reconcile<S: Store>(
     graph: &Graph,
     store: &mut S,
     arrivals: Arrivals,
-) -> Result<Report, Error<S::Error>> {
-    let mut report = Report::default();
+    report: &mut Report,
+) -> Result<(), Error<S::Error>> {
     let edits = store.edited().map_err(Error::Store)?;
     // The rows that arrived this time, which have all the user gave them.
     let mut arrived = HashSet::new();
@@ -167,32 +170,33 @@ pub fn reconcile<S: Store>(
         if edit.id.is_none() && !edit.deleted {
             arrived.insert(edit.row.clone());
         }
-        take(graph, &mut index, store, edit, arrivals, &mut report)?;
+        take(graph, &mut index, store, edit, arrivals, report)?;
     }
-    hand_over(&index, store, &arrived, &mut report)?;
-    Ok(report)
+    hand_over(&index, store, &arrived, report)
 }
 
 /// Makes a waiting row what the user says it is, and then makes the store have
 /// exactly the graph's contacts. A row that isn't waiting any longer is left
 /// for [`reconcile`], and one said to be a page that has gone stays waiting.
+///
+/// `report` is added to as [`reconcile`]'s is.
 pub fn choose<S: Store>(
     graph: &Graph,
     store: &mut S,
     row: &str,
     choice: Choice,
-) -> Result<Report, Error<S::Error>> {
-    let mut report = Report::default();
+    report: &mut Report,
+) -> Result<(), Error<S::Error>> {
     let waiting = store.waiting().map_err(Error::Store)?;
     let Some(waiting) = waiting.into_iter().find(|w| w.row == row) else {
-        return Ok(report);
+        return Ok(());
     };
     let mut index = Index::build(graph)?;
     // Listed, and gone since: to make another would not be what was asked.
     if let Choice::Into(id) = choice
         && index.entity(index.canonical(id)).is_none()
     {
-        return Ok(report);
+        return Ok(());
     }
     let edit = Edited {
         row: waiting.row.clone(),
@@ -205,12 +209,12 @@ pub fn choose<S: Store>(
         Choice::New => Match::New,
         Choice::Into(id) => Match::Into(id),
     };
-    put_into(graph, &mut index, store, edit, to, &mut report)?;
+    put_into(graph, &mut index, store, edit, to, report)?;
     let arrived = HashSet::from([waiting.row]);
     // The choice is made, and is reported. The rest of the store can be left
     // to `reconcile` if it can't be had now, say for an edit made meanwhile.
-    report.unfinished = hand_over(&index, store, &arrived, &mut report).is_err();
-    Ok(report)
+    report.unfinished = hand_over(&index, store, &arrived, report).is_err();
+    Ok(())
 }
 
 /// Does what the user was `shown` for waiting rows and said yes to, and then

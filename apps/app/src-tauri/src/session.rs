@@ -210,6 +210,81 @@ pub enum Start {
     Join,
 }
 
+/// A store of contacts that has the graph saved before it is written to.
+///
+/// Writing a row says that what was on it is the graph's now. Were the app to
+/// die before the graph reached the disk, the next run would take that off the
+/// phone, as something the graph no longer has, and it would be nowhere. A
+/// graph that can't be saved therefore leaves the row as it was.
+struct SavingFirst<'a, S> {
+    store: &'a mut S,
+    session: &'a Session,
+}
+
+impl<S> SavingFirst<'_, S> {
+    fn save(&mut self) -> Result<(), Error> {
+        let graph = self.session.peer.graph();
+        graph.commit();
+        // A row the graph gave nothing new costs no save.
+        if !self.session.store.has_saved(graph) {
+            self.session.store.save(graph)?;
+        }
+        Ok(())
+    }
+}
+
+/// Why a store that has the graph saved first failed.
+#[derive(Debug, thiserror::Error)]
+enum Unwritten<E: std::error::Error + 'static> {
+    #[error("{0}")]
+    Store(#[from] E),
+    #[error("the graph couldn't be saved: {0}")]
+    Unsaved(String),
+}
+
+impl<S: quiddity_contacts::Store> quiddity_contacts::Store for SavingFirst<'_, S> {
+    type Error = Unwritten<S::Error>;
+
+    fn edited(&mut self) -> Result<Vec<quiddity_contacts::Edited>, Self::Error> {
+        Ok(self.store.edited()?)
+    }
+
+    fn held(&mut self) -> Result<Vec<quiddity_contacts::Held>, Self::Error> {
+        Ok(self.store.held()?)
+    }
+
+    fn waiting(&mut self) -> Result<Vec<quiddity_contacts::Waiting>, Self::Error> {
+        Ok(self.store.waiting()?)
+    }
+
+    fn hold(&mut self, row: &str) -> Result<(), Self::Error> {
+        Ok(self.store.hold(row)?)
+    }
+
+    fn merge(&mut self, from: &str, into: &str) -> Result<(), Self::Error> {
+        Ok(self.store.merge(from, into)?)
+    }
+
+    fn put(
+        &mut self,
+        row: Option<&str>,
+        contact: &quiddity_contacts::Contact,
+    ) -> Result<(), Self::Error> {
+        self.save().map_err(|e| Unwritten::Unsaved(e.to_string()))?;
+        Ok(self.store.put(row, contact)?)
+    }
+
+    fn release(&mut self, row: &str) -> Result<(), Self::Error> {
+        self.save().map_err(|e| Unwritten::Unsaved(e.to_string()))?;
+        Ok(self.store.release(row)?)
+    }
+
+    fn remove(&mut self, row: &str) -> Result<(), Self::Error> {
+        self.save().map_err(|e| Unwritten::Unsaved(e.to_string()))?;
+        Ok(self.store.remove(row)?)
+    }
+}
+
 /// Where a waiting contact would go, and the pages of its name, as their IDs
 /// and names.
 pub type Place = (quiddity_contacts::Match, Vec<(String, String)>);
@@ -631,11 +706,9 @@ impl Session {
         arrivals: quiddity_contacts::Arrivals,
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
+        let mut store = self.saving_first(store);
         self.change_contacts(
-            |graph, report| {
-                *report = quiddity_contacts::reconcile(graph, store, arrivals)?;
-                Ok(())
-            },
+            |graph, report| quiddity_contacts::reconcile(graph, &mut store, arrivals, report),
             record,
         )
     }
@@ -652,8 +725,10 @@ impl Session {
         shown: &[(String, quiddity_contacts::Choice)],
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
+        self.check_saving()?;
+        let mut store = self.saving_first(store);
         self.change_contacts(
-            |graph, report| quiddity_contacts::accept(graph, store, shown, report),
+            |graph, report| quiddity_contacts::accept(graph, &mut store, shown, report),
             record,
         )
     }
@@ -671,13 +746,36 @@ impl Session {
         choice: quiddity_contacts::Choice,
         record: impl FnOnce(&quiddity_contacts::Report),
     ) -> Result<quiddity_contacts::Report, Error> {
+        self.check_saving()?;
+        let mut store = self.saving_first(store);
         self.change_contacts(
-            |graph, report| {
-                *report = quiddity_contacts::choose(graph, store, row, choice)?;
-                Ok(())
-            },
+            |graph, report| quiddity_contacts::choose(graph, &mut store, row, choice, report),
             record,
         )
+    }
+
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    fn saving_first<'a, S>(&'a self, store: &'a mut S) -> SavingFirst<'a, S> {
+        SavingFirst {
+            store,
+            session: self,
+        }
+    }
+
+    /// Fails if the graph can't be saved now. For before a choice is made:
+    /// a new page that reached the graph, and not the row it was for, would
+    /// be made again when the user chose again.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    fn check_saving(&self) -> Result<(), Error> {
+        let graph = self.peer.graph();
+        graph.commit();
+        Ok(self.store.save(graph)?)
     }
 
     /// For each waiting contact, where accepting it would put it, and the
@@ -718,16 +816,20 @@ impl Session {
     ) -> Result<quiddity_contacts::Report, Error> {
         let graph = self.peer.graph();
         let unsaved = self.unsaved();
+        let before = graph.version();
         let mut report = quiddity_contacts::Report::default();
         let done = change(graph, &mut report);
         // An edit made before the store failed is in the graph all the same,
         // and is kept: it will be found made when the store is tried again.
-        let changed = done.is_err() || report.changed;
         // Done whether or not it can be saved, and not reported again. What
         // was done before a failure is told of too.
         record(&report);
+        // Asked of the graph, as a change that failed may have made none: the
+        // phone's edit, made again each time the graph can't be saved, would
+        // otherwise be news each time, and wake the next try.
+        graph.commit();
+        let changed = graph.version() != before;
         if changed {
-            graph.commit();
             self.peer.tidy()?;
         }
         // The phone no longer has an edit it gave when the last save failed, so
@@ -788,6 +890,136 @@ mod tests {
     /// A device with no graph isn't given one: it has to be told whether to
     /// start its own or join another's, since a graph of its own never merges
     /// with the one it should have joined.
+    /// A store that notes what it is asked.
+    #[derive(Default)]
+    struct Asked(Vec<String>);
+
+    impl quiddity_contacts::Store for Asked {
+        type Error = std::convert::Infallible;
+
+        fn edited(&mut self) -> Result<Vec<quiddity_contacts::Edited>, Self::Error> {
+            self.0.push("edited".into());
+            Ok(Vec::new())
+        }
+
+        fn held(&mut self) -> Result<Vec<quiddity_contacts::Held>, Self::Error> {
+            self.0.push("held".into());
+            Ok(Vec::new())
+        }
+
+        fn waiting(&mut self) -> Result<Vec<quiddity_contacts::Waiting>, Self::Error> {
+            self.0.push("waiting".into());
+            Ok(Vec::new())
+        }
+
+        fn hold(&mut self, row: &str) -> Result<(), Self::Error> {
+            self.0.push(format!("hold {row}"));
+            Ok(())
+        }
+
+        fn merge(&mut self, from: &str, into: &str) -> Result<(), Self::Error> {
+            self.0.push(format!("merge {from} {into}"));
+            Ok(())
+        }
+
+        fn put(
+            &mut self,
+            row: Option<&str>,
+            _: &quiddity_contacts::Contact,
+        ) -> Result<(), Self::Error> {
+            self.0.push(format!("put {row:?}"));
+            Ok(())
+        }
+
+        fn release(&mut self, row: &str) -> Result<(), Self::Error> {
+            self.0.push(format!("release {row}"));
+            Ok(())
+        }
+
+        fn remove(&mut self, row: &str) -> Result<(), Self::Error> {
+            self.0.push(format!("remove {row}"));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_store_saved_first_is_asked_all_that_is_asked_of_it() {
+        use quiddity_contacts::Store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        let mut asked = Asked::default();
+        let mut store = session.saving_first(&mut asked);
+        store.edited().unwrap();
+        store.held().unwrap();
+        store.waiting().unwrap();
+        store.hold("a").unwrap();
+        store.merge("a", "b").unwrap();
+        store.release("a").unwrap();
+        store.remove("a").unwrap();
+        assert_eq!(
+            asked.0,
+            [
+                "edited",
+                "held",
+                "waiting",
+                "hold a",
+                "merge a b",
+                "release a",
+                "remove a"
+            ]
+        );
+    }
+
+    /// Puts a directory where the graph's file is, so that no save succeeds.
+    fn unsaveable(dir: &Path) {
+        let file = dir.join("graph.quiddity");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(file).unwrap();
+    }
+
+    fn nobody() -> quiddity_contacts::Contact {
+        quiddity_contacts::Contact {
+            id: String::new(),
+            name: String::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_row_is_not_touched_until_what_the_graph_has_is_saved() {
+        use quiddity_contacts::Store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        // Not yet saved, as an edit isn't for a moment after it is made.
+        session.peer().graph().create_entity("Jane", &[]).unwrap();
+        unsaveable(dir.path());
+        let mut asked = Asked::default();
+        let mut store = session.saving_first(&mut asked);
+        let contact = nobody();
+        assert!(store.put(None, &contact).is_err());
+        assert!(store.release("a").is_err());
+        assert!(store.remove("a").is_err());
+        assert!(asked.0.is_empty());
+    }
+
+    #[test]
+    fn a_row_the_graph_gave_nothing_new_costs_no_save() {
+        use quiddity_contacts::Store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        session.peer().graph().create_entity("Jane", &[]).unwrap();
+        let mut asked = Asked::default();
+        let mut store = session.saving_first(&mut asked);
+        let contact = nobody();
+        store.put(None, &contact).unwrap();
+        unsaveable(dir.path());
+        store.put(None, &contact).unwrap();
+        assert_eq!(asked.0.len(), 2);
+    }
+
     #[test]
     fn a_device_with_no_graph_is_told_so_and_not_given_one() {
         let dir = tempfile::tempdir().unwrap();

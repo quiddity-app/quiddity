@@ -567,6 +567,12 @@ impl Store {
         Ok(read_generation(&db, PREVIOUS)?.and_then(|held| assemble(&held).ok()))
     }
 
+    /// Whether the file holds all that `graph` has, so that there is nothing
+    /// for a save to add. A save under way is waited for.
+    pub fn has_saved(&self, graph: &Graph) -> bool {
+        *self.durable() == graph.version()
+    }
+
     fn durable(&self) -> MutexGuard<'_, Version> {
         self.durable.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1835,6 +1841,18 @@ mod tests {
         drop(reader);
         store.save(&graph).unwrap();
         assert_eq!(store.load().unwrap().version(), graph.version());
+    }
+
+    #[test]
+    fn a_save_leaves_nothing_to_add_until_the_graph_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_at(tmp.path());
+        let graph = store.init(false).unwrap();
+        store.save(&graph).unwrap();
+        assert!(store.has_saved(&graph));
+        graph.create_block(None, None, "new").unwrap();
+        graph.commit();
+        assert!(!store.has_saved(&graph));
     }
 
     /// A save records what the snapshot held before it, whether that was
