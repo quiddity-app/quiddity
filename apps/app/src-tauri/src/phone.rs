@@ -32,33 +32,34 @@ impl Phone for ThisPhone {
         Rows(self.app.contacts())
     }
 
-    fn status(&self) -> Result<Status, Error> {
-        self.app.contacts().status().map_err(failed)
+    fn status(&self) -> impl Future<Output = Result<Status, Error>> + Send {
+        async { self.app.contacts().status().await.map_err(failed) }
     }
 
-    fn enable(&self) -> Result<Status, Error> {
-        self.app.contacts().enable().map_err(failed)
+    async fn enable(&self) -> Result<Status, Error> {
+        self.app.contacts().enable().await.map_err(failed)
     }
 
-    fn disable(&self) -> Result<Status, Error> {
-        self.app.contacts().disable().map_err(failed)
+    async fn disable(&self) -> Result<Status, Error> {
+        self.app.contacts().disable().await.map_err(failed)
     }
 
     fn graph(&self) -> Option<String> {
         self.settings.contacts_graph()
     }
 
-    fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
-        self.settings.set_contacts_graph(name).map_err(failed)
+    async fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
+        self.settings.set_contacts_graph(name).await.map_err(failed)
     }
 
     fn arrivals(&self) -> Arrivals {
         self.settings.contacts_arrivals()
     }
 
-    fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+    async fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
         self.settings
             .set_contacts_arrivals(arrivals)
+            .await
             .map_err(failed)
     }
 }

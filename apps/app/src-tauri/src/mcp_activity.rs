@@ -15,15 +15,15 @@
     )
 )]
 
-use std::path::Path;
-use std::sync::{Mutex, PoisonError};
-
+use crate::private_file;
 use jiff::Timestamp;
 use quiddity_core::{BlockChange, BlockId, BlockThen, ChangedBlock, Graph, Index, Place};
+use quiddity_node::Peer;
 use quiddity_node::mcp::Call;
 use serde_json::{Value, json};
-
-use crate::private_file;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use tokio::spawn;
 
 /// The file the log is kept in, in the graph's directory.
 const FILE: &str = "mcp-activity.json";
@@ -48,7 +48,7 @@ const LIMITS: Limits = Limits {
 };
 
 /// Held while the file is read and written again, or removed.
-static WRITING: Mutex<()> = Mutex::new(());
+static WRITING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 /// The calls logged in `dir`, oldest first. A log that can't be read is none:
 /// it is only a record, and the next call starts it again.
@@ -66,8 +66,8 @@ pub fn read(dir: &Path) -> Vec<Value> {
 }
 
 /// Forgets every call logged in `dir`.
-pub fn clear(dir: &Path) -> std::io::Result<()> {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+pub async fn clear(dir: &Path) -> std::io::Result<()> {
+    let _writing = WRITING.lock().await;
     match std::fs::remove_file(dir.join(FILE)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -75,15 +75,24 @@ pub fn clear(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Adds `call`, made on `graph`, to the log in `dir`, leaving out `key`.
-pub fn record(dir: &Path, graph: &Graph, key: &str, call: Call) {
-    let entry = entry(graph, key, Timestamp::now(), call, LIMITS);
-    if let Err(e) = append(dir, entry, LIMITS) {
+pub fn record_non_blocking(dir: PathBuf, peer: Peer, key: String, call: Call) {
+    spawn(record_peer(dir, peer, key, call));
+}
+
+/// Adds `call`, made on `graph`, to the log in `dir`, leaving out `key`.
+pub async fn record_peer(dir: PathBuf, peer: Peer, key: String, call: Call) {
+    record(dir, peer.graph(), &key, call).await;
+}
+/// Adds `call`, made on `graph`, to the log in `dir`, leaving out `key`.
+pub async fn record(dir: PathBuf, graph: &Graph, key: &str, call: Call) {
+    let entry = entry(&graph, key, Timestamp::now(), call, LIMITS);
+    if let Err(e) = append(&dir, entry, LIMITS).await {
         tracing::warn!(error = %e, "couldn't log an MCP call");
     }
 }
 
-fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+async fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
+    let _writing = WRITING.lock().await;
     let mut entries = read(dir);
     entries.push(entry);
     // Newest first, keeping as many as fit; the newest is kept whatever its size.
@@ -99,7 +108,7 @@ fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
         .count()
         .max(1);
     entries.drain(..entries.len() - fit);
-    private_file::write(&dir.join(FILE), &serde_json::to_vec(&entries)?)
+    Ok(private_file::write(&dir.join(FILE), &serde_json::to_vec(&entries)?).await?)
 }
 
 /// `call` as it is logged, in the shape the UI reads (`McpCall`).
@@ -212,8 +221,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_call_is_kept_with_what_it_changed() {
+    #[tokio::test]
+    async fn a_call_is_kept_with_what_it_changed() {
         let graph = Graph::new();
         let page = graph.create_block(None, None, "Summit").unwrap();
         let block = graph.create_block(Some(page), None, "Met Jane").unwrap();
@@ -231,11 +240,12 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         record(
-            dir.path(),
+            dir.path().to_path_buf(),
             &graph,
             "sesame",
             call("append_to_page", Some(vec![added])),
-        );
+        )
+        .await;
         let kept = read(dir.path());
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0]["client"], "an agent");
@@ -253,10 +263,10 @@ mod tests {
                 }],
             })
         );
-        clear(dir.path()).unwrap();
+        clear(dir.path()).await.unwrap();
         assert!(read(dir.path()).is_empty());
         // Clearing what isn't there is fine.
-        clear(dir.path()).unwrap();
+        clear(dir.path()).await.unwrap();
     }
 
     #[test]
@@ -299,12 +309,14 @@ mod tests {
         assert_eq!(value["n"], 1);
     }
 
-    #[test]
-    fn the_oldest_calls_go_first() {
+    #[tokio::test]
+    async fn the_oldest_calls_go_first() {
         let dir = tempfile::tempdir().unwrap();
         let few = Limits { calls: 2, ..LIMITS };
         for tool in ["a", "b", "c"] {
-            append(dir.path(), json!({ "tool": tool }), few).unwrap();
+            append(dir.path(), json!({ "tool": tool }), few)
+                .await
+                .unwrap();
         }
         assert_eq!(tools(dir.path()), ["b", "c"]);
         // Each is 12 bytes and a comma: room for one.
@@ -312,20 +324,26 @@ mod tests {
             bytes: 20,
             ..LIMITS
         };
-        append(dir.path(), json!({ "tool": "d" }), small).unwrap();
+        append(dir.path(), json!({ "tool": "d" }), small)
+            .await
+            .unwrap();
         assert_eq!(tools(dir.path()), ["d"]);
         // The newest is kept even if it alone is too big.
         let tiny = Limits { bytes: 1, ..LIMITS };
-        append(dir.path(), json!({ "tool": "e" }), tiny).unwrap();
+        append(dir.path(), json!({ "tool": "e" }), tiny)
+            .await
+            .unwrap();
         assert_eq!(tools(dir.path()), ["e"]);
     }
 
-    #[test]
-    fn a_damaged_log_starts_again() {
+    #[tokio::test]
+    async fn a_damaged_log_starts_again() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), b"[{").unwrap();
         assert!(read(dir.path()).is_empty());
-        append(dir.path(), json!({ "tool": "a" }), LIMITS).unwrap();
+        append(dir.path(), json!({ "tool": "a" }), LIMITS)
+            .await
+            .unwrap();
         assert_eq!(tools(dir.path()), ["a"]);
     }
 }

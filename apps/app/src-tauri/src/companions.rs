@@ -17,38 +17,35 @@
 //!
 //! It knows nothing about Tauri, like `session.rs`, so it is tested on its own.
 
-use std::pin::Pin;
+use async_trait::async_trait;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
 use tokio::sync::{Mutex, MutexGuard};
 
 use crate::session::Session;
 
-/// What a companion's methods return: a trait that is used as `dyn` can't
-/// have an `async fn`.
-pub type Doing<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-
 /// Something that runs beside the graph shown.
+#[async_trait]
 pub trait Companion: Send + Sync {
     /// Starts on `session`, if this device's settings say to. What stops it
     /// starting is its own to report: a graph opens whether or not its
     /// companions do.
-    fn start<'a>(&'a self, session: &'a Session) -> Doing<'a>;
+    async fn start<'a>(&'a self, session: &'a Session);
 
     /// Stops, if it is running, and returns once it will write nothing more
     /// to the graph and has saved what it wrote.
-    fn stop(&self) -> Doing<'_>;
+    async fn stop(&self);
 }
 
 /// Something that runs for as long as the app does, whichever graph is shown.
+#[async_trait]
 pub trait Resident: Send + Sync {
     /// Starts, if this device's settings say to.
-    fn start(&self) -> Doing<'_>;
+    async fn start(&self);
 
     /// Stops, if it is running, and returns once it will write nothing more to
     /// any graph and has saved what it wrote.
-    fn stop(&self) -> Doing<'_>;
+    async fn stop(&self);
 }
 
 /// Every companion and resident. Cloning shares them.
@@ -170,28 +167,30 @@ mod tests {
     struct Noted(&'static str, Log);
 
     impl Noted {
-        fn note(&self, what: &str) -> Doing<'_> {
+        fn note(&self, what: &str) {
             let line = format!("{what} {}", self.0);
-            Box::pin(async move { self.1.lock().unwrap().push(line) })
+            self.1.lock().unwrap().push(line);
         }
     }
 
+    #[async_trait]
     impl Companion for Noted {
-        fn start<'a>(&'a self, _: &'a Session) -> Doing<'a> {
+        async fn start<'a>(&'a self, _: &'a Session) {
             self.note("start")
         }
 
-        fn stop(&self) -> Doing<'_> {
+        async fn stop(&self) {
             self.note("stop")
         }
     }
 
+    #[async_trait]
     impl Resident for Noted {
-        fn start(&self) -> Doing<'_> {
+        async fn start(&self) {
             self.note("start")
         }
 
-        fn stop(&self) -> Doing<'_> {
+        async fn stop(&self) {
             self.note("stop")
         }
     }

@@ -103,42 +103,42 @@ impl<R: Runtime> std::fmt::Debug for Contacts<R> {
 #[cfg(target_os = "android")]
 impl<R: Runtime> Contacts<R> {
     /// Blocks for the answer, and gives up on it after [`ANSWER`].
-    fn call<T: serde::de::DeserializeOwned>(
+    async fn call<T: serde::de::DeserializeOwned>(
         &self,
         command: &str,
         args: impl Serialize,
     ) -> Result<T, Error> {
-        tauri::async_runtime::block_on(answer(self.handle.run_mobile_plugin_async(command, args)))
+        answer(self.handle.run_mobile_plugin_async(command, args).await).await
     }
 
-    pub fn status(&self) -> Result<Status, Error> {
-        self.call("status", ())
+    pub async fn status(&self) -> Result<Status, Error> {
+        self.call("status", ()).await
     }
 
     /// Asks for the permission if it hasn't been given, then makes the
     /// account the contacts are kept under. Blocks while the user answers.
-    pub fn enable(&self) -> Result<Status, Error> {
-        Ok(self.handle.run_mobile_plugin("enable", ())?)
+    pub async fn enable(&self) -> Result<Status, Error> {
+        Ok(self.handle.run_mobile_plugin_async("enable", ()).await?)
     }
 
     /// Removes the account, and with it every contact kept under it. The
     /// graph is untouched.
-    pub fn disable(&self) -> Result<Status, Error> {
-        self.call("disable", ())
+    pub async fn disable(&self) -> Result<Status, Error> {
+        self.call("disable", ()).await
     }
 }
 
 #[cfg(not(target_os = "android"))]
 impl<R: Runtime> Contacts<R> {
-    pub fn status(&self) -> Result<Status, Error> {
+    pub async fn status(&self) -> Result<Status, Error> {
         Ok(Status::NONE)
     }
 
-    pub fn enable(&self) -> Result<Status, Error> {
+    pub async fn enable(&self) -> Result<Status, Error> {
         Err(Error::Unavailable)
     }
 
-    pub fn disable(&self) -> Result<Status, Error> {
+    pub async fn disable(&self) -> Result<Status, Error> {
         Err(Error::Unavailable)
     }
 }

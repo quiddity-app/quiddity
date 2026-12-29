@@ -629,7 +629,7 @@ async fn set_mcp_settings(
     port: u16,
     mode: mcp_server::Mode,
 ) -> Result<mcp_server::View, mcp_server::Error> {
-    let choose = |config: &mcp_server::Config| config.choose(enabled, port, mode);
+    let choose = async |config: &mcp_server::Config| config.choose(enabled, port, mode).await;
     let open = || open_session(&app);
     server.change(&companions, open, choose).await
 }
@@ -658,9 +658,13 @@ async fn mcp_activity(app: tauri::AppHandle) -> Vec<serde_json::Value> {
 /// Forgets what assistants have done to the open graph.
 #[tauri::command]
 async fn clear_mcp_activity(app: tauri::AppHandle) -> Result<(), String> {
-    open_session(&app).map_or(Ok(()), |session| {
-        mcp_activity::clear(session.store().dir()).map_err(|e| e.to_string())
-    })
+    if let Some(session) = open_session(&app) {
+        mcp_activity::clear(session.store().dir())
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
 }
 
 /// Opens another graph on this device.

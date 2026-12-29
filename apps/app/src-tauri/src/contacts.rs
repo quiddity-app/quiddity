@@ -13,20 +13,23 @@
 //! and knows nothing of Tauri's or Android's workings, so that it can be tested
 //! on its own (`phone.rs` is the real phone).
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
-
+use async_trait::async_trait;
+use futures::future;
 use quiddity_contacts::{Arrivals, Choice, Match, Report, Store, Waiting};
 use quiddity_core::BlockId;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use tauri_plugin_quiddity_contacts::Status;
-use tokio::sync::{oneshot, watch};
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::spawn;
+use tokio::sync::watch::Receiver as WatchReceiver;
+use tokio::sync::{Mutex, MutexGuard, oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::{debug, warn};
 
-use crate::companions::{Change, Doing, Resident};
+use crate::companions::{Change, Resident};
 use crate::library::Library;
 use crate::process::Lent;
 use crate::session::{Error, Session};
@@ -46,17 +49,17 @@ pub trait Phone: Send + Sync + 'static {
 
     /// The contacts kept under Quiddity's account.
     fn rows(&self) -> Self::Rows<'_>;
-    fn status(&self) -> Result<Status, Error>;
+    fn status(&self) -> impl Future<Output = Result<Status, Error>> + Send;
     /// Makes the account, asking for the permission if it hasn't been given.
-    fn enable(&self) -> Result<Status, Error>;
+    async fn enable(&self) -> Result<Status, Error>;
     /// Removes the account, and its contacts with it.
-    fn disable(&self) -> Result<Status, Error>;
+    async fn disable(&self) -> Result<Status, Error>;
     /// The name of the graph whose contacts these are, if one's are.
     fn graph(&self) -> Option<String>;
-    fn set_graph(&self, name: Option<&str>) -> Result<(), Error>;
+    async fn set_graph(&self, name: Option<&str>) -> Result<(), Error>;
     /// What is to be done with contacts made on the phone.
     fn arrivals(&self) -> Arrivals;
-    fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error>;
+    async fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error>;
 }
 
 /// Where contacts stand, for the page.
@@ -148,8 +151,8 @@ impl Recent {
 /// time.
 type Tally = Arc<Mutex<Recent>>;
 
-fn tally(of: &Tally) -> std::sync::MutexGuard<'_, Recent> {
-    of.lock().unwrap_or_else(PoisonError::into_inner)
+async fn tally(of: &Tally) -> MutexGuard<'_, Recent> {
+    of.lock().await
 }
 
 /// Finds the graph in a directory, if it is open, shown or not.
@@ -193,12 +196,12 @@ impl<P: Phone> Contacts<P> {
     /// Calls the phone off the async threads.
     async fn call<T: Send + 'static>(
         &self,
-        call: impl FnOnce(&P) -> Result<T, Error> + Send + 'static,
+        call: impl AsyncFnOnce(&P) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
         let phone = Arc::clone(&self.phone);
-        spawn_blocking(move || call(&phone))
+        call(&phone)
             .await
-            .map_err(|e| Error::Contacts(e.to_string()))?
+            .map_err(|e| Error::Contacts(e.to_string()))
     }
 
     /// Where they stand, while `session` is the graph shown.
@@ -213,7 +216,8 @@ impl<P: Phone> Contacts<P> {
         // Removing the account in the system's settings ends what is listed.
         let recent = if status.enabled {
             let recent = Arc::clone(&self.recent);
-            self.call(move |_| Ok(tally(&recent).clone())).await?
+            self.call(async move |_| Ok(tally(&recent).await.clone()))
+                .await?
         } else {
             Recent::default()
         };
@@ -232,7 +236,7 @@ impl<P: Phone> Contacts<P> {
         let Some(session) = (self.find)(&self.library.dir_listed(graph), Lent::LeftOut) else {
             return Ok(Vec::new());
         };
-        self.call(move |phone| {
+        self.call(async move |phone| {
             let waiting = phone
                 .rows()
                 .waiting()
@@ -287,11 +291,11 @@ impl<P: Phone> Contacts<P> {
     /// Says what is to be done with contacts made on the phone from now on.
     pub async fn review(&self, current: &Session, arrivals: Arrivals) -> Result<View, Error> {
         let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
+        self.call(async move |phone| {
             // In turn with the loop, which mustn't act on a setting that isn't
             // kept yet, and with a move, which writes the same file.
             let _turn = tally(&recent);
-            phone.set_arrivals(arrivals)
+            Ok(phone.set_arrivals(arrivals).await?)
         })
         .await?;
         self.view(current).await
@@ -307,9 +311,9 @@ impl<P: Phone> Contacts<P> {
     ) -> Result<View, Error> {
         let session = (self.find)(&self.library.dir_listed(&graph), Lent::LeftOut);
         let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
+        self.call(async move |phone| {
             // Held from the check to the end, so that they can't move between.
-            let mut recent = tally(&recent);
+            let mut recent = tally(&recent).await;
             if phone.graph() != Some(graph) {
                 return Err(Error::Contacts(
                     "the phone's contacts are another graph's now".to_owned(),
@@ -367,11 +371,11 @@ impl<P: Phone> Contacts<P> {
         let from = self.phone.graph().filter(|from| *from != to);
         let session = from.as_ref().and_then(|name| self.running(name));
         let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
-            let mut recent = tally(&recent);
+        self.call(async move |phone| {
+            let mut recent = tally(&recent).await;
             if let Some(from) = from {
                 match session {
-                    Some(session) => drop(step(&session, phone, Look::Edits, &mut recent)?),
+                    Some(session) => drop(step(&session, phone, Look::Edits, &mut recent).await?),
                     None if !edited(phone)? => {}
                     None => {
                         return Err(Error::Contacts(format!(
@@ -382,7 +386,7 @@ impl<P: Phone> Contacts<P> {
                 }
                 clear(phone)?;
             }
-            phone.set_graph(Some(&to))?;
+            phone.set_graph(Some(&to)).await?;
             // What is listed is of the contacts now here.
             *recent = Recent::default();
             Ok(())
@@ -397,18 +401,20 @@ impl<P: Phone> Contacts<P> {
         let of = self.phone.graph().and_then(|name| self.running(&name));
         let recent = Arc::clone(&self.recent);
         let off = self
-            .call(move |phone| {
-                let mut recent = tally(&recent);
-                if let Some(Err(e)) = of.map(|of| step(&of, phone, Look::Edits, &mut recent)) {
-                    // A row is cleared only once the graph has what it said,
-                    // so one still dirty has what is nowhere else.
-                    if edited(phone)? {
-                        return Err(Error::Contacts(format!(
-                            "edits made on this phone couldn't be taken in, and would be \
+            .call(async move |phone| {
+                let mut recent = tally(&recent).await;
+                if let Some(of) = of {
+                    if let Err(e) = step(&of, phone, Look::Edits, &mut recent).await {
+                        // A row is cleared only once the graph has what it said,
+                        // so one still dirty has what is nowhere else.
+                        if edited(phone)? {
+                            return Err(Error::Contacts(format!(
+                                "edits made on this phone couldn't be taken in, and would be \
                              lost: {e}"
-                        )));
+                            )));
+                        }
+                        warn!(error = %e, "the phone's contacts couldn't be brought up to date");
                     }
-                    warn!(error = %e, "the phone's contacts couldn't be brought up to date");
                 }
                 // Removing the account would take these with it, and they are
                 // nowhere else.
@@ -420,12 +426,12 @@ impl<P: Phone> Contacts<P> {
                          then turn this off"
                     )));
                 }
-                if phone.disable()?.enabled {
+                if phone.disable().await?.enabled {
                     return Err(Error::Contacts(
                         "the phone kept the account and its contacts".to_owned(),
                     ));
                 }
-                phone.set_graph(None)?;
+                phone.set_graph(None).await?;
                 *recent = Recent::default();
                 Ok(())
             })
@@ -442,49 +448,42 @@ impl<P: Phone> Contacts<P> {
         (self.find)(&self.library.dir_listed(name), Lent::Included)
     }
 
-    fn looping(&self) -> Option<Looping> {
-        self.looping
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    async fn looping(&self) -> Option<Looping> {
+        self.looping.lock().await.take()
     }
 }
 
+#[async_trait]
 impl<P: Phone> Resident for Contacts<P> {
-    fn start(&self) -> Doing<'_> {
-        Box::pin(async move {
-            // The setting changes only with this stopped (`keep`, `turn_off`).
-            let Some(name) = self.phone.graph() else {
-                return;
-            };
-            let (stop, stopped) = oneshot::channel();
-            let (find, dir) = (self.find, self.library.dir_listed(&name));
-            let phone = Arc::clone(&self.phone);
-            let recent = Arc::clone(&self.recent);
-            let go = move |session: &Session, look| {
-                let mut recent = tally(&recent);
-                step(session, &*phone, look, &mut recent)
-            };
-            let ended = tokio::spawn(run(
-                move || find(&dir, Lent::LeftOut),
-                stopped,
-                POLL,
-                QUIET,
-                go,
-            ));
-            *self.looping.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(Looping { stop, ended });
-        })
+    async fn start(&self) {
+        // The setting changes only with this stopped (`keep`, `turn_off`).
+        let Some(name) = self.phone.graph() else {
+            return;
+        };
+        let (stop, stopped) = oneshot::channel();
+        let (find, dir) = (self.find, self.library.dir_listed(&name));
+        let phone = Arc::clone(&self.phone);
+        let recent = Arc::clone(&self.recent);
+        let go = async move |session: &Session, look| {
+            let mut recent = tally(&recent).await;
+            step(session, &*phone, look, &mut recent).await
+        };
+        let ended = spawn(run(
+            move || find(&dir, Lent::LeftOut),
+            stopped,
+            POLL,
+            QUIET,
+            go,
+        ));
+        *self.looping.lock().await = Some(Looping { stop, ended });
     }
 
-    fn stop(&self) -> Doing<'_> {
-        Box::pin(async move {
-            if let Some(Looping { stop, ended }) = self.looping() {
-                // Either fails only if the loop has gone already.
-                let _ = stop.send(());
-                drop(ended.await);
-            }
-        })
+    async fn stop(&self) {
+        if let Some(Looping { stop, ended }) = self.looping().await {
+            // Either fails only if the loop has gone already.
+            let _ = stop.send(());
+            drop(ended)
+        }
     }
 }
 
@@ -557,13 +556,13 @@ fn clear<P: Phone>(phone: &P) -> Result<(), Error> {
 
 /// One go at it. Nothing if contacts are off, as they are when the user has
 /// removed the account in the system's settings.
-fn step<P: Phone>(
+async fn step<P: Phone>(
     session: &Session,
     phone: &P,
     look: Look,
     recent: &mut Recent,
 ) -> Result<Option<Report>, Error> {
-    if !phone.status()?.enabled {
+    if !phone.status().await?.enabled {
         return Ok(None);
     }
     if look == Look::Edits && !session.unsaved() && !edited(phone)? {
@@ -584,74 +583,86 @@ fn step<P: Phone>(
 /// The session isn't held between goes, so that a graph can be closed and opened
 /// again meanwhile: that needs the last of it gone.
 async fn run<F>(
-    find: impl Fn() -> Option<Session>,
+    find: impl Fn() -> Option<Session> + Send,
     mut stopped: oneshot::Receiver<()>,
     poll: Duration,
     quiet: Duration,
     go: F,
 ) where
-    F: Fn(&Session, Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
+    F: AsyncFn(&Session, Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
 {
     let go = Arc::new(go);
     let mut watched: Option<watch::Receiver<u64>> = None;
     loop {
-        if let Some(session) = find() {
-            let fresh = session.peer().subscribe();
-            // The phone may lack anything from a graph that wasn't there last
-            // time, or that has changed since it was looked at.
-            let seen = watched.take().filter(|seen| seen.same_channel(&fresh));
-            let again = seen.is_some();
-            let mut changes = seen.unwrap_or(fresh);
-            // What changed before now is dealt with by what follows. A change
-            // during it, including the step's own, is not: it makes another.
-            // Asked and marked as seen at once, or one between would be missed.
-            let changed = changes.borrow_and_update().has_changed();
-            let look = if again && !changed {
-                Look::Edits
-            } else {
-                Look::Everything
-            };
-            watched = Some(changes);
-            let go = Arc::clone(&go);
-            let failed = match spawn_blocking(move || go(&session, look)).await {
-                Ok(Ok(report)) => {
-                    if let Some(report) = report {
-                        debug!(?report, "reconciled the contacts");
-                    }
-                    None
-                }
-                Ok(Err(e)) => Some(e.to_string()),
-                Err(e) => Some(e.to_string()),
-            };
-            if let Some(error) = failed {
-                warn!(error, "couldn't reconcile the contacts");
-                // The phone may lack anything, as with a graph that wasn't there.
-                watched = None;
-            }
-        } else {
-            watched = None;
-        }
-        // Cloned, so that what is waited for here still counts as a change above.
-        let mut changes = watched.clone();
-        let deadline = Instant::now() + poll;
-        let next = async {
-            tokio::select! {
-                () = changed(changes.as_mut()) => {
-                    // Let a burst of changes finish, but one that goes on can't
-                    // keep the phone's edits waiting.
-                    let burst = async {
-                        while timeout(quiet, changed(changes.as_mut())).await.is_ok() {}
-                    };
-                    let _ = timeout_at(deadline, burst).await;
-                }
-                () = sleep_until(deadline) => {}
-            }
-        };
+        let next = run_once(&find, poll, quiet, &go, &mut watched);
         tokio::select! {
             _ = &mut stopped => return,
             () = next => {}
         }
     }
+}
+
+async fn run_once<F>(
+    find: &impl Fn() -> Option<Session>,
+    poll: Duration,
+    quiet: Duration,
+    go: &Arc<F>,
+    watched: &mut Option<WatchReceiver<u64>>,
+) where
+    F: AsyncFn(&Session, Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
+{
+    if let Some(session) = find() {
+        let fresh = session.peer().subscribe();
+        // The phone may lack anything from a graph that wasn't there last
+        // time, or that has changed since it was looked at.
+        let seen = watched.take().filter(|seen| seen.same_channel(&fresh));
+        let again = seen.is_some();
+        let mut changes = seen.unwrap_or(fresh);
+        // What changed before now is dealt with by what follows. A change
+        // during it, including the step's own, is not: it makes another.
+        // Asked and marked as seen at once, or one between would be missed.
+        let changed = changes.borrow_and_update().has_changed();
+        let look = if again && !changed {
+            Look::Edits
+        } else {
+            Look::Everything
+        };
+        *watched = Some(changes);
+        let go = Arc::clone(&go);
+        let failed = match go(&session, look).await {
+            Ok(report) => {
+                if let Some(report) = report {
+                    debug!(?report, "reconciled the contacts");
+                }
+                None
+            }
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(error) = failed {
+            warn!(error, "couldn't reconcile the contacts");
+            // The phone may lack anything, as with a graph that wasn't there.
+            *watched = None;
+        }
+    } else {
+        *watched = None;
+    }
+    // Cloned, so that what is waited for here still counts as a change above.
+    let mut changes = watched.clone();
+    let deadline = Instant::now() + poll;
+    let next = async {
+        tokio::select! {
+            () = changed(changes.as_mut()) => {
+                // Let a burst of changes finish, but one that goes on can't
+                // keep the phone's edits waiting.
+                let burst = async {
+                    while timeout(quiet, changed(changes.as_mut())).await.is_ok() {}
+                };
+                let _ = timeout_at(deadline, burst).await;
+            }
+            () = sleep_until(deadline) => {}
+        }
+    };
+    next.await
 }
 
 /// Waits for a change, or for ever if there is nothing to change: no graph, or
@@ -745,7 +756,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<On>>);
+    struct Fake(Arc<std::sync::Mutex<On>>);
 
     impl Fake {
         fn on(&self) -> std::sync::MutexGuard<'_, On> {
@@ -840,22 +851,22 @@ mod tests {
             self.clone()
         }
 
-        fn status(&self) -> Result<Status, Error> {
-            Ok(Status {
+        fn status(&self) -> impl Future<Output = Result<Status, Error>> + Send {
+            future::ok(Status {
                 available: true,
                 permission: "granted".into(),
                 enabled: self.on().account,
             })
         }
 
-        fn enable(&self) -> Result<Status, Error> {
+        async fn enable(&self) -> Result<Status, Error> {
             let mut on = self.on();
             on.account |= !on.stuck;
             drop(on);
-            self.status()
+            self.status().await
         }
 
-        fn disable(&self) -> Result<Status, Error> {
+        async fn disable(&self) -> Result<Status, Error> {
             let mut on = self.on();
             if !on.stuck {
                 on.account = false;
@@ -863,7 +874,7 @@ mod tests {
                 on.edited.clear();
             }
             drop(on);
-            self.status()
+            self.status().await
         }
 
         fn arrivals(&self) -> Arrivals {
@@ -874,7 +885,7 @@ mod tests {
             }
         }
 
-        fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+        async fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
             self.on().review = arrivals == Arrivals::Review;
             Ok(())
         }
@@ -883,19 +894,20 @@ mod tests {
             self.on().graph.clone()
         }
 
-        fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
+        async fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
             self.on().graph = name.map(str::to_owned);
             Ok(())
         }
     }
 
-    #[test]
-    fn nothing_happens_while_contacts_are_off() {
+    #[tokio::test]
+    async fn nothing_happens_while_contacts_are_off() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         assert!(
             step(&session, &phone, Look::Everything, &mut Recent::default())
+                .await
                 .unwrap()
                 .is_none()
         );
@@ -903,14 +915,15 @@ mod tests {
         assert!(phone.names().is_empty());
     }
 
-    #[test]
-    fn a_poll_looks_only_for_edits() {
+    #[tokio::test]
+    async fn a_poll_looks_only_for_edits() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
         assert!(
             step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
                 .unwrap()
                 .is_none()
         );
@@ -918,25 +931,29 @@ mod tests {
         assert!(phone.names().is_empty(), "and nothing more");
 
         let full = step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
             .unwrap()
             .unwrap();
         assert_eq!(full.put, 1);
         assert_eq!(phone.names(), ["Jane"]);
     }
 
-    #[test]
-    fn an_edit_on_the_phone_is_kept_and_sent_on() {
+    #[tokio::test]
+    async fn an_edit_on_the_phone_is_kept_and_sent_on() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         // The UI has all there is.
         session.snapshot().unwrap();
         assert!(session.ui_updates().unwrap().is_none());
 
         phone.edit("Jane");
         let report = step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
             .unwrap()
             .unwrap();
 
@@ -952,19 +969,25 @@ mod tests {
 
     /// The phone's flag went when it gave the edit, so only a poll that finds
     /// nothing to take is left to save it.
-    #[test]
-    fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
+    #[tokio::test]
+    async fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
         let file = dir.path().join("graph.quiddity");
         let kept = dir.path().join("kept");
         std::fs::rename(&file, &kept).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
+        assert!(
+            step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
+                .is_err()
+        );
         assert_eq!(
             phone.on().edited.len(),
             1,
@@ -973,37 +996,47 @@ mod tests {
 
         // While it can't be, trying again isn't news, or each would wake the next.
         let changes = session.peer().subscribe();
-        assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
+        assert!(
+            step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
+                .is_err()
+        );
         assert!(!changes.has_changed().unwrap());
         assert_eq!(phone.on().edited.len(), 1, "nor is it given up");
 
         std::fs::remove_dir(&file).unwrap();
         std::fs::rename(&kept, &file).unwrap();
-        step(&session, &phone, Look::Edits, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
+            .unwrap();
         assert!(!session.unsaved());
         drop((changes, session));
         assert_eq!(contacts_in(&open(dir.path())), [("Jane".to_owned(), 2)]);
     }
 
-    #[test]
-    fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
+    #[tokio::test]
+    async fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
 
         let left = tempfile::tempdir().unwrap();
         phone.on().dies_writing = Some((dir.path().to_owned(), left.path().to_owned()));
-        step(&session, &phone, Look::Edits, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
+            .unwrap();
         assert!(phone.on().dies_writing.is_none(), "the phone was written");
         assert_eq!(contacts_in(&open(left.path())), [("Jane".to_owned(), 2)]);
     }
 
-    async fn until(what: &str, done: impl Fn() -> bool) {
+    async fn until(what: &str, done: impl AsyncFn() -> bool) {
         for _ in 0..2000 {
-            if done() {
+            if done().await {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1019,23 +1052,23 @@ mod tests {
         let (f, p) = (Arc::clone(&full), Arc::clone(&polled));
         let (stop, stopped) = oneshot::channel();
         let shared = session.clone();
-        let looping = tokio::spawn(run(
+        let looping = spawn(run(
             move || Some(shared.clone()),
             stopped,
             Duration::from_millis(40),
             Duration::from_millis(5),
-            move |_, look| {
+            async move |_, look| {
                 let counter = if look == Look::Everything { &f } else { &p };
                 counter.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
             },
         ));
         let full = || full.load(Ordering::SeqCst);
-        until("it starts with a full go", || full() == 1).await;
-        until("it polls", || polled.load(Ordering::SeqCst) >= 2).await;
+        until("it starts with a full go", async || full() == 1).await;
+        until("it polls", async || polled.load(Ordering::SeqCst) >= 2).await;
         assert_eq!(full(), 1, "a poll isn't a full go");
         session.peer().changed();
-        until("a change is a full go", || full() == 2).await;
+        until("a change is a full go", async || full() == 2).await;
 
         stop.send(()).unwrap();
         assert!(timeout(Duration::from_secs(5), looping).await.is_ok());
@@ -1051,24 +1084,24 @@ mod tests {
         let hour = Duration::from_hours(1);
         let quiet = Duration::from_secs(2);
         let found = session.clone();
-        tokio::spawn(run(
+        spawn(run(
             move || Some(found.clone()),
             stopped,
             hour,
             quiet,
-            move |_, _| {
+            async move |_, _| {
                 g.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
             },
         ));
         let goes = || goes.load(Ordering::SeqCst);
-        until("it starts", || goes() == 1).await;
+        until("it starts", async || goes() == 1).await;
         for _ in 0..5 {
             session.peer().changed();
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         assert_eq!(goes(), 1, "it went before they stopped");
-        until("they stopped", || goes() == 2).await;
+        until("they stopped", async || goes() == 2).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1079,12 +1112,12 @@ mod tests {
         let g = Arc::clone(&goes);
         let (_stop, stopped) = oneshot::channel();
         let found = session.clone();
-        tokio::spawn(run(
+        spawn(run(
             move || Some(found.clone()),
             stopped,
             POLL,
             QUIET,
-            move |_, _| {
+            async move |_, _| {
                 g.fetch_add(1, Ordering::SeqCst);
                 Ok(None)
             },
@@ -1107,8 +1140,8 @@ mod tests {
         let (_stop, stopped) = oneshot::channel();
         let found = open(dir.path());
         let find = move || Some(found.clone());
-        tokio::spawn(run(find, stopped, POLL, QUIET, move |_, look| {
-            let mut looks = l.lock().unwrap();
+        spawn(run(find, stopped, POLL, QUIET, async move |_, look| {
+            let mut looks = l.lock().await;
             looks.push(look);
             if looks.len() == 1 {
                 Err(Error::Contacts("the phone didn't answer".to_owned()))
@@ -1116,9 +1149,9 @@ mod tests {
                 Ok(None)
             }
         }));
-        until("it polls", || looks.lock().unwrap().len() >= 3).await;
+        until("it polls", async || looks.lock().await.len() >= 3).await;
         assert_eq!(
-            looks.lock().unwrap()[..3],
+            looks.lock().await[..3],
             [Look::Everything, Look::Everything, Look::Edits]
         );
     }
@@ -1126,17 +1159,17 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_graph_is_waited_for_and_looked_at_afresh_when_it_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
-        let open_now: Arc<Mutex<Option<Session>>> = Arc::default();
-        let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
+        let open_now: Arc<std::sync::Mutex<Option<Session>>> = Arc::default();
+        let looks: Arc<std::sync::Mutex<Vec<Look>>> = Arc::default();
         let (finds, l) = (Arc::clone(&open_now), Arc::clone(&looks));
         let (_stop, stopped) = oneshot::channel();
-        tokio::spawn(run(
+        spawn(run(
             move || finds.lock().unwrap().clone(),
             stopped,
             POLL,
             QUIET,
-            move |_, look| {
-                l.lock().unwrap().push(look);
+            async move |_, look| {
+                l.lock().expect("poisoned").push(look);
                 Ok(None)
             },
         ));
@@ -1145,21 +1178,21 @@ mod tests {
         assert!(!looked(1), "there is no graph to look at");
 
         *open_now.lock().unwrap() = Some(open(dir.path()));
-        until("it is found", || looked(2)).await;
+        until("it is found", async || looked(2)).await;
         assert_eq!(looks.lock().unwrap()[..2], [Look::Everything, Look::Edits]);
 
         // Its lock is free once the go is over, or it couldn't be opened again.
         drop(open_now.lock().unwrap().take());
         let again = Mutex::new(None);
-        until("its lock is free", || {
+        until("its lock is free", async || {
             let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys")));
-            *again.lock().unwrap() = opened.ok();
-            again.lock().unwrap().is_some()
+            *again.lock().await = opened.ok();
+            again.lock().await.is_some()
         })
         .await;
         looks.lock().unwrap().clear();
-        *open_now.lock().unwrap() = again.into_inner().unwrap();
-        until("it is found again", || looked(1)).await;
+        *open_now.lock().expect("poisoned") = again.into_inner();
+        until("it is found again", async || looked(1)).await;
         assert_eq!(looks.lock().unwrap()[0], Look::Everything);
     }
 
@@ -1174,18 +1207,18 @@ mod tests {
         let held = Mutex::new(held);
         let (stop, stopped) = oneshot::channel();
         let long = Duration::from_mins(1);
-        let mut looping = tokio::spawn(run(
+        let mut looping = spawn(run(
             move || Some(session.clone()),
             stopped,
             long,
             long,
-            move |_, _| {
+            async move |_, _| {
                 s.fetch_add(1, Ordering::SeqCst);
-                held.lock().unwrap().recv().unwrap();
+                held.lock().await.recv().unwrap();
                 Ok(None)
             },
         ));
-        until("it starts", || started.load(Ordering::SeqCst) == 1).await;
+        until("it starts", async || started.load(Ordering::SeqCst) == 1).await;
         stop.send(()).unwrap();
         let early = timeout(Duration::from_millis(100), &mut looping).await;
         assert!(early.is_err(), "it ended with a go in progress");
@@ -1206,8 +1239,10 @@ mod tests {
         let companions = Companions::new(vec![], vec![]);
         let change = companions.change().await;
         phone.on().account = true;
-        phone.set_graph(Some("Family")).unwrap();
-        step(&family, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        phone.set_graph(Some("Family")).await.unwrap();
+        step(&family, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
 
         contacts.turn_off(&change, &family).await.unwrap();
@@ -1226,9 +1261,9 @@ mod tests {
 
     thread_local! {
         /// The graphs that are running, for `find`.
-        static RUNNING: Mutex<Vec<Session>> = const { Mutex::new(Vec::new()) };
+        static RUNNING: std::sync::Mutex<Vec<Session>> = const { std::sync::Mutex::new(Vec::new()) };
         /// The one of them that a background run has lent, if one is.
-        static LENT: Mutex<Option<PathBuf>> = const { Mutex::new(None) };
+        static LENT: std::sync::Mutex<Option<PathBuf>> = const { std::sync::Mutex::new(None) };
     }
 
     fn find(dir: &Path, lent: Lent) -> Option<Session> {
@@ -1283,7 +1318,7 @@ mod tests {
         }
 
         async fn phone_has(&self, name: &str) {
-            until(&format!("the phone has {name} alone"), || {
+            until(&format!("the phone has {name} alone"), async || {
                 self.phone.names() == [name]
             })
             .await;
@@ -1311,7 +1346,10 @@ mod tests {
             (Some("Home"), "Work.v2")
         );
         two.phone.edit("Jane");
-        until("the edit is taken in", || two.phone.on().edited.is_empty()).await;
+        until("the edit is taken in", async || {
+            two.phone.on().edited.is_empty()
+        })
+        .await;
         two.companions.change().await.retire().await;
         assert_eq!(two.phone.names(), ["Jane"]);
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
@@ -1356,9 +1394,12 @@ mod tests {
     async fn contacts_that_are_on_go_on_when_the_app_starts_again() {
         let two = Two::new();
         two.companions.change().await.settle().await;
-        assert!(two.contacts.looping().is_none(), "no graph has the phone");
-        two.phone.enable().unwrap();
-        two.phone.set_graph(Some("Work.v2")).unwrap();
+        assert!(
+            two.contacts.looping().await.is_none(),
+            "no graph has the phone"
+        );
+        two.phone.enable().await.unwrap();
+        two.phone.set_graph(Some("Work.v2")).await.unwrap();
         two.companions.change().await.settle().await;
         two.phone_has("Bob").await;
     }
@@ -1426,7 +1467,10 @@ mod tests {
         assert!(!off.status.enabled && off.graph.is_none());
         assert!(two.phone.names().is_empty());
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
-        assert!(two.contacts.looping().is_none(), "no graph has the phone");
+        assert!(
+            two.contacts.looping().await.is_none(),
+            "no graph has the phone"
+        );
     }
 
     /// The loop leaves it alone, but the edits would go with the account.
@@ -1436,13 +1480,14 @@ mod tests {
         let home = two.home.store().dir().to_owned();
         LENT.with(|of| *of.lock().unwrap() = Some(home));
         two.phone.on().account = true;
-        two.phone.set_graph(Some("Home")).unwrap();
+        two.phone.set_graph(Some("Home")).await.unwrap();
         step(
             &two.home,
             &two.phone,
             Look::Everything,
             &mut Recent::default(),
         )
+        .await
         .unwrap();
         two.phone.edit("Jane");
         let change = two.companions.change().await;
@@ -1530,13 +1575,15 @@ mod tests {
         assert_eq!(view.recent, Recent::default());
     }
 
-    #[test]
-    fn what_was_done_is_recorded_though_it_cant_be_saved() {
+    #[tokio::test]
+    async fn what_was_done_is_recorded_though_it_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
         // Deleting takes nothing to the phone, so only the save is left to fail.
         phone.on().edited[0].deleted = true;
@@ -1868,8 +1915,8 @@ mod tests {
         let (took, taken) = mpsc::channel();
         let (let_go, told) = mpsc::channel::<()>();
         let recent = Arc::clone(&two.contacts.recent);
-        let other = std::thread::spawn(move || {
-            let _turn = recent.lock().unwrap();
+        let other = spawn(async move {
+            let _turn = recent.lock().await;
             took.send(()).unwrap();
             told.recv().unwrap();
         });
@@ -1879,7 +1926,7 @@ mod tests {
         assert!(waited.is_err());
         assert!(!two.phone.on().review, "kept only when its turn comes");
         let_go.send(()).unwrap();
-        other.join().unwrap();
+        other.await.unwrap();
     }
 
     #[test]
