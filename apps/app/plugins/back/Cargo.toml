@@ -17,7 +17,7 @@ tauri-plugin = { version = "2", features = ["build"] }
 tauri = "2"
 
 [dev-dependencies]
-tauri = { version = "2", features = ["test"] }
+tauri = { version = "=2.13.1", features = ["test"] }
 
 [lints]
 workspace = true
