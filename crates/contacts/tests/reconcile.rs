@@ -2,8 +2,14 @@
 //! store that behaves as the phone does: it remembers what it was handed,
 //! lets the user edit its copy, and says which rows were touched.
 
+#![expect(
+    clippy::unused_async_trait_impl,
+    reason = "a fake store has nothing to wait for"
+)]
+
 use std::collections::BTreeMap;
 
+use futures::executor::block_on;
 use proptest::prelude::*;
 use quiddity_contacts::{
     Arrivals, Choice, Contact, Edited, Entry, Error, Held, Match, Report, Store, Waiting, accept,
@@ -53,7 +59,7 @@ struct Refused;
 impl Store for Phone {
     type Error = Refused;
 
-    fn edited(&mut self) -> std::result::Result<Vec<Edited>, Refused> {
+    async fn edited(&mut self) -> std::result::Result<Vec<Edited>, Refused> {
         Ok(self
             .rows
             .iter()
@@ -68,7 +74,7 @@ impl Store for Phone {
             .collect())
     }
 
-    fn held(&mut self) -> std::result::Result<Vec<Held>, Refused> {
+    async fn held(&mut self) -> std::result::Result<Vec<Held>, Refused> {
         // As the phone does: an edit that hasn't been read would be written
         // over.
         let unread = |r: &Row| !r.held.id.is_empty() && (r.dirty || r.deleted);
@@ -86,7 +92,11 @@ impl Store for Phone {
             .collect())
     }
 
-    fn put(&mut self, row: Option<&str>, contact: &Contact) -> std::result::Result<(), Refused> {
+    async fn put(
+        &mut self,
+        row: Option<&str>,
+        contact: &Contact,
+    ) -> std::result::Result<(), Refused> {
         let name = row.map_or_else(
             || {
                 self.next += 1;
@@ -116,7 +126,7 @@ impl Store for Phone {
         Ok(())
     }
 
-    fn waiting(&mut self) -> std::result::Result<Vec<Waiting>, Refused> {
+    async fn waiting(&mut self) -> std::result::Result<Vec<Waiting>, Refused> {
         Ok(self
             .rows
             .iter()
@@ -128,7 +138,7 @@ impl Store for Phone {
             .collect())
     }
 
-    fn hold(&mut self, row: &str) -> std::result::Result<(), Refused> {
+    async fn hold(&mut self, row: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("hold {row}"));
         if let Some(r) = self.rows.get_mut(row) {
             r.mark = Mark::Waiting;
@@ -137,7 +147,7 @@ impl Store for Phone {
         Ok(())
     }
 
-    fn merge(&mut self, from: &str, into: &str) -> std::result::Result<(), Refused> {
+    async fn merge(&mut self, from: &str, into: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("merge {from} {into}"));
         let Some(from) = self.rows.remove(from) else {
             return Ok(());
@@ -154,7 +164,7 @@ impl Store for Phone {
         Ok(())
     }
 
-    fn release(&mut self, row: &str) -> std::result::Result<(), Refused> {
+    async fn release(&mut self, row: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("release {row}"));
         let Some(r) = self.rows.get_mut(row) else {
             return Ok(());
@@ -175,7 +185,7 @@ impl Store for Phone {
         Ok(())
     }
 
-    fn remove(&mut self, row: &str) -> std::result::Result<(), Refused> {
+    async fn remove(&mut self, row: &str) -> std::result::Result<(), Refused> {
         self.log.push(format!("remove {row}"));
         self.rows.remove(row);
         Ok(())
@@ -317,7 +327,7 @@ fn reconciled<S: Store>(
     arrivals: Arrivals,
 ) -> std::result::Result<Report, Error<S::Error>> {
     let mut report = Report::default();
-    reconcile(graph, store, arrivals, &mut report)?;
+    block_on(reconcile(graph, store, arrivals, &mut report))?;
     Ok(report)
 }
 
@@ -329,7 +339,7 @@ fn chosen<S: Store>(
     choice: Choice,
 ) -> std::result::Result<Report, Error<S::Error>> {
     let mut report = Report::default();
-    choose(graph, store, row, choice, &mut report)?;
+    block_on(choose(graph, store, row, choice, &mut report))?;
     Ok(report)
 }
 
@@ -931,13 +941,13 @@ fn two_of_one_name_arriving_together_make_one_page() -> Result<()> {
 fn accept_all(graph: &Graph, phone: &mut Phone) -> std::result::Result<Report, Error<Refused>> {
     let shown = shown(graph, phone);
     let mut report = Report::default();
-    accept(graph, phone, &shown, &mut report).map(|()| report)
+    block_on(accept(graph, phone, &shown, &mut report)).map(|()| report)
 }
 
 /// What each waiting row would be suggested as.
 fn shown(graph: &Graph, phone: &mut Phone) -> Vec<(String, Choice)> {
     let index = Index::build(graph).expect("indexed");
-    let waiting = phone.waiting().expect("the fake store doesn't fail");
+    let waiting = block_on(phone.waiting()).expect("the fake store doesn't fail");
     waiting
         .into_iter()
         .filter_map(|w| match suggest(&index, &w.contact) {
@@ -962,7 +972,7 @@ fn only_what_was_shown_and_is_still_so_is_accepted() -> Result<()> {
     reconciled(&graph, &mut phone, Arrivals::Review).unwrap();
 
     let mut report = Report::default();
-    accept(&graph, &mut phone, &seen, &mut report).unwrap();
+    block_on(accept(&graph, &mut phone, &seen, &mut report)).unwrap();
     assert_eq!(report.matched, vec!["Acme".to_owned()]);
     assert_eq!(phone.rows[&doubtful].mark, Mark::Waiting);
     assert_eq!(phone.rows[&late].mark, Mark::Waiting, "never shown");
@@ -972,7 +982,7 @@ fn only_what_was_shown_and_is_still_so_is_accepted() -> Result<()> {
     seen.retain(|(row, _)| *row == late);
     person(&graph, "Sam Hill", "type:: person")?;
     let mut report = Report::default();
-    accept(&graph, &mut phone, &seen, &mut report).unwrap();
+    block_on(accept(&graph, &mut phone, &seen, &mut report)).unwrap();
     assert_eq!(phone.rows[&late].mark, Mark::Waiting);
     assert_eq!(
         properties(&graph, acme),
@@ -1015,7 +1025,7 @@ fn what_is_accepted_before_a_failure_is_reported() -> Result<()> {
     let seen = shown(&graph, &mut phone);
     phone.failing = 1;
     let mut report = Report::default();
-    assert!(accept(&graph, &mut phone, &seen, &mut report).is_err());
+    assert!(block_on(accept(&graph, &mut phone, &seen, &mut report)).is_err());
     assert!(report.changed);
     assert_eq!(report.made, vec!["Ann Lee".to_owned()]);
     Ok(())

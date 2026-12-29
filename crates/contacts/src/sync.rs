@@ -76,39 +76,69 @@ pub struct Held {
 /// read, and a store whose rows can change meanwhile fails a write to one that
 /// has, rather than lose an edit that nothing has read. The next [`reconcile`]
 /// takes the edit in.
-pub trait Store {
-    type Error: std::error::Error + 'static;
+/// The graph a store is kept in step with, and how to index it.
+///
+/// Building an index reads the whole graph, so whoever reconciles on an async
+/// runtime can have it built somewhere else. A [`Graph`] builds it where it is
+/// asked.
+pub trait Source: Sync {
+    fn graph(&self) -> &Graph;
+
+    /// An index of the graph as it is now.
+    fn index(&self) -> impl Future<Output = quiddity_core::Result<Index>> + Send;
+}
+
+impl Source for Graph {
+    fn graph(&self) -> &Graph {
+        self
+    }
+
+    fn index(&self) -> impl Future<Output = quiddity_core::Result<Index>> + Send {
+        std::future::ready(Index::build(self))
+    }
+}
+
+pub trait Store: Send {
+    type Error: std::error::Error + Send + 'static;
 
     /// The rows that were edited, made or deleted since they were last put.
-    fn edited(&mut self) -> Result<Vec<Edited>, Self::Error>;
+    fn edited(&mut self) -> impl Future<Output = Result<Vec<Edited>, Self::Error>> + Send;
 
     /// Every row that was handed over, and as what. Fails if one has been
     /// edited since [`Store::edited`] was asked.
-    fn held(&mut self) -> Result<Vec<Held>, Self::Error>;
+    fn held(&mut self) -> impl Future<Output = Result<Vec<Held>, Self::Error>> + Send;
 
     /// The rows that are waiting. A row that is edited is no longer one of
     /// them: it is among the edited.
-    fn waiting(&mut self) -> Result<Vec<Waiting>, Self::Error>;
+    fn waiting(&mut self) -> impl Future<Output = Result<Vec<Waiting>, Self::Error>> + Send;
 
     /// Leaves a row as it is, waiting, and no longer edited.
-    fn hold(&mut self, row: &str) -> Result<(), Self::Error>;
+    fn hold(&mut self, row: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Moves what only the row `from` has on to the row `into`, which is of
     /// the same contact, and removes `from`.
-    fn merge(&mut self, from: &str, into: &str) -> Result<(), Self::Error>;
+    fn merge(
+        &mut self,
+        from: &str,
+        into: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Makes a row, or replaces what `row` was handed over as with `contact`:
     /// the row is no longer edited, and `contact` is what it was handed over
     /// as. Whatever else is on the row stays.
-    fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Self::Error>;
+    fn put(
+        &mut self,
+        row: Option<&str>,
+        contact: &Contact,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Takes off a row what it was handed over as, when the graph has no
     /// contact for it. A row with anything else on it stays, no longer edited
     /// and handed over as nothing, and one with nothing else is removed.
-    fn release(&mut self, row: &str) -> Result<(), Self::Error>;
+    fn release(&mut self, row: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Removes a row, and all that is on it: it was deleted in the store.
-    fn remove(&mut self, row: &str) -> Result<(), Self::Error>;
+    fn remove(&mut self, row: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -156,23 +186,23 @@ pub struct Report {
 ///
 /// `report` is added to as rows are done, so that it tells of those even if a
 /// later one fails.
-pub fn reconcile<S: Store>(
-    graph: &Graph,
+pub async fn reconcile<G: Source, S: Store>(
+    source: &G,
     store: &mut S,
     arrivals: Arrivals,
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
-    let edits = store.edited().map_err(Error::Store)?;
+    let edits = store.edited().await.map_err(Error::Store)?;
     // The rows that arrived this time, which have all the user gave them.
     let mut arrived = HashSet::new();
-    let mut index = Index::build(graph)?;
+    let mut index = source.index().await?;
     for edit in edits {
         if edit.id.is_none() && !edit.deleted {
             arrived.insert(edit.row.clone());
         }
-        take(graph, &mut index, store, edit, arrivals, report)?;
+        take(source, &mut index, store, edit, arrivals, report).await?;
     }
-    hand_over(&index, store, &arrived, report)
+    hand_over(&index, store, &arrived, report).await
 }
 
 /// Makes a waiting row what the user says it is, and then makes the store have
@@ -180,18 +210,18 @@ pub fn reconcile<S: Store>(
 /// for [`reconcile`], and one said to be a page that has gone stays waiting.
 ///
 /// `report` is added to as [`reconcile`]'s is.
-pub fn choose<S: Store>(
-    graph: &Graph,
+pub async fn choose<G: Source, S: Store>(
+    source: &G,
     store: &mut S,
     row: &str,
     choice: Choice,
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
-    let waiting = store.waiting().map_err(Error::Store)?;
+    let waiting = store.waiting().await.map_err(Error::Store)?;
     let Some(waiting) = waiting.into_iter().find(|w| w.row == row) else {
         return Ok(());
     };
-    let mut index = Index::build(graph)?;
+    let mut index = source.index().await?;
     // Listed, and gone since: to make another would not be what was asked.
     if let Choice::Into(id) = choice
         && index.entity(index.canonical(id)).is_none()
@@ -209,11 +239,11 @@ pub fn choose<S: Store>(
         Choice::New => Match::New,
         Choice::Into(id) => Match::Into(id),
     };
-    put_into(graph, &mut index, store, edit, to, report)?;
+    put_into(source, &mut index, store, edit, to, report).await?;
     let arrived = HashSet::from([waiting.row]);
     // The choice is made, and is reported. The rest of the store can be left
     // to `reconcile` if it can't be had now, say for an edit made meanwhile.
-    report.unfinished = hand_over(&index, store, &arrived, report).is_err();
+    report.unfinished = hand_over(&index, store, &arrived, report).await.is_err();
     Ok(())
 }
 
@@ -223,16 +253,16 @@ pub fn choose<S: Store>(
 ///
 /// `report` is added to as rows are done, so that it tells of those even if a
 /// later one fails.
-pub fn accept<S: Store>(
-    graph: &Graph,
+pub async fn accept<G: Source, S: Store>(
+    source: &G,
     store: &mut S,
     shown: &[(String, Choice)],
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
-    let mut index = Index::build(graph)?;
+    let mut index = source.index().await?;
     // All judged before any is taken, as taking one can settle the doubt about
     // another, which the user was never asked about.
-    let mut agreed = store.waiting().map_err(Error::Store)?;
+    let mut agreed = store.waiting().await.map_err(Error::Store)?;
     agreed.retain(|w| {
         let to = match suggest(&index, &w.contact) {
             Match::New => Choice::New,
@@ -256,15 +286,15 @@ pub fn accept<S: Store>(
             contact: waiting.contact,
             deleted: false,
         };
-        put_into(graph, &mut index, store, edit, to, report)?;
+        put_into(source, &mut index, store, edit, to, report).await?;
     }
     // As in `choose`.
-    report.unfinished = hand_over(&index, store, &arrived, report).is_err();
+    report.unfinished = hand_over(&index, store, &arrived, report).await.is_err();
     Ok(())
 }
 
 /// Makes the store have exactly the graph's contacts, one row for each.
-fn hand_over<S: Store>(
+async fn hand_over<S: Store>(
     index: &Index,
     store: &mut S,
     arrived: &HashSet<String>,
@@ -272,7 +302,7 @@ fn hand_over<S: Store>(
 ) -> Result<(), Error<S::Error>> {
     let wanted = contacts(index);
     let mut rows: HashMap<String, Vec<Held>> = HashMap::new();
-    for h in store.held().map_err(Error::Store)? {
+    for h in store.held().await.map_err(Error::Store)? {
         if !h.contact.id.is_empty() {
             rows.entry(h.contact.id.clone()).or_default().push(h);
         }
@@ -284,7 +314,10 @@ fn hand_over<S: Store>(
         let mut of_one = of_one.into_iter();
         let Some(keep) = of_one.next() else { continue };
         for surplus in of_one {
-            store.merge(&surplus.row, &keep.row).map_err(Error::Store)?;
+            store
+                .merge(&surplus.row, &keep.row)
+                .await
+                .map_err(Error::Store)?;
             report.merged += 1;
         }
         held.insert(id, keep);
@@ -296,11 +329,14 @@ fn hand_over<S: Store>(
         match held.get(&contact.id) {
             Some(h) if h.contact == *contact => {}
             Some(h) => {
-                store.put(Some(&h.row), contact).map_err(Error::Store)?;
+                store
+                    .put(Some(&h.row), contact)
+                    .await
+                    .map_err(Error::Store)?;
                 report.put += 1;
             }
             None => {
-                store.put(None, contact).map_err(Error::Store)?;
+                store.put(None, contact).await.map_err(Error::Store)?;
                 report.put += 1;
             }
         }
@@ -308,7 +344,7 @@ fn hand_over<S: Store>(
     let kept: HashSet<_> = wanted.iter().map(|c| c.id.as_str()).collect();
     for (id, h) in &held {
         if !kept.contains(id.as_str()) {
-            store.release(&h.row).map_err(Error::Store)?;
+            store.release(&h.row).await.map_err(Error::Store)?;
             report.released += 1;
         }
     }
@@ -318,8 +354,8 @@ fn hand_over<S: Store>(
 /// One edit in the store, made to the graph. The row it came from is put or
 /// removed after, by the pass over the whole store, unless it has no entity
 /// yet to be found by. `index` is of the graph, and is kept so.
-fn take<S: Store>(
-    graph: &Graph,
+async fn take<G: Source, S: Store>(
+    source: &G,
     index: &mut Index,
     store: &mut S,
     edit: Edited,
@@ -329,12 +365,12 @@ fn take<S: Store>(
     let id: Option<BlockId> = edit.id.as_deref().and_then(|id| id.parse().ok());
     if edit.deleted {
         if let Some(id) = id
-            && forget(graph, index, id)?
+            && forget(source.graph(), index, id)?
         {
             report.changed = true;
-            *index = Index::build(graph)?;
+            *index = source.index().await?;
         }
-        store.remove(&edit.row).map_err(Error::Store)?;
+        store.remove(&edit.row).await.map_err(Error::Store)?;
         report.removed += 1;
         return Ok(());
     }
@@ -345,13 +381,13 @@ fn take<S: Store>(
         None if arrivals == Arrivals::Review => Match::Unsure(Vec::new()),
         None => find(index, &edit.contact),
     };
-    put_into(graph, index, store, edit, to, report)
+    put_into(source, index, store, edit, to, report).await
 }
 
 /// Makes an edit to the page it is of, and puts the row as the graph then has
 /// it.
-fn put_into<S: Store>(
-    graph: &Graph,
+async fn put_into<G: Source, S: Store>(
+    source: &G,
     index: &mut Index,
     store: &mut S,
     edit: Edited,
@@ -363,12 +399,18 @@ fn put_into<S: Store>(
         Match::Into(id) => Some(id),
         Match::New => None,
         Match::Unsure(_) => {
-            store.hold(&edit.row).map_err(Error::Store)?;
+            store.hold(&edit.row).await.map_err(Error::Store)?;
             report.held.push(name);
             return Ok(());
         }
     };
-    let applied = apply(graph, index, into, edit.base.as_ref(), &edit.contact)?;
+    let applied = apply(
+        source.graph(),
+        index,
+        into,
+        edit.base.as_ref(),
+        &edit.contact,
+    )?;
     report.changed |= applied.changed;
     report.dropped.extend(
         applied
@@ -377,11 +419,11 @@ fn put_into<S: Store>(
             .map(|entry| (name.clone(), entry)),
     );
     if applied.changed {
-        *index = Index::build(graph)?;
+        *index = source.index().await?;
     }
     let Some(entity) = applied.id else {
         // Nothing to make an entity of. What is on the row stays there.
-        store.release(&edit.row).map_err(Error::Store)?;
+        store.release(&edit.row).await.map_err(Error::Store)?;
         report.released += 1;
         return Ok(());
     };
@@ -393,11 +435,14 @@ fn put_into<S: Store>(
         report.made.push(name);
     }
     if let Some(contact) = contact_of(index, entity) {
-        store.put(Some(&edit.row), &contact).map_err(Error::Store)?;
+        store
+            .put(Some(&edit.row), &contact)
+            .await
+            .map_err(Error::Store)?;
         report.put += 1;
     } else {
         // Edited down to nothing: it is no contact any longer.
-        store.release(&edit.row).map_err(Error::Store)?;
+        store.release(&edit.row).await.map_err(Error::Store)?;
         report.released += 1;
     }
     Ok(())

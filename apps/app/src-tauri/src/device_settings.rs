@@ -47,8 +47,8 @@ impl<R: Runtime> DeviceSettings<R> {
         self.store.get(CONTACTS_GRAPH)?.as_str().map(str::to_owned)
     }
 
-    pub fn set_contacts_graph(&self, name: Option<&str>) -> Result<(), Error> {
-        self.choose(CONTACTS_GRAPH, name.map(Value::from))
+    pub async fn set_contacts_graph(&self, name: Option<&str>) -> Result<(), Error> {
+        self.choose(CONTACTS_GRAPH, name.map(Value::from)).await
     }
 
     /// What is to be done with contacts made on the phone: they wait to be
@@ -62,25 +62,23 @@ impl<R: Runtime> DeviceSettings<R> {
         }
     }
 
-    pub fn set_contacts_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+    pub async fn set_contacts_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
         let review = arrivals == Arrivals::Review;
         self.choose(CONTACTS_REVIEW, Some(Value::from(review)))
+            .await
     }
 
     /// Keeps `value`, or nothing, under `key`. If it can't be saved, what was
     /// chosen before stands.
-    fn choose(&self, key: &str, value: Option<Value>) -> Result<(), Error> {
+    async fn choose(&self, key: &str, value: Option<Value>) -> Result<(), Error> {
         let before = self.store.get(key);
         self.put(key, value);
-        self.save().inspect_err(|_| self.put(key, before))
+        self.save().await.inspect_err(|_| self.put(key, before))
     }
 
-    fn save(&self) -> Result<(), Error> {
+    async fn save(&self) -> Result<(), Error> {
         let settings = Value::Object(self.store.entries().into_iter().collect());
-        Ok(private_file::write(
-            &self.file,
-            settings.to_string().as_bytes(),
-        )?)
+        Ok(private_file::write(&self.file, settings.to_string().as_bytes()).await?)
     }
 
     fn put(&self, key: &str, value: Option<Value>) {
@@ -115,40 +113,46 @@ mod tests {
         DeviceSettings::open(app.handle(), dir).unwrap()
     }
 
-    #[test]
-    fn what_is_chosen_is_there_the_next_time_the_app_runs() {
+    #[tokio::test]
+    async fn what_is_chosen_is_there_the_next_time_the_app_runs() {
         let tmp = tempfile::tempdir().unwrap();
         // Not there until something is chosen.
         let dir = tmp.path().join("config");
         let first = app();
         let settings = open(&first, &dir);
         assert_eq!(settings.contacts_graph(), None);
-        settings.set_contacts_graph(Some("Work")).unwrap();
+        settings.set_contacts_graph(Some("Work")).await.unwrap();
         assert_eq!(settings.contacts_arrivals(), Arrivals::Review);
-        settings.set_contacts_arrivals(Arrivals::Take).unwrap();
+        settings
+            .set_contacts_arrivals(Arrivals::Take)
+            .await
+            .unwrap();
 
         let second = app();
         let settings = open(&second, &dir);
         assert_eq!(settings.contacts_graph().as_deref(), Some("Work"));
         assert_eq!(settings.contacts_arrivals(), Arrivals::Take);
-        settings.set_contacts_arrivals(Arrivals::Review).unwrap();
+        settings
+            .set_contacts_arrivals(Arrivals::Review)
+            .await
+            .unwrap();
         assert_eq!(settings.contacts_arrivals(), Arrivals::Review);
-        settings.set_contacts_graph(None).unwrap();
+        settings.set_contacts_graph(None).await.unwrap();
 
         let third = app();
         assert_eq!(open(&third, &dir).contacts_graph(), None);
     }
 
-    #[test]
-    fn a_choice_that_cant_be_saved_is_not_made() {
+    #[tokio::test]
+    async fn a_choice_that_cant_be_saved_is_not_made() {
         let dir = tempfile::tempdir().unwrap();
         let first = app();
         let settings = open(&first, dir.path());
-        settings.set_contacts_graph(Some("Work")).unwrap();
+        settings.set_contacts_graph(Some("Work")).await.unwrap();
         // A directory where the new file would be is refused whoever runs the
         // test.
         fs::create_dir(dir.path().join(FILE).with_extension("json.new")).unwrap();
-        assert!(settings.set_contacts_graph(Some("Home")).is_err());
+        assert!(settings.set_contacts_graph(Some("Home")).await.is_err());
         assert_eq!(settings.contacts_graph().as_deref(), Some("Work"));
 
         let second = app();

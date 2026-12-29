@@ -99,7 +99,7 @@ fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
         .count()
         .max(1);
     entries.drain(..entries.len() - fit);
-    private_file::write(&dir.join(FILE), &serde_json::to_vec(&entries)?)
+    private_file::write_blocking(&dir.join(FILE), &serde_json::to_vec(&entries)?)
 }
 
 /// `call` as it is logged, in the shape the UI reads (`McpCall`).

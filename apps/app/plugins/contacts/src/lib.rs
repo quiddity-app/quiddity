@@ -102,43 +102,48 @@ impl<R: Runtime> std::fmt::Debug for Contacts<R> {
 
 #[cfg(target_os = "android")]
 impl<R: Runtime> Contacts<R> {
-    /// Blocks for the answer, and gives up on it after [`ANSWER`].
-    fn call<T: serde::de::DeserializeOwned>(
+    /// Waits for the answer, and gives up on it after [`ANSWER`].
+    async fn call<T: serde::de::DeserializeOwned>(
         &self,
         command: &str,
-        args: impl Serialize,
+        args: impl Serialize + Send,
     ) -> Result<T, Error> {
-        tauri::async_runtime::block_on(answer(self.handle.run_mobile_plugin_async(command, args)))
+        answer(self.handle.run_mobile_plugin_async(command, args)).await
     }
 
-    pub fn status(&self) -> Result<Status, Error> {
-        self.call("status", ())
+    pub async fn status(&self) -> Result<Status, Error> {
+        self.call("status", ()).await
     }
 
     /// Asks for the permission if it hasn't been given, then makes the
-    /// account the contacts are kept under. Blocks while the user answers.
-    pub fn enable(&self) -> Result<Status, Error> {
-        Ok(self.handle.run_mobile_plugin("enable", ())?)
+    /// account the contacts are kept under. Waits while the user answers.
+    pub async fn enable(&self) -> Result<Status, Error> {
+        Ok(self.handle.run_mobile_plugin_async("enable", ()).await?)
     }
 
     /// Removes the account, and with it every contact kept under it. The
     /// graph is untouched.
-    pub fn disable(&self) -> Result<Status, Error> {
-        self.call("disable", ())
+    pub async fn disable(&self) -> Result<Status, Error> {
+        self.call("disable", ()).await
     }
 }
 
 #[cfg(not(target_os = "android"))]
+#[expect(
+    clippy::unused_async,
+    clippy::unused_async_trait_impl,
+    reason = "as on Android, where there is something to wait for"
+)]
 impl<R: Runtime> Contacts<R> {
-    pub fn status(&self) -> Result<Status, Error> {
+    pub async fn status(&self) -> Result<Status, Error> {
         Ok(Status::NONE)
     }
 
-    pub fn enable(&self) -> Result<Status, Error> {
+    pub async fn enable(&self) -> Result<Status, Error> {
         Err(Error::Unavailable)
     }
 
-    pub fn disable(&self) -> Result<Status, Error> {
+    pub async fn disable(&self) -> Result<Status, Error> {
         Err(Error::Unavailable)
     }
 }
@@ -151,7 +156,7 @@ struct Rows<T> {
 }
 
 /// The phone's contacts as a [`Store`]: what [`quiddity_contacts::reconcile`]
-/// keeps in step with the graph. Calls block, so run it off the async threads.
+/// keeps in step with the graph.
 #[derive(Debug)]
 pub struct Phone<'a, R: Runtime>(pub &'a Contacts<R>);
 
@@ -159,86 +164,91 @@ pub struct Phone<'a, R: Runtime>(pub &'a Contacts<R>);
 impl<R: Runtime> Store for Phone<'_, R> {
     type Error = Error;
 
-    fn edited(&mut self) -> Result<Vec<Edited>, Error> {
-        Ok(self.0.call::<Rows<Edited>>("edited", ())?.rows)
+    async fn edited(&mut self) -> Result<Vec<Edited>, Error> {
+        Ok(self.0.call::<Rows<Edited>>("edited", ()).await?.rows)
     }
 
-    fn held(&mut self) -> Result<Vec<Held>, Error> {
-        Ok(self.0.call::<Rows<Held>>("held", ())?.rows)
+    async fn held(&mut self) -> Result<Vec<Held>, Error> {
+        Ok(self.0.call::<Rows<Held>>("held", ()).await?.rows)
     }
 
-    fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Error> {
-        self.0.call::<serde_json::Value>(
-            "put",
-            serde_json::json!({ "row": row, "contact": contact }),
-        )?;
-        Ok(())
-    }
-
-    fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
-        Ok(self.0.call::<Rows<Waiting>>("waiting", ())?.rows)
-    }
-
-    fn hold(&mut self, row: &str) -> Result<(), Error> {
+    async fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Error> {
         self.0
-            .call::<serde_json::Value>("hold", serde_json::json!({ "row": row }))?;
+            .call::<serde_json::Value>("put", serde_json::json!({ "row": row, "contact": contact }))
+            .await?;
         Ok(())
     }
 
-    fn merge(&mut self, from: &str, into: &str) -> Result<(), Error> {
-        self.0.call::<serde_json::Value>(
-            "merge",
-            serde_json::json!({ "from": from, "into": into }),
-        )?;
-        Ok(())
+    async fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
+        Ok(self.0.call::<Rows<Waiting>>("waiting", ()).await?.rows)
     }
 
-    fn release(&mut self, row: &str) -> Result<(), Error> {
+    async fn hold(&mut self, row: &str) -> Result<(), Error> {
         self.0
-            .call::<serde_json::Value>("release", serde_json::json!({ "row": row }))?;
+            .call::<serde_json::Value>("hold", serde_json::json!({ "row": row }))
+            .await?;
         Ok(())
     }
 
-    fn remove(&mut self, row: &str) -> Result<(), Error> {
+    async fn merge(&mut self, from: &str, into: &str) -> Result<(), Error> {
         self.0
-            .call::<serde_json::Value>("remove", serde_json::json!({ "row": row }))?;
+            .call::<serde_json::Value>("merge", serde_json::json!({ "from": from, "into": into }))
+            .await?;
+        Ok(())
+    }
+
+    async fn release(&mut self, row: &str) -> Result<(), Error> {
+        self.0
+            .call::<serde_json::Value>("release", serde_json::json!({ "row": row }))
+            .await?;
+        Ok(())
+    }
+
+    async fn remove(&mut self, row: &str) -> Result<(), Error> {
+        self.0
+            .call::<serde_json::Value>("remove", serde_json::json!({ "row": row }))
+            .await?;
         Ok(())
     }
 }
 
 #[cfg(not(target_os = "android"))]
+#[expect(
+    clippy::unused_async_trait_impl,
+    reason = "as on Android, where there is something to wait for"
+)]
 impl<R: Runtime> Store for Phone<'_, R> {
     type Error = Error;
 
-    fn edited(&mut self) -> Result<Vec<Edited>, Error> {
+    async fn edited(&mut self) -> Result<Vec<Edited>, Error> {
         Err(Error::Unavailable)
     }
 
-    fn held(&mut self) -> Result<Vec<Held>, Error> {
+    async fn held(&mut self) -> Result<Vec<Held>, Error> {
         Err(Error::Unavailable)
     }
 
-    fn put(&mut self, _: Option<&str>, _: &Contact) -> Result<(), Error> {
+    async fn put(&mut self, _: Option<&str>, _: &Contact) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 
-    fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
+    async fn waiting(&mut self) -> Result<Vec<Waiting>, Error> {
         Err(Error::Unavailable)
     }
 
-    fn hold(&mut self, _: &str) -> Result<(), Error> {
+    async fn hold(&mut self, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 
-    fn merge(&mut self, _: &str, _: &str) -> Result<(), Error> {
+    async fn merge(&mut self, _: &str, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 
-    fn release(&mut self, _: &str) -> Result<(), Error> {
+    async fn release(&mut self, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 
-    fn remove(&mut self, _: &str) -> Result<(), Error> {
+    async fn remove(&mut self, _: &str) -> Result<(), Error> {
         Err(Error::Unavailable)
     }
 }

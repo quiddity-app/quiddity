@@ -12,22 +12,22 @@
 //! in the graph: they belong to this device, and a key that synced would hand
 //! every device's assistants the same access.
 
-#[cfg(desktop)]
-use std::net::{Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-#[cfg(desktop)]
-use quiddity_node::mcp::Access;
-use serde::{Deserialize, Serialize};
-#[cfg(desktop)]
-use tokio::sync::oneshot;
-
-use crate::companions::{Companion, Companions, Doing};
+use crate::companions::{Companion, Companions};
 #[cfg(desktop)]
 use crate::mcp_activity;
 use crate::private_file;
 use crate::session::Session;
+use async_trait::async_trait;
+#[cfg(desktop)]
+use quiddity_node::mcp::Access;
+use serde::{Deserialize, Serialize};
+#[cfg(desktop)]
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+#[cfg(desktop)]
+use tokio::sync::oneshot;
+use tokio::sync::{Mutex, MutexGuard};
 
 /// The port a server listens on until it is told another.
 const DEFAULT_PORT: u16 = 7878;
@@ -168,28 +168,20 @@ impl Config {
     }
 
     /// Whether the settings file was unreadable when last looked at.
-    pub fn damaged(&self) -> bool {
-        self.0
-            .damaged
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+    pub async fn damaged(&self) -> bool {
+        self.0.damaged.lock().await.is_some()
     }
 
     /// Refuses to go on if the settings file was damaged when it was read.
     ///
     /// The file is read again each time it is still damaged, so that fixing or
     /// deleting it is enough: Settings' *Try again* needs no restart.
-    fn intact(&self) -> Result<(), Error> {
-        let mut damaged = self
-            .0
-            .damaged
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+    async fn intact(&self) -> Result<(), Error> {
+        let mut damaged = self.0.damaged.lock().await;
         if damaged.is_some() {
             let (settings, now) = read_settings(&self.0.path);
             if now.is_none() {
-                *self.lock() = settings;
+                *self.lock().await = settings;
             }
             *damaged = now;
         }
@@ -198,29 +190,26 @@ impl Config {
             .map_or(Ok(()), |what| Err(Error::Damaged(what.clone())))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Settings> {
-        self.0
-            .settings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    async fn lock(&self) -> MutexGuard<'_, Settings> {
+        self.0.settings.lock().await
     }
 
     /// The settings, with a key: one is made and kept if there is none, so
     /// that Settings always has one to show.
-    pub fn get(&self) -> Result<Settings, Error> {
-        self.intact()?;
-        let mut settings = self.lock();
-        self.ensure_key(&mut settings)?;
+    pub async fn get(&self) -> Result<Settings, Error> {
+        self.intact().await?;
+        let mut settings = self.lock().await;
+        self.ensure_key(&mut settings).await?;
         Ok(settings.clone())
     }
 
     /// Makes and keeps a key in `settings` if there is none. The caller holds
     /// the lock, so what is changed is what is current.
-    fn ensure_key(&self, settings: &mut Settings) -> Result<(), Error> {
+    async fn ensure_key(&self, settings: &mut Settings) -> Result<(), Error> {
         if settings.api_key.is_none() {
             let mut next = settings.clone();
             next.api_key = Some(new_key()?);
-            self.write(&next)?;
+            self.write(&next).await?;
             *settings = next;
         }
         Ok(())
@@ -228,43 +217,43 @@ impl Config {
 
     /// Changes what is chosen, keeping the key. A port of 0 is refused: it
     /// would pick one each time, and nothing could be told where to connect.
-    pub fn choose(&self, enabled: bool, port: u16, mode: Mode) -> Result<Settings, Error> {
-        self.intact()?;
+    pub async fn choose(&self, enabled: bool, port: u16, mode: Mode) -> Result<Settings, Error> {
+        self.intact().await?;
         if port == 0 {
             return Err(Error::Port);
         }
-        let mut settings = self.lock();
-        self.ensure_key(&mut settings)?;
+        let mut settings = self.lock().await;
+        self.ensure_key(&mut settings).await?;
         let next = Settings {
             enabled,
             port,
             mode,
             ..settings.clone()
         };
-        self.change(&mut settings, next)
+        self.change(&mut settings, next).await
     }
 
     /// Makes a new key, so that the old one stops working.
-    pub fn regenerate(&self) -> Result<Settings, Error> {
-        self.intact()?;
-        let mut settings = self.lock();
+    pub async fn regenerate(&self) -> Result<Settings, Error> {
+        self.intact().await?;
+        let mut settings = self.lock().await;
         let next = Settings {
             api_key: Some(new_key()?),
             ..settings.clone()
         };
-        self.change(&mut settings, next)
+        self.change(&mut settings, next).await
     }
 
     /// Saves `next` and then adopts it, so a settings file that can't be
     /// written leaves what is running as it was.
-    fn change(&self, settings: &mut Settings, next: Settings) -> Result<Settings, Error> {
-        self.write(&next)?;
+    async fn change(&self, settings: &mut Settings, next: Settings) -> Result<Settings, Error> {
+        self.write(&next).await?;
         settings.clone_from(&next);
         Ok(next)
     }
 
-    fn write(&self, settings: &Settings) -> Result<(), Error> {
-        private_file::write(&self.0.path, &serde_json::to_vec_pretty(settings)?)?;
+    async fn write(&self, settings: &Settings) -> Result<(), Error> {
+        private_file::write(&self.0.path, &serde_json::to_vec_pretty(settings)?).await?;
         Ok(())
     }
 }
@@ -401,14 +390,14 @@ impl Server {
         }
     }
 
-    fn status(&self) -> Status {
-        self.lock_status().clone()
+    async fn status(&self) -> Status {
+        self.lock_status().await.clone()
     }
 
-    fn view(&self) -> Result<View, Error> {
+    async fn view(&self) -> Result<View, Error> {
         Ok(View {
-            settings: self.config.get()?,
-            status: self.status(),
+            settings: self.config.get().await?,
+            status: self.status().await,
         })
     }
 
@@ -427,11 +416,11 @@ impl Server {
         open: impl Fn() -> Option<Session>,
     ) -> Result<View, Error> {
         let change = companions.change().await;
-        let was_damaged = self.config.damaged();
-        let view = self.view()?;
+        let was_damaged = self.config.damaged().await;
+        let view = self.view().await?;
         if was_damaged || (view.settings.enabled && view.status == Status::Off) {
             change.restart(self, open().as_ref()).await;
-            return self.view();
+            return self.view().await;
         }
         Ok(view)
     }
@@ -442,16 +431,16 @@ impl Server {
         &self,
         companions: &Companions,
         open: impl Fn() -> Option<Session>,
-        make: impl FnOnce(&Config) -> Result<Settings, Error>,
+        make: impl AsyncFnOnce(&Config) -> Result<Settings, Error>,
     ) -> Result<View, Error> {
         let change = companions.change().await;
-        make(&self.config)?;
+        make(&self.config).await?;
         change.restart(self, open().as_ref()).await;
-        self.view()
+        self.view().await
     }
 
-    fn lock_status(&self) -> MutexGuard<'_, Status> {
-        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    async fn lock_status(&self) -> MutexGuard<'_, Status> {
+        self.status.lock().await
     }
 
     /// Serves `session`'s graph, and says where that got to. It is on loopback
@@ -465,7 +454,7 @@ impl Server {
         let status = match tokio::net::TcpListener::bind(address).await {
             Ok(listener) => {
                 let task = Task::serve(session, listener, access, key);
-                *self.task.lock().unwrap_or_else(PoisonError::into_inner) = Some(task);
+                *self.task.lock().await = Some(task);
                 Status::Listening { port }
             }
             Err(e) => {
@@ -475,47 +464,38 @@ impl Server {
                 }
             }
         };
-        *self.lock_status() = status;
+        *self.lock_status().await = status;
     }
 }
 
+#[async_trait]
 impl Companion for Server {
     #[cfg(desktop)]
-    fn start<'a>(&'a self, session: &'a Session) -> Doing<'a> {
-        Box::pin(async move {
-            match self.config.get() {
-                Ok(settings) => {
-                    if let Some(serve) = settings.decide() {
-                        self.serve(session, serve).await;
-                    }
+    async fn start<'a>(&'a self, session: &'a Session) {
+        match self.config.get().await {
+            Ok(settings) => {
+                if let Some(serve) = settings.decide() {
+                    self.serve(session, serve).await;
                 }
-                // Settings that can't be read or made leave the server off.
-                Err(e) => tracing::warn!(error = %e, "not serving MCP"),
             }
-        })
+            // Settings that can't be read or made leave the server off.
+            Err(e) => tracing::warn!(error = %e, "not serving MCP"),
+        }
     }
 
     /// Phones are not a place to serve an assistant from.
     #[cfg(not(desktop))]
-    fn start<'a>(&'a self, _: &'a Session) -> Doing<'a> {
-        Box::pin(async {})
-    }
+    async fn start<'a>(&'a self, _: &'a Session) {}
 
-    fn stop(&self) -> Doing<'_> {
-        Box::pin(async move {
-            #[cfg(desktop)]
-            {
-                let task = self
-                    .task
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
-                if let Some(task) = task {
-                    task.stop().await;
-                }
+    async fn stop(&self) {
+        #[cfg(desktop)]
+        {
+            let task = self.task.lock().await.take();
+            if let Some(task) = task {
+                task.stop().await;
             }
-            *self.lock_status() = Status::Off;
-        })
+        }
+        *self.lock_status().await = Status::Off;
     }
 }
 
@@ -526,25 +506,25 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_new_graph_dir_has_the_server_off_and_a_key_once_asked() {
+    #[tokio::test]
+    async fn a_new_graph_dir_has_the_server_off_and_a_key_once_asked() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::load(dir.path());
-        assert_eq!(*config.lock(), Settings::default());
-        let first = config.get().unwrap();
+        assert_eq!(*config.lock().await, Settings::default());
+        let first = config.get().await.unwrap();
         assert!(!first.enabled);
         assert_eq!(first.api_key.as_ref().map(String::len), Some(64));
         // Asking again doesn't change it, and a new load finds it.
-        assert_eq!(config.get().unwrap(), first);
-        assert_eq!(Config::load(dir.path()).get().unwrap(), first);
+        assert_eq!(config.get().await.unwrap(), first);
+        assert_eq!(Config::load(dir.path()).get().await.unwrap(), first);
     }
 
-    #[test]
-    fn choosing_keeps_the_key_and_regenerating_changes_only_it() {
+    #[tokio::test]
+    async fn choosing_keeps_the_key_and_regenerating_changes_only_it() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::load(dir.path());
-        let key = config.get().unwrap().api_key;
-        let chosen = config.choose(true, 9000, Mode::Editable).unwrap();
+        let key = config.get().await.unwrap().api_key;
+        let chosen = config.choose(true, 9000, Mode::Editable).await.unwrap();
         assert_eq!(
             chosen,
             Settings {
@@ -554,7 +534,7 @@ mod tests {
                 api_key: key.clone()
             }
         );
-        let regenerated = config.regenerate().unwrap();
+        let regenerated = config.regenerate().await.unwrap();
         assert_ne!(regenerated.api_key, key);
         assert_eq!(
             Settings {
@@ -563,55 +543,55 @@ mod tests {
             },
             chosen
         );
-        assert_eq!(Config::load(dir.path()).get().unwrap().port, 9000);
+        assert_eq!(Config::load(dir.path()).get().await.unwrap().port, 9000);
     }
 
-    #[test]
-    fn port_zero_is_refused_and_changes_nothing() {
+    #[tokio::test]
+    async fn port_zero_is_refused_and_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let config = Config::load(dir.path());
-        let before = config.get().unwrap();
+        let before = config.get().await.unwrap();
         assert!(matches!(
-            config.choose(true, 0, Mode::ReadOnly),
+            config.choose(true, 0, Mode::ReadOnly).await,
             Err(Error::Port)
         ));
-        assert_eq!(config.get().unwrap(), before);
+        assert_eq!(config.get().await.unwrap(), before);
     }
 
-    #[test]
-    fn a_damaged_file_leaves_the_server_off_and_is_left_alone() {
+    #[tokio::test]
+    async fn a_damaged_file_leaves_the_server_off_and_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("mcp-server.json");
         std::fs::write(&file, b"{\"enabled\": tru").unwrap();
         let config = Config::load(dir.path());
-        assert_eq!(*config.lock(), Settings::default());
-        assert!(matches!(config.get(), Err(Error::Damaged(_))));
+        assert_eq!(*config.lock().await, Settings::default());
+        assert!(matches!(config.get().await, Err(Error::Damaged(_))));
         assert!(matches!(
-            config.choose(true, 9000, Mode::Editable),
+            config.choose(true, 9000, Mode::Editable).await,
             Err(Error::Damaged(_))
         ));
-        assert!(matches!(config.regenerate(), Err(Error::Damaged(_))));
+        assert!(matches!(config.regenerate().await, Err(Error::Damaged(_))));
         assert_eq!(std::fs::read(&file).unwrap(), b"{\"enabled\": tru");
         // Mended, it is read again without the app restarting.
         std::fs::write(&file, b"{\"port\": 9100}").unwrap();
-        assert_eq!(config.get().unwrap().port, 9100);
-        assert!(!config.damaged());
+        assert_eq!(config.get().await.unwrap().port, 9100);
+        assert!(!config.damaged().await);
     }
 
-    #[test]
-    fn a_file_asking_for_port_zero_is_damaged() {
+    #[tokio::test]
+    async fn a_file_asking_for_port_zero_is_damaged() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("mcp-server.json"), b"{\"port\": 0}").unwrap();
         let config = Config::load(dir.path());
-        assert!(config.damaged());
-        assert!(matches!(config.get(), Err(Error::Damaged(_))));
+        assert!(config.damaged().await);
+        assert!(matches!(config.get().await, Err(Error::Damaged(_))));
     }
 
-    #[test]
-    fn a_file_missing_fields_takes_their_defaults() {
+    #[tokio::test]
+    async fn a_file_missing_fields_takes_their_defaults() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("mcp-server.json"), b"{\"enabled\": true}").unwrap();
-        let settings = Config::load(dir.path()).get().unwrap();
+        let settings = Config::load(dir.path()).get().await.unwrap();
         assert!(settings.enabled);
         assert_eq!(
             (settings.port, settings.mode),
@@ -620,11 +600,11 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn the_file_is_only_the_users() {
+    #[tokio::test]
+    async fn the_file_is_only_the_users() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        Config::load(dir.path()).get().unwrap();
+        Config::load(dir.path()).get().await.unwrap();
         let mode = std::fs::metadata(dir.path().join("mcp-server.json"))
             .unwrap()
             .permissions()
@@ -665,9 +645,9 @@ mod tests {
 
     /// A server with `settings`, kept in `dir`.
     #[cfg(desktop)]
-    fn server(dir: &Path, settings: &Settings) -> Server {
+    async fn server(dir: &Path, settings: &Settings) -> Server {
         let config = Config::load(dir);
-        config.write(settings).unwrap();
+        config.write(settings).await.unwrap();
         Server::new(Config::load(dir))
     }
 
@@ -718,9 +698,9 @@ mod tests {
             ..Settings::default()
         };
         // Off by default: nothing listens.
-        let off = server(tmp.path(), &settings);
+        let off = server(tmp.path(), &settings).await;
         off.start(&session(tmp.path())).await;
-        assert_eq!(off.status(), Status::Off);
+        assert_eq!(off.status().await, Status::Off);
         assert!(
             tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
                 .await
@@ -728,22 +708,22 @@ mod tests {
         );
 
         settings.enabled = true;
-        let on = server(tmp.path(), &settings);
+        let on = server(tmp.path(), &settings).await;
         on.start(&session(tmp.path())).await;
-        assert_eq!(on.status(), Status::Listening { port });
+        assert_eq!(on.status().await, Status::Listening { port });
         assert!(status_of(port, None).await.contains("401"));
         assert!(status_of(port, Some("Bearer wrong")).await.contains("401"));
         assert!(status_of(port, Some("Bearer sesame")).await.contains("200"));
 
         // A second server on the same port says why it couldn't.
-        let other = server(tmp2.path(), &settings);
+        let other = server(tmp2.path(), &settings).await;
         other.start(&session(tmp2.path())).await;
-        assert!(matches!(other.status(), Status::Failed { .. }));
+        assert!(matches!(other.status().await, Status::Failed { .. }));
         other.stop().await;
-        assert_eq!(other.status(), Status::Off);
+        assert_eq!(other.status().await, Status::Off);
 
         on.stop().await;
-        assert_eq!(on.status(), Status::Off);
+        assert_eq!(on.status().await, Status::Off);
         assert!(
             tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
                 .await
@@ -758,7 +738,7 @@ mod tests {
         std::fs::write(tmp.path().join("mcp-server.json"), b"{\"enabled\": tru").unwrap();
         let server = Server::new(Config::load(tmp.path()));
         server.start(&session(tmp.path())).await;
-        assert_eq!(server.status(), Status::Off);
+        assert_eq!(server.status().await, Status::Off);
     }
 
     /// What Settings does, over a graph that is open: each change takes hold at
@@ -772,25 +752,27 @@ mod tests {
         let server = Server::new(Config::load(tmp.path()));
         let companions = Companions::new(vec![], vec![]);
         let port = free_port();
-        let turn_on = |config: &Config| config.choose(true, port, Mode::ReadOnly);
+        let turn_on = async |config: &Config| config.choose(true, port, Mode::ReadOnly).await;
         let key = |view: &View| format!("Bearer {}", view.settings.api_key.as_ref().unwrap());
 
         let on = server.change(&companions, open, turn_on).await.unwrap();
         assert_eq!(on.status, Status::Listening { port });
         assert!(status_of(port, Some(&key(&on))).await.contains("200"));
 
-        let renewed = server.change(&companions, open, Config::regenerate);
+        let renewed = server.change(&companions, open, async |config: &Config| {
+            config.regenerate().await
+        });
         let renewed = renewed.await.unwrap();
         assert!(status_of(port, Some(&key(&on))).await.contains("401"));
         assert!(status_of(port, Some(&key(&renewed))).await.contains("200"));
 
         // One that is refused leaves the server as it was.
-        let no_port = |config: &Config| config.choose(true, 0, Mode::ReadOnly);
+        let no_port = async |config: &Config| config.choose(true, 0, Mode::ReadOnly).await;
         let refused = server.change(&companions, open, no_port).await;
         assert!(matches!(refused, Err(Error::Port)));
-        assert_eq!(server.status(), Status::Listening { port });
+        assert_eq!(server.status().await, Status::Listening { port });
 
-        let turn_off = |config: &Config| config.choose(false, port, Mode::ReadOnly);
+        let turn_off = async |config: &Config| config.choose(false, port, Mode::ReadOnly).await;
         let off = server.change(&companions, open, turn_off).await.unwrap();
         assert_eq!(off.status, Status::Off);
     }
@@ -821,7 +803,7 @@ mod tests {
         assert_eq!(on.status, Status::Listening { port });
         server.look(&companions, unasked).await.unwrap();
 
-        let turn_off = |config: &Config| config.choose(false, port, Mode::ReadOnly);
+        let turn_off = async |config: &Config| config.choose(false, port, Mode::ReadOnly).await;
         server.change(&companions, open, turn_off).await.unwrap();
         server.look(&companions, unasked).await.unwrap();
     }
@@ -861,14 +843,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn settings_that_cannot_be_kept_are_an_error_and_not_adopted() {
+    #[tokio::test]
+    async fn settings_that_cannot_be_kept_are_an_error_and_not_adopted() {
         let dir = tempfile::tempdir().unwrap();
         // A directory where the file is written aside, so that keeping fails.
         std::fs::create_dir(dir.path().join("mcp-server.json.new")).unwrap();
         let config = Config::load(dir.path());
-        assert!(matches!(config.get(), Err(Error::Io(_))));
-        assert_eq!(*config.lock(), Settings::default());
+        assert!(matches!(config.get().await, Err(Error::Io(_))));
+        assert_eq!(*config.lock().await, Settings::default());
     }
 
     /// What a server wrote is saved when it stops, with the network off.
@@ -882,7 +864,7 @@ mod tests {
             port: free_port(),
             ..Settings::default()
         };
-        let server = server(tmp.path(), &settings);
+        let server = server(tmp.path(), &settings).await;
         let session = session(tmp.path());
         server.start(&session).await;
         let graph = session.peer().graph();
