@@ -34,6 +34,7 @@ mod mcp_activity;
 mod mcp_server;
 mod menu;
 mod multicast;
+mod offload;
 mod pages;
 mod phone;
 mod private_file;
@@ -629,7 +630,7 @@ async fn set_mcp_settings(
     port: u16,
     mode: mcp_server::Mode,
 ) -> Result<mcp_server::View, mcp_server::Error> {
-    let choose = |config: &mcp_server::Config| config.choose(enabled, port, mode);
+    let choose = async |config: &mcp_server::Config| config.choose(enabled, port, mode).await;
     let open = || open_session(&app);
     server.change(&companions, open, choose).await
 }

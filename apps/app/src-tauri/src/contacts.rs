@@ -13,20 +13,20 @@
 //! and knows nothing of Tauri's or Android's workings, so that it can be tested
 //! on its own (`phone.rs` is the real phone).
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
-
+use async_trait::async_trait;
 use quiddity_contacts::{Arrivals, Choice, Match, Report, Store, Waiting};
 use quiddity_core::BlockId;
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use tauri_plugin_quiddity_contacts::Status;
-use tokio::sync::{oneshot, watch};
-use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::sync::{Mutex, MutexGuard, oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::{debug, warn};
 
-use crate::companions::{Change, Doing, Resident};
+use crate::companions::{Change, Resident};
 use crate::library::Library;
 use crate::process::Lent;
 use crate::session::{Error, Session};
@@ -46,17 +46,23 @@ pub trait Phone: Send + Sync + 'static {
 
     /// The contacts kept under Quiddity's account.
     fn rows(&self) -> Self::Rows<'_>;
-    fn status(&self) -> Result<Status, Error>;
+    fn status(&self) -> impl Future<Output = Result<Status, Error>> + Send;
     /// Makes the account, asking for the permission if it hasn't been given.
-    fn enable(&self) -> Result<Status, Error>;
+    fn enable(&self) -> impl Future<Output = Result<Status, Error>> + Send;
     /// Removes the account, and its contacts with it.
-    fn disable(&self) -> Result<Status, Error>;
+    fn disable(&self) -> impl Future<Output = Result<Status, Error>> + Send;
     /// The name of the graph whose contacts these are, if one's are.
     fn graph(&self) -> Option<String>;
-    fn set_graph(&self, name: Option<&str>) -> Result<(), Error>;
+    fn set_graph(&self, name: Option<&str>) -> impl Future<Output = Result<(), Error>> + Send;
     /// What is to be done with contacts made on the phone.
     fn arrivals(&self) -> Arrivals;
-    fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error>;
+    fn set_arrivals(&self, arrivals: Arrivals) -> impl Future<Output = Result<(), Error>> + Send;
+}
+
+/// What the user has said to do with waiting contacts.
+enum Settle {
+    Choose { row: String, choice: Choice },
+    Accept(Vec<(String, Choice)>),
 }
 
 /// Where contacts stand, for the page.
@@ -148,8 +154,8 @@ impl Recent {
 /// time.
 type Tally = Arc<Mutex<Recent>>;
 
-fn tally(of: &Tally) -> std::sync::MutexGuard<'_, Recent> {
-    of.lock().unwrap_or_else(PoisonError::into_inner)
+async fn tally(of: &Tally) -> MutexGuard<'_, Recent> {
+    of.lock().await
 }
 
 /// Finds the graph in a directory, if it is open, shown or not.
@@ -190,20 +196,9 @@ impl<P: Phone> Contacts<P> {
         self.library.listed_as(session.store().dir())
     }
 
-    /// Calls the phone off the async threads.
-    async fn call<T: Send + 'static>(
-        &self,
-        call: impl FnOnce(&P) -> Result<T, Error> + Send + 'static,
-    ) -> Result<T, Error> {
-        let phone = Arc::clone(&self.phone);
-        spawn_blocking(move || call(&phone))
-            .await
-            .map_err(|e| Error::Contacts(e.to_string()))?
-    }
-
     /// Where they stand, while `session` is the graph shown.
     pub async fn view(&self, session: &Session) -> Result<View, Error> {
-        let mut status = self.call(P::status).await?;
+        let mut status = self.phone.status().await?;
         let graph = self.phone.graph();
         status.enabled &= graph.is_some();
         let waiting = match graph.as_deref().filter(|_| status.enabled) {
@@ -212,8 +207,7 @@ impl<P: Phone> Contacts<P> {
         };
         // Removing the account in the system's settings ends what is listed.
         let recent = if status.enabled {
-            let recent = Arc::clone(&self.recent);
-            self.call(move |_| Ok(tally(&recent).clone())).await?
+            tally(&self.recent).await.clone()
         } else {
             Recent::default()
         };
@@ -232,18 +226,18 @@ impl<P: Phone> Contacts<P> {
         let Some(session) = (self.find)(&self.library.dir_listed(graph), Lent::LeftOut) else {
             return Ok(Vec::new());
         };
-        self.call(move |phone| {
-            let waiting = phone
-                .rows()
-                .waiting()
-                .map_err(|e| Error::Contacts(e.to_string()))?;
-            if waiting.is_empty() {
-                return Ok(Vec::new());
-            }
-            let pages = session.places(waiting.iter().map(|w| &w.contact))?;
-            Ok(waiting.into_iter().zip(pages).map(arrival).collect())
-        })
-        .await
+        let waiting = self
+            .phone
+            .rows()
+            .waiting()
+            .await
+            .map_err(|e| Error::Contacts(e.to_string()))?;
+        if waiting.is_empty() {
+            return Ok(Vec::new());
+        }
+        let contacts = waiting.iter().map(|w| w.contact.clone()).collect();
+        let pages = session.places(contacts).await?;
+        Ok(waiting.into_iter().zip(pages).map(arrival).collect())
     }
 
     /// Makes the waiting contact in `row` the page `page`, or with none a new
@@ -257,12 +251,8 @@ impl<P: Phone> Contacts<P> {
         page: Option<String>,
     ) -> Result<View, Error> {
         let choice = choice(page)?;
-        self.settle(current, graph, move |session, phone, recent| {
-            session.choose_contact(&mut phone.rows(), &row, choice, |report| {
-                recent.add(report);
-            })
-        })
-        .await
+        self.settle(current, graph, Settle::Choose { row, choice })
+            .await
     }
 
     /// Does what was suggested for waiting contacts of `graph`. `shown` is
@@ -278,22 +268,17 @@ impl<P: Phone> Contacts<P> {
             .into_iter()
             .map(|(row, page)| Ok((row, choice(page)?)))
             .collect::<Result<Vec<_>, Error>>()?;
-        self.settle(current, graph, move |session, phone, recent| {
-            session.accept_contacts(&mut phone.rows(), &shown, |report| recent.add(report))
-        })
-        .await
+        self.settle(current, graph, Settle::Accept(shown)).await
     }
 
     /// Says what is to be done with contacts made on the phone from now on.
     pub async fn review(&self, current: &Session, arrivals: Arrivals) -> Result<View, Error> {
-        let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
+        {
             // In turn with the loop, which mustn't act on a setting that isn't
             // kept yet, and with a move, which writes the same file.
-            let _turn = tally(&recent);
-            phone.set_arrivals(arrivals)
-        })
-        .await?;
+            let _turn = tally(&self.recent).await;
+            self.phone.set_arrivals(arrivals).await?;
+        }
         self.view(current).await
     }
 
@@ -303,24 +288,30 @@ impl<P: Phone> Contacts<P> {
         &self,
         current: &Session,
         graph: String,
-        settle: impl FnOnce(&Session, &P, &mut Recent) -> Result<Report, Error> + Send + 'static,
+        settle: Settle,
     ) -> Result<View, Error> {
         let session = (self.find)(&self.library.dir_listed(&graph), Lent::LeftOut);
-        let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
+        {
             // Held from the check to the end, so that they can't move between.
-            let mut recent = tally(&recent);
-            if phone.graph() != Some(graph) {
+            let mut recent = tally(&self.recent).await;
+            if self.phone.graph() != Some(graph) {
                 return Err(Error::Contacts(
                     "the phone's contacts are another graph's now".to_owned(),
                 ));
             }
             let session = session
                 .ok_or_else(|| Error::Contacts("the contacts' graph isn't open".to_owned()))?;
-            settle(&session, phone, &mut recent)?;
-            Ok(())
-        })
-        .await?;
+            let mut rows = self.phone.rows();
+            let record = |report: &Report| recent.add(report);
+            match settle {
+                Settle::Choose { row, choice } => {
+                    session
+                        .choose_contact(&mut rows, &row, choice, record)
+                        .await?
+                }
+                Settle::Accept(shown) => session.accept_contacts(&mut rows, &shown, record).await?,
+            };
+        }
         self.view(current).await
     }
 
@@ -332,7 +323,7 @@ impl<P: Phone> Contacts<P> {
         if self.library.listed_as(&dir) != meant {
             return Err(another_opened());
         }
-        if self.call(P::enable).await?.enabled {
+        if self.phone.enable().await?.enabled {
             Ok(Asked(dir))
         } else {
             Err(Error::Contacts(
@@ -366,28 +357,25 @@ impl<P: Phone> Contacts<P> {
     async fn hand_over(&self, to: String) -> Result<(), Error> {
         let from = self.phone.graph().filter(|from| *from != to);
         let session = from.as_ref().and_then(|name| self.running(name));
-        let recent = Arc::clone(&self.recent);
-        self.call(move |phone| {
-            let mut recent = tally(&recent);
-            if let Some(from) = from {
-                match session {
-                    Some(session) => drop(step(&session, phone, Look::Edits, &mut recent)?),
-                    None if !edited(phone)? => {}
-                    None => {
-                        return Err(Error::Contacts(format!(
-                            "contacts have been edited on this phone for the graph {from}, which \
-                             isn't open to take the edits: turn contacts off first to lose them"
-                        )));
-                    }
+        let phone = &*self.phone;
+        let mut recent = tally(&self.recent).await;
+        if let Some(from) = from {
+            match session {
+                Some(session) => drop(step(&session, phone, Look::Edits, &mut recent).await?),
+                None if !edited(phone).await? => {}
+                None => {
+                    return Err(Error::Contacts(format!(
+                        "contacts have been edited on this phone for the graph {from}, which \
+                         isn't open to take the edits: turn contacts off first to lose them"
+                    )));
                 }
-                clear(phone)?;
             }
-            phone.set_graph(Some(&to))?;
-            // What is listed is of the contacts now here.
-            *recent = Recent::default();
-            Ok(())
-        })
-        .await
+            clear(phone).await?;
+        }
+        phone.set_graph(Some(&to)).await?;
+        // What is listed is of the contacts now here.
+        *recent = Recent::default();
+        Ok(())
     }
 
     /// Turns contacts off, whichever graph they are of. Edits made on the phone
@@ -395,44 +383,44 @@ impl<P: Phone> Contacts<P> {
     pub async fn turn_off(&self, change: &Change<'_>, session: &Session) -> Result<View, Error> {
         self.stop().await;
         let of = self.phone.graph().and_then(|name| self.running(&name));
-        let recent = Arc::clone(&self.recent);
-        let off = self
-            .call(move |phone| {
-                let mut recent = tally(&recent);
-                if let Some(Err(e)) = of.map(|of| step(&of, phone, Look::Edits, &mut recent)) {
-                    // A row is cleared only once the graph has what it said,
-                    // so one still dirty has what is nowhere else.
-                    if edited(phone)? {
-                        return Err(Error::Contacts(format!(
-                            "edits made on this phone couldn't be taken in, and would be \
-                             lost: {e}"
-                        )));
-                    }
-                    warn!(error = %e, "the phone's contacts couldn't be brought up to date");
-                }
-                // Removing the account would take these with it, and they are
-                // nowhere else.
-                let waiting = phone.rows().waiting().map_or(0, |rows| rows.len());
-                if waiting > 0 {
-                    return Err(Error::Contacts(format!(
-                        "{waiting} contacts made on this phone are waiting for you, \
-                         and would be lost: add them, or delete them on the phone, \
-                         then turn this off"
-                    )));
-                }
-                if phone.disable()?.enabled {
-                    return Err(Error::Contacts(
-                        "the phone kept the account and its contacts".to_owned(),
-                    ));
-                }
-                phone.set_graph(None)?;
-                *recent = Recent::default();
-                Ok(())
-            })
-            .await;
+        let off = self.remove_account(of).await;
         change.restart_resident(self).await;
         off?;
         self.view(session).await
+    }
+
+    async fn remove_account(&self, of: Option<Session>) -> Result<(), Error> {
+        let phone = &*self.phone;
+        let mut recent = tally(&self.recent).await;
+        if let Some(of) = of
+            && let Err(e) = step(&of, phone, Look::Edits, &mut recent).await
+        {
+            // A row is cleared only once the graph has what it said, so one
+            // still dirty has what is nowhere else.
+            if edited(phone).await? {
+                return Err(Error::Contacts(format!(
+                    "edits made on this phone couldn't be taken in, and would be lost: {e}"
+                )));
+            }
+            warn!(error = %e, "the phone's contacts couldn't be brought up to date");
+        }
+        // Removing the account would take these with it, and they are nowhere
+        // else.
+        let waiting = phone.rows().waiting().await.map_or(0, |rows| rows.len());
+        if waiting > 0 {
+            return Err(Error::Contacts(format!(
+                "{waiting} contacts made on this phone are waiting for you, and would be \
+                 lost: add them, or delete them on the phone, then turn this off"
+            )));
+        }
+        if phone.disable().await?.enabled {
+            return Err(Error::Contacts(
+                "the phone kept the account and its contacts".to_owned(),
+            ));
+        }
+        phone.set_graph(None).await?;
+        *recent = Recent::default();
+        Ok(())
     }
 
     /// The graph called `name`, to take in the phone's edits while contacts are
@@ -442,49 +430,45 @@ impl<P: Phone> Contacts<P> {
         (self.find)(&self.library.dir_listed(name), Lent::Included)
     }
 
-    fn looping(&self) -> Option<Looping> {
-        self.looping
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    async fn looping(&self) -> Option<Looping> {
+        self.looping.lock().await.take()
     }
 }
 
+#[async_trait]
 impl<P: Phone> Resident for Contacts<P> {
-    fn start(&self) -> Doing<'_> {
-        Box::pin(async move {
-            // The setting changes only with this stopped (`keep`, `turn_off`).
-            let Some(name) = self.phone.graph() else {
-                return;
-            };
-            let (stop, stopped) = oneshot::channel();
-            let (find, dir) = (self.find, self.library.dir_listed(&name));
-            let phone = Arc::clone(&self.phone);
-            let recent = Arc::clone(&self.recent);
-            let go = move |session: &Session, look| {
-                let mut recent = tally(&recent);
-                step(session, &*phone, look, &mut recent)
-            };
-            let ended = tokio::spawn(run(
-                move || find(&dir, Lent::LeftOut),
-                stopped,
-                POLL,
-                QUIET,
-                go,
-            ));
-            *self.looping.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(Looping { stop, ended });
-        })
+    async fn start(&self) {
+        // The setting changes only with this stopped (`keep`, `turn_off`).
+        let Some(name) = self.phone.graph() else {
+            return;
+        };
+        let (stop, stopped) = oneshot::channel();
+        let (find, dir) = (self.find, self.library.dir_listed(&name));
+        let phone = Arc::clone(&self.phone);
+        let recent = Arc::clone(&self.recent);
+        let go = move |session: Session, look| {
+            let (phone, recent) = (Arc::clone(&phone), Arc::clone(&recent));
+            async move {
+                let mut recent = tally(&recent).await;
+                step(&session, &*phone, look, &mut recent).await
+            }
+        };
+        let ended = tokio::spawn(run(
+            move || find(&dir, Lent::LeftOut),
+            stopped,
+            POLL,
+            QUIET,
+            go,
+        ));
+        *self.looping.lock().await = Some(Looping { stop, ended });
     }
 
-    fn stop(&self) -> Doing<'_> {
-        Box::pin(async move {
-            if let Some(Looping { stop, ended }) = self.looping() {
-                // Either fails only if the loop has gone already.
-                let _ = stop.send(());
-                drop(ended.await);
-            }
-        })
+    async fn stop(&self) {
+        if let Some(Looping { stop, ended }) = self.looping().await {
+            // Either fails only if the loop has gone already.
+            let _ = stop.send(());
+            drop(ended.await);
+        }
     }
 }
 
@@ -498,8 +482,8 @@ enum Look {
     Edits,
 }
 
-fn edited<P: Phone>(phone: &P) -> Result<bool, Error> {
-    let edited = phone.rows().edited();
+async fn edited<P: Phone>(phone: &P) -> Result<bool, Error> {
+    let edited = phone.rows().edited().await;
     Ok(!edited
         .map_err(|e| Error::Contacts(e.to_string()))?
         .is_empty())
@@ -546,33 +530,34 @@ fn choice(page: Option<String>) -> Result<Choice, Error> {
 /// Takes what was handed over off the phone, and leaves the account and what
 /// is only on the phone. It fails on a contact that has been edited, rather
 /// than lose the edit.
-fn clear<P: Phone>(phone: &P) -> Result<(), Error> {
+async fn clear<P: Phone>(phone: &P) -> Result<(), Error> {
     let failed = |e: <P::Rows<'_> as Store>::Error| Error::Contacts(e.to_string());
     let mut rows = phone.rows();
-    for held in rows.held().map_err(failed)? {
-        rows.release(&held.row).map_err(failed)?;
+    for held in rows.held().await.map_err(failed)? {
+        rows.release(&held.row).await.map_err(failed)?;
     }
     Ok(())
 }
 
 /// One go at it. Nothing if contacts are off, as they are when the user has
 /// removed the account in the system's settings.
-fn step<P: Phone>(
+async fn step<P: Phone>(
     session: &Session,
     phone: &P,
     look: Look,
     recent: &mut Recent,
 ) -> Result<Option<Report>, Error> {
-    if !phone.status()?.enabled {
+    if !phone.status().await?.enabled {
         return Ok(None);
     }
-    if look == Look::Edits && !session.unsaved() && !edited(phone)? {
+    if look == Look::Edits && !session.unsaved() && !edited(phone).await? {
         return Ok(None);
     }
     session
         .reconcile_contacts(&mut phone.rows(), phone.arrivals(), |report| {
             recent.add(report);
         })
+        .await
         .map(Some)
 }
 
@@ -583,16 +568,16 @@ fn step<P: Phone>(
 ///
 /// The session isn't held between goes, so that a graph can be closed and opened
 /// again meanwhile: that needs the last of it gone.
-async fn run<F>(
+async fn run<F, G>(
     find: impl Fn() -> Option<Session>,
     mut stopped: oneshot::Receiver<()>,
     poll: Duration,
     quiet: Duration,
     go: F,
 ) where
-    F: Fn(&Session, Look) -> Result<Option<Report>, Error> + Send + Sync + 'static,
+    F: Fn(Session, Look) -> G,
+    G: Future<Output = Result<Option<Report>, Error>> + Send + 'static,
 {
-    let go = Arc::new(go);
     let mut watched: Option<watch::Receiver<u64>> = None;
     loop {
         if let Some(session) = find() {
@@ -612,8 +597,8 @@ async fn run<F>(
                 Look::Everything
             };
             watched = Some(changes);
-            let go = Arc::clone(&go);
-            let failed = match spawn_blocking(move || go(&session, look)).await {
+            // A task of its own, so that a panic in it doesn't end the loop.
+            let failed = match tokio::spawn(go(session, look)).await {
                 Ok(Ok(report)) => {
                     if let Some(report) = report {
                         debug!(?report, "reconciled the contacts");
@@ -667,6 +652,11 @@ async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unused_async_trait_impl,
+        reason = "a fake store has nothing to wait for"
+    )]
+
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
@@ -676,6 +666,10 @@ mod tests {
     use quiddity_core::syntax::Value;
     use quiddity_core::{Graph, Index};
     use quiddity_node::keyring::Keyring;
+
+    use std::future::ready;
+
+    use tokio::task::spawn_blocking;
 
     use super::*;
     use crate::companions::Companions;
@@ -745,7 +739,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<On>>);
+    struct Fake(Arc<std::sync::Mutex<On>>);
 
     impl Fake {
         fn on(&self) -> std::sync::MutexGuard<'_, On> {
@@ -779,14 +773,14 @@ mod tests {
     impl Store for Fake {
         type Error = Infallible;
 
-        fn edited(&mut self) -> Result<Vec<Edited>, Infallible> {
+        async fn edited(&mut self) -> Result<Vec<Edited>, Infallible> {
             let mut on = self.on();
             on.asked += 1;
             // Rows stay dirty until they are put.
             Ok(on.edited.clone())
         }
 
-        fn held(&mut self) -> Result<Vec<Held>, Infallible> {
+        async fn held(&mut self) -> Result<Vec<Held>, Infallible> {
             let mut on = self.on();
             on.asked += 1;
             Ok(on
@@ -799,7 +793,7 @@ mod tests {
                 .collect())
         }
 
-        fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Infallible> {
+        async fn put(&mut self, row: Option<&str>, contact: &Contact) -> Result<(), Infallible> {
             let mut on = self.on();
             if let Some((dir, to)) = on.dies_writing.take() {
                 copy(&dir, &to);
@@ -811,23 +805,23 @@ mod tests {
             Ok(())
         }
 
-        fn waiting(&mut self) -> Result<Vec<Waiting>, Infallible> {
+        async fn waiting(&mut self) -> Result<Vec<Waiting>, Infallible> {
             Ok(self.on().waiting.clone())
         }
 
-        fn hold(&mut self, _: &str) -> Result<(), Infallible> {
+        async fn hold(&mut self, _: &str) -> Result<(), Infallible> {
             Ok(())
         }
 
-        fn merge(&mut self, from: &str, _: &str) -> Result<(), Infallible> {
-            self.remove(from)
+        async fn merge(&mut self, from: &str, _: &str) -> Result<(), Infallible> {
+            self.remove(from).await
         }
 
-        fn release(&mut self, row: &str) -> Result<(), Infallible> {
-            self.remove(row)
+        async fn release(&mut self, row: &str) -> Result<(), Infallible> {
+            self.remove(row).await
         }
 
-        fn remove(&mut self, row: &str) -> Result<(), Infallible> {
+        async fn remove(&mut self, row: &str) -> Result<(), Infallible> {
             self.on().rows.retain(|c| c.id != row);
             Ok(())
         }
@@ -840,7 +834,7 @@ mod tests {
             self.clone()
         }
 
-        fn status(&self) -> Result<Status, Error> {
+        async fn status(&self) -> Result<Status, Error> {
             Ok(Status {
                 available: true,
                 permission: "granted".into(),
@@ -848,22 +842,24 @@ mod tests {
             })
         }
 
-        fn enable(&self) -> Result<Status, Error> {
-            let mut on = self.on();
-            on.account |= !on.stuck;
-            drop(on);
-            self.status()
+        async fn enable(&self) -> Result<Status, Error> {
+            {
+                let mut on = self.on();
+                on.account |= !on.stuck;
+            }
+            self.status().await
         }
 
-        fn disable(&self) -> Result<Status, Error> {
-            let mut on = self.on();
-            if !on.stuck {
-                on.account = false;
-                on.rows.clear();
-                on.edited.clear();
+        async fn disable(&self) -> Result<Status, Error> {
+            {
+                let mut on = self.on();
+                if !on.stuck {
+                    on.account = false;
+                    on.rows.clear();
+                    on.edited.clear();
+                }
             }
-            drop(on);
-            self.status()
+            self.status().await
         }
 
         fn arrivals(&self) -> Arrivals {
@@ -874,7 +870,7 @@ mod tests {
             }
         }
 
-        fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
+        async fn set_arrivals(&self, arrivals: Arrivals) -> Result<(), Error> {
             self.on().review = arrivals == Arrivals::Review;
             Ok(())
         }
@@ -883,19 +879,20 @@ mod tests {
             self.on().graph.clone()
         }
 
-        fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
+        async fn set_graph(&self, name: Option<&str>) -> Result<(), Error> {
             self.on().graph = name.map(str::to_owned);
             Ok(())
         }
     }
 
-    #[test]
-    fn nothing_happens_while_contacts_are_off() {
+    #[tokio::test]
+    async fn nothing_happens_while_contacts_are_off() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         assert!(
             step(&session, &phone, Look::Everything, &mut Recent::default())
+                .await
                 .unwrap()
                 .is_none()
         );
@@ -903,14 +900,15 @@ mod tests {
         assert!(phone.names().is_empty());
     }
 
-    #[test]
-    fn a_poll_looks_only_for_edits() {
+    #[tokio::test]
+    async fn a_poll_looks_only_for_edits() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
         assert!(
             step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
                 .unwrap()
                 .is_none()
         );
@@ -918,25 +916,29 @@ mod tests {
         assert!(phone.names().is_empty(), "and nothing more");
 
         let full = step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
             .unwrap()
             .unwrap();
         assert_eq!(full.put, 1);
         assert_eq!(phone.names(), ["Jane"]);
     }
 
-    #[test]
-    fn an_edit_on_the_phone_is_kept_and_sent_on() {
+    #[tokio::test]
+    async fn an_edit_on_the_phone_is_kept_and_sent_on() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         // The UI has all there is.
         session.snapshot().unwrap();
         assert!(session.ui_updates().unwrap().is_none());
 
         phone.edit("Jane");
         let report = step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
             .unwrap()
             .unwrap();
 
@@ -952,19 +954,25 @@ mod tests {
 
     /// The phone's flag went when it gave the edit, so only a poll that finds
     /// nothing to take is left to save it.
-    #[test]
-    fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
+    #[tokio::test]
+    async fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
         let file = dir.path().join("graph.quiddity");
         let kept = dir.path().join("kept");
         std::fs::rename(&file, &kept).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
+        assert!(
+            step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
+                .is_err()
+        );
         assert_eq!(
             phone.on().edited.len(),
             1,
@@ -973,30 +981,40 @@ mod tests {
 
         // While it can't be, trying again isn't news, or each would wake the next.
         let changes = session.peer().subscribe();
-        assert!(step(&session, &phone, Look::Edits, &mut Recent::default()).is_err());
+        assert!(
+            step(&session, &phone, Look::Edits, &mut Recent::default())
+                .await
+                .is_err()
+        );
         assert!(!changes.has_changed().unwrap());
         assert_eq!(phone.on().edited.len(), 1, "nor is it given up");
 
         std::fs::remove_dir(&file).unwrap();
         std::fs::rename(&kept, &file).unwrap();
-        step(&session, &phone, Look::Edits, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
+            .unwrap();
         assert!(!session.unsaved());
         drop((changes, session));
         assert_eq!(contacts_in(&open(dir.path())), [("Jane".to_owned(), 2)]);
     }
 
-    #[test]
-    fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
+    #[tokio::test]
+    async fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
 
         let left = tempfile::tempdir().unwrap();
         phone.on().dies_writing = Some((dir.path().to_owned(), left.path().to_owned()));
-        step(&session, &phone, Look::Edits, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Edits, &mut Recent::default())
+            .await
+            .unwrap();
         assert!(phone.on().dies_writing.is_none(), "the phone was written");
         assert_eq!(contacts_in(&open(left.path())), [("Jane".to_owned(), 2)]);
     }
@@ -1027,7 +1045,7 @@ mod tests {
             move |_, look| {
                 let counter = if look == Look::Everything { &f } else { &p };
                 counter.fetch_add(1, Ordering::SeqCst);
-                Ok(None)
+                ready(Ok(None))
             },
         ));
         let full = || full.load(Ordering::SeqCst);
@@ -1058,7 +1076,7 @@ mod tests {
             quiet,
             move |_, _| {
                 g.fetch_add(1, Ordering::SeqCst);
-                Ok(None)
+                ready(Ok(None))
             },
         ));
         let goes = || goes.load(Ordering::SeqCst);
@@ -1086,7 +1104,7 @@ mod tests {
             QUIET,
             move |_, _| {
                 g.fetch_add(1, Ordering::SeqCst);
-                Ok(None)
+                ready(Ok(None))
             },
         ));
         for _ in 0..30 {
@@ -1102,7 +1120,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_go_that_failed_is_had_again_in_full() {
         let dir = tempfile::tempdir().unwrap();
-        let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
+        let looks: Arc<std::sync::Mutex<Vec<Look>>> = Arc::default();
         let l = Arc::clone(&looks);
         let (_stop, stopped) = oneshot::channel();
         let found = open(dir.path());
@@ -1110,11 +1128,11 @@ mod tests {
         tokio::spawn(run(find, stopped, POLL, QUIET, move |_, look| {
             let mut looks = l.lock().unwrap();
             looks.push(look);
-            if looks.len() == 1 {
+            ready(if looks.len() == 1 {
                 Err(Error::Contacts("the phone didn't answer".to_owned()))
             } else {
                 Ok(None)
-            }
+            })
         }));
         until("it polls", || looks.lock().unwrap().len() >= 3).await;
         assert_eq!(
@@ -1126,8 +1144,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_graph_is_waited_for_and_looked_at_afresh_when_it_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
-        let open_now: Arc<Mutex<Option<Session>>> = Arc::default();
-        let looks: Arc<Mutex<Vec<Look>>> = Arc::default();
+        let open_now: Arc<std::sync::Mutex<Option<Session>>> = Arc::default();
+        let looks: Arc<std::sync::Mutex<Vec<Look>>> = Arc::default();
         let (finds, l) = (Arc::clone(&open_now), Arc::clone(&looks));
         let (_stop, stopped) = oneshot::channel();
         tokio::spawn(run(
@@ -1136,8 +1154,8 @@ mod tests {
             POLL,
             QUIET,
             move |_, look| {
-                l.lock().unwrap().push(look);
-                Ok(None)
+                l.lock().expect("poisoned").push(look);
+                ready(Ok(None))
             },
         ));
         let looked = |n| looks.lock().unwrap().len() >= n;
@@ -1150,7 +1168,7 @@ mod tests {
 
         // Its lock is free once the go is over, or it couldn't be opened again.
         drop(open_now.lock().unwrap().take());
-        let again = Mutex::new(None);
+        let again = std::sync::Mutex::new(None);
         until("its lock is free", || {
             let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys")));
             *again.lock().unwrap() = opened.ok();
@@ -1158,7 +1176,7 @@ mod tests {
         })
         .await;
         looks.lock().unwrap().clear();
-        *open_now.lock().unwrap() = again.into_inner().unwrap();
+        *open_now.lock().expect("poisoned") = again.into_inner().unwrap();
         until("it is found again", || looked(1)).await;
         assert_eq!(looks.lock().unwrap()[0], Look::Everything);
     }
@@ -1171,7 +1189,7 @@ mod tests {
         let s = Arc::clone(&started);
         // The go waits to be let finish.
         let (finish, held) = mpsc::channel();
-        let held = Mutex::new(held);
+        let held = Arc::new(std::sync::Mutex::new(held));
         let (stop, stopped) = oneshot::channel();
         let long = Duration::from_mins(1);
         let mut looping = tokio::spawn(run(
@@ -1181,8 +1199,12 @@ mod tests {
             long,
             move |_, _| {
                 s.fetch_add(1, Ordering::SeqCst);
-                held.lock().unwrap().recv().unwrap();
-                Ok(None)
+                let held = Arc::clone(&held);
+                async move {
+                    let finished = spawn_blocking(move || held.lock().unwrap().recv());
+                    finished.await.unwrap().unwrap();
+                    Ok(None)
+                }
             },
         ));
         until("it starts", || started.load(Ordering::SeqCst) == 1).await;
@@ -1206,8 +1228,10 @@ mod tests {
         let companions = Companions::new(vec![], vec![]);
         let change = companions.change().await;
         phone.on().account = true;
-        phone.set_graph(Some("Family")).unwrap();
-        step(&family, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        phone.set_graph(Some("Family")).await.unwrap();
+        step(&family, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
 
         contacts.turn_off(&change, &family).await.unwrap();
@@ -1226,9 +1250,9 @@ mod tests {
 
     thread_local! {
         /// The graphs that are running, for `find`.
-        static RUNNING: Mutex<Vec<Session>> = const { Mutex::new(Vec::new()) };
+        static RUNNING: std::sync::Mutex<Vec<Session>> = const { std::sync::Mutex::new(Vec::new()) };
         /// The one of them that a background run has lent, if one is.
-        static LENT: Mutex<Option<PathBuf>> = const { Mutex::new(None) };
+        static LENT: std::sync::Mutex<Option<PathBuf>> = const { std::sync::Mutex::new(None) };
     }
 
     fn find(dir: &Path, lent: Lent) -> Option<Session> {
@@ -1356,9 +1380,12 @@ mod tests {
     async fn contacts_that_are_on_go_on_when_the_app_starts_again() {
         let two = Two::new();
         two.companions.change().await.settle().await;
-        assert!(two.contacts.looping().is_none(), "no graph has the phone");
-        two.phone.enable().unwrap();
-        two.phone.set_graph(Some("Work.v2")).unwrap();
+        assert!(
+            two.contacts.looping().await.is_none(),
+            "no graph has the phone"
+        );
+        two.phone.enable().await.unwrap();
+        two.phone.set_graph(Some("Work.v2")).await.unwrap();
         two.companions.change().await.settle().await;
         two.phone_has("Bob").await;
     }
@@ -1426,7 +1453,10 @@ mod tests {
         assert!(!off.status.enabled && off.graph.is_none());
         assert!(two.phone.names().is_empty());
         assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
-        assert!(two.contacts.looping().is_none(), "no graph has the phone");
+        assert!(
+            two.contacts.looping().await.is_none(),
+            "no graph has the phone"
+        );
     }
 
     /// The loop leaves it alone, but the edits would go with the account.
@@ -1436,13 +1466,14 @@ mod tests {
         let home = two.home.store().dir().to_owned();
         LENT.with(|of| *of.lock().unwrap() = Some(home));
         two.phone.on().account = true;
-        two.phone.set_graph(Some("Home")).unwrap();
+        two.phone.set_graph(Some("Home")).await.unwrap();
         step(
             &two.home,
             &two.phone,
             Look::Everything,
             &mut Recent::default(),
         )
+        .await
         .unwrap();
         two.phone.edit("Jane");
         let change = two.companions.change().await;
@@ -1530,13 +1561,15 @@ mod tests {
         assert_eq!(view.recent, Recent::default());
     }
 
-    #[test]
-    fn what_was_done_is_recorded_though_it_cant_be_saved() {
+    #[tokio::test]
+    async fn what_was_done_is_recorded_though_it_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().account = true;
-        step(&session, &phone, Look::Everything, &mut Recent::default()).unwrap();
+        step(&session, &phone, Look::Everything, &mut Recent::default())
+            .await
+            .unwrap();
         phone.edit("Jane");
         // Deleting takes nothing to the phone, so only the save is left to fail.
         phone.on().edited[0].deleted = true;
@@ -1544,9 +1577,11 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         let mut report = None;
-        let done = session.reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
-            report = Some(r.changed);
-        });
+        let done = session
+            .reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
+                report = Some(r.changed);
+            })
+            .await;
         assert!(done.is_err());
         assert_eq!(report, Some(true));
     }
@@ -1571,8 +1606,8 @@ mod tests {
 
     /// The page is made before the row is written, so a later pass would call
     /// it one the contact joined.
-    #[test]
-    fn a_new_page_is_recorded_as_made_though_its_row_cant_be_written() {
+    #[tokio::test]
+    async fn a_new_page_is_recorded_as_made_though_its_row_cant_be_written() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
@@ -1585,9 +1620,11 @@ mod tests {
         }];
         unsaveable(dir.path());
         let mut recent = Recent::default();
-        let done = session.reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
-            recent.add(r);
-        });
+        let done = session
+            .reconcile_contacts(&mut phone.rows(), Arrivals::Take, |r| {
+                recent.add(r);
+            })
+            .await;
         assert!(done.is_err());
         assert_eq!(recent.made, ["Sam Hill"]);
     }
@@ -1598,35 +1635,35 @@ mod tests {
     impl Store for Refusing {
         type Error = std::io::Error;
 
-        fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
-            Ok(self.0.edited().unwrap())
+        async fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
+            Ok(self.0.edited().await.unwrap())
         }
 
-        fn held(&mut self) -> std::io::Result<Vec<Held>> {
-            Ok(self.0.held().unwrap())
+        async fn held(&mut self) -> std::io::Result<Vec<Held>> {
+            Ok(self.0.held().await.unwrap())
         }
 
-        fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
-            Ok(self.0.waiting().unwrap())
+        async fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
+            Ok(self.0.waiting().await.unwrap())
         }
 
-        fn hold(&mut self, _: &str) -> std::io::Result<()> {
+        async fn hold(&mut self, _: &str) -> std::io::Result<()> {
             Err(std::io::Error::other("full"))
         }
 
-        fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
+        async fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
             Err(std::io::Error::other("full"))
         }
 
-        fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
+        async fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
             Err(std::io::Error::other("full"))
         }
 
-        fn release(&mut self, _: &str) -> std::io::Result<()> {
+        async fn release(&mut self, _: &str) -> std::io::Result<()> {
             Err(std::io::Error::other("full"))
         }
 
-        fn remove(&mut self, _: &str) -> std::io::Result<()> {
+        async fn remove(&mut self, _: &str) -> std::io::Result<()> {
             Err(std::io::Error::other("full"))
         }
     }
@@ -1645,14 +1682,16 @@ mod tests {
 
     /// The first try makes the page and then can't write the row, which is
     /// left waiting. The app may have been closed before the second.
-    #[test]
-    fn a_new_page_asked_for_again_is_the_one_already_made() {
+    #[tokio::test]
+    async fn a_new_page_asked_for_again_is_the_one_already_made() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let mut refusing = Refusing(phone.clone());
-        let chosen = session.choose_contact(&mut refusing, "new", Choice::New, |_| {});
+        let chosen = session
+            .choose_contact(&mut refusing, "new", Choice::New, |_| {})
+            .await;
         assert!(chosen.is_err());
         assert_eq!(pages_called(&session, "Sam Hill"), 1);
 
@@ -1661,6 +1700,7 @@ mod tests {
         let session = Session::open(dir.path(), keys).unwrap();
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam Hill"), 1);
         assert!(phone.on().waiting.is_empty());
@@ -1669,18 +1709,21 @@ mod tests {
         phone.on().waiting = waiting_for("Sam Hill");
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam Hill"), 2);
     }
 
-    #[test]
-    fn a_new_page_is_made_again_if_the_one_made_has_gone() {
+    #[tokio::test]
+    async fn a_new_page_is_made_again_if_the_one_made_has_gone() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let mut refusing = Refusing(phone.clone());
-        let chosen = session.choose_contact(&mut refusing, "new", Choice::New, |_| {});
+        let chosen = session
+            .choose_contact(&mut refusing, "new", Choice::New, |_| {})
+            .await;
         assert!(chosen.is_err());
         let graph = session.peer().graph();
         let made = Index::build(graph).unwrap().named("Sam Hill")[0];
@@ -1688,6 +1731,7 @@ mod tests {
 
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam Hill"), 1);
         assert!(phone.on().waiting.is_empty());
@@ -1695,8 +1739,8 @@ mod tests {
 
     /// A contact taken in without being asked about, whose row then changes
     /// and is left to be looked over.
-    #[test]
-    fn a_new_page_asked_for_after_one_was_taken_in_is_that_one() {
+    #[tokio::test]
+    async fn a_new_page_asked_for_after_one_was_taken_in_is_that_one() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
@@ -1708,20 +1752,23 @@ mod tests {
             deleted: false,
         }];
         let mut refusing = Refusing(phone.clone());
-        let done = session.reconcile_contacts(&mut refusing, Arrivals::Take, |_| {});
+        let done = session
+            .reconcile_contacts(&mut refusing, Arrivals::Take, |_| {})
+            .await;
         assert!(done.is_err());
 
         phone.on().edited.clear();
         phone.on().waiting = waiting_for("Sam Hill");
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam Hill"), 1);
     }
 
     /// A row is named with its version, which an edit moves on.
-    #[test]
-    fn a_new_page_asked_for_again_is_found_though_the_row_has_been_edited() {
+    #[tokio::test]
+    async fn a_new_page_asked_for_again_is_found_though_the_row_has_been_edited() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
@@ -1733,18 +1780,21 @@ mod tests {
         };
         phone.on().waiting = at("7:1");
         let mut refusing = Refusing(phone.clone());
-        let chosen = session.choose_contact(&mut refusing, "7:1", Choice::New, |_| {});
+        let chosen = session
+            .choose_contact(&mut refusing, "7:1", Choice::New, |_| {})
+            .await;
         assert!(chosen.is_err());
 
         phone.on().waiting = at("7:2");
         session
             .choose_contact(&mut phone.rows(), "7:2", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam"), 1);
     }
 
-    #[test]
-    fn each_row_is_given_back_its_own_page() {
+    #[tokio::test]
+    async fn each_row_is_given_back_its_own_page() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
@@ -1756,7 +1806,9 @@ mod tests {
             .into();
         let mut refusing = Refusing(phone.clone());
         for row in ["1:1", "2:1"] {
-            let chosen = session.choose_contact(&mut refusing, row, Choice::New, |_| {});
+            let chosen = session
+                .choose_contact(&mut refusing, row, Choice::New, |_| {})
+                .await;
             assert!(chosen.is_err());
         }
         // Kim's row was given no page yet, whatever Sam's was.
@@ -1765,6 +1817,7 @@ mod tests {
         for row in ["1:1", "2:1"] {
             session
                 .choose_contact(&mut phone.rows(), row, Choice::New, |_| {})
+                .await
                 .unwrap();
         }
         assert_eq!(pages_called(&session, "Sam"), 1);
@@ -1772,42 +1825,48 @@ mod tests {
     }
 
     /// Joining a page made nothing, so it is no page to go back to.
-    #[test]
-    fn a_new_page_is_made_after_joining_another_failed() {
+    #[tokio::test]
+    async fn a_new_page_is_made_after_joining_another_failed() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let jane = Index::build(session.peer().graph()).unwrap().named("Jane")[0];
         let mut refusing = Refusing(phone.clone());
-        let chosen = session.choose_contact(&mut refusing, "new", Choice::Into(jane), |_| {});
+        let chosen = session
+            .choose_contact(&mut refusing, "new", Choice::Into(jane), |_| {})
+            .await;
         assert!(chosen.is_err());
 
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await
             .unwrap();
         assert_eq!(pages_called(&session, "Sam Hill"), 1);
     }
 
-    #[test]
-    fn writing_rows_the_graph_made_keeps_no_note_of_them() {
+    #[tokio::test]
+    async fn writing_rows_the_graph_made_keeps_no_note_of_them() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
         session
             .reconcile_contacts(&mut phone.rows(), Arrivals::Take, |_| {})
+            .await
             .unwrap();
         assert_eq!(phone.names(), ["Jane"]);
         // Nor does an edit to one of them, though it can't be written back.
         phone.edit("Jane");
         let mut refusing = Refusing(phone.clone());
-        let done = session.reconcile_contacts(&mut refusing, Arrivals::Take, |_| {});
+        let done = session
+            .reconcile_contacts(&mut refusing, Arrivals::Take, |_| {})
+            .await;
         assert!(done.is_err());
         assert!(!dir.path().join("contact-pages.json").exists());
     }
 
-    #[test]
-    fn no_page_is_made_for_a_choice_that_cant_be_saved() {
+    #[tokio::test]
+    async fn no_page_is_made_for_a_choice_that_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let phone = Fake::default();
@@ -1816,10 +1875,14 @@ mod tests {
             contact: made_on_the_phone("Sam Hill"),
         }];
         unsaveable(dir.path());
-        let chosen = session.choose_contact(&mut phone.rows(), "new", Choice::New, |_| {});
+        let chosen = session
+            .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
+            .await;
         assert!(chosen.is_err());
         let shown = [("new".to_owned(), Choice::New)];
-        let accepted = session.accept_contacts(&mut phone.rows(), &shown, |_| {});
+        let accepted = session
+            .accept_contacts(&mut phone.rows(), &shown, |_| {})
+            .await;
         assert!(accepted.is_err());
         assert_eq!(contacts_in(&session), [("Jane".to_owned(), 1)]);
     }
@@ -1869,7 +1932,7 @@ mod tests {
         let (let_go, told) = mpsc::channel::<()>();
         let recent = Arc::clone(&two.contacts.recent);
         let other = std::thread::spawn(move || {
-            let _turn = recent.lock().unwrap();
+            let _turn = recent.blocking_lock();
             took.send(()).unwrap();
             told.recv().unwrap();
         });
@@ -1882,8 +1945,8 @@ mod tests {
         other.join().unwrap();
     }
 
-    #[test]
-    fn a_contact_with_no_name_is_listed_with_the_page_it_would_join() {
+    #[tokio::test]
+    async fn a_contact_with_no_name_is_listed_with_the_page_it_would_join() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "111");
         let contact = Contact {
@@ -1895,12 +1958,12 @@ mod tests {
                 value: "111".into(),
             }],
         };
-        let places = session.places([&contact]).unwrap();
+        let places = session.places(vec![contact]).await.unwrap();
         assert_eq!(places[0].1.len(), 1);
     }
 
-    #[test]
-    fn a_pass_that_couldnt_be_finished_is_signalled() {
+    #[tokio::test]
+    async fn a_pass_that_couldnt_be_finished_is_signalled() {
         let dir = tempfile::tempdir().unwrap();
         let session = with(dir.path(), "Jane");
         let mut changes = session.peer().subscribe();
@@ -1908,6 +1971,7 @@ mod tests {
         let mut phone = Fake::default().rows();
         session
             .accept_contacts(&mut Unfinished(&mut phone), &[], |_| {})
+            .await
             .unwrap();
         assert!(changes.has_changed().unwrap());
     }
@@ -1918,35 +1982,35 @@ mod tests {
     impl Store for Unfinished<'_> {
         type Error = std::io::Error;
 
-        fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
+        async fn edited(&mut self) -> std::io::Result<Vec<Edited>> {
             Ok(Vec::new())
         }
 
-        fn held(&mut self) -> std::io::Result<Vec<Held>> {
+        async fn held(&mut self) -> std::io::Result<Vec<Held>> {
             Err(std::io::Error::other("busy"))
         }
 
-        fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
+        async fn waiting(&mut self) -> std::io::Result<Vec<Waiting>> {
             Ok(self.0.on().waiting.clone())
         }
 
-        fn hold(&mut self, _: &str) -> std::io::Result<()> {
+        async fn hold(&mut self, _: &str) -> std::io::Result<()> {
             Ok(())
         }
 
-        fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
+        async fn merge(&mut self, _: &str, _: &str) -> std::io::Result<()> {
             Ok(())
         }
 
-        fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
+        async fn put(&mut self, _: Option<&str>, _: &Contact) -> std::io::Result<()> {
             Ok(())
         }
 
-        fn release(&mut self, _: &str) -> std::io::Result<()> {
+        async fn release(&mut self, _: &str) -> std::io::Result<()> {
             Ok(())
         }
 
-        fn remove(&mut self, _: &str) -> std::io::Result<()> {
+        async fn remove(&mut self, _: &str) -> std::io::Result<()> {
             Ok(())
         }
     }
