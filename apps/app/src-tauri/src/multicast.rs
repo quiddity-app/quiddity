@@ -6,7 +6,7 @@
 //! The state is kept here as well as told to Kotlin, since the endpoint may
 //! come up before the plugin has started and asked (`android::attach`).
 
-use std::sync::{Mutex, PoisonError};
+use parking_lot::Mutex;
 
 /// What the lock should be doing: held while any endpoint is listening.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,14 +32,14 @@ fn state(listening: usize) -> Multicast {
 /// An endpoint has come up. Does nothing more than count it where there is no
 /// Android to tell.
 pub fn up() {
-    let mut listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut listening = LISTENING.lock();
     *listening += 1;
     tell(state(*listening));
 }
 
 /// An endpoint has gone.
 pub fn down() {
-    let mut listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut listening = LISTENING.lock();
     *listening = listening.saturating_sub(1);
     tell(state(*listening));
 }
@@ -50,14 +50,14 @@ pub fn down() {
 /// again after the last endpoint had gone.
 #[cfg(any(target_os = "android", test))]
 pub fn replay() {
-    let listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
+    let listening = LISTENING.lock();
     tell(state(*listening));
 }
 
 /// What the endpoints last said.
 #[cfg(test)]
 fn current() -> Multicast {
-    state(*LISTENING.lock().unwrap_or_else(PoisonError::into_inner))
+    state(*LISTENING.lock())
 }
 
 #[cfg(target_os = "android")]

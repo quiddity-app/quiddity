@@ -5,3 +5,11 @@ allow-dbg-in-tests = true
 # Name what a path refers to with a `use` rather than qualifying each reference
 # site; three segments (`std::process::id()`) read fine inline.
 absolute-paths-max-segments = 3
+
+# The standard library's locks poison, which invites passing over the poison
+# with `PoisonError::into_inner` and recovering nothing (see AGENTS.md).
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "use parking_lot::Mutex, or tokio's to hold it across an await" },
+    { path = "std::sync::RwLock", reason = "use parking_lot::RwLock, or tokio's to hold it across an await" },
+    { path = "std::sync::Condvar", reason = "use parking_lot::Condvar, or tokio::sync::Notify" },
+]

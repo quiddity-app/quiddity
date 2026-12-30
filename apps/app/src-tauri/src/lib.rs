@@ -44,9 +44,10 @@ mod running;
 mod session;
 mod updates;
 
+use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use quiddity_core::AvailabilityTier;
 use quiddity_node::events::Level;
@@ -95,7 +96,7 @@ struct FirstRun(Mutex<Option<PathBuf>>);
 /// `startup_problem`.
 #[tauri::command]
 async fn first_run(first: State<'_, FirstRun>) -> Result<bool, Error> {
-    Ok(first.0.lock().expect("first run lock poisoned").is_some())
+    Ok(first.0.lock().is_some())
 }
 
 /// Begins the graph on a device that has none, as the user chose. It does
@@ -109,12 +110,7 @@ async fn start_graph(
     companions: State<'_, Companions>,
     how: Start,
 ) -> Result<(), Error> {
-    let dir = first
-        .0
-        .lock()
-        .expect("first run lock poisoned")
-        .clone()
-        .ok_or(Error::NotFirstRun)?;
+    let dir = first.0.lock().clone().ok_or(Error::NotFirstRun)?;
     let keys = match keyring(&app) {
         Ok(keys) => keys,
         Err(e) => return Err(Error::Keys(e.to_string())),
@@ -129,21 +125,21 @@ async fn start_graph(
     )
     .await;
     app.manage(Mutex::new(session));
-    *first.0.lock().expect("first run lock poisoned") = None;
+    *first.0.lock() = None;
     Ok(())
 }
 
 /// Whether this device is waiting for a graph from another device.
 #[tauri::command]
 async fn is_joining(state: Shared<'_>) -> Result<bool, Error> {
-    Ok(state.lock().expect("session lock poisoned").joining())
+    Ok(state.lock().joining())
 }
 
 /// What stopped the graph opening, if anything did. The UI asks first, and
 /// shows it in place of the graph.
 #[tauri::command]
 async fn startup_problem(startup: State<'_, Startup>) -> Result<Option<Problem>, Error> {
-    Ok(startup.0.lock().expect("startup lock poisoned").clone())
+    Ok(startup.0.lock().clone())
 }
 
 /// Goes on after `startup_problem`, as the user chose. It does nothing to a
@@ -158,7 +154,7 @@ async fn recover(
     how: Recovery,
 ) -> Result<(), Error> {
     let dir = {
-        let problem = startup.0.lock().expect("startup lock poisoned");
+        let problem = startup.0.lock();
         problem.as_ref().ok_or(Error::NothingToRecover)?.dir.clone()
     };
     let keys = match keyring(&app) {
@@ -170,12 +166,12 @@ async fn recover(
         Ok(session) => {
             let session = begin(session, &running, &change).await;
             app.manage(Mutex::new(session));
-            *startup.0.lock().expect("startup lock poisoned") = None;
+            *startup.0.lock() = None;
             Ok(())
         }
         Err(e) => {
             error!(error = %e, "still can't open the graph");
-            *startup.0.lock().expect("startup lock poisoned") = Some(Problem {
+            *startup.0.lock() = Some(Problem {
                 dir,
                 message: e.to_string(),
             });
@@ -195,7 +191,7 @@ async fn load_graph(
     pages: State<'_, Pages>,
     page: String,
 ) -> Result<Response, Error> {
-    let session = state.lock().expect("session lock poisoned");
+    let session = state.lock();
     pages.loaded(page, &session);
     Ok(Response::new(session.snapshot()?))
 }
@@ -212,7 +208,7 @@ async fn push_updates(
     request: Request<'_>,
 ) -> Result<(), Error> {
     let updates = body_bytes(request.body())?;
-    let shown = state.lock().expect("session lock poisoned").clone();
+    let shown = state.lock().clone();
     pages.push(request.headers(), &updates, &shown)
 }
 
@@ -253,10 +249,7 @@ fn json_bytes(value: &serde_json::Value) -> Option<Vec<u8>> {
 /// The blocks the user has open, which other devices see.
 #[tauri::command]
 async fn set_focus(state: Shared<'_>, blocks: Vec<String>) -> Result<(), Error> {
-    state
-        .lock()
-        .expect("session lock poisoned")
-        .set_focus(&blocks);
+    state.lock().set_focus(&blocks);
     Ok(())
 }
 
@@ -271,7 +264,7 @@ async fn subscribe_updates(
     channel: Channel<InvokeResponseBody>,
     have: Vec<u8>,
 ) -> Result<(), Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     // Waited for, so that it can't count anything more as sent.
     let old = running.tasks().updates.take();
     running::stop(old).await;
@@ -317,7 +310,7 @@ async fn subscribe_status(
     running: State<'_, Running>,
     channel: Channel<session::SyncDetails>,
 ) -> Result<(), Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     let task = tauri::async_runtime::spawn(async move {
         let mut changes = session.peer().subscribe_status();
         let mut told = None;
@@ -346,7 +339,7 @@ async fn pick(
     page: String,
     pick: session::Pick,
 ) -> Result<(), Error> {
-    let shown = state.lock().expect("session lock poisoned").clone();
+    let shown = state.lock().clone();
     pages.pick(&page, pick, &shown)
 }
 
@@ -357,7 +350,7 @@ async fn subscribe_picked(
     running: State<'_, Running>,
     channel: Channel<session::Picked>,
 ) -> Result<(), Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     let task = tauri::async_runtime::spawn(async move {
         let mut changes = session.subscribe_picked();
         // The UI has gone, such as when it reloaded: stop.
@@ -374,19 +367,19 @@ async fn subscribe_picked(
 /// This device's ID, for letting it in from another device.
 #[tauri::command]
 async fn device_id(state: Shared<'_>) -> Result<String, Error> {
-    state.lock().expect("session lock poisoned").device_id()
+    state.lock().device_id()
 }
 
 /// Lets another device connect: the ID that device shows.
 #[tauri::command]
 async fn allow_device(state: Shared<'_>, device: String) -> Result<(), Error> {
-    state.lock().expect("session lock poisoned").allow(&device)
+    state.lock().allow(&device)
 }
 
 /// Takes the graph that another device has offered this one, which has none.
 #[tauri::command]
 async fn accept_graph(state: Shared<'_>, device: String) -> Result<(), Error> {
-    let session = state.lock().expect("session lock poisoned");
+    let session = state.lock();
     session.peer().accept_graph(&device);
     Ok(())
 }
@@ -395,7 +388,7 @@ async fn accept_graph(state: Shared<'_>, device: String) -> Result<(), Error> {
 /// letting that device in.
 #[tauri::command]
 async fn decline_graph(state: Shared<'_>, device: String) -> Result<(), Error> {
-    let session = state.lock().expect("session lock poisoned");
+    let session = state.lock();
     session.peer().decline_graph(&device);
     Ok(())
 }
@@ -421,7 +414,7 @@ async fn flushed(leaving: State<'_, Leaving>) -> Result<(), Error> {
 #[tauri::command]
 async fn put_blob(state: Shared<'_>, request: Request<'_>) -> Result<String, Error> {
     let bytes = body_bytes(request.body())?.into_owned();
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     session.put_blob(bytes).await
 }
 
@@ -429,14 +422,14 @@ async fn put_blob(state: Shared<'_>, request: Request<'_>) -> Result<String, Err
 /// them from an object URL.
 #[tauri::command]
 async fn get_blob(state: Shared<'_>, hash: String) -> Result<Response, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     Ok(Response::new(session.blob(&hash).await?))
 }
 
 /// Which of these files, by hash, aren't on this device yet.
 #[tauri::command]
 async fn lacking_blobs(state: Shared<'_>, hashes: Vec<String>) -> Result<Vec<String>, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     session.lacking(hashes).await
 }
 
@@ -450,7 +443,7 @@ async fn contacts_status(
     state: Shared<'_>,
     contacts: State<'_, Arc<PhoneContacts>>,
 ) -> Result<contacts::View, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     contacts.view(&session).await
 }
 
@@ -467,14 +460,14 @@ async fn contacts_enable(
     // The user can take as long as they like to answer, so neither the companions
     // nor the graph is held for it: the graph shown may be another afterwards.
     let dir = {
-        let session = state.lock().expect("session lock poisoned");
+        let session = state.lock();
         session.store().dir().to_owned()
     };
     let asked = contacts.ask(dir, &graph).await?;
     // For the graph that had them, which a background run may have lent.
     let _opening = process::opening().await;
     let change = companions.change().await;
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     contacts.keep(&change, asked, &session).await
 }
 
@@ -487,7 +480,7 @@ async fn contacts_choose(
     state: Shared<'_>,
     contacts: State<'_, Arc<PhoneContacts>>,
 ) -> Result<contacts::View, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     contacts.choose(&session, graph, row, page).await
 }
 
@@ -499,7 +492,7 @@ async fn contacts_accept(
     state: Shared<'_>,
     contacts: State<'_, Arc<PhoneContacts>>,
 ) -> Result<contacts::View, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     contacts.accept(&session, graph, shown).await
 }
 
@@ -510,7 +503,7 @@ async fn contacts_review(
     state: Shared<'_>,
     contacts: State<'_, Arc<PhoneContacts>>,
 ) -> Result<contacts::View, Error> {
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     let arrivals = if review {
         quiddity_contacts::Arrivals::Review
     } else {
@@ -530,7 +523,7 @@ async fn contacts_disable(
     // For the graph they are of, which a background run may have lent.
     let _opening = process::opening().await;
     let change = companions.change().await;
-    let session = state.lock().expect("session lock poisoned").clone();
+    let session = state.lock().clone();
     contacts.turn_off(&change, &session).await
 }
 
@@ -544,7 +537,7 @@ async fn commit_changes(
 ) -> Result<quiddity_node::CommitChangesReport, Error> {
     // The peer alone is cloned out: the session itself would keep the
     // graph's lock until the read finished.
-    let peer = state.lock().expect("session lock poisoned").peer().clone();
+    let peer = state.lock().peer().clone();
     Ok(peer.commit_changes(&key).await?)
 }
 
@@ -553,7 +546,7 @@ async fn commit_changes(
 /// syncing while one is shown, and the picker says which are behind.
 #[tauri::command]
 async fn list_graphs(state: Shared<'_>, library: State<'_, Library>) -> Result<Graphs, Error> {
-    let (dir, current) = state.lock().expect("session lock poisoned").standing();
+    let (dir, current) = state.lock().standing();
     library.list_running(&dir, current, process::standing())
 }
 
@@ -583,7 +576,7 @@ async fn replace_session(
     // Before the save, so that none can write to the graph being left after it
     // has been saved.
     change.stop().await;
-    let old = state.lock().expect("session lock poisoned").clone();
+    let old = state.lock().clone();
     // A moment's typing may not be saved yet.
     if let Err(e) = old.save() {
         warn!(error = %e, "couldn't save the graph being left");
@@ -599,7 +592,7 @@ async fn replace_session(
             shown(live.session, running, &change).await
         }
     };
-    *state.lock().expect("session lock poisoned") = session;
+    *state.lock() = session;
     library.choose(name)
 }
 
@@ -607,7 +600,7 @@ async fn replace_session(
 /// it won't open.
 fn open_session(app: &tauri::AppHandle) -> Option<Session> {
     app.try_state::<Mutex<Session>>()
-        .map(|state| state.lock().expect("session lock poisoned").clone())
+        .map(|state| state.lock().clone())
 }
 
 /// The MCP server's settings and status, for the Settings page.
@@ -673,7 +666,7 @@ async fn switch_graph(
     name: String,
 ) -> Result<(), Error> {
     let dir = library.existing(&name)?;
-    if dir == state.lock().expect("session lock poisoned").store().dir() {
+    if dir == state.lock().store().dir() {
         return Ok(());
     }
     // Held until the graph is shown, so that the opening of the other graphs
@@ -734,12 +727,12 @@ async fn rejoin_graph(
     // Whatever edits the graph beside the page stops first, so that nothing is
     // written to it once it has been read.
     change.stop().await;
-    let old = state.lock().expect("session lock poisoned").clone();
+    let old = state.lock().clone();
     let copy = library.copy_of(old.store().dir(), jiff::Timestamp::now());
     let (session, result) = rejoining::rejoin(old, &running, from, &Net::from_env(), copy).await;
     start_network(&session, &running);
     let session = shown(session, &running, &change).await;
-    *state.lock().expect("session lock poisoned") = session;
+    *state.lock() = session;
     result
 }
 
@@ -788,7 +781,7 @@ fn start_network(session: &Session, running: &Running) {
                     ),
                 );
                 let saver = quiddity_node::save_on_change(peer, store);
-                *slot.lock().expect("endpoint lock poisoned") = Some(server.endpoint().clone());
+                *slot.lock() = Some(server.endpoint().clone());
                 // Local only has no lookup to hear: nothing to hold the lock for.
                 if local.is_none() {
                     multicast::up();
@@ -796,7 +789,7 @@ fn start_network(session: &Session, running: &Running) {
                 // The endpoint lives until the graph is switched away from
                 // (or the app ends, which drops the sender).
                 let _ = stopped.await;
-                slot.lock().expect("endpoint lock poisoned").take();
+                slot.lock().take();
                 if local.is_none() {
                     multicast::down();
                 }
@@ -1186,7 +1179,7 @@ impl leaving::Departure for Desktop {
     fn save(&self) {
         // There is no session when the graph didn't open or hasn't been chosen.
         if let Some(session) = self.app.try_state::<Mutex<Session>>() {
-            let session = session.lock().expect("session lock poisoned").clone();
+            let session = session.lock().clone();
             if let Err(e) = session.save() {
                 error!(error = %e, "couldn't save the graph before leaving");
             }

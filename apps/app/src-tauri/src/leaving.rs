@@ -175,7 +175,7 @@ impl Leaving {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
 
     use super::*;
 
@@ -213,7 +213,7 @@ mod tests {
         type Error = &'static str;
 
         fn ask(&self) -> Result<(), Self::Error> {
-            self.steps.lock().unwrap().push("ask");
+            self.steps.lock().push("ask");
             if self.answers {
                 self.leaving.answered();
             }
@@ -221,15 +221,15 @@ mod tests {
         }
 
         async fn stop_writers(&self) {
-            self.steps.lock().unwrap().push("stop");
+            self.steps.lock().push("stop");
         }
 
         fn save(&self) {
-            self.steps.lock().unwrap().push("save");
+            self.steps.lock().push("save");
         }
 
         fn exit(&self) {
-            self.steps.lock().unwrap().push("exit");
+            self.steps.lock().push("exit");
             // What the real exit does: ask again, and be let through.
             assert_eq!(self.leaving.begin(), Begin::Go);
         }
@@ -246,7 +246,7 @@ mod tests {
         };
         let start = tokio::time::Instant::now();
         leaving.leave(GRACE, &to).await;
-        (to.steps.into_inner().unwrap(), start.elapsed())
+        (to.steps.into_inner(), start.elapsed())
     }
 
     #[tokio::test(start_paused = true)]
@@ -292,7 +292,7 @@ mod tests {
         let ((), took) = tokio::join!(leaving.leave(GRACE, &to), second);
         assert_eq!(took, GRACE);
         leaving.depart(GRACE, &to, UnderWay::HandsOver).await;
-        assert_eq!(*to.steps.lock().unwrap(), ["ask", "stop", "save", "exit"]);
+        assert_eq!(*to.steps.lock(), ["ask", "stop", "save", "exit"]);
     }
 
     /// The Windows installer is started once everything is saved, so a close
@@ -319,7 +319,7 @@ mod tests {
         );
         assert!(start.elapsed() < GRACE);
         assert!(leaving.done());
-        assert_eq!(*to.steps.lock().unwrap(), ["ask", "stop", "save"]);
+        assert_eq!(*to.steps.lock(), ["ask", "stop", "save"]);
     }
 
     #[tokio::test(start_paused = true)]

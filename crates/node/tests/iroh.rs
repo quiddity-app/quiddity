@@ -1,11 +1,12 @@
 //! Peers syncing over real iroh connections on localhost.
 #![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
 
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream, presets};
@@ -1122,7 +1123,7 @@ fn dial_listed(
     peer.set_handshake_timeout(Duration::from_millis(500));
     tokio::spawn(async move {
         peer.dial_listed(&endpoint, move |id| {
-            let known = addresses.lock().unwrap();
+            let known = addresses.lock();
             known
                 .iter()
                 .find(|a| a.id == id)
@@ -1162,7 +1163,7 @@ async fn listed_devices_are_dialled_and_dialled_again() {
     edit(&home, "while away");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let (b_endpoint, b_addr) = bind(&b_key).await;
-    *addresses.lock().unwrap() = vec![b_addr];
+    *addresses.lock() = vec![b_addr];
     let b_router = Router::builder(b_endpoint).accept(ALPN, b.clone()).spawn();
     converged(&[&home, &b]).await;
     assert_eq!(b.graph().roots().len(), 2);
@@ -1237,7 +1238,7 @@ fn dialler(
     let (peer, endpoint) = (peer.clone(), router.endpoint().clone());
     tokio::spawn(async move {
         peer.dial_listed(&endpoint, move |id| {
-            let known = addresses.lock().unwrap();
+            let known = addresses.lock();
             known
                 .iter()
                 .find(|a| a.id == id)
@@ -1274,7 +1275,7 @@ async fn a_connection_ending_starts_the_waits_again() {
 
     // B comes up and is found at the next attempt, which is a while off.
     let (b_endpoint, b_addr) = bind(&b_key).await;
-    *addresses.lock().unwrap() = vec![b_addr];
+    *addresses.lock() = vec![b_addr];
     let b_router = Router::builder(b_endpoint).accept(ALPN, b.clone()).spawn();
     converged(&[&home, &b]).await;
 
@@ -1284,7 +1285,7 @@ async fn a_connection_ending_starts_the_waits_again() {
     edit(&home, "second");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let (b_endpoint, b_addr) = bind(&b_key).await;
-    *addresses.lock().unwrap() = vec![b_addr];
+    *addresses.lock() = vec![b_addr];
     let b_router = Router::builder(b_endpoint).accept(ALPN, b.clone()).spawn();
     tokio::time::timeout(Duration::from_secs(1), async {
         while layout(b.graph()) != layout(home.graph()) {
@@ -1477,7 +1478,7 @@ async fn the_dialler_does_not_dial_itself() {
     );
     let dialler = tokio::spawn(async move {
         peer.dial_listed(&endpoint, move |id| {
-            log.lock().unwrap().push(id);
+            log.lock().push(id);
             EndpointAddr::new(id)
         })
         .await;
@@ -1486,7 +1487,7 @@ async fn the_dialler_does_not_dial_itself() {
     dialler.abort();
 
     {
-        let asked = asked.lock().unwrap();
+        let asked = asked.lock();
         assert!(asked.contains(&other), "{asked:?}");
         assert!(!asked.contains(&home_router.endpoint().id()), "{asked:?}");
     }
@@ -2026,7 +2027,7 @@ async fn an_unreachable_tier_lets_the_next_one_through_and_is_still_retried() {
     );
 
     let (node_endpoint, node_addr) = bind(&node_key).await;
-    addresses.lock().unwrap()[0] = node_addr;
+    addresses.lock()[0] = node_addr;
     let node_router = Router::builder(node_endpoint)
         .accept(ALPN, node.clone())
         .spawn();

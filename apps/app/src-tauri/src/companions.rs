@@ -161,7 +161,7 @@ mod tests {
 
     use super::*;
 
-    type Log = Arc<std::sync::Mutex<Vec<String>>>;
+    type Log = Arc<parking_lot::Mutex<Vec<String>>>;
 
     /// A companion that writes down what it is told to do.
     struct Noted(&'static str, Log);
@@ -169,7 +169,7 @@ mod tests {
     impl Noted {
         fn note(&self, what: &str) {
             let line = format!("{what} {}", self.0);
-            self.1.lock().unwrap().push(line);
+            self.1.lock().push(line);
         }
     }
 
@@ -208,7 +208,7 @@ mod tests {
     }
 
     fn said(log: &Log) -> Vec<String> {
-        std::mem::take(&mut *log.lock().unwrap())
+        std::mem::take(&mut *log.lock())
     }
 
     #[tokio::test]

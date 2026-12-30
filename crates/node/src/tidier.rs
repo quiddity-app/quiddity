@@ -9,8 +9,8 @@
 //! memory, so a restart starts them again, which only delays folding: a commit
 //! never becomes less ready as time passes.
 
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::SignedDuration;
@@ -85,10 +85,7 @@ impl Tidier {
         at: Duration,
     ) -> (Vec<Commit>, HashMap<CommitKey, SignedDuration>) {
         let commits = graph.commits();
-        let mut first_seen = self
-            .first_seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut first_seen = self.first_seen.lock();
         // Only what is still in history is remembered.
         let mut seen = BTreeMap::new();
         for commit in &commits {

@@ -15,8 +15,8 @@
     )
 )]
 
+use parking_lot::Mutex;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
 use quiddity_core::{BlockChange, BlockId, BlockThen, ChangedBlock, Graph, Index, Place};
@@ -67,7 +67,7 @@ pub fn read(dir: &Path) -> Vec<Value> {
 
 /// Forgets every call logged in `dir`.
 pub fn clear(dir: &Path) -> std::io::Result<()> {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _writing = WRITING.lock();
     match std::fs::remove_file(dir.join(FILE)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -83,7 +83,7 @@ pub fn record(dir: &Path, graph: &Graph, key: &str, call: Call) {
 }
 
 fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _writing = WRITING.lock();
     let mut entries = read(dir);
     entries.push(entry);
     // Newest first, keeping as many as fit; the newest is kept whatever its size.

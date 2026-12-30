@@ -38,11 +38,7 @@ impl Graph {
         // What it holds under this ID now is not its own work: only what it
         // makes from here on is.
         let held = self.version().count_of(node);
-        self.nodes
-            .lock()
-            .expect("nodes lock poisoned")
-            .entry(node.get())
-            .or_insert(held);
+        self.nodes.lock().entry(node.get()).or_insert(held);
         Ok(())
     }
 
@@ -50,7 +46,7 @@ impl Graph {
     /// it could not take (see [`Error::Twin`]), oldest first. Whoever keeps the
     /// replica should keep [`Graph::node_id`] instead, which is a new one.
     pub fn retired_node_ids(&self) -> Vec<NodeId> {
-        self.retired.lock().expect("retired lock poisoned").clone()
+        self.retired.lock().clone()
     }
 
     /// Refuses changes that would clash with this replica's own edits, and gives
@@ -72,7 +68,7 @@ impl Graph {
     pub(crate) fn refuse_twins(&self, theirs: &Version) -> Result<()> {
         let ours = self.version();
         let clash = {
-            let nodes = self.nodes.lock().expect("nodes lock poisoned");
+            let nodes = self.nodes.lock();
             nodes.iter().find_map(|(&id, &held)| {
                 let node = NodeId::new(id);
                 let made = ours.count_of(node);
@@ -87,10 +83,7 @@ impl Graph {
             // Edits from here on must not add to the clash.
             self.set_node_id(Self::fresh_node_id())?;
         }
-        self.retired
-            .lock()
-            .expect("retired lock poisoned")
-            .push(node);
+        self.retired.lock().push(node);
         Err(Error::Twin(node))
     }
 

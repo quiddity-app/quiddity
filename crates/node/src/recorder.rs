@@ -5,8 +5,8 @@
 //! The cutting is `Graph::cut_commits`. What is here is what only a device
 //! can say: which node IDs are its own, and where a session begins.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -93,10 +93,10 @@ impl Recorder {
             return Ok(0);
         }
         graph.commit();
-        let mut marks = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut marks = self.marks.lock();
         let first = session_at(*marks, now);
         let mut recorded = 0;
-        let mut examined = self.examined.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut examined = self.examined.lock();
         for &node in nodes {
             // Read before cutting, so that nothing that arrives meanwhile is
             // taken to have been looked at.

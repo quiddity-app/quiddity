@@ -1,8 +1,8 @@
+use parking_lot::{Mutex, MutexGuard};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
-use std::sync::{Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use loro::cursor::Side;
@@ -636,7 +636,7 @@ impl Graph {
     }
 
     fn undoer(&self) -> MutexGuard<'_, Option<UndoManager>> {
-        self.undo.lock().expect("undo lock poisoned")
+        self.undo.lock()
     }
 
     /// Starts recording this replica's own edits so that they can be undone.

@@ -5,9 +5,10 @@
 //! `SQLite` ([`crate::blob_store`]), so that devices can exchange them on
 //! iroh-blobs' own protocol. Every device keeps every blob for now.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use iroh::EndpointId;
 use iroh::endpoint::Connection;
@@ -269,12 +270,12 @@ impl Blobs {
 
     /// The manifests known to be whole: see `whole`.
     pub(crate) fn whole_manifests(&self) -> MutexGuard<'_, HashSet<Hash>> {
-        self.whole.lock().unwrap_or_else(PoisonError::into_inner)
+        self.whole.lock()
     }
 
     /// The chunks known to be sound: see `sound`.
     pub(crate) fn sound_chunks(&self) -> MutexGuard<'_, HashSet<(BlockId, Hash)>> {
-        self.sound.lock().unwrap_or_else(PoisonError::into_inner)
+        self.sound.lock()
     }
 
     /// Stops the store's background tasks, once everything is written.

@@ -35,12 +35,13 @@ pub mod store;
 mod tidier;
 mod tiers;
 
+use parking_lot::{Mutex, MutexGuard};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use events::{Events, Level};
@@ -554,11 +555,7 @@ impl Peer {
     /// content.
     #[must_use]
     pub fn events(&self) -> Vec<events::Event> {
-        self.inner
-            .events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .all()
+        self.inner.events.lock().all()
     }
 
     /// Says whether the graph could be saved: `None` once it was, and why not
@@ -567,11 +564,7 @@ impl Peer {
     /// since a connection that is up says nothing of whether anything is kept.
     pub fn set_save_problem(&self, problem: Option<String>) {
         let changed = {
-            let mut current = self
-                .inner
-                .save_problem
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut current = self.inner.save_problem.lock();
             let changed = *current != problem;
             *current = problem;
             changed
@@ -585,11 +578,7 @@ impl Peer {
     /// status, since the log is part of it. The network's owner uses it for
     /// what the peer can't see itself, such as whether the endpoint started.
     pub fn record(&self, level: Level, device: Option<&str>, message: String) {
-        self.inner
-            .events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(level, device, message);
+        self.inner.events.lock().push(level, device, message);
         bump(&self.inner.status_changes);
     }
 
@@ -600,11 +589,7 @@ impl Peer {
             && let Some(refusal) = Refusal::of(e)
         {
             warn!(device, error = %e, "sync refused: {}", refusal.as_str());
-            self.inner
-                .refused
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(device.to_owned(), refusal);
+            self.inner.refused.lock().insert(device.to_owned(), refusal);
             bump(&self.inner.status_changes);
         }
         match result {
@@ -629,12 +614,7 @@ impl Peer {
 
     /// Why `device` last wouldn't sync, if it has not connected since.
     fn refusal(&self, device: &str) -> Option<Refusal> {
-        self.inner
-            .refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(device)
-            .copied()
+        self.inner.refused.lock().get(device).copied()
     }
 
     /// How long to wait before dialling a device again, at first and at
@@ -791,10 +771,7 @@ impl Peer {
     }
 
     fn tiering(&self) -> MutexGuard<'_, Tiering> {
-        self.inner
-            .tiering
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.tiering.lock()
     }
 
     /// Starts again from the highest tier, and the waits between attempts at
@@ -859,10 +836,7 @@ impl Peer {
     }
 
     fn dialling(&self) -> MutexGuard<'_, Dialling> {
-        self.inner
-            .dialling
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.dialling.lock()
     }
 
     /// Keeps a connection up to every device the graph lists, other than
@@ -1121,20 +1095,13 @@ impl Peer {
     /// [`Peer::dial_listed`]), so a replica waiting for a graph reaches the
     /// device that has it without that device having to reach it.
     pub fn trust(&self, device: EndpointId) {
-        self.inner
-            .trusted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(device);
+        self.inner.trusted.lock().insert(device);
         self.offers().reconsider(&device.to_string());
         bump(&self.inner.trust_changes);
     }
 
     fn offers(&self) -> MutexGuard<'_, Offers> {
-        self.inner
-            .offers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.offers.lock()
     }
 
     /// From now on, while this device has no graph, it has a person say
@@ -1160,7 +1127,6 @@ impl Peer {
         self.inner
             .trusted
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .retain(|trusted| trusted.to_string() != device);
         bump(&self.inner.trust_changes);
         bump(&self.inner.answers);
@@ -1168,13 +1134,7 @@ impl Peer {
 
     /// The devices let in for now: see [`Peer::trust`].
     fn trusted_devices(&self) -> Vec<EndpointId> {
-        self.inner
-            .trusted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .copied()
-            .collect()
+        self.inner.trusted.lock().iter().copied().collect()
     }
 
     /// Whether `device` may connect: for sync, and for fetching blobs. One that
@@ -1203,11 +1163,7 @@ impl Peer {
     /// gives them to the devices that may connect, and, once served (see
     /// [`serve`]), fetches those the graph names that it lacks.
     pub fn set_blobs(&self, blobs: blobs::Blobs) {
-        *self
-            .inner
-            .blobs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(blobs);
+        *self.inner.blobs.lock() = Some(blobs);
     }
 
     /// Writes the content of `commits` as blobs and records their hashes (see
@@ -1305,19 +1261,15 @@ impl Peer {
             .inner
             .asks
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .is_some_and(|asks| asks.send(Ask { hashes, done }).is_ok());
         sent && fetched.await.unwrap_or(false)
     }
 
     /// The blob store, if this peer keeps one.
+    #[must_use]
     pub fn blobs(&self) -> Option<blobs::Blobs> {
-        self.inner
-            .blobs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.inner.blobs.lock().clone()
     }
 
     /// The devices connected now, as far as the sync protocol knows.
@@ -1336,11 +1288,7 @@ impl Peer {
     /// what arrived since it last did.
     fn named_files(&self) -> BTreeSet<blobs::Hash> {
         let graph = self.graph();
-        let mut files = self
-            .inner
-            .files
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut files = self.inner.files.lock();
         let now = graph.version();
         match graph.arrived_since(&files.seen) {
             Arrived::Records => files.seen = now,
@@ -1354,12 +1302,17 @@ impl Peer {
             // Left for next time if it can't be read.
             Arrived::Anything => {
                 if let Ok(blocks) = graph.scan() {
-                    files.reads += 1;
-                    files.named.clear();
+                    // Read aside, so that a panic part-way leaves what was
+                    // known whole.
+                    let mut next = NamedFiles {
+                        seen: now,
+                        named: HashMap::new(),
+                        reads: files.reads + 1,
+                    };
                     for block in blocks {
-                        files.read(block.id, &block.text);
+                        next.read(block.id, &block.text);
                     }
-                    files.seen = now;
+                    *files = next;
                 }
             }
         }
@@ -1536,11 +1489,7 @@ impl Peer {
     }
 
     fn trusted(&self, device: &EndpointId) -> bool {
-        self.inner
-            .trusted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(device)
+        self.inner.trusted.lock().contains(device)
     }
 
     /// Lets the device `device` (its ID, as [`read_device`] reads one) in: lists it in the
@@ -1609,10 +1558,7 @@ impl Peer {
     }
 
     fn gate(&self) -> MutexGuard<'_, Gate> {
-        self.inner
-            .gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.gate.lock()
     }
 
     /// Whether another device has a block open that has held edits.
@@ -1727,7 +1673,6 @@ impl Peer {
             .inner
             .refused
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .map(|(device, reason)| RefusedDevice {
                 device: device.clone(),
@@ -1752,12 +1697,7 @@ impl Peer {
             connected,
             held,
             watching,
-            save_problem: self
-                .inner
-                .save_problem
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            save_problem: self.inner.save_problem.lock().clone(),
         }
     }
 
@@ -1804,10 +1744,7 @@ impl Peer {
     }
 
     fn syncs(&self) -> MutexGuard<'_, BTreeMap<u64, (String, Version)>> {
-        self.inner
-            .syncs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.syncs.lock()
     }
 
     /// Records what a connection's peer is now known to have.
@@ -1826,10 +1763,7 @@ impl Peer {
     }
 
     fn presence(&self) -> MutexGuard<'_, PresenceState> {
-        self.inner
-            .presence
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.inner.presence.lock()
     }
 
     /// Announces a change to presence. If it puts someone in a block with
@@ -1856,11 +1790,7 @@ impl Peer {
             tiering.unreachable.remove(device);
             tiering.failed.remove(device);
         }
-        self.inner
-            .refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(device);
+        self.inner.refused.lock().remove(device);
         bump(&self.inner.tiering_changes);
         self.presence_changed();
     }
@@ -1916,11 +1846,7 @@ impl Peer {
     fn merge_arrivals(&self) -> Result<bool, quiddity_core::Error> {
         let graph = self.graph();
         let moved = {
-            let mut merged = self
-                .inner
-                .merging
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut merged = self.inner.merging.lock();
             let now = graph.version();
             let mut mine = graph.nodes_of(self.device());
             mine.push(graph.node_id());
@@ -2820,11 +2746,7 @@ pub async fn serve_at(
     let fetcher = blobs.map(|blobs| {
         let (peer, endpoint, known) = (peer.clone(), router.endpoint().clone(), Arc::clone(&known));
         let (ask, asks) = mpsc::unbounded_channel();
-        *peer
-            .inner
-            .asks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(ask);
+        *peer.inner.asks.lock() = Some(ask);
         tokio::spawn(async move {
             let address = |id| address_in(&known, id);
             tokio::join!(
@@ -3942,7 +3864,7 @@ mod tests {
         let block = graph.create_block(Some(page), None, "words").unwrap();
         graph.commit();
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
-        let reads = || peer.inner.files.lock().unwrap().reads;
+        let reads = || peer.inner.files.lock().reads;
         assert!(peer.named_files().is_empty());
         assert_eq!(reads(), 1);
 
@@ -4047,7 +3969,7 @@ mod tests {
 
     /// How many times `peer` has read the whole graph to tidy it.
     fn reads(peer: &Peer) -> u64 {
-        peer.inner.merging.lock().unwrap().reads
+        peer.inner.merging.lock().reads
     }
 
     /// Reading the whole graph costs a second or two when it is large, so what

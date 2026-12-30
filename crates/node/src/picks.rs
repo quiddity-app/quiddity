@@ -6,12 +6,12 @@
 //! someone doesn't say what its owner looks at. A [`Peer`](crate::Peer) given
 //! them shares them with the graph's other devices.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 pub use quiddity_sync::Choice;
@@ -63,7 +63,7 @@ impl Picks {
     }
 
     fn habits(&self) -> MutexGuard<'_, Habits> {
-        self.habits.lock().unwrap_or_else(PoisonError::into_inner)
+        self.habits.lock()
     }
 
     /// Counts `choices`, picked together on this device, and keeps the result.

@@ -1,9 +1,10 @@
 //! The MCP tools, called as a client would over a stream.
 #![expect(clippy::unwrap_used, reason = "a test failing to set up should panic")]
 
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use quiddity_core::{BlockChange, Graph, Index, create_journal};
@@ -868,7 +869,7 @@ async fn watched(graph: Graph) -> (Peer, Client, Arc<Mutex<Vec<Call>>>) {
     let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let told = Arc::clone(&calls);
-    let watch = Watch::new(move |call| told.lock().unwrap().push(call));
+    let watch = Watch::new(move |call| told.lock().push(call));
     assert!(format!("{watch:?}").starts_with("Watch"));
     let (server, client) = tokio::io::duplex(64 * 1024);
     let handler = Mcp::new(peer.clone(), Access::AddOnly).watched(watch);
@@ -887,7 +888,7 @@ async fn a_watched_server_tells_of_each_call_and_what_it_changed() {
     let unknown = CallToolRequestParams::new("delete_page").with_arguments(object!({}));
     let refused = client.call_tool(unknown).await.unwrap_err().to_string();
 
-    let calls = calls.lock().unwrap();
+    let calls = calls.lock();
     let tools: Vec<&str> = calls.iter().map(|c| c.tool.as_str()).collect();
     assert_eq!(
         tools,
