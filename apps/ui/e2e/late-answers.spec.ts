@@ -275,3 +275,55 @@ test('deleting asks only about what is still there', async ({ page }) => {
     page.getByRole('checkbox', { name: 'Select Quiddity' }),
   ).not.toBeChecked();
 });
+
+test('typing goes to the store when the store is ready for it', async ({
+  page,
+}) => {
+  const pushed = () =>
+    page.evaluate(() => window.__quiddityRemote!.typed.length);
+  await hold(page);
+  await typeAtEnd(page, ' and patient');
+  // Long enough for typing that had gone in to have been sent on.
+  await page.waitForTimeout(1500);
+  expect(await pushed()).toBe(0);
+
+  await release(page);
+  await expect.poll(pushed).toBeGreaterThan(0);
+  await expect(editor(page)).toContainText('brain. and patient');
+});
+
+test('what another device types joins what has yet to be taken', async ({
+  page,
+}) => {
+  await hold(page);
+  await typeAtEnd(page, ' and patient');
+  await page.evaluate(() =>
+    window.__quiddityRemote!.typeBefore(
+      'Quiddity',
+      'Local-first, multiplayer second brain.',
+      'Local',
+      'Proudly ',
+    ),
+  );
+  await expect(editor(page)).toContainText(
+    'Proudly Local-first, multiplayer second brain. and patient',
+  );
+  await page.keyboard.type('!');
+
+  await release(page);
+  await clickAway(page);
+  await expect(page.locator('main article > ul')).toContainText(
+    'Proudly Local-first, multiplayer second brain. and patient!',
+  );
+});
+
+test('what was typed is taken before the block is split', async ({ page }) => {
+  await hold(page);
+  await typeAtEnd(page, ' and patient');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Next');
+  await clickAway(page);
+  const outline = page.locator('main article > ul');
+  await expect(outline).toContainText('brain. and patient');
+  await expect(outline).toContainText('Next');
+});

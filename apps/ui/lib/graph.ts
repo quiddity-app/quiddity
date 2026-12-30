@@ -8,6 +8,7 @@ import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
+import { Unconfirmed } from './unconfirmed';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 import { stopEditing } from './leaving';
@@ -347,6 +348,7 @@ export class Graph {
 
   /** Sets them: each journal then answers to its day in all of them. */
   setJournalAliases(formats: readonly string[]) {
+    this.confirm();
     this.replica.setJournalAliases([...formats]);
     this.edited(undefined);
   }
@@ -662,7 +664,7 @@ export class Graph {
    * page it was added to. */
   attachFile(page: EntityId, file: File, hash: string): string {
     return this.edited(
-      this.replica.attachBlob(
+      this.store.attachBlob(
         page,
         hash,
         file.type || 'application/octet-stream',
@@ -723,8 +725,10 @@ export class Graph {
    * graphs that have no ID (from before there were any) are as one. */
   graphId = () => this.replica.graphId() ?? '';
 
-  /** A block's text as it is now, which a rendered view may lag behind. */
-  blockText = (id: string) => this.replica.blockText(id);
+  /** A block's text as it is now, which a rendered view may lag behind, with
+   * what has been typed in it here whether or not the store has that yet. */
+  blockText = (id: string) =>
+    this.unconfirmed.get(id)?.text ?? this.replica.blockText(id);
 
   /** Takes changes made on another device, which the shell passes on.
    * Views are told at once, as for any change that isn't typing. They are not
@@ -747,6 +751,7 @@ export class Graph {
     // The shell has these: sending from before them would send them back,
     // and a replica that joined a compacted graph has no history to send.
     this.pushed = mergeVersions(this.pushed, brought);
+    this.rebaseTyping();
     this.begin();
     this.invalidate();
     this.notify();
@@ -814,7 +819,61 @@ export class Graph {
     return result;
   }
 
+  /** What has been typed that the store hasn't taken, by block. */
+  private readonly unconfirmed = new Map<string, Unconfirmed>();
+
+  /** Takes a splice typed in a block. The store gets it as it answers reads,
+   * in its own time, even the replica; until then `blockText` has it. */
   spliceText(id: string, pos: number, len: number, insert: string) {
+    let typing = this.unconfirmed.get(id);
+    if (!typing) {
+      typing = new Unconfirmed(this.replica.blockText(id));
+      this.unconfirmed.set(id, typing);
+    }
+    typing.type(pos, len, insert);
+    this.touched = true;
+    void this.confirmLater();
+  }
+
+  private async confirmLater() {
+    await this.backend.held?.();
+    this.confirm();
+  }
+
+  /** Gives the store all that has been typed, in order. */
+  private confirm() {
+    for (const [id, typing] of this.unconfirmed) {
+      this.unconfirmed.delete(id);
+      try {
+        for (const splice of typing.splices()) {
+          this.apply(id, ...splice);
+        }
+      } catch (error) {
+        console.warn("Couldn't apply typing to the graph", error);
+      }
+    }
+  }
+
+  /** Moves what the store hasn't taken over what it has just been told. */
+  private rebaseTyping() {
+    for (const [id, typing] of this.unconfirmed) {
+      try {
+        typing.rebase(this.replica.blockText(id));
+      } catch (error) {
+        console.warn('A block being typed in has gone', error);
+        this.unconfirmed.delete(id);
+      }
+    }
+  }
+
+  /** The replica, for an edit that isn't typing: it goes after what has been
+   * typed, as it would in the one queue to the store. */
+  private get store() {
+    this.confirm();
+    return this.replica;
+  }
+
+  private apply(id: string, pos: number, len: number, insert: string) {
     const defined = this.hasSchemaLine(id);
     const entitiesKept = this.replica.spliceText(id, pos, len, insert);
     this.typed.add(id);
@@ -843,7 +902,7 @@ export class Graph {
   }
 
   private step(kind: Stepped['kind']) {
-    const before = this.replica.version();
+    const before = this.store.version();
     const done = this.replica[kind]();
     const stepped = done
       ? {
@@ -868,37 +927,37 @@ export class Graph {
   }
 
   createBlock(parent: string, index: number | undefined, text: string) {
-    return this.edited(this.replica.createBlock(parent, index, text));
+    return this.edited(this.store.createBlock(parent, index, text));
   }
 
   createEntity(name: string) {
-    return this.edited(this.replica.createEntity(name));
+    return this.edited(this.store.createEntity(name));
   }
 
   /** Renames an entity, keeping the old name as an alias. */
   renameEntity(id: string, name: string) {
-    return this.edited(this.replica.renameEntity(id, name));
+    return this.edited(this.store.renameEntity(id, name));
   }
 
   /** Puts entities in the trash with everything in them, as one undo step. */
   deleteEntities(ids: string[]) {
-    return this.edited(this.replica.deleteEntities(ids, Date.now()));
+    return this.edited(this.store.deleteEntities(ids, Date.now()));
   }
 
   /** Takes entities out of the trash, as one undo step. */
   restoreEntities(ids: string[]) {
-    return this.edited(this.replica.restoreEntities(ids));
+    return this.edited(this.store.restoreEntities(ids));
   }
 
   /** Deletes entities in the trash for good, as one undo step. */
   purgeEntities(ids: string[]) {
-    return this.edited(this.replica.purgeEntities(ids));
+    return this.edited(this.store.purgeEntities(ids));
   }
 
   /** The entity a link goes to, made first if there is none. `key` is the
    * text between the brackets, as an entity's `links` has it. */
   followLink(key: string) {
-    return this.edited(this.replica.followLink(key));
+    return this.edited(this.store.followLink(key));
   }
 
   /** The entity holding the block whose `##id` is `id`. Throws if there is none. */
@@ -908,7 +967,7 @@ export class Graph {
 
   /** The entity that defines the property `key`, made first if there is none. */
   defineProperty(key: string) {
-    return this.edited(this.replica.defineProperty(key));
+    return this.edited(this.store.defineProperty(key));
   }
 
   /** Settles a block after editing, given its text from before editing began:
@@ -918,7 +977,7 @@ export class Graph {
     // Leaving a block mostly changes nothing, and then it is no edit: no
     // views to tell, nothing read to forget, and nothing structural for the
     // shell, which would otherwise not hold back the typing that came before.
-    const version = this.replica.version();
+    const version = this.store.version();
     const made = this.replica.commitBlock(id, before);
     return versionCovers(version, this.replica.version())
       ? made
@@ -927,46 +986,46 @@ export class Graph {
 
   /** Splits a block at `at`; returns the new block. */
   split(id: string, at: number) {
-    return this.edited(this.replica.split(id, at));
+    return this.edited(this.store.split(id, at));
   }
 
   indent(id: string) {
-    return this.edited(this.replica.indent(id));
+    return this.edited(this.store.indent(id));
   }
 
   outdent(id: string) {
-    return this.edited(this.replica.outdent(id));
+    return this.edited(this.store.outdent(id));
   }
 
   /** Deletes an entity's first block if it is empty: the offer of a properties
    * block that nothing was typed in. Says whether it went. */
   dropEmptyFirstBlock(id: string) {
-    return this.edited(this.replica.dropEmptyFirstBlock(id));
+    return this.edited(this.store.dropEmptyFirstBlock(id));
   }
 
   /** Indents each block with its children, as one undo step. True if any moved. */
   indentBlocks(ids: string[]) {
-    return this.edited(this.replica.indentBlocks(ids));
+    return this.edited(this.store.indentBlocks(ids));
   }
 
   outdentBlocks(ids: string[]) {
-    return this.edited(this.replica.outdentBlocks(ids));
+    return this.edited(this.store.outdentBlocks(ids));
   }
 
   /** Deletes each block with its children, as one undo step. */
   deleteBlocks(ids: string[]) {
-    return this.edited(this.replica.deleteBlocks(ids));
+    return this.edited(this.store.deleteBlocks(ids));
   }
 
   /** The blocks with their children as the text to copy: a Markdown outline. */
   copyBlocks(ids: string[]) {
-    return this.replica.copyBlocks(ids);
+    return this.store.copyBlocks(ids);
   }
 
   /** Adds the blocks `text` is an outline of after `after`, as one undo step.
    * Returns every block made, children included. */
   pasteBlocks(after: string, text: string) {
-    return this.edited(this.replica.pasteBlocks(after, text));
+    return this.edited(this.store.pasteBlocks(after, text));
   }
 
   /** What pasting `text` into a block being edited should do. */
@@ -977,27 +1036,25 @@ export class Graph {
   /** Pastes the outline `text` into the block `id` being edited, replacing
    * it if it is empty, as one undo step. Returns every block made. */
   pasteIntoBlock(id: string, text: string) {
-    return this.edited(this.replica.pasteIntoBlock(id, text));
+    return this.edited(this.store.pasteIntoBlock(id, text));
   }
 
   /** Moves each block with its children among its siblings, as one undo step. */
   moveBlocks(ids: string[], delta: number) {
-    return this.edited(this.replica.moveBlocks(ids, delta));
+    return this.edited(this.store.moveBlocks(ids, delta));
   }
 
   moveSibling(id: string, delta: number) {
-    return this.edited(this.replica.moveSibling(id, delta));
+    return this.edited(this.store.moveSibling(id, delta));
   }
 
   mergeIntoPrevious(id: string): Merged | undefined {
-    return this.edited(
-      this.replica.mergeIntoPrevious(id) as Merged | undefined,
-    );
+    return this.edited(this.store.mergeIntoPrevious(id) as Merged | undefined);
   }
 
   /** The journal page for `day` (`YYYY-MM-DD`), made if there isn't one. */
   ensureJournal(day: string): EntityRef {
-    const before = this.replica.version();
+    const before = this.store.version();
     const page = this.replica.ensureJournal(day) as EntityRef;
     if (!versionCovers(before, this.replica.version())) {
       this.changed(undefined);
@@ -1035,6 +1092,7 @@ export class Graph {
    * can't wait for the debounce. A few tries, since a failed push is retried
    * only after a delay that closing won't wait for. */
   async flushForClose(): Promise<boolean> {
+    this.confirm();
     for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
       await this.flush();
       if (versionCovers(this.pushed, this.replica.version())) {

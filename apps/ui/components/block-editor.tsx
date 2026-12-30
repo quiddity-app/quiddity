@@ -20,16 +20,12 @@ import type { Graph } from '@/lib/graph';
 import { actionsMenu } from '@/lib/actions';
 import { autoBrackets } from '@/lib/auto-brackets';
 import { fromGraph } from '@/lib/cm-annotations';
+import { smallestEdit } from '@/lib/smallest-edit';
 import { completion } from '@/lib/completion';
 import { aliasActions } from '@/lib/alias-actions';
 import { linkActions } from '@/lib/link-actions';
 import { propertyActions } from '@/lib/property-actions';
 import { moveKeyName } from '@/lib/move-keys';
-
-const isHighSurrogate = (s: string, i: number) => {
-  const c = s.charCodeAt(i);
-  return c >= 0xd8_00 && c <= 0xdb_ff;
-};
 
 /** Makes the editor show what the graph has for the block. */
 function resync(editor: EditorView, graph: Graph, id: string) {
@@ -44,43 +40,9 @@ function resync(editor: EditorView, graph: Graph, id: string) {
     return;
   }
   editor.dispatch({
-    changes: diff(now, text),
+    changes: smallestEdit(now, text),
     annotations: fromGraph.of(true),
   });
-}
-
-/** The smallest edit that turns `from` into `to`. */
-function diff(from: string, to: string) {
-  let start = 0;
-  while (
-    start < from.length &&
-    start < to.length &&
-    from[start] === to[start]
-  ) {
-    start++;
-  }
-  if (start > 0 && isHighSurrogate(from, start - 1)) {
-    start--;
-  }
-  let endFrom = from.length;
-  let endTo = to.length;
-  while (
-    endFrom > start &&
-    endTo > start &&
-    from[endFrom - 1] === to[endTo - 1]
-  ) {
-    endFrom--;
-    endTo--;
-  }
-  if (
-    endFrom < from.length &&
-    endFrom > 0 &&
-    isHighSurrogate(from, endFrom - 1)
-  ) {
-    endFrom++;
-    endTo++;
-  }
-  return { from: start, to: endFrom, insert: to.slice(start, endTo) };
 }
 
 /**
