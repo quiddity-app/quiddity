@@ -61,6 +61,10 @@ declare global {
       ): void;
       /** Another device lets a third in, and may name it. */
       listDevice(id: string, name?: string): void;
+      /** Keeps searches and completion waiting, as a store that takes its time
+       * would, until `releaseAnswers`. */
+      holdAnswers(): void;
+      releaseAnswers(): void;
       /** The hashes of the files the page has kept. */
       kept: string[];
       /** The blocks the page last said it was editing. */
@@ -158,3 +162,14 @@ export async function clickAway(page: Page) {
 }
 
 export { expect } from '@playwright/test';
+
+/** Long enough that a search which was going to be made has been: it waits for
+ * a frame and a task. A list can show the rows wanted while still behind what
+ * is typed, and a key chooses nothing from it until then. */
+export const searched = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        requestAnimationFrame(() => setTimeout(done, 0));
+      }),
+  );

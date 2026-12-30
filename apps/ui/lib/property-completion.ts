@@ -7,10 +7,10 @@ const MAX_HITS = 8;
 
 /** What the list is made from. */
 export interface PropertySource {
-  keys(query: string, limit: number): KeyHit[];
-  values(key: string, query: string, limit: number): ValueHit[];
+  keys(query: string, limit: number): Promise<KeyHit[]>;
+  values(key: string, query: string, limit: number): Promise<ValueHit[]>;
   /** Whether the key holds references, so pages are offered for its value. */
-  takesRefs(key: string): boolean;
+  takesRefs(key: string): Promise<boolean>;
   /** Whether to offer anything in this block: only an entity's properties block. */
   active(): boolean;
 }
@@ -55,7 +55,7 @@ export function propertyTarget(
   source: PropertySource,
   state: EditorState,
   pos: number,
-  pages: (typed: string) => Entry[],
+  pages: (typed: string) => Promise<Entry[]>,
 ): Target | null {
   if (!source.active()) {
     return null;
@@ -84,17 +84,12 @@ export function propertyTarget(
       // Whether the key holds references is asked here, once the keystroke is
       // drawn, and not when the target is found: it brings the index up to
       // date, which an edit in a properties block costs a rebuild of.
-      list: (text, request) => {
-        if (!source.takesRefs(name)) {
-          return source
-            .values(name, text, MAX_HITS)
-            .map((hit) =>
-              entry(
-                hit.value,
-                hit.value,
-                hit.uses > 1 ? `${hit.uses} uses` : '',
-              ),
-            );
+      list: async (text, request) => {
+        if (!(await source.takesRefs(name))) {
+          const hits = await source.values(name, text, MAX_HITS);
+          return hits.map((hit) =>
+            entry(hit.value, hit.value, hit.uses > 1 ? `${hit.uses} uses` : ''),
+          );
         }
         // A reference property's value is a list, so only what follows the
         // last comma is completed. An item already in brackets is the link's.
@@ -108,7 +103,8 @@ export function propertyTarget(
           return [];
         }
         const skip = comma + 1 + (item.length - query.length);
-        return pages(query).map((hit) => ({ ...hit, skip }));
+        const entries = await pages(query);
+        return entries.map((hit) => ({ ...hit, skip }));
       },
     };
   }
@@ -129,9 +125,11 @@ export function propertyTarget(
     needsText: true,
     label: 'Keys',
     scope: 'keys',
-    list: (text) =>
-      source
-        .keys(text, MAX_HITS)
-        .map((hit) => entry(`${hit.key}:: `, hit.key, useCount(hit.uses))),
+    list: async (text) => {
+      const hits = await source.keys(text, MAX_HITS);
+      return hits.map((hit) =>
+        entry(`${hit.key}:: `, hit.key, useCount(hit.uses)),
+      );
+    },
   };
 }

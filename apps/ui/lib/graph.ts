@@ -80,6 +80,10 @@ export interface Backend {
     onUpdates: (updates: Uint8Array) => void,
     have: Uint8Array,
   ): Promise<void>;
+  /** While the backend is holding answers back, a promise of when it lets them
+   * go; otherwise undefined. Only the memory backend does, to play a store
+   * that takes its time. */
+  held?(): Promise<void> | undefined;
   /** Calls `onStatus` with how this device stands with the others, now and
    * each time that changes. Backends with nothing to sync with don't have it. */
   subscribeStatus?(onStatus: (details: SyncDetails) => void): Promise<void>;
@@ -406,9 +410,17 @@ export class Graph {
 
   /** Entities whose titles match `query`, best first. Not kept: a query is
    * rarely asked twice, and the answer needn't be stable between edits. */
+  /** An answer the store gives in its own time: a promise even from the
+   * replica, which has it at once, so that nothing comes to rely on that. It is
+   * the start of reading from the shell instead (`docs/Optimistic rendering.md`). */
+  private async answer<T>(read: () => T): Promise<T> {
+    await this.backend.held?.();
+    return read();
+  }
+
   /** Not cached: asked for on every keystroke in a properties block. */
   propertyKeys = (query: string, limit: number) =>
-    this.replica.propertyKeys(query, limit) as KeyHit[];
+    this.answer(() => this.replica.propertyKeys(query, limit) as KeyHit[]);
 
   /** Kept until views are next told of a change, not until the next edit:
    * asked for on every keystroke after `key::`, and answering it reads the
@@ -416,17 +428,20 @@ export class Graph {
    * each time. What decides it is a schema, which a keystroke in a value
    * can't change, though a line of `##` can: typing in a block that has (or
    * had) one forgets it. */
-  propertyTakesRefs = (key: string) => {
-    let takes = this.takesRefs.get(key);
-    if (takes === undefined) {
-      takes = this.replica.propertyTakesRefs(key);
-      this.takesRefs.set(key, takes);
-    }
-    return takes;
-  };
+  propertyTakesRefs = (key: string) =>
+    this.answer(() => {
+      let takes = this.takesRefs.get(key);
+      if (takes === undefined) {
+        takes = this.replica.propertyTakesRefs(key);
+        this.takesRefs.set(key, takes);
+      }
+      return takes;
+    });
 
   propertyValues = (key: string, query: string, limit: number) =>
-    this.replica.propertyValues(key, query, limit) as ValueHit[];
+    this.answer(
+      () => this.replica.propertyValues(key, query, limit) as ValueHit[],
+    );
 
   /** Every way of writing the link `key` so that it reaches an entity it
    * reaches now. Not cached: asked for when the actions menu opens. */
@@ -449,10 +464,11 @@ export class Graph {
 
   /** Pages whose names match, ranked by what has been picked, or by the
    * `ranking` that a list which is asked for more began with. */
-  searchTitles = (query: string, limit: number, ranking = this.picked) => {
-    this.rankBy(ranking);
-    return this.replica.searchTitles(query, limit) as TitleHit[];
-  };
+  searchTitles = (query: string, limit: number, ranking = this.picked) =>
+    this.answer(() => {
+      this.rankBy(ranking);
+      return this.replica.searchTitles(query, limit) as TitleHit[];
+    });
 
   /** What has been picked so far. Things are picked, here and on other
    * devices, while a list is up, so one that can be asked for more holds on to
@@ -486,7 +502,7 @@ export class Graph {
 
   /** Blocks whose text matches `query`, best first. Not kept, as above. */
   searchText = (query: string, limit: number) =>
-    this.replica.searchText(query, limit) as BlockHit[];
+    this.answer(() => this.replica.searchText(query, limit) as BlockHit[]);
 
   private readonly statusListeners = new Set<() => void>();
   private status: SyncDetails | undefined;

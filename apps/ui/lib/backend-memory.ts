@@ -195,6 +195,8 @@ interface Remote {
   /** Another device lets a third in and, if it says so, names it: the device
    * the page then lists. */
   listDevice(id: string, name?: string): void;
+  holdAnswers(): void;
+  releaseAnswers(): void;
   /** The hashes of the files this page has kept. */
   kept: string[];
   /** The blocks the page last said it was editing. */
@@ -401,6 +403,7 @@ let tellPicked: ((picked: Picked) => void) | undefined;
 
 export const memoryBackend: Backend = {
   keeps: 'nothing',
+  held: () => holding?.answered,
   // Played by the page, so that they can be tried and tested outside the app.
   async capabilities() {
     const offered = new Set<Capability>([
@@ -716,6 +719,9 @@ export const memoryBackend: Backend = {
   },
 };
 
+/** Set while a test holds answers back: `answered` settles when it lets go. */
+let holding: { answered: Promise<void>; release: () => void } | undefined;
+
 /** The test hook, made when first needed. */
 function remote(): Remote {
   const w = window as unknown as { __quiddityRemote?: Remote };
@@ -727,6 +733,20 @@ function remote(): Remote {
     typeBefore() {},
     createBlob() {},
     listDevice() {},
+    holdAnswers() {
+      if (holding) {
+        return;
+      }
+      let release = () => {};
+      const answered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      holding = { answered, release };
+    },
+    releaseAnswers() {
+      holding?.release();
+      holding = undefined;
+    },
     kept: [],
     focus: [],
     typed: [],

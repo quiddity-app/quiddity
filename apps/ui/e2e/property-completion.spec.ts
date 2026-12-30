@@ -1,4 +1,4 @@
-import { expect, test, editor, openEntity } from './fixtures';
+import { expect, test, editor, openEntity, searched } from './fixtures';
 
 // CRDT's properties block is `kind of:: data structure` and `merges:: without
 // coordination`, so those are the keys and values the graph already uses.
@@ -24,6 +24,7 @@ test('a key being typed in a properties block is completed from the keys in use'
   await page.keyboard.type('mer');
   const list = page.getByRole('listbox');
   await expect(list.getByRole('option', { name: /^merges/ })).toBeVisible();
+  await searched(page);
   // Enter chooses it, rather than splitting the block.
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
@@ -41,6 +42,7 @@ test('a value is completed from the values the key already has', async ({
     .getByRole('listbox')
     .getByRole('option', { name: /^without coordination/ });
   await expect(option).toBeVisible();
+  await searched(page);
   await page.keyboard.press('Enter');
   await expect(editor(page)).toContainText('merges:: without coordination');
 });
@@ -55,6 +57,7 @@ test('a reference property is completed with pages, written as links', async ({
     name: /^iroh/,
   });
   await expect(option).toBeVisible();
+  await searched(page);
   await page.keyboard.press('Enter');
   await expect(editor(page)).toContainText('type:: [[iroh]]');
 });
@@ -92,6 +95,7 @@ test('only the item after the last comma of a reference property is replaced', a
   await expect(
     page.getByRole('listbox').getByRole('option', { name: /^iroh/ }),
   ).toBeVisible();
+  await searched(page);
   await page.keyboard.press('Enter');
   await expect(editor(page)).toContainText('type:: iroh, [[iroh]]');
 });

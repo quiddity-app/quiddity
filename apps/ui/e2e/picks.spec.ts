@@ -1,4 +1,11 @@
-import { editor, expect, openEntity, openSearch, test } from './fixtures';
+import {
+  editor,
+  expect,
+  openEntity,
+  openSearch,
+  searched,
+  test,
+} from './fixtures';
 
 type Page = import('@playwright/test').Page;
 
@@ -78,12 +85,14 @@ test('an entry left in a link is counted, and one taken back is not', async ({
   // Escape puts back what was typed, so nothing was picked.
   await typeAtEnd(page, ' [[lo');
   await expect(options).toHaveText([/^Loro/, /^Lorry/]);
+  await searched(page);
   await page.keyboard.press('ArrowUp');
   expect(await editor(page).textContent()).toMatch(/\[\[Lorry\]\]$/);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Backspace');
   await page.keyboard.type('o');
   await expect(options).toHaveText([/^Loro/, /^Lorry/]);
+  await searched(page);
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await page.keyboard.type(' [[lo');
@@ -108,6 +117,7 @@ test('an entry another device has since changed is not counted', async ({
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Backspace');
   await expect(options).toHaveText([/^Loro/, /^Lorry/]);
+  await searched(page);
   await page.keyboard.press('ArrowUp');
   await expect(editor(page)).toContainText('[[Lorry]]');
   await page.evaluate((text) => {
