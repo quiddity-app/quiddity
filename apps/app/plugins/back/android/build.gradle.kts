@@ -84,7 +84,7 @@ val junitVersion = "4.13.2"
 val robolectricVersion = "4.18.1"
 val androidxTestVersion = "1.7.0"
 // What the generated app has.
-val appcompatVersion = "1.7.1"
+val appcompatVersion = "1.8.0"
 
 dependencies {
     implementation(project(":tauri-android"))
