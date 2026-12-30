@@ -240,7 +240,7 @@ impl Graph {
         if records.is_empty() {
             return Ok(());
         }
-        let id = |b: Option<BlockId>| b.map(|b| b.to_string()).unwrap_or_default();
+        let id = |b: Option<BlockId>| b.map_or_default(|b| b.to_string());
         // Edits not yet committed are the user's, and stay undoable.
         self.commit();
         let map = self.doc().get_map(REWRITTEN);

@@ -642,7 +642,7 @@ impl View {
             .collect();
         for pinned in pinned {
             let parent = self.graph.parent(pinned);
-            let siblings = parent.map(|p| self.graph.children(p)).unwrap_or_default();
+            let siblings = parent.map_or_default(|p| self.graph.children(p));
             // The properties block is first, so its run is the leading chosen
             // siblings.
             let run: BTreeSet<_> = siblings

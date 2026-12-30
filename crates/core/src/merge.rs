@@ -193,9 +193,7 @@ pub(crate) fn is_spent_duplicate(graph: &Graph, index: &Index, id: BlockId) -> R
 /// or `##` lines, with their line numbers: not blank, not prose, and not in a
 /// code fence.
 pub(crate) fn active(text: &str) -> Vec<(usize, &str)> {
-    let stray = quiddity_syntax::parse_properties_block(text)
-        .map(|p| p.stray)
-        .unwrap_or_default();
+    let stray = quiddity_syntax::parse_properties_block(text).map_or_default(|p| p.stray);
     let mut offset = 0;
     let mut out = Vec::new();
     for (at, line) in text.split_inclusive('\n').enumerate() {

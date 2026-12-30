@@ -228,7 +228,7 @@ impl Index {
 
     /// The other side of a symmetric relation: `to` refers back to `id`.
     fn symmetric(&self, id: BlockId, to: BlockId, key: &str) -> (BlockId, String, Item) {
-        let name = self.entity(id).map(|e| e.name.clone()).unwrap_or_default();
+        let name = self.entity(id).map_or_default(|e| e.name.clone());
         (
             to,
             key.to_owned(),

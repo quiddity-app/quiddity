@@ -59,9 +59,7 @@ pub fn apply(
         entries: Vec::new(),
     };
     let base = base.unwrap_or(&empty);
-    let current = contact_of(index, entity)
-        .map(|c| c.entries)
-        .unwrap_or_default();
+    let current = contact_of(index, entity).map_or_default(|c| c.entries);
 
     // What the copy still has of what it was handed. That is compared as the
     // labels were then, whatever the graph's properties say now. An entry
