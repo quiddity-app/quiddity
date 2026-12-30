@@ -8,8 +8,10 @@ the current entity in the middle, open secondaries on the right.
 
 - **The UI holds its own replica of the graph**: `crates/wasm` compiled to
   WASM, loaded from a snapshot at startup. Every query is answered locally and
-  every edit applies locally; the shell is sent updates a moment later. Nothing
-  the user types waits on IPC.
+  every edit applies locally; the shell is sent updates a moment later. The
+  rule this serves is that **a character typed appears on screen without waiting
+  on IPC**; other parts of the screen may update later
+  (`docs/Optimistic rendering.md` plans the move away from the replica).
 - **`lib/graph.ts` is the one place that touches the replica.** Reads are kept
   until the next edit (every edit clears the cache), so what a component reads
   is stable between edits. **A read made again gives back the objects it gave

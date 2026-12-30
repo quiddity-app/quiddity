@@ -2,7 +2,7 @@
 - The app
 	- [[The shell]] is a [[Tauri]] 2 app. It holds the [[Graph]] on disk and hands the UI a snapshot of it.
 	- [[The UI]] is a [[Next.js]] static export in the shell's webview. It holds its own replica of the graph: [[quiddity-view]] compiled to WASM by [[quiddity-wasm]].
-		- Every query and edit is local to the UI, so typing never waits on IPC. The editor is [[CodeMirror]], bound to the replica.
+		- Every query and edit is local to the UI, so a typed character never waits on IPC. [[Optimistic rendering]] plans for the rest to. The editor is [[CodeMirror]], bound to the replica.
 		- The UI sends the shell the [[Loro]] updates it made, a moment after the last edit, and the shell imports them, saves, and sends them on to other devices. [[App sync]]
 		- Using the core compiled to WASM, rather than Loro's JavaScript bindings, means there is one implementation of the graph model, the index and the outliner's edits, tested natively.
 - The headless node

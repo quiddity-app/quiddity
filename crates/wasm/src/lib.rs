@@ -1,6 +1,6 @@
 //! A Quiddity graph replica for the browser.
 //!
-//! The UI holds its own copy of the graph, so typing never waits on the shell.
+//! The UI holds its own copy of the graph, so a typed character never waits on the shell.
 //! It loads a snapshot, answers every query from it, applies edits to it, and
 //! sends the shell the updates those edits make. This wraps
 //! [`quiddity_view::View`] for JavaScript: queries return plain objects, ids

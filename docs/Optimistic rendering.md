@@ -1,0 +1,32 @@
+- The plan for the app to keep one copy of the graph, the shell's, and to stop holding a second in WebAssembly in the page. None of it is built yet: today the page holds a replica, as [[The UI]] says. [[quiddity-wasm]] [[App sync]]
+- The rule
+	- **A character typed appears on screen without waiting on IPC.** Other parts of the screen may update later.
+	- It used to be that nothing typed waited on IPC at all, which only a replica in the page can give. The narrower rule lets the page ask the shell, and draw the answer when it comes.
+- Where this is going
+	- The app's page holds what it is showing (the last answer to each thing it asked) and the text of the block being edited. The shell's replica is the store.
+	- The block being edited is drawn optimistically: [[CodeMirror]] already holds its text, so a character is on screen before anyone else hears of it.
+	- The rest of the screen is drawn from the last answer until a newer one arrives. React's `useDeferredValue` already does this for the sidebar and references; `useOptimistic` suits a change to the outline that the store hasn't confirmed yet, though not the editor's text, which CodeMirror owns.
+- What the editor has to get right
+	- **Order.** Edits from a page go up one queue and are applied one at a time. Each says which revision of the block it was made against.
+	- **Changes from elsewhere.** An edit from another device to the block being typed in arrives while the page has edits the store hasn't confirmed. The editor maps it over them (CodeMirror's `ChangeSet.map`), as its collaborative editing does, rather than replacing its text.
+	- **Input methods.** Nothing is written into the editor while a composition is open.
+	- **An edit refused**, because the block has gone, keeps the text on screen and says so. It isn't dropped silently.
+	- **Enter, Tab and merging blocks** are the hard part. The new block has to take the next keystroke before the store has named it, so the page draws it at once under a name of its own, queues typing against that, and swaps in the real ID without remounting the editor.
+	- **Undo** moves to the shell, whose undo manager must then leave out what the shell writes for itself (the [[MCP server]], [[Contacts]], merging [[Duplicates]]). [[Undo]]
+	- **Closing** waits for the queue to empty, as it now waits for the last push.
+- Steps, each leaving the app working
+	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.
+		- Link and property completion cope with an answer that arrives after the next key.
+		- Searches and completion become asynchronous reads.
+		- The other reads follow, with the last answer kept on screen while the next is fetched.
+		- Typing goes through the queue, with revisions and rebasing.
+		- Structural edits become optimistic.
+	- In the shell
+		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke.
+		- The shell holds a `View` over the graph it syncs, and answers the same questions and takes the same edits. Undo, and settling a block's links when it is left, go with them.
+	- Then the app's page stops loading a replica, in one change.
+- What still needs WebAssembly
+	- The published documentation site and the browser tests have no shell to ask. They would keep [[quiddity-wasm]] behind the same asynchronous interface, in a web worker, and the app would ship none of it.
+- [[Tauri]] on Android
+	- Its webview can't send a binary body to Rust, so the bytes go as JSON. Without a replica in the page, edits going up are small descriptions rather than [[Loro]] updates, so this mostly stops mattering. Files being added are the exception.
+	- Passing bytes to a web worker stays inside the webview and isn't affected. A worker has no `window`, which is where Tauri puts its IPC, so it couldn't call the shell itself; it could only encode something for the page to send.
