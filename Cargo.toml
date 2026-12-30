@@ -25,6 +25,8 @@ futures = "0.3.34"
 rayon = "1.11"
 jiff = { version = "1.0", default-features = false, features = ["std"] }
 loro = "1.17"
+# The only locks to use outside async code: they don't poison.
+parking_lot = "0.12"
 proptest = "1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"

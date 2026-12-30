@@ -39,6 +39,19 @@ for.
   methods to it unless several callers need them. A lone
   `bool` that is the answer to a question (`is_empty`, `holds`) is fine.
 
+## Locks
+
+- **No lock poisoning that isn't recovered from.** `PoisonError::into_inner`
+  is forbidden unless what the lock guards is also put right, so that not
+  every caller has to pass over the poison for ever.
+- **`parking_lot`'s locks** for synchronous code, and **Tokio's** where a
+  guard has to be held across an await. Clippy refuses the standard
+  library's (`clippy.toml`). A case that needs poisoning, and recovers from
+  it, says so with `#[expect(clippy::disallowed_types, reason = "…")]`.
+- **Neither says that a panic happened**, so a guard's holder keeps what it
+  guards whole at every point it could panic: build the new value aside and
+  assign it, rather than clearing and refilling in place.
+
 ## Documentation
 
 `docs/` is a graph in Quiddity's own format, and CI publishes it to GitHub

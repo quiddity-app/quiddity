@@ -7,10 +7,11 @@
 //! `lib.rs` puts on the network. It knows nothing about Tauri, so it can be
 //! tested on its own; `lib.rs` exposes it as commands.
 
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use iroh::EndpointAddr;
 use jiff::Timestamp;
@@ -254,8 +255,8 @@ impl Given {
         }
     }
 
-    fn rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
-        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    fn rows(&self) -> parking_lot::MutexGuard<'_, BTreeMap<String, String>> {
+        self.rows.lock()
     }
 
     /// A row is named `id:version`, and the version moves on with each edit.
@@ -620,8 +621,8 @@ impl Session {
         &self.store
     }
 
-    fn ui(&self) -> std::sync::MutexGuard<'_, Version> {
-        self.ui.lock().unwrap_or_else(PoisonError::into_inner)
+    fn ui(&self) -> parking_lot::MutexGuard<'_, Version> {
+        self.ui.lock()
     }
 
     /// The whole graph, for the UI to start its replica from. A UI that asks

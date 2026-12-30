@@ -1,6 +1,7 @@
 //! What a session has running, so that switching graphs can stop it all.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use parking_lot::{Mutex, MutexGuard};
+use std::sync::Arc;
 
 use iroh::Endpoint;
 use tauri::async_runtime::JoinHandle;
@@ -32,7 +33,7 @@ pub struct Tasks {
 
 impl Running {
     pub fn tasks(&self) -> MutexGuard<'_, Tasks> {
-        self.0.lock().expect("running lock poisoned")
+        self.0.lock()
     }
 
     /// Takes the network out of this, to go on running without it, and stops

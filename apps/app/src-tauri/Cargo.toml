@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+parking_lot = { workspace = true }
 async-trait.workspace = true
 getrandom = "0.4"
 iroh = "=1.7.0"

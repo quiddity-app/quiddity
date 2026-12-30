@@ -19,14 +19,15 @@
 //! schema-defined functions off. An old graph's file holds its secret key, so
 //! it is created readable by its owner only.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use iroh::SecretKey;
@@ -474,7 +475,7 @@ impl Store {
     /// stale). It fails at once rather than wait: the other process may run for
     /// as long as the machine does.
     fn lock(&self) -> Result<(), StoreError> {
-        let mut held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.lock.lock();
         let opened = self.lock_path().and_then(|path| {
             if held.as_ref().is_some_and(|(held, _)| *held == path) {
                 return Ok(None);
@@ -574,7 +575,7 @@ impl Store {
     }
 
     fn durable(&self) -> MutexGuard<'_, Version> {
-        self.durable.lock().unwrap_or_else(PoisonError::into_inner)
+        self.durable.lock()
     }
 
     /// Saves in one transaction, and durably: a crash mid-save, even a power
@@ -690,7 +691,7 @@ impl Store {
                     &db,
                     commits,
                     at.clone(),
-                    &mut self.sound.lock().unwrap_or_else(PoisonError::into_inner),
+                    &mut self.sound.lock(),
                 )?)
             }
             _ => None,

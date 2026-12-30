@@ -26,10 +26,11 @@
 //!   opened with another, which is `SQLite`'s limit on one value, so that no
 //!   import fails halfway through writing.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroU64;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bao_tree::io::mixed::{
     EncodedItem, ReadBytesAt, Sender as BaoSender, traverse_ranges_validated,
@@ -152,7 +153,7 @@ impl Db {
     ) -> io::Result<T> {
         let db = Arc::clone(&self.0);
         tokio::task::spawn_blocking(move || {
-            let mut connection = db.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut connection = db.lock();
             f(&mut connection)
         })
         .await
@@ -160,8 +161,8 @@ impl Db {
         .map_err(io::Error::other)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> parking_lot::MutexGuard<'_, Connection> {
+        self.0.lock()
     }
 }
 
@@ -199,12 +200,12 @@ struct Shared {
 
 impl Shared {
     fn partial(&self, hash: Hash) -> Option<PartialHandle> {
-        let partials = self.partials.lock().unwrap_or_else(PoisonError::into_inner);
+        let partials = self.partials.lock();
         partials.get(&hash).cloned()
     }
 
     fn partial_or_new(&self, hash: Hash) -> PartialHandle {
-        let mut partials = self.partials.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut partials = self.partials.lock();
         Arc::clone(
             partials
                 .entry(hash)
@@ -231,7 +232,7 @@ impl Shared {
     }
 
     fn forget(&self, hash: &Hash) {
-        let mut partials = self.partials.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut partials = self.partials.lock();
         partials.remove(hash);
     }
 

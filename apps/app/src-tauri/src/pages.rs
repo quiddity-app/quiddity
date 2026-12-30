@@ -8,9 +8,9 @@
 //! and not to the one shown now: so a page names itself when it loads the
 //! graph, with each push and with each pick, which go to the graph it loaded.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
 
 use tauri::http::HeaderMap;
 
@@ -26,10 +26,7 @@ pub struct Pages(Mutex<HashMap<String, PathBuf>>);
 impl Pages {
     /// `page` is loading the graph of `session`.
     pub fn loaded(&self, page: String, session: &Session) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(page, session.store().dir().to_owned());
+        self.0.lock().insert(page, session.store().dir().to_owned());
     }
 
     /// Applies a push of `updates` to the graph its page loaded, given the
@@ -48,7 +45,7 @@ impl Pages {
     /// The session for the graph `page` loaded, given the one that is shown.
     /// Refused if that graph isn't running, or the page loaded none.
     fn session(&self, page: &str, shown: &Session) -> Result<Session, Error> {
-        let pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let pages = self.0.lock();
         let dir = pages.get(page).ok_or(Error::NotItsGraph)?;
         if dir == shown.store().dir() {
             return Ok(shown.clone());

@@ -15,8 +15,8 @@
 //!
 //! It knows nothing about Tauri, like `session.rs`, so it is tested on its own.
 
+use parking_lot::{Mutex, MutexGuard};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::companions::Companions;
 use crate::running::Running;
@@ -40,13 +40,7 @@ impl Live {
     /// not then. It does no harm when nothing changed, and does nothing for a
     /// network that is off.
     pub async fn network_changed(&self) {
-        let endpoint = self
-            .running
-            .tasks()
-            .endpoint
-            .lock()
-            .expect("endpoint lock poisoned")
-            .clone();
+        let endpoint = self.running.tasks().endpoint.lock().clone();
         if let Some(endpoint) = endpoint {
             endpoint.network_change().await;
         }
@@ -87,7 +81,7 @@ static LIVE: Mutex<Registry> = Mutex::new(Registry {
 });
 
 fn registry() -> MutexGuard<'static, Registry> {
-    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+    LIVE.lock()
 }
 
 fn dir_of(live: &Live) -> &Path {

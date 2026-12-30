@@ -739,11 +739,11 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Fake(Arc<std::sync::Mutex<On>>);
+    struct Fake(Arc<parking_lot::Mutex<On>>);
 
     impl Fake {
-        fn on(&self) -> std::sync::MutexGuard<'_, On> {
-            self.0.lock().unwrap()
+        fn on(&self) -> parking_lot::MutexGuard<'_, On> {
+            self.0.lock()
         }
 
         /// The user gives the contact called `name` another number.
@@ -1120,13 +1120,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_go_that_failed_is_had_again_in_full() {
         let dir = tempfile::tempdir().unwrap();
-        let looks: Arc<std::sync::Mutex<Vec<Look>>> = Arc::default();
+        let looks: Arc<parking_lot::Mutex<Vec<Look>>> = Arc::default();
         let l = Arc::clone(&looks);
         let (_stop, stopped) = oneshot::channel();
         let found = open(dir.path());
         let find = move || Some(found.clone());
         tokio::spawn(run(find, stopped, POLL, QUIET, move |_, look| {
-            let mut looks = l.lock().unwrap();
+            let mut looks = l.lock();
             looks.push(look);
             ready(if looks.len() == 1 {
                 Err(Error::Contacts("the phone didn't answer".to_owned()))
@@ -1134,9 +1134,9 @@ mod tests {
                 Ok(None)
             })
         }));
-        until("it polls", || looks.lock().unwrap().len() >= 3).await;
+        until("it polls", || looks.lock().len() >= 3).await;
         assert_eq!(
-            looks.lock().unwrap()[..3],
+            looks.lock()[..3],
             [Look::Everything, Look::Everything, Look::Edits]
         );
     }
@@ -1144,41 +1144,41 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_graph_is_waited_for_and_looked_at_afresh_when_it_is_opened_again() {
         let dir = tempfile::tempdir().unwrap();
-        let open_now: Arc<std::sync::Mutex<Option<Session>>> = Arc::default();
-        let looks: Arc<std::sync::Mutex<Vec<Look>>> = Arc::default();
+        let open_now: Arc<parking_lot::Mutex<Option<Session>>> = Arc::default();
+        let looks: Arc<parking_lot::Mutex<Vec<Look>>> = Arc::default();
         let (finds, l) = (Arc::clone(&open_now), Arc::clone(&looks));
         let (_stop, stopped) = oneshot::channel();
         tokio::spawn(run(
-            move || finds.lock().unwrap().clone(),
+            move || finds.lock().clone(),
             stopped,
             POLL,
             QUIET,
             move |_, look| {
-                l.lock().expect("poisoned").push(look);
+                l.lock().push(look);
                 ready(Ok(None))
             },
         ));
-        let looked = |n| looks.lock().unwrap().len() >= n;
+        let looked = |n| looks.lock().len() >= n;
         tokio::time::sleep(POLL * 3).await;
         assert!(!looked(1), "there is no graph to look at");
 
-        *open_now.lock().unwrap() = Some(open(dir.path()));
+        *open_now.lock() = Some(open(dir.path()));
         until("it is found", || looked(2)).await;
-        assert_eq!(looks.lock().unwrap()[..2], [Look::Everything, Look::Edits]);
+        assert_eq!(looks.lock()[..2], [Look::Everything, Look::Edits]);
 
         // Its lock is free once the go is over, or it couldn't be opened again.
-        drop(open_now.lock().unwrap().take());
-        let again = std::sync::Mutex::new(None);
+        drop(open_now.lock().take());
+        let again = parking_lot::Mutex::new(None);
         until("its lock is free", || {
             let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys")));
-            *again.lock().unwrap() = opened.ok();
-            again.lock().unwrap().is_some()
+            *again.lock() = opened.ok();
+            again.lock().is_some()
         })
         .await;
-        looks.lock().unwrap().clear();
-        *open_now.lock().expect("poisoned") = again.into_inner().unwrap();
+        looks.lock().clear();
+        *open_now.lock() = again.into_inner();
         until("it is found again", || looked(1)).await;
-        assert_eq!(looks.lock().unwrap()[0], Look::Everything);
+        assert_eq!(looks.lock()[0], Look::Everything);
     }
 
     #[tokio::test]
@@ -1189,7 +1189,7 @@ mod tests {
         let s = Arc::clone(&started);
         // The go waits to be let finish.
         let (finish, held) = mpsc::channel();
-        let held = Arc::new(std::sync::Mutex::new(held));
+        let held = Arc::new(parking_lot::Mutex::new(held));
         let (stop, stopped) = oneshot::channel();
         let long = Duration::from_mins(1);
         let mut looping = tokio::spawn(run(
@@ -1201,7 +1201,7 @@ mod tests {
                 s.fetch_add(1, Ordering::SeqCst);
                 let held = Arc::clone(&held);
                 async move {
-                    let finished = spawn_blocking(move || held.lock().unwrap().recv());
+                    let finished = spawn_blocking(move || held.lock().recv());
                     finished.await.unwrap().unwrap();
                     Ok(None)
                 }
@@ -1221,7 +1221,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let outside = root.path().join("elsewhere/Family");
         let family = with(&outside, "Jane");
-        RUNNING.with(|all| *all.lock().unwrap() = vec![family.clone()]);
+        RUNNING.with(|all| *all.lock() = vec![family.clone()]);
         let phone = Fake::default();
         let library = Library::new(root.path().to_owned(), Some(outside));
         let contacts = Contacts::new(phone.clone(), library, find);
@@ -1250,18 +1250,18 @@ mod tests {
 
     thread_local! {
         /// The graphs that are running, for `find`.
-        static RUNNING: std::sync::Mutex<Vec<Session>> = const { std::sync::Mutex::new(Vec::new()) };
+        static RUNNING: parking_lot::Mutex<Vec<Session>> = const { parking_lot::Mutex::new(Vec::new()) };
         /// The one of them that a background run has lent, if one is.
-        static LENT: std::sync::Mutex<Option<PathBuf>> = const { std::sync::Mutex::new(None) };
+        static LENT: parking_lot::Mutex<Option<PathBuf>> = const { parking_lot::Mutex::new(None) };
     }
 
     fn find(dir: &Path, lent: Lent) -> Option<Session> {
-        let is_lent = LENT.with(|of| of.lock().unwrap().as_deref() == Some(dir));
+        let is_lent = LENT.with(|of| of.lock().as_deref() == Some(dir));
         if is_lent && lent == Lent::LeftOut {
             return None;
         }
         RUNNING.with(|all| {
-            let all = all.lock().unwrap();
+            let all = all.lock();
             all.iter().find(|s| s.store().dir() == dir).cloned()
         })
     }
@@ -1273,7 +1273,7 @@ mod tests {
             let dir = |name: &str| -> PathBuf { library.dir(name) };
             let home = with(&dir("Home"), "Jane");
             let work = with(&dir("Work.v2"), "Bob");
-            RUNNING.with(|all| *all.lock().unwrap() = vec![home.clone(), work.clone()]);
+            RUNNING.with(|all| *all.lock() = vec![home.clone(), work.clone()]);
             let phone = Fake::default();
             let contacts = Arc::new(Contacts::new(phone.clone(), library, find));
             let resident: Arc<dyn Resident> = Arc::<Contacts<Fake>>::clone(&contacts);
@@ -1426,7 +1426,7 @@ mod tests {
         two.phone_has("Jane").await;
         two.show(&two.work).await;
         two.phone.edit("Jane");
-        RUNNING.with(|all| all.lock().unwrap().remove(0));
+        RUNNING.with(|all| all.lock().remove(0));
 
         let refused = two.keep(&two.work).await.unwrap_err();
         assert!(refused.to_string().contains("Home"), "{refused}");
@@ -1464,7 +1464,7 @@ mod tests {
     async fn a_graph_a_background_run_lent_takes_the_edits_when_contacts_go() {
         let two = Two::new();
         let home = two.home.store().dir().to_owned();
-        LENT.with(|of| *of.lock().unwrap() = Some(home));
+        LENT.with(|of| *of.lock() = Some(home));
         two.phone.on().account = true;
         two.phone.set_graph(Some("Home")).await.unwrap();
         step(
@@ -1548,7 +1548,6 @@ mod tests {
         two.phone.edit("Jane");
         RUNNING.with(|all| {
             all.lock()
-                .unwrap()
                 .retain(|s| s.store().dir() != two.home.store().dir());
         });
         assert!(two.keep(&two.work).await.is_err());

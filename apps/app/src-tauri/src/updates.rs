@@ -67,7 +67,7 @@ impl Serialize for Error {
 /// The update the last check found, for [`install_update`] to install.
 #[cfg(desktop)]
 #[derive(Default)]
-pub struct Pending(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
+pub struct Pending(parking_lot::Mutex<Option<tauri_plugin_updater::Update>>);
 
 /// Asks the channel's release feed whether there is a newer version. A feed
 /// that can't be reached, or has nothing yet (there is no release to look at
@@ -105,7 +105,7 @@ pub async fn check_for_update(
     }
     // Replaces what was found before, so a later check never leaves an older
     // update to be installed.
-    *pending.0.lock().expect("update lock poisoned") = update;
+    *pending.0.lock() = update;
     Ok(available)
 }
 
@@ -120,12 +120,7 @@ pub async fn install_update(
 
     // Copied out, so the lock isn't held across the download, and left there
     // so that the user can try again if this fails.
-    let update = pending
-        .0
-        .lock()
-        .expect("update lock poisoned")
-        .clone()
-        .ok_or(Error::NothingFound)?;
+    let update = pending.0.lock().clone().ok_or(Error::NothingFound)?;
     let bytes = update.download(|_, _| {}, || {}).await?;
     let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await?;
     if let Err(e) = installed {
