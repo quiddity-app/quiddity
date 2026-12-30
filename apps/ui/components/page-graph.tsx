@@ -10,13 +10,17 @@ import { Region, Skeleton } from './boundary';
 import { useView } from './use-view';
 import { iconButtonClass, paneHeading } from './ui';
 
-import type { EntityId } from '@/lib/model';
+import type { Connections, EntityId } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useDeferredRead } from '@/lib/use-graph';
 import { pageGraph } from '@/lib/page-graph';
 
 function Canvas({ id }: Readonly<{ id: EntityId }>) {
-  const all = useRead((g) => g.connections());
+  const all = useDeferredRead((g) => g.connections(), []);
+  return all ? <Drawn id={id} all={all} /> : <Skeleton className="m-3 h-64" />;
+}
+
+function Drawn({ id, all }: Readonly<{ id: EntityId; all: Connections }>) {
   const data = useMemo(() => pageGraph(all, id), [all, id]);
   const view = useView();
   const router = useRouter();

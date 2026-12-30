@@ -17,7 +17,7 @@ import { When } from './when';
 
 import type { Summary } from '@/lib/model';
 
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useDeferredRead, useGraph, useRead } from '@/lib/use-graph';
 
 type Column = 'title' | 'tags' | 'words' | 'incoming' | 'created' | 'modified';
 
@@ -69,11 +69,63 @@ function compare(
 const unknown = (column: Column, row: Summary) =>
   (column === 'created' || column === 'modified') && row[column] === null;
 
-function List({
+/** The question before the chosen entities are deleted. */
+function Confirmation({
+  chosen,
+  onDelete,
+  onCancel,
+}: Readonly<{
+  chosen: readonly Summary[];
+  onDelete: (ids: string[]) => void;
+  onCancel: () => void;
+}>) {
+  // The table may be a moment behind, and asking about an entity that has
+  // since gone is an error, so this asks only about those still there.
+  const now = useRead((g) => g.summaries());
+  const there = new Set(now.map((r) => r.id));
+  const going = chosen.filter((r) => there.has(r.id));
+  if (going.length === 0) {
+    return null;
+  }
+  const ids = going.map((r) => r.id);
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Confirm deletion"
+      className="flex flex-wrap items-center gap-3"
+    >
+      <p>
+        Delete{' '}
+        {going.length === 1
+          ? `“${going[0]?.title}”`
+          : `${going.length} entities`}{' '}
+        and everything in {going.length === 1 ? 'it' : 'them'}?{' '}
+        <WhatBreaks ids={ids} />
+      </p>
+      <Button variant="danger" onClick={() => onDelete(ids)}>
+        Delete
+      </Button>
+      <Button autoFocus onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
+function List(props: Readonly<{ filter: string; journals: boolean }>) {
+  const everything = useDeferredRead((g) => g.summaries(), []);
+  return everything ? (
+    <Listed everything={everything} {...props} />
+  ) : (
+    <Skeleton className="h-4 w-1/2" />
+  );
+}
+
+function Listed({
+  everything,
   filter,
   journals,
-}: Readonly<{ filter: string; journals: boolean }>) {
-  const everything = useRead((g) => g.summaries());
+}: Readonly<{ everything: Summary[]; filter: string; journals: boolean }>) {
   // What is typed in the box goes in at once; the table catches up when React
   // has drawn that, and skips a stretch of typing it was too slow for.
   const needle = useDeferredValue(filter).trim().toLowerCase();
@@ -129,7 +181,6 @@ function List({
         : [...selected.map((r) => r.id), id],
     );
   const all = selected.length === rows.length;
-  const them = selected.length === 1 ? 'it' : 'them';
   useEffect(() => {
     if (everyone.current) {
       everyone.current.indeterminate = selected.length > 0 && !all;
@@ -166,32 +217,14 @@ function List({
   let toolbar: ReactNode = null;
   if (selected.length > 0 && confirming) {
     toolbar = (
-      <div
-        role="alertdialog"
-        aria-label="Confirm deletion"
-        className="flex flex-wrap items-center gap-3"
-      >
-        <p>
-          Delete{' '}
-          {selected.length === 1
-            ? `“${selected[0]?.title}”`
-            : `${selected.length} entities`}{' '}
-          and everything in {them}?{' '}
-          <WhatBreaks ids={selected.map((r) => r.id)} />
-        </p>
-        <Button
-          variant="danger"
-          onClick={() => {
-            graph.deleteEntities(selected.map((r) => r.id));
-            choose([]);
-          }}
-        >
-          Delete
-        </Button>
-        <Button autoFocus onClick={() => setConfirming(false)}>
-          Cancel
-        </Button>
-      </div>
+      <Confirmation
+        chosen={selected}
+        onDelete={(ids) => {
+          graph.deleteEntities(ids);
+          choose([]);
+        }}
+        onCancel={() => setConfirming(false)}
+      />
     );
   } else if (selected.length > 0) {
     toolbar = (

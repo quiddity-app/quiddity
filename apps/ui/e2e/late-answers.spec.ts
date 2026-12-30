@@ -168,3 +168,110 @@ test('references to the page before are not shown on the next', async ({
   await release(page);
   await expect(linked).toContainText('Built on');
 });
+
+async function openFromSettings(page: Page, name: string) {
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  await hold(page);
+  await page.locator('main').getByRole('link', { name, exact: true }).click();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+}
+
+// Each of these screens only reads. Until the answer comes it says nothing of
+// what is there, least of all that there is nothing.
+for (const [name, answered] of [
+  ['Graph counts', 'Blocks'],
+  ['Virtual entities', 'Links'],
+  ['Audit log', 'By node'],
+] as const) {
+  test(`${name} is filled in when the answer comes`, async ({ page }) => {
+    await openFromSettings(page, name);
+    const main = page.locator('main');
+    await searched(page);
+    await expect(main.getByText(answered).first()).toHaveCount(0);
+
+    await release(page);
+    await expect(main.getByText(answered).first()).toBeVisible();
+  });
+}
+
+test('all entities are listed when the answer comes', async ({ page }) => {
+  await hold(page);
+  await page.locator('nav').getByRole('link', { name: 'All entities' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'All entities', level: 1 }),
+  ).toBeVisible();
+  await searched(page);
+  await expect(page.locator('main tbody tr')).toHaveCount(0);
+
+  await release(page);
+  await expect(page.locator('main tbody tr').first()).toBeVisible();
+});
+
+test('the trash keeps its list until a newer one comes', async ({ page }) => {
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click();
+
+  await hold(page);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Trash' }).click();
+  await searched(page);
+  await expect(page.getByText('Nothing here.')).toHaveCount(0);
+  const items = page.locator('main li');
+  await expect(items).toHaveCount(0);
+  await release(page);
+  await expect(items).toContainText('Quiddity');
+
+  await hold(page);
+  await page.getByRole('button', { name: 'Put back Quiddity' }).click();
+  await searched(page);
+  await expect(items).toHaveCount(1);
+
+  await release(page);
+  await expect(items).toHaveCount(0);
+});
+
+test('the graph is drawn when the answer comes', async ({ page }) => {
+  await hold(page);
+  await page.locator('nav').getByRole('link', { name: 'Graph' }).click();
+  await expect(page).toHaveURL(/\/graph\//);
+  await searched(page);
+  await expect(page.locator('main canvas')).toHaveCount(0);
+
+  await release(page);
+  await expect(page.locator('main canvas')).toBeVisible();
+});
+
+test('deleting asks only about what is still there', async ({ page }) => {
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Trash' }).click();
+  await page.getByRole('button', { name: 'Put back Quiddity' }).click();
+  await page.locator('nav').getByRole('link', { name: 'All entities' }).click();
+  await page.getByRole('checkbox', { name: 'Select Quiddity' }).check();
+  await page.getByRole('button', { name: 'Delete…' }).click();
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('Quiddity');
+
+  // Undoing puts it back in the trash, with the table yet to hear of it.
+  await hold(page);
+  await question.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(question).toHaveCount(0);
+  await expect(page.locator('main tbody tr').first()).toBeVisible();
+
+  // The name stays, being linked to, but it is not what was chosen.
+  await release(page);
+  await expect(
+    page.getByRole('checkbox', { name: 'Select Quiddity' }),
+  ).not.toBeChecked();
+});

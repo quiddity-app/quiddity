@@ -18,7 +18,7 @@ import {
 import type { AuditCommit, AuditLog, AuditNode } from '@/lib/model';
 
 import { shortId } from '@/lib/device-id';
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useDeferredRead, useGraph } from '@/lib/use-graph';
 
 /** Rows drawn at first, and added by "Show more". */
 const ROWS = 50;
@@ -384,7 +384,10 @@ function Log() {
 }
 
 function Report() {
-  const log = useRead((g) => g.audit());
+  const log = useDeferredRead((g) => g.audit(), []);
+  if (!log) {
+    return <Skeleton className="h-4 w-1/2" />;
+  }
   return (
     <>
       <Retention log={log} />

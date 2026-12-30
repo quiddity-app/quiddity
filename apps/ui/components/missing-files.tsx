@@ -10,7 +10,7 @@ import { When } from './when';
 
 import type { Device, FileItem } from '@/lib/model';
 
-import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
+import { useDeferredRead, useGraph, useSyncDetails } from '@/lib/use-graph';
 
 /** How often to look again while files are missing: the page isn't told when
  * one arrives. */
@@ -78,7 +78,11 @@ function From({ device }: Readonly<{ device: Device | null }>) {
 }
 
 function List() {
-  const files = useRead((g) => g.files());
+  const files = useDeferredRead((g) => g.files(), []);
+  return files ? <Listed files={files} /> : <Skeleton className="h-4 w-1/2" />;
+}
+
+function Listed({ files }: Readonly<{ files: FileItem[] }>) {
   const { lacking, problem } = useMissing(files);
   if (problem !== undefined) {
     return <ErrorLine>Can’t tell which files are here. {problem}</ErrorLine>;
