@@ -190,8 +190,7 @@ impl View {
         };
         let title = index
             .entity(owner)
-            .map(|e| normalise_name(&e.name))
-            .unwrap_or_default();
+            .map_or_default(|e| normalise_name(&e.name));
         let items = match value {
             quiddity_core::syntax::Value::List(items) => items.iter().collect(),
             single => vec![single],

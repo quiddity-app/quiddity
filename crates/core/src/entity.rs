@@ -126,9 +126,10 @@ impl Graph {
     /// The entity's own properties, from its initial properties block.
     pub fn entity_properties(&self, entity: BlockId) -> Result<Vec<Property>> {
         match self.properties_block(entity)? {
-            Some(block) => Ok(parse_properties_block(&self.text(block)?)
-                .map(|p| p.block.properties)
-                .unwrap_or_default()),
+            Some(block) => {
+                Ok(parse_properties_block(&self.text(block)?)
+                    .map_or_default(|p| p.block.properties))
+            }
             None => Ok(Vec::new()),
         }
     }
@@ -136,9 +137,9 @@ impl Graph {
     /// The meta-properties in the entity's properties block.
     pub fn entity_meta(&self, entity: BlockId) -> Result<Vec<MetaProperty>> {
         match self.properties_block(entity)? {
-            Some(block) => Ok(parse_properties_block(&self.text(block)?)
-                .map(|p| p.block.meta)
-                .unwrap_or_default()),
+            Some(block) => {
+                Ok(parse_properties_block(&self.text(block)?).map_or_default(|p| p.block.meta))
+            }
             None => Ok(Vec::new()),
         }
     }

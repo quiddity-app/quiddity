@@ -650,9 +650,7 @@ async fn regenerate_mcp_key(
 /// first.
 #[tauri::command]
 async fn mcp_activity(app: tauri::AppHandle) -> Vec<serde_json::Value> {
-    open_session(&app)
-        .map(|session| mcp_activity::read(session.store().dir()))
-        .unwrap_or_default()
+    open_session(&app).map_or_default(|session| mcp_activity::read(session.store().dir()))
 }
 
 /// Forgets what assistants have done to the open graph.

@@ -63,9 +63,8 @@ impl Pages {
 /// it was typed in, if that is all it is.
 fn said_of(headers: &HeaderMap) -> (&str, Vec<String>) {
     let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let typed = header("x-typed")
-        .map(|value| value.split(',').map(str::to_owned).collect())
-        .unwrap_or_default();
+    let typed =
+        header("x-typed").map_or_default(|value| value.split(',').map(str::to_owned).collect());
     (header("x-page").unwrap_or_default(), typed)
 }
 

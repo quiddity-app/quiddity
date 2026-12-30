@@ -146,7 +146,7 @@ impl Graph {
         } = self.audit();
         let dropped_ops = nodes.iter().map(|n| n.dropped_ops).sum();
         let entity = entities.into_iter().find(|e| e.entity == id);
-        let edited_by = entity.as_ref().map(|e| e.nodes.clone()).unwrap_or_default();
+        let edited_by = entity.as_ref().map_or_default(|e| e.nodes.clone());
         EntityHistory {
             compacted,
             dropped_ops,

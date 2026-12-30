@@ -1017,8 +1017,7 @@ impl Index {
     fn named_as(&self, key: &str) -> Vec<BlockId> {
         self.by_name
             .get(key)
-            .map(|ids| ids.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|ids| ids.iter().copied().collect())
     }
 
     /// Follows a link: entities with the link's name or alias whose

@@ -1098,7 +1098,7 @@ impl Node {
 fn graph_name(store: &Store) -> anyhow::Result<String> {
     let dir = std::path::absolute(store.dir())?;
     let dir = if dir.extension().is_some_and(|e| e == "quiddity") || dir.is_file() {
-        dir.parent().map(Path::to_owned).unwrap_or_default()
+        dir.parent().map_or_default(Path::to_owned)
     } else {
         dir
     };
@@ -1164,8 +1164,7 @@ async fn serve(
         };
         let at = net
             .local
-            .map(|_| format!(" at {}", endpoint.bound_sockets()[0]))
-            .unwrap_or_default();
+            .map_or_default(|_| format!(" at {}", endpoint.bound_sockets()[0]));
         println!("serving {which}{}{at}", written_device(&endpoint.id()));
         quiddity_node::save_on_change(node.peer.clone(), node.store.clone());
         servers.push(server);

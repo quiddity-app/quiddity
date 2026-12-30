@@ -329,7 +329,7 @@ impl<'a> Then<'a> {
             entity = id;
             let position = self.position(id);
             up = position.as_ref().and_then(|p| p.parent);
-            order.push((position.map(|p| p.among).unwrap_or_default(), id));
+            order.push((position.map_or_default(|p| p.among), id));
         }
         order.reverse();
         let parent = self.position(block).and_then(|p| p.parent);

@@ -190,7 +190,7 @@ impl Index {
         }
         for (key, as_written) in &keys {
             let schema = self.schema(key);
-            let items = own.get(key).map(Vec::as_slice).unwrap_or_default();
+            let items = own.get(key).map_or_default(Vec::as_slice);
             if let Some(values) = &schema.values {
                 for t in items.iter().filter_map(|i| i.target) {
                     if !self.matches_query(t, values) {

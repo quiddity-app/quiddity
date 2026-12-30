@@ -2309,8 +2309,7 @@ async fn a_link_ending_while_the_device_is_live_through_another_is_not_a_sightin
             present
                 .iter()
                 .find(|r| r.device == device)
-                .map(|r| r.peers.clone())
-                .unwrap_or_default()
+                .map_or_default(|r| r.peers.clone())
         };
         peers(&id).contains(&node_id) && peers(&node_id).contains(&id)
     })
