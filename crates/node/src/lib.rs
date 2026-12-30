@@ -12,6 +12,10 @@
 //! Typing is not sent keystroke by keystroke to devices that can't see it:
 //! see [`Peer::edited`].
 
+// Proving that futures holding loro's handlers are `Send` takes the compiler
+// deeper than the default limit since loro 1.21.4.
+#![recursion_limit = "256"]
+
 pub mod blob_store;
 pub mod blobs;
 pub mod debug_http;
