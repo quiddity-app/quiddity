@@ -413,7 +413,7 @@ export class Graph {
   /** An answer the store gives in its own time: a promise even from the
    * replica, which has it at once, so that nothing comes to rely on that. It is
    * the start of reading from the shell instead (`docs/Optimistic rendering.md`). */
-  private async answer<T>(read: () => T): Promise<T> {
+  async answer<T>(read: () => T): Promise<T> {
     await this.backend.held?.();
     return read();
   }

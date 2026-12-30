@@ -46,7 +46,9 @@ the current entity in the middle, open secondaries on the right.
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. The sidebar
-  and the references use it. `useRead` is for what must be right in the render
+  and the references use it. It also takes an answer that comes later, showing
+  the last one for the same `deps` meanwhile and undefined before the first.
+  `useRead` is for what must be right in the render
   that follows an edit (the page itself).
 - **Starting says what it is waiting for, and what failed.** `bootGraph` reports its two waits (the WASM engine, the snapshot from the shell) to `lib/boot-progress.ts`, which lives outside React so it outlives the tree failing. `StartupStatus` (in the root layout) names them after 1.5 seconds, and shows the failure with a reload button. `app/error.tsx` and `app/global-error.tsx` replace Next's default "This page couldn't load", which hid the reason. The page caches a failed start, so trying again reloads. Not covered by a page test yet: it needs a backend that stalls or fails.
 - **The shell can be asked before it is ready.** On Android the webview loads while the shell's `setup` is still opening the graph, so a command can arrive before `setup` has managed its state and is refused with "state not managed … You must call `.manage()`". `lib/backend-tauri.ts` calls the shell through `whenShellReady` (`lib/shell-ready.ts`), which repeats a call refused for that reason for up to a minute and passes anything else on. That refusal was the "This page couldn't load" after an upgrade. The slow part is `setup` itself (`Session::find`, `keep_blobs`, then `block_on(begin)`), unmeasured on a device.

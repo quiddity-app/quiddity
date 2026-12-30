@@ -75,7 +75,7 @@ const count = (references: Reference[]) =>
 
 function Linked({ id }: Readonly<{ id: EntityId }>) {
   const references = useDeferredRead((g) => g.references(id), [id]);
-  if (references.length === 0) {
+  if (!references?.length) {
     return null;
   }
   return (
@@ -91,7 +91,7 @@ function Linked({ id }: Readonly<{ id: EntityId }>) {
 /** On a property's page: who has it, with what, a row per entity. */
 function Uses({ id }: Readonly<{ id: EntityId }>) {
   const uses = useDeferredRead((g) => g.uses(id), [id]);
-  if (uses.length === 0) {
+  if (!uses?.length) {
     return null;
   }
   return (
@@ -118,6 +118,9 @@ function Uses({ id }: Readonly<{ id: EntityId }>) {
 
 function UnlinkedList({ id }: Readonly<{ id: EntityId }>) {
   const references = useDeferredRead((g) => g.unlinkedReferences(id), [id]);
+  if (!references) {
+    return <Skeleton className="h-4 w-1/2" />;
+  }
   if (references.length === 0) {
     return <p className="text-sm text-ink-muted">None.</p>;
   }

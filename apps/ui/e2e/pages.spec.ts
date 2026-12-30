@@ -67,7 +67,8 @@ test('linked references are grouped by entity, newest journals first', async ({
   await openEntity(page, 'Quiddity');
   const refs = page.getByRole('region', { name: 'Linked references' });
   const headings = refs.getByRole('heading', { level: 3 });
-  expect(await headings.count()).toBeGreaterThan(1);
+  // The references come after the page, so wait for them.
+  await expect(headings.nth(1)).toBeVisible();
   // A journal is titled with its day, written once and in the chosen format.
   const days = await headings
     .locator('time')
@@ -408,6 +409,7 @@ test("structure isn't changed from the linked references", async ({ page }) => {
   await openEntity(page, 'Quiddity');
   const refs = page.getByRole('region', { name: 'Linked references' });
   const blocks = refs.locator('li li');
+  await expect(blocks.first()).toBeVisible();
   const count = await blocks.count();
   await blocks.first().getByText('Worked on', { exact: false }).click();
   await expect(refs.locator('.cm-content')).toBeFocused();
@@ -430,6 +432,7 @@ test('an outline pasted into a linked reference goes in as text', async ({
   await openEntity(page, 'Quiddity');
   const refs = page.getByRole('region', { name: 'Linked references' });
   const blocks = refs.locator('[data-block-id]');
+  await expect(blocks.first()).toBeVisible();
   const count = await blocks.count();
   await blocks.first().getByText('Worked on', { exact: false }).click();
   await expect(refs.locator('.cm-content')).toBeFocused();
