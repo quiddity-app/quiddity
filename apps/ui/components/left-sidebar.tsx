@@ -60,7 +60,8 @@ const listSkeleton = (
 );
 
 function Favourites() {
-  return <Items items={useDeferredRead((g) => g.favourites(), [])} />;
+  const favourites = useDeferredRead((g) => g.favourites(), []);
+  return favourites ? <Items items={favourites} /> : listSkeleton;
 }
 
 function Entrypoints() {
@@ -98,9 +99,12 @@ function Recents() {
   // Every entity's title, to look up a few: not what an edit waits for.
   const entities = useDeferredRead((g) => g.entities(), []);
   const names = useMemo(
-    () => new Map(entities.map((e) => [e.id, e.title])),
+    () => entities && new Map(entities.map((e) => [e.id, e.title])),
     [entities],
   );
+  if (!names) {
+    return listSkeleton;
+  }
   const items = recents.flatMap((r) => {
     const title = names.get(r.id);
     return title === undefined ? [] : [{ id: r.id, title }];

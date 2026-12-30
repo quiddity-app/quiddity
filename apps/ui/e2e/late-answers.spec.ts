@@ -126,3 +126,45 @@ test('search shows what it finds when it is found', async ({ page }) => {
   await release(page);
   await expect(panel.getByRole('option').first()).toContainText('Loro');
 });
+
+test('references stay up while newer ones are fetched', async ({ page }) => {
+  await openEntity(page, 'Loro');
+  const linked = page.getByRole('region', { name: 'Linked references' });
+  await expect(linked).toContainText('Built on');
+
+  await hold(page);
+  await page.evaluate(() =>
+    window.__quiddityRemote!.typeBefore(
+      'Quiddity',
+      'Built on [[Loro]] and [[iroh]].',
+      'Built',
+      'Proudly ',
+    ),
+  );
+  await searched(page);
+  await expect(linked).toContainText('Built on');
+  await expect(linked).not.toContainText('Proudly');
+
+  await release(page);
+  await expect(linked).toContainText('Proudly Built on');
+});
+
+test('references to the page before are not shown on the next', async ({
+  page,
+}) => {
+  const linked = page.getByRole('region', { name: 'Linked references' });
+  await expect(linked).toContainText('Worked on');
+
+  await hold(page);
+  await page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'iroh' })
+    .click();
+  await expect(
+    page.getByRole('heading', { name: 'iroh', level: 1 }),
+  ).toBeVisible();
+  await expect(linked).toHaveCount(0);
+
+  await release(page);
+  await expect(linked).toContainText('Built on');
+});
