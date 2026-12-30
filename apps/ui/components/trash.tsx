@@ -10,21 +10,24 @@ import { When } from './when';
 
 import type { TrashItem } from '@/lib/model';
 
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useDeferredRead, useGraph } from '@/lib/use-graph';
 
 function List() {
   const graph = useGraph();
-  const items = useRead((g) => g.trash());
+  const items = useDeferredRead((g) => g.trash(), []);
   // What "Delete for good" was asked about. Rows can go without the user's say
   // (an undo, a sync), so only those still here are asked about.
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
   const [restored, setRestored] = useState<TrashItem | null>(null);
-  const asking = items.filter((item) => asked.has(item.id));
+  const asking = (items ?? []).filter((item) => asked.has(item.id));
   const [first] = asking;
   const ask = (chosen: readonly TrashItem[]) => {
     setAsked(new Set(chosen.map((item) => item.id)));
   };
   const back = graph.entities().find((e) => e.id === restored?.id);
+  if (!items) {
+    return <Skeleton className="h-4 w-1/2" />;
+  }
   return (
     <>
       <p role="status" className="mb-3 empty:hidden">

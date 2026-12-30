@@ -48,7 +48,7 @@ import {
   type GraphShow,
 } from '@/lib/graph-filter';
 import { startLayout } from '@/lib/layout-client';
-import { useRead } from '@/lib/use-graph';
+import { useDeferredRead } from '@/lib/use-graph';
 
 interface Node extends SimulationNodeDatum {
   id: string;
@@ -1508,7 +1508,11 @@ function ForceToggle({
 }
 
 function Canvas() {
-  const all = useRead((g) => g.connections());
+  const all = useDeferredRead((g) => g.connections(), []);
+  return all ? <Drawn all={all} /> : <Skeleton className="m-3 h-64" />;
+}
+
+function Drawn({ all }: Readonly<{ all: Connections }>) {
   const [show, setShow] = useState<GraphShow>(HIDE_ALL);
   const [panel, setPanel] = useState(false);
   const [forces, setForces] = useState<Forces>(loadForces);

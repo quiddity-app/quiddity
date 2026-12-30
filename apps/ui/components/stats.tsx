@@ -15,7 +15,7 @@ import {
 
 import type { Stats } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useDeferredRead } from '@/lib/use-graph';
 
 /** Virtual entities drawn at first, and added by "Show more". A graph can link to thousands of names. */
 const ROWS = 100;
@@ -179,7 +179,8 @@ export function GraphCounts() {
 }
 
 function Counts() {
-  return <Numbers stats={useRead((g) => g.stats())} />;
+  const stats = useDeferredRead((g) => g.stats(), []);
+  return stats ? <Numbers stats={stats} /> : <Skeleton className="h-4 w-1/2" />;
 }
 
 /** The names that are linked to, or used as a key, and that no entity has. */
@@ -198,5 +199,10 @@ export function VirtualEntities() {
 }
 
 function Listed() {
-  return <Virtuals stats={useRead((g) => g.stats())} />;
+  const stats = useDeferredRead((g) => g.stats(), []);
+  return stats ? (
+    <Virtuals stats={stats} />
+  ) : (
+    <Skeleton className="h-4 w-1/2" />
+  );
 }

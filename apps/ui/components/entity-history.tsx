@@ -10,10 +10,13 @@ import { iconButtonClass, paneHeading } from './ui';
 
 import type { EntityId } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useDeferredRead } from '@/lib/use-graph';
 
 function History({ id }: Readonly<{ id: EntityId }>) {
-  const log = useRead((g) => g.entityAudit(id));
+  const log = useDeferredRead((g) => g.entityAudit(id), [id]);
+  if (!log) {
+    return <Skeleton className="m-3 h-4 w-1/2" />;
+  }
   const row = log.entity;
   const names = new Map(log.nodes.map((n) => [n.node, nodeName(n)]));
   return (

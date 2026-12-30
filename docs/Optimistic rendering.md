@@ -18,7 +18,9 @@
 	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.
 		- Done: searches and completion are answered with a promise, even while the replica has the answer at once, and await it, so nothing comes to lean on a synchronous answer. A list that is behind what is typed keeps its last rows, and nothing is chosen from it.
 		- Done for the reads that already lag an edit, the sidebar and the references under a page: `useDeferredRead` shows the last answer about the same thing while the next is fetched.
-		- The page's own reads follow, with the last answer kept on screen while the next is fetched. The search panel's offer to create a page must wait for the answer then, since until it comes nothing says the page is already there.
+		- Done for most screens with no editor in them: all entities, graph counts, virtual entities, the trash, the audit log, an entity's history, missing files and both graphs. Each draws nothing about what is there until it is told, so that it never claims there is nothing.
+		- The outline waits for the next two steps. A block just made by Enter isn't in the last answer, so it can't take the next keystroke until the page draws it for itself. Titles, links, journals, devices and the question before a deletion still read at once too, and follow with it.
+		- The search panel's offer to create a page must wait for the answer, since until it comes nothing says the page is already there.
 		- Typing goes through the queue, with revisions and rebasing.
 		- Structural edits become optimistic.
 	- In the shell
