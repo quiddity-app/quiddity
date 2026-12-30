@@ -217,7 +217,7 @@ const aboutEntities = (key: string) =>
 /**
  * The UI's replica of the graph. Reads are answered locally and kept until the
  * next edit; edits apply locally, tell subscribers, and go to the shell as
- * updates a moment later, so nothing the user types waits on IPC.
+ * updates a moment later, so a character typed appears without waiting on IPC.
  *
  * A read made again after an edit gives back, for each part of the answer that
  * the edit didn't change, the object it gave before, however long ago

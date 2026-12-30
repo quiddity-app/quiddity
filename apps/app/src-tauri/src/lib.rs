@@ -2,7 +2,7 @@
 //! edits safe, and shares the graph with the user's other devices.
 //!
 //! The UI holds its own replica of the graph (the core compiled to WASM), so
-//! typing never waits on IPC. These commands carry the graph in as a snapshot
+//! a typed character never waits on IPC. These commands carry the graph in as a snapshot
 //! and the edits back as updates, both as raw bytes. The shell's replica is
 //! the one on the network.
 

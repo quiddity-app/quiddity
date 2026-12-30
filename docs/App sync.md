@@ -1,6 +1,6 @@
 - The desktop app shares its graph with the user's other devices. [[The shell]] holds a `Peer` from [[quiddity-node]], and puts it on the network when the app starts. [[Device list]]
 - There are two replicas on one device, and only one is on the network.
-	- [[The UI]] holds its own, in WASM, so typing never waits on IPC. The shell holds the other, which is the device as the network sees it.
+	- [[The UI]] holds its own, in WASM, so a typed character never waits on IPC. The shell holds the other, which is the device as the network sees it.
 	- The UI pushes its edits to the shell a few hundred milliseconds after typing stops. The shell imports them, saves, and sends them on to connected devices.
 - Changes from other devices reach the UI as they happen.
 	- The shell remembers what the UI is known to have: the snapshot it started from, what it has pushed and what it has been sent. Whatever the graph has beyond that is sent as one update, on a channel as raw bytes, whenever the graph changes. A graph compacted past what the UI has (a device that has just joined one) can't be sent as an update, so the UI is given it whole, as a snapshot.
