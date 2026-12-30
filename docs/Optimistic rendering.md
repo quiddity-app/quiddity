@@ -1,4 +1,4 @@
-- The plan for the app to keep one copy of the graph, the shell's, and to stop holding a second in WebAssembly in the page. None of it is built yet: today the page holds a replica, as [[The UI]] says. [[quiddity-wasm]] [[App sync]]
+- The plan for the app to keep one copy of the graph, the shell's, and to stop holding a second in WebAssembly in the page. Only the first step is built: the page still holds a replica, as [[The UI]] says. [[quiddity-wasm]] [[App sync]]
 - The rule
 	- **A character typed appears on screen without waiting on IPC.** Other parts of the screen may update later.
 	- It used to be that nothing typed waited on IPC at all, which only a replica in the page can give. The narrower rule lets the page ask the shell, and draw the answer when it comes.
@@ -13,12 +13,11 @@
 	- **An edit refused**, because the block has gone, keeps the text on screen and says so. It isn't dropped silently.
 	- **Enter, Tab and merging blocks** are the hard part. The new block has to take the next keystroke before the store has named it, so the page draws it at once under a name of its own, queues typing against that, and swaps in the real ID without remounting the editor.
 	- **Undo** moves to the shell, whose undo manager must then leave out what the shell writes for itself (the [[MCP server]], [[Contacts]], merging [[Duplicates]]). [[Undo]]
-	- **Closing** waits for the queue to empty, as it now waits for the last push.
+	- **Closing** waits for the queue to empty, as it now waits for the last push: for a few seconds and no more, since a page that has hung mustn't keep the app open.
 - Steps, each leaving the app working
 	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.
-		- Link and property completion cope with an answer that arrives after the next key.
-		- Searches and completion become asynchronous reads.
-		- The other reads follow, with the last answer kept on screen while the next is fetched.
+		- Done: searches and completion are answered with a promise, even while the replica has the answer at once, and await it, so nothing comes to lean on a synchronous answer. A list that is behind what is typed keeps its last rows, and nothing is chosen from it.
+		- The other reads follow, with the last answer kept on screen while the next is fetched. The search panel's offer to create a page must wait for the answer then, since until it comes nothing says the page is already there.
 		- Typing goes through the queue, with revisions and rebasing.
 		- Structural edits become optimistic.
 	- In the shell
@@ -26,7 +25,7 @@
 		- The shell holds a `View` over the graph it syncs, and answers the same questions and takes the same edits. Undo, and settling a block's links when it is left, go with them.
 	- Then the app's page stops loading a replica, in one change.
 - What still needs WebAssembly
-	- The published documentation site and the browser tests have no shell to ask. They would keep [[quiddity-wasm]] behind the same asynchronous interface, in a web worker, and the app would ship none of it.
+	- The published documentation site and the browser tests have no shell to ask. They keep [[quiddity-wasm]] behind the same asynchronous interface, in a web worker, and the app ships none of it: that is what giving up the replica means here.
 - [[Tauri]] on Android
 	- Its webview can't send a binary body to Rust, so the bytes go as JSON. Without a replica in the page, edits going up are small descriptions rather than [[Loro]] updates, so this mostly stops mattering. Files being added are the exception.
 	- Passing bytes to a web worker stays inside the webview and isn't affected. A worker has no `window`, which is where Tauri puts its IPC, so it couldn't call the shell itself; it could only encode something for the page to send.

@@ -36,6 +36,13 @@ the current entity in the middle, open secondaries on the right.
   (`lib/debounce.ts`), which waits for quiet but never past a maximum from the
   first call it hasn't answered. Don't write a bare `clearTimeout`/`setTimeout`
   debounce for something that must happen while typing goes on.
+- **Searches and completion are answered with a promise** (`Graph.answer`),
+  even by the replica, as a store across IPC would answer them: there is no
+  synchronous way round. A list behind what is typed keeps its rows, and a key
+  that would choose from it does nothing; completion has one search out at a
+  time. The memory backend's
+  `__quiddityRemote.holdAnswers` and `releaseAnswers` play the delay, for
+  `e2e/late-answers.spec.ts`.
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. The sidebar

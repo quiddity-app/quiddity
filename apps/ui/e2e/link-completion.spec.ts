@@ -1,4 +1,4 @@
-import { expect, test, editor, openEntity } from './fixtures';
+import { expect, test, editor, openEntity, searched } from './fixtures';
 
 const block = (page: import('@playwright/test').Page) =>
   page.locator('main article > ul').getByText('Local-first');
@@ -60,6 +60,7 @@ test('a new link offers pages with their properties; arrows put one in the link'
   // The properties are shown beside the title.
   await expect(options.first()).toContainText(/\w+: \w+/);
 
+  await searched(page);
   await page.keyboard.press('ArrowDown');
   await expect(options.first()).toHaveAttribute('aria-selected', 'true');
   expect(await editor(page).textContent()).toMatch(/ \[\[Loro\]\]$/);
@@ -84,6 +85,8 @@ test('Escape after Ctrl-Space puts back the qualifiers as well as the name', asy
     await page.keyboard.press('ArrowLeft');
   }
   await page.keyboard.press('Control+Space');
+  // The list comes after the key: until it is there, the arrows are the text's.
+  await expect(page.getByRole('option').first()).toBeVisible();
   await page.keyboard.press('ArrowDown');
   expect(await editor(page).textContent()).toMatch(/ \[\[Loro\]\]$/);
   await page.keyboard.press('Escape');
@@ -140,22 +143,6 @@ test("Enter in a link that wasn't being completed follows it", async ({
   await expect(
     page.getByRole('heading', { name: 'Loro', level: 1 }),
   ).toBeVisible();
-});
-
-test('a key pressed straight after typing chooses from what was typed, not from an earlier search', async ({
-  page,
-}) => {
-  await block(page).click();
-  await page.keyboard.press('End');
-  // No wait for the list: the search runs after the keystrokes are drawn, and
-  // the key that follows must not slip past it.
-  await page.keyboard.type(' [[Lor');
-  await page.keyboard.press('ArrowDown');
-  expect(await editor(page).textContent()).toMatch(/ \[\[Loro\]\]$/);
-  await expect(page.getByRole('option').first()).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
 });
 
 test('typing on past a list shows the answer for what is there now', async ({

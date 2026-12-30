@@ -265,7 +265,7 @@ export interface Target {
    * for a target of the same scope, never for another key's values. */
   scope: string;
   /** The entries for what was typed, best first. */
-  list(typed: string, request: Request): Entry[];
+  list(typed: string, request: Request): Promise<Entry[]>;
 }
 
 /** The entry for a page: `insert` is what is written for it. */
@@ -315,8 +315,26 @@ const choose = StateEffect.define<number | null>();
 const highlight = StateEffect.define<number>();
 const dismiss = StateEffect.define();
 const ask = StateEffect.define();
-/** What the search for `typed` found. */
-const found = StateEffect.define<{ typed: string; hits: Entry[] }>();
+/** What a search was for: an answer is only for the list that still says the
+ * same. */
+interface Query {
+  typed: string;
+  scope: string;
+  asked: boolean;
+}
+
+/** What a search found. */
+const found = StateEffect.define<Query & { hits: Entry[] }>();
+
+/** Whether `open` is still the list `query` was made from. */
+const answers = (open: Open, query: Query) =>
+  open.typed === query.typed &&
+  open.target.scope === query.scope &&
+  open.asked === query.asked;
+
+/** Whether `open` shows rows for something other than what is written now,
+ * which nothing may be chosen from. */
+const behind = (open: Open) => !open.fresh && open.hits.length > 0;
 
 /** What the caret is in, if it is anywhere that has a list. */
 type TargetAt = (state: EditorState, pos: number) => Target | null;
@@ -325,7 +343,7 @@ type TargetAt = (state: EditorState, pos: number) => Target | null;
 function withEffects(before: Open | null, tr: Transaction): Open | null {
   let open = before;
   for (const e of tr.effects) {
-    if (e.is(found) && open?.typed === e.value.typed) {
+    if (e.is(found) && open && answers(open, e.value)) {
       const first = open.target.mode === 'highlight' && e.value.hits.length > 0;
       open = {
         ...open,
@@ -487,8 +505,9 @@ function nextOpen(
 }
 
 export interface Completion {
-  /** Pages whose titles match, best first. */
-  search(query: string, limit: number): TitleHit[];
+  /** Pages whose titles match, best first, when the store that has them
+   * answers. */
+  search(query: string, limit: number): Promise<TitleHit[]>;
   /** Counts a page that was chosen. */
   pick(pick: Pick): void;
   /** Goes to the page a link reaches, making it if it goes nowhere. */
@@ -513,9 +532,12 @@ export interface Completion {
  * The search isn't part of the keystroke: the character is drawn first, and
  * the search runs after, once per frame at most and for what is typed by then,
  * so typing quickly searches for what it has reached rather than for each
- * step on the way. The list shows the last answer until the new one arrives.
- * A key that would choose from it searches first, so it never chooses from an
- * answer to something that has since been changed.
+ * step on the way. The answer may come later still. One search is out at a
+ * time, and the next is for what is typed when it comes back. The list shows
+ * the last answer until the new one arrives, and a key that would choose from
+ * it does nothing: it never chooses from an answer to something that has since
+ * been changed. A key pressed before there is any list is the editor's, as it
+ * would be with none. Either key starts the search, if it isn't out.
  */
 export function completion(options: Completion): Extension {
   // Ids are the document's, and there may be more than one editor.
@@ -523,10 +545,13 @@ export function completion(options: Completion): Extension {
   /** Pages for what is typed, without the half-written link that is already
    * in the graph (a link to a name nobody has made is an entity, `~name`) and
    * would offer itself. */
-  function pages(typed: string, insert: (link: string) => string): Entry[] {
+  async function pages(
+    typed: string,
+    insert: (link: string) => string,
+  ): Promise<Entry[]> {
     const query = typed.trim();
-    return options
-      .search(query, MAX_HITS)
+    const hits = await options.search(query, MAX_HITS);
+    return hits
       .filter(
         (hit) =>
           !(hit.entity.id.startsWith('~') && hit.entity.title.trim() === query),
@@ -558,18 +583,35 @@ export function completion(options: Completion): Extension {
     provide: (f) => showTooltip.from(f, (open) => tooltip(open)),
   });
 
-  /** Searches for what is typed, if that hasn't been done. */
-  function find(view: EditorView) {
+  /** The editors with a search out. */
+  const searching = new WeakSet<EditorView>();
+
+  /** Searches for what is typed, if that hasn't been done and no search is
+   * out, and puts the answer in the state when it comes. */
+  async function find(view: EditorView) {
     const open = view.state.field(field, false);
-    if (!open || open.fresh) {
+    if (!open || open.fresh || searching.has(view)) {
       return;
     }
-    view.dispatch({
-      effects: found.of({
-        typed: open.typed,
-        hits: open.target.list(open.typed, open.asked ? 'asked' : 'typing'),
-      }),
-    });
+    const query: Query = {
+      typed: open.typed,
+      scope: open.target.scope,
+      asked: open.asked,
+    };
+    searching.add(view);
+    let hits: Entry[] = [];
+    try {
+      hits = await open.target.list(
+        query.typed,
+        query.asked ? 'asked' : 'typing',
+      );
+    } catch (error) {
+      console.warn("Couldn't search for completions", error);
+    }
+    searching.delete(view);
+    // Shown or not, this is an update, after which the searcher asks again if
+    // what is typed has moved on.
+    view.dispatch({ effects: found.of({ ...query, hits }) });
   }
 
   function chosen(open: Open, index: number) {
@@ -631,7 +673,7 @@ export function completion(options: Completion): Extension {
           this.frame = 0;
           this.timer = setTimeout(() => {
             this.timer = undefined;
-            find(this.view);
+            void find(this.view);
           }, 0);
         });
       }
@@ -689,7 +731,7 @@ export function completion(options: Completion): Extension {
     } else {
       // The row shown is for text that has since changed: show the right
       // ones, and let the click be made again on those.
-      find(view);
+      void find(view);
     }
   }
 
@@ -723,11 +765,14 @@ export function completion(options: Completion): Extension {
   /** Moves through the entries; in a link, past either end is back to what was
    * typed. */
   const move = (delta: 1 | -1) => (view: EditorView) => {
-    // The entries are for what is written now, or the wrong one is chosen.
-    find(view);
+    // Don't wait for the frame: the list is wanted now.
+    void find(view);
     const open = current(view);
     if (!open || open.hits.length === 0) {
       return false;
+    }
+    if (behind(open)) {
+      return true;
     }
     if (open.target.mode === 'highlight') {
       const count = open.hits.length;
@@ -744,10 +789,13 @@ export function completion(options: Completion): Extension {
 
   /** Marks the first or last entry, where entries are only marked. */
   const jump = (end: 'first' | 'last') => (view: EditorView) => {
-    find(view);
+    void find(view);
     const open = current(view);
     if (open?.target.mode !== 'highlight' || open.hits.length === 0) {
       return false;
+    }
+    if (behind(open)) {
+      return true;
     }
     view.dispatch({
       effects: highlight.of(end === 'first' ? 0 : open.hits.length - 1),
@@ -780,8 +828,11 @@ export function completion(options: Completion): Extension {
         if (current(view)?.target.mode === 'highlight') {
           // With nothing offered the key isn't ours: Enter in a properties
           // block starts a line.
-          find(view);
+          void find(view);
           const open = current(view);
+          if (open && behind(open)) {
+            return true;
+          }
           const index = open?.selected ?? null;
           if (!open || index === null || open.hits.length === 0) {
             return false;

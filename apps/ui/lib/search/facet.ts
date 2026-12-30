@@ -45,7 +45,7 @@ export interface Facet {
     graph: Graph,
     limit: number,
     ranking: Picked,
-  ): Hit[] | Promise<Hit[]>;
+  ): Promise<Hit[]>;
 }
 
 /** Searches only for queries that pass `applies`, which may also rewrite them
@@ -56,7 +56,7 @@ export function when(
 ): Facet {
   return {
     ...facet,
-    search: (q, g, limit, ranking) => {
+    search: async (q, g, limit, ranking) => {
       const rest = applies(q)?.trim();
       return rest ? facet.search(rest, g, limit, ranking) : [];
     },
