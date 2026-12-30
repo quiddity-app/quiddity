@@ -51,6 +51,7 @@ use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
 use crate::Peer;
+use crate::offload::offload;
 
 /// How many pages a search or listing returns, if it isn't told.
 const DEFAULT_LIMIT: usize = 20;
@@ -294,6 +295,15 @@ impl Mcp {
         self.peer.graph()
     }
 
+    /// Runs a tool on Rayon's pool: each reads the whole graph to index it.
+    async fn on_rayon<T: Send + 'static>(
+        &self,
+        tool: impl FnOnce(&Self) -> T + Send + 'static,
+    ) -> T {
+        let this = self.clone();
+        offload(move || tool(&this)).await
+    }
+
     /// The graph and an index of it, as they are now.
     fn read(&self) -> Result<(&Graph, Index), Failure> {
         let graph = self.graph();
@@ -406,53 +416,56 @@ impl Mcp {
                        with the matching blocks. Pages named for it come first.",
         annotations(read_only_hint = true)
     )]
-    fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.read()?;
-        let needle = fold(&args.query);
-        if needle.trim().is_empty() {
-            return Err("say what to search for".to_owned());
-        }
-        // Pages in the order they are first found, and what matched in each.
-        let mut hits: Vec<(BlockId, bool, Vec<String>, usize)> = Vec::new();
-        let mut at: HashMap<BlockId, usize> = HashMap::new();
-        for block in graph.scan().map_err(failure)? {
-            let Some(entity) = index.entity_of(block.id).map(|e| index.canonical(e)) else {
-                continue;
-            };
-            let matched = fold(&block.text).contains(&needle);
-            let slot = *at.entry(entity).or_insert_with(|| {
-                hits.push((entity, false, Vec::new(), 0));
-                hits.len() - 1
-            });
-            let hit = &mut hits[slot];
-            if block.parent.is_none() {
-                // The root block is the name (and anything under its first line).
-                hit.1 |= matched;
-            } else if matched {
-                hit.3 += 1;
-                if hit.2.len() < SNIPPETS {
-                    hit.2.push(snippet(&block.text));
+    async fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.read()?;
+            let needle = fold(&args.query);
+            if needle.trim().is_empty() {
+                return Err("say what to search for".to_owned());
+            }
+            // Pages in the order they are first found, and what matched in each.
+            let mut hits: Vec<(BlockId, bool, Vec<String>, usize)> = Vec::new();
+            let mut at: HashMap<BlockId, usize> = HashMap::new();
+            for block in graph.scan().map_err(failure)? {
+                let Some(entity) = index.entity_of(block.id).map(|e| index.canonical(e)) else {
+                    continue;
+                };
+                let matched = fold(&block.text).contains(&needle);
+                let slot = *at.entry(entity).or_insert_with(|| {
+                    hits.push((entity, false, Vec::new(), 0));
+                    hits.len() - 1
+                });
+                let hit = &mut hits[slot];
+                if block.parent.is_none() {
+                    // The root block is the name (and anything under its first line).
+                    hit.1 |= matched;
+                } else if matched {
+                    hit.3 += 1;
+                    if hit.2.len() < SNIPPETS {
+                        hit.2.push(snippet(&block.text));
+                    }
                 }
             }
-        }
-        hits.retain(|h| h.1 || h.3 > 0);
-        // Stable, so pages stay in document order within each group.
-        hits.sort_by_key(|h| !h.1);
-        let total = hits.len();
-        let mut out = format!("{total} pages match {:?}\n", args.query);
-        for (entity, _, snippets, count) in hits.into_iter().take(limit(args.limit)) {
-            let Some(info) = index.entity(entity) else {
-                continue;
-            };
-            let _ = writeln!(out, "\n## {}", info.name);
-            for s in &snippets {
-                let _ = writeln!(out, "- {s}");
+            hits.retain(|h| h.1 || h.3 > 0);
+            // Stable, so pages stay in document order within each group.
+            hits.sort_by_key(|h| !h.1);
+            let total = hits.len();
+            let mut out = format!("{total} pages match {:?}\n", args.query);
+            for (entity, _, snippets, count) in hits.into_iter().take(limit(args.limit)) {
+                let Some(info) = index.entity(entity) else {
+                    continue;
+                };
+                let _ = writeln!(out, "\n## {}", info.name);
+                for s in &snippets {
+                    let _ = writeln!(out, "- {s}");
+                }
+                if count > snippets.len() {
+                    let _ = writeln!(out, "(and {} more blocks)", count - snippets.len());
+                }
             }
-            if count > snippets.len() {
-                let _ = writeln!(out, "(and {} more blocks)", count - snippets.len());
-            }
-        }
-        Ok(out)
+            Ok(out)
+        })
+        .await
     }
 
     #[tool(
@@ -460,51 +473,67 @@ impl Mcp {
                        pages that link to it.",
         annotations(read_only_hint = true)
     )]
-    fn get_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.read()?;
-        show(graph, &index, page(&index, &args.name)?)
+    async fn get_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.read()?;
+            show(graph, &index, page(&index, &args.name)?)
+        })
+        .await
     }
 
     #[tool(
         description = "Read a day's journal, as get_page does a page. Today (UTC) if no day is given.",
         annotations(read_only_hint = true)
     )]
-    fn get_journal(&self, Parameters(args): Parameters<JournalArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.read()?;
-        let date = day(args.date.as_deref())?;
-        match index.journal(date) {
-            Some(entity) => show(graph, &index, entity),
-            None => Ok(format!("There is no journal for {date} yet.")),
-        }
+    async fn get_journal(
+        &self,
+        Parameters(args): Parameters<JournalArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.read()?;
+            let date = day(args.date.as_deref())?;
+            match index.journal(date) {
+                Some(entity) => show(graph, &index, entity),
+                None => Ok(format!("There is no journal for {date} yet.")),
+            }
+        })
+        .await
     }
 
     #[tool(
         description = "List the pages that a query finds, by name.",
         annotations(read_only_hint = true)
     )]
-    fn query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, Failure> {
-        let (_, index) = self.read()?;
-        let query = parse_query(&args.query).map_err(|e| format!("can't read the query: {e}"))?;
-        let found = index.query(&query);
-        let shown: Vec<_> = found.iter().copied().take(limit(args.limit)).collect();
-        Ok(names(&index, &shown, found.len(), "pages found"))
+    async fn query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (_, index) = this.read()?;
+            let query =
+                parse_query(&args.query).map_err(|e| format!("can't read the query: {e}"))?;
+            let found = index.query(&query);
+            let shown: Vec<_> = found.iter().copied().take(limit(args.limit)).collect();
+            Ok(names(&index, &shown, found.len(), "pages found"))
+        })
+        .await
     }
 
     #[tool(
         description = "List the pages, in natural order by name (so 9 comes before 10), a page of them at a time.",
         annotations(read_only_hint = true)
     )]
-    fn list_pages(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, Failure> {
-        let (_, index) = self.read()?;
-        let mut all: Vec<_> = index.entities().map(|e| (e.name.clone(), e.id)).collect();
-        all.sort_by(|(a, x), (b, y)| natural_cmp(a, b).then_with(|| x.cmp(y)));
-        let shown: Vec<_> = all
-            .iter()
-            .skip(args.offset.unwrap_or(0))
-            .take(limit(args.limit))
-            .map(|&(_, id)| id)
-            .collect();
-        Ok(names(&index, &shown, all.len(), "pages"))
+    async fn list_pages(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (_, index) = this.read()?;
+            let mut all: Vec<_> = index.entities().map(|e| (e.name.clone(), e.id)).collect();
+            all.sort_by(|(a, x), (b, y)| natural_cmp(a, b).then_with(|| x.cmp(y)));
+            let shown: Vec<_> = all
+                .iter()
+                .skip(args.offset.unwrap_or(0))
+                .take(limit(args.limit))
+                .map(|&(_, id)| id)
+                .collect();
+            Ok(names(&index, &shown, all.len(), "pages"))
+        })
+        .await
     }
 }
 
@@ -517,37 +546,43 @@ impl Mcp {
                        if no day is given.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    fn append_to_journal(
+    async fn append_to_journal(
         &self,
         Parameters(args): Parameters<AppendJournalArgs>,
     ) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let text = block_text(&args.text)?;
-        let date = day(args.date.as_deref())?;
-        let journal = ensure_journal(graph, &index, date).map_err(failure)?;
-        graph
-            .create_block(Some(journal), None, text)
-            .map_err(failure)?;
-        self.wrote();
-        Ok(format!("Added to the journal for {date}."))
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let text = block_text(&args.text)?;
+            let date = day(args.date.as_deref())?;
+            let journal = ensure_journal(graph, &index, date).map_err(failure)?;
+            graph
+                .create_block(Some(journal), None, text)
+                .map_err(failure)?;
+            this.wrote();
+            Ok(format!("Added to the journal for {date}."))
+        })
+        .await
     }
 
     #[tool(
         description = "Add a block at the end of an existing page.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    fn append_to_page(
+    async fn append_to_page(
         &self,
         Parameters(args): Parameters<AppendPageArgs>,
     ) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let text = block_text(&args.text)?;
-        let entity = page(&index, &args.page)?;
-        graph
-            .create_block(Some(entity), None, text)
-            .map_err(failure)?;
-        self.wrote();
-        Ok(format!("Added to {}.", args.page.trim()))
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let text = block_text(&args.text)?;
+            let entity = page(&index, &args.page)?;
+            graph
+                .create_block(Some(entity), None, text)
+                .map_err(failure)?;
+            this.wrote();
+            Ok(format!("Added to {}.", args.page.trim()))
+        })
+        .await
     }
 
     #[tool(
@@ -555,22 +590,28 @@ impl Mcp {
                        name, so nothing is overwritten.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    fn create_page(&self, Parameters(args): Parameters<CreatePageArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let name = args.name.trim();
-        if name.is_empty() || name.contains('\n') {
-            return Err("a page's name is one line, and not empty".to_owned());
-        }
-        if !index.named(name).is_empty() {
-            return Err(format!(
-                "{name:?} is already the name of a page: use append_to_page to add to it"
-            ));
-        }
-        let mut outline = parse_outline(args.outline.as_deref().unwrap_or(""), Indent::Auto);
-        outline.title = Some(name.to_owned());
-        import_outline(graph, &outline, name).map_err(failure)?;
-        self.wrote();
-        Ok(format!("Made the page {name}."))
+    async fn create_page(
+        &self,
+        Parameters(args): Parameters<CreatePageArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let name = args.name.trim();
+            if name.is_empty() || name.contains('\n') {
+                return Err("a page's name is one line, and not empty".to_owned());
+            }
+            if !index.named(name).is_empty() {
+                return Err(format!(
+                    "{name:?} is already the name of a page: use append_to_page to add to it"
+                ));
+            }
+            let mut outline = parse_outline(args.outline.as_deref().unwrap_or(""), Indent::Auto);
+            outline.title = Some(name.to_owned());
+            import_outline(graph, &outline, name).map_err(failure)?;
+            this.wrote();
+            Ok(format!("Made the page {name}."))
+        })
+        .await
     }
 }
 
@@ -583,22 +624,25 @@ impl Mcp {
                        get_page's outline.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    fn add_property(
+    async fn add_property(
         &self,
         Parameters(args): Parameters<AddPropertyArgs>,
     ) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.page)?;
-        let added = graph
-            .add_entry(entity, &args.entry)
-            .map_err(entry_failure)?;
-        self.wrote();
-        let (entry, page) = (args.entry.trim(), args.page.trim());
-        Ok(if added {
-            format!("Added {entry:?} to the properties of {page}.")
-        } else {
-            format!("{entry:?} is already in the properties of {page}.")
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let entity = page(&index, &args.page)?;
+            let added = graph
+                .add_entry(entity, &args.entry)
+                .map_err(entry_failure)?;
+            this.wrote();
+            let (entry, page) = (args.entry.trim(), args.page.trim());
+            Ok(if added {
+                format!("Added {entry:?} to the properties of {page}.")
+            } else {
+                format!("{entry:?} is already in the properties of {page}.")
+            })
         })
+        .await
     }
 
     #[tool(
@@ -606,43 +650,49 @@ impl Mcp {
                        changed with rename_page.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn edit_property(
+    async fn edit_property(
         &self,
         Parameters(args): Parameters<EditPropertyArgs>,
     ) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.page)?;
-        graph
-            .replace_entry(entity, &args.entry, &args.new_entry)
-            .map_err(entry_failure)?;
-        self.wrote();
-        Ok(format!(
-            "Changed {:?} to {:?} on {}.",
-            args.entry.trim(),
-            args.new_entry.trim(),
-            args.page.trim()
-        ))
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let entity = page(&index, &args.page)?;
+            graph
+                .replace_entry(entity, &args.entry, &args.new_entry)
+                .map_err(entry_failure)?;
+            this.wrote();
+            Ok(format!(
+                "Changed {:?} to {:?} on {}.",
+                args.entry.trim(),
+                args.new_entry.trim(),
+                args.page.trim()
+            ))
+        })
+        .await
     }
 
     #[tool(
         description = "Remove an entry from a page's properties.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn remove_property(
+    async fn remove_property(
         &self,
         Parameters(args): Parameters<RemovePropertyArgs>,
     ) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.page)?;
-        graph
-            .remove_entry(entity, &args.entry)
-            .map_err(entry_failure)?;
-        self.wrote();
-        Ok(format!(
-            "Removed {:?} from {}.",
-            args.entry.trim(),
-            args.page.trim()
-        ))
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let entity = page(&index, &args.page)?;
+            graph
+                .remove_entry(entity, &args.entry)
+                .map_err(entry_failure)?;
+            this.wrote();
+            Ok(format!(
+                "Removed {:?} from {}.",
+                args.entry.trim(),
+                args.page.trim()
+            ))
+        })
+        .await
     }
 
     #[tool(
@@ -650,30 +700,36 @@ impl Mcp {
                        so links to it still work. A day's journal can't be renamed.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn rename_page(&self, Parameters(args): Parameters<RenamePageArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.page)?;
-        let name = args.new_name.trim();
-        if name.is_empty() || name.contains('\n') {
-            return Err("a page's name is one line, and not empty".to_owned());
-        }
-        if index
-            .named(name)
-            .into_iter()
-            .any(|id| index.canonical(id) != entity)
-        {
-            return Err(format!("{name:?} is already the name of another page"));
-        }
-        if index.entity(entity).is_some_and(|e| e.identity().is_some()) {
-            return Err("a journal is known by its date, so it can't be renamed".to_owned());
-        }
-        let changed = graph.rename_entity(entity, name).map_err(failure)?;
-        self.wrote();
-        Ok(if changed {
-            format!("Renamed {} to {name}.", args.page.trim())
-        } else {
-            format!("{name} is already its name.")
+    async fn rename_page(
+        &self,
+        Parameters(args): Parameters<RenamePageArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let entity = page(&index, &args.page)?;
+            let name = args.new_name.trim();
+            if name.is_empty() || name.contains('\n') {
+                return Err("a page's name is one line, and not empty".to_owned());
+            }
+            if index
+                .named(name)
+                .into_iter()
+                .any(|id| index.canonical(id) != entity)
+            {
+                return Err(format!("{name:?} is already the name of another page"));
+            }
+            if index.entity(entity).is_some_and(|e| e.identity().is_some()) {
+                return Err("a journal is known by its date, so it can't be renamed".to_owned());
+            }
+            let changed = graph.rename_entity(entity, name).map_err(failure)?;
+            this.wrote();
+            Ok(if changed {
+                format!("Renamed {} to {name}.", args.page.trim())
+            } else {
+                format!("{name} is already its name.")
+            })
         })
+        .await
     }
 }
 
@@ -696,14 +752,20 @@ impl Mcp {
                        edit_block, append_to_block and delete_block take.",
         annotations(read_only_hint = true)
     )]
-    fn list_blocks(&self, Parameters(args): Parameters<BlocksArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.read()?;
-        let entity = page(&index, &args.page)?;
-        let mut out = String::new();
-        for block in graph.children(entity) {
-            list(graph, block, 0, &mut out)?;
-        }
-        Ok(out)
+    async fn list_blocks(
+        &self,
+        Parameters(args): Parameters<BlocksArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.read()?;
+            let entity = page(&index, &args.page)?;
+            let mut out = String::new();
+            for block in graph.children(entity) {
+                list(graph, block, 0, &mut out)?;
+            }
+            Ok(out)
+        })
+        .await
     }
 
     #[tool(
@@ -711,43 +773,58 @@ impl Mcp {
                        children and ID.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn edit_block(&self, Parameters(args): Parameters<EditBlockArgs>) -> Result<String, Failure> {
-        let (graph, _) = self.write()?;
-        let block = inner_block(graph, &args.id)?;
-        let text = block_text(&args.text)?;
-        graph.set_text(block, text).map_err(failure)?;
-        self.wrote();
-        Ok(format!("Changed block {}.", args.id.trim()))
+    async fn edit_block(
+        &self,
+        Parameters(args): Parameters<EditBlockArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, _) = this.write()?;
+            let block = inner_block(graph, &args.id)?;
+            let text = block_text(&args.text)?;
+            graph.set_text(block, text).map_err(failure)?;
+            this.wrote();
+            Ok(format!("Changed block {}.", args.id.trim()))
+        })
+        .await
     }
 
     #[tool(
         description = "Editable only. Add a block as the last child of another block.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    fn append_to_block(
+    async fn append_to_block(
         &self,
         Parameters(args): Parameters<AppendToBlockArgs>,
     ) -> Result<String, Failure> {
-        let (graph, _) = self.write()?;
-        let parent = inner_block(graph, &args.id)?;
-        let text = block_text(&args.text)?;
-        graph
-            .create_block(Some(parent), None, text)
-            .map_err(failure)?;
-        self.wrote();
-        Ok(format!("Added under block {}.", args.id.trim()))
+        self.on_rayon(move |this| {
+            let (graph, _) = this.write()?;
+            let parent = inner_block(graph, &args.id)?;
+            let text = block_text(&args.text)?;
+            graph
+                .create_block(Some(parent), None, text)
+                .map_err(failure)?;
+            this.wrote();
+            Ok(format!("Added under block {}.", args.id.trim()))
+        })
+        .await
     }
 
     #[tool(
         description = "Editable only. Delete a block and everything under it.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn delete_block(&self, Parameters(args): Parameters<BlockArgs>) -> Result<String, Failure> {
-        let (graph, _) = self.write()?;
-        let block = inner_block(graph, &args.id)?;
-        graph.delete_block(block).map_err(failure)?;
-        self.wrote();
-        Ok(format!("Deleted block {}.", args.id.trim()))
+    async fn delete_block(
+        &self,
+        Parameters(args): Parameters<BlockArgs>,
+    ) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, _) = this.write()?;
+            let block = inner_block(graph, &args.id)?;
+            graph.delete_block(block).map_err(failure)?;
+            this.wrote();
+            Ok(format!("Deleted block {}.", args.id.trim()))
+        })
+        .await
     }
 
     #[tool(
@@ -756,14 +833,17 @@ impl Mcp {
                        are and point at nothing.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
-    fn delete_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
-        let (graph, index) = self.write()?;
-        let entity = page(&index, &args.name)?;
-        graph
-            .trash(&index, &BTreeSet::from([entity]), Some(Timestamp::now()))
-            .map_err(failure)?;
-        self.wrote();
-        Ok(format!("Put the page {} in the trash.", args.name.trim()))
+    async fn delete_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
+        self.on_rayon(move |this| {
+            let (graph, index) = this.write()?;
+            let entity = page(&index, &args.name)?;
+            graph
+                .trash(&index, &BTreeSet::from([entity]), Some(Timestamp::now()))
+                .map_err(failure)?;
+            this.wrote();
+            Ok(format!("Put the page {} in the trash.", args.name.trim()))
+        })
+        .await
     }
 }
 
@@ -860,13 +940,16 @@ impl ServerHandler for Mcp {
             .inspect_err(|e| warn!(%tool, "couldn't read what a tool call changed: {e}"))
             .ok();
         drop(turn);
-        (watch.told)(Call {
+        let call = Call {
             client,
             tool,
             arguments,
             error: refusal(&answer),
             changes,
-        });
+        };
+        // What is told may well index the graph, to name what changed.
+        let told = Arc::clone(&watch.told);
+        offload(move || told(call)).await;
         answer
     }
 }

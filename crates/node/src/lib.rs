@@ -27,6 +27,7 @@ mod link_new;
 pub mod logseq;
 pub mod mcp;
 mod offers;
+pub mod offload;
 pub mod picks;
 pub mod places;
 mod recorder;
