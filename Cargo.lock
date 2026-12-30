@@ -5237,6 +5237,7 @@ dependencies = [
  "quiddity-identity",
  "quiddity-sync",
  "range-collections",
+ "rayon",
  "rmcp",
  "rusqlite",
  "serde",
