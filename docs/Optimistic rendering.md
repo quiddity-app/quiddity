@@ -17,11 +17,13 @@
 - Steps, each leaving the app working
 	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.
 		- Done: searches and completion are answered with a promise, even while the replica has the answer at once, and await it, so nothing comes to lean on a synchronous answer. A list that is behind what is typed keeps its last rows, and nothing is chosen from it.
+			- A key pressed before a completion list appears is the text's: ArrowDown moves the caret, and Enter in a properties block starts a line. Holding the key until the answer is the alternative, to look at again once a round trip over IPC has been measured, particularly on Android, where the window will be longest.
 		- Done for the reads that already lag an edit, the sidebar and the references under a page: `useDeferredRead` shows the last answer about the same thing while the next is fetched.
 		- Done for most screens with no editor in them: all entities, graph counts, virtual entities, the trash, the audit log, an entity's history, missing files and both graphs. Each draws nothing about what is there until it is told, so that it never claims there is nothing.
 		- The outline waits for the next two steps. A block just made by Enter isn't in the last answer, so it can't take the next keystroke until the page draws it for itself. Titles, links, journals, devices and the question before a deletion still read at once too, and follow with it.
 		- The search panel's offer to create a page must wait for the answer, since until it comes nothing says the page is already there.
-		- Typing goes through the queue, with revisions and rebasing.
+		- Done for typing: the store takes it asynchronously, the replica included, and until it has, the page keeps the block's text as the store last had it and what was typed since (`lib/unconfirmed.ts`), and moves that over whatever the store says next. Anything else that edits waits its turn behind it.
+		- Still to come in the queue: revisions, which only mean something once the store is across IPC, and keeping the text on screen when its block has been deleted elsewhere.
 		- Structural edits become optimistic.
 	- In the shell
 		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke.

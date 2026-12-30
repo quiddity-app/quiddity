@@ -43,6 +43,11 @@ the current entity in the middle, open secondaries on the right.
   time. The memory backend's
   `__quiddityRemote.holdAnswers` and `releaseAnswers` play the delay, for
   `e2e/late-answers.spec.ts`.
+- **Typing is ahead of the store.** `Graph.spliceText` holds what the store
+  hasn't taken yet (`lib/unconfirmed.ts`), which is always for a moment, even
+  with the replica, and `blockText` includes it. An
+  edit that isn't typing goes through `this.store`, not `this.replica`, so
+  that it follows what was typed.
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. The sidebar,
