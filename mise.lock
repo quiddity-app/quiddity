@@ -75,9 +75,9 @@ backend = "cargo:gungraun-runner"
 specifiers = ["0.20.2"]
 
 [[tools."cargo:wasm-bindgen-cli"]]
-version = "0.2.131"
+version = "0.2.132"
 backend = "cargo:wasm-bindgen-cli"
-specifiers = ["0.2.131"]
+specifiers = ["0.2.132"]
 
 [[tools.jj]]
 version = "0.48.0"
