@@ -22,8 +22,8 @@ use quiddity_node::keyring::Keyring;
 use quiddity_node::picks::{Choice, Picks};
 use quiddity_node::store::Store;
 use quiddity_node::{Allowed, Peer, SyncState};
+use quiddity_offload::offload;
 
-use crate::offload::offload;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;

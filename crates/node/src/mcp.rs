@@ -29,6 +29,7 @@ use jiff::civil::Date;
 use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
 use quiddity_core::syntax::{fold, natural_cmp, parse_query};
 use quiddity_core::{BlockId, ChangedBlock, EntryError, Graph, Index, Version, ensure_journal};
+use quiddity_offload::offload;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -51,7 +52,6 @@ use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
 use crate::Peer;
-use crate::offload::offload;
 
 /// How many pages a search or listing returns, if it isn't told.
 const DEFAULT_LIMIT: usize = 20;

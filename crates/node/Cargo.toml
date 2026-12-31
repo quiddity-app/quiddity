@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 parking_lot = { workspace = true }
+quiddity-offload.workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 clap-verbosity-flag = { version = "3", default-features = false, features = ["tracing"] }
@@ -24,7 +25,6 @@ jiff.workspace = true
 quiddity-core.workspace = true
 quiddity-identity.workspace = true
 quiddity-sync = { path = "../sync" }
-rayon.workspace = true
 # MCP over stdio, and over streamable HTTP. No default features: they bring chrono, which nothing here uses.
 rmcp = { version = "3", default-features = false, features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 # Hosts the streamable HTTP service: rmcp provides a tower service, not a server.

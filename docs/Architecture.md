@@ -10,6 +10,7 @@
 - The crates
 	- [[quiddity-syntax]]: block text, parsed and formatted.
 	- [[quiddity-identity]]: device keys and the other identifiers, and how they are written down.
+	- [[quiddity-offload]]: hands CPU-bound work to [[Rayon]] from async code.
 	- [[quiddity-core]]: the graph on Loro, the index, schemas, journals, merging duplicates and the text format.
 	- [[quiddity-sync]]: the sync protocol, independent of transport.
 	- [[quiddity-node]]: sync over [[iroh]], the on-disk store and the command line.

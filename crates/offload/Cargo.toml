@@ -1,0 +1,22 @@
+[package]
+name = "quiddity-offload"
+description = "CPU-bound work, done on Rayon's pool from async code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# For the tests of a crate that pauses Tokio's clock: see `offload`.
+paused-clock = []
+
+[dependencies]
+rayon.workspace = true
+tokio = { version = "1", features = ["sync", "rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "test-util", "time"] }
+
+[lints]
+workspace = true
