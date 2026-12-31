@@ -39,6 +39,7 @@ tracing-subscriber.workspace = true
 rusqlite = { version = "0.44.0", features = ["bundled", "blob"] }
 
 [dev-dependencies]
+rayon.workspace = true
 # For the tests that pause Tokio's clock.
 quiddity-offload = { workspace = true, features = ["paused-clock"] }
 serde_json = "=1.0.158"
