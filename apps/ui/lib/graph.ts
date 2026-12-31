@@ -9,6 +9,7 @@ import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
 import { guessMerge, mergeOutline, type Merge } from './outline-merge';
+import { moveOutline, type Level } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
 import { withTimeout } from './timeout';
@@ -227,6 +228,7 @@ type Queued =
   | { kind: 'typing'; id: string; typing: Unconfirmed }
   | ({ kind: 'split' } & Split)
   | ({ kind: 'merge' } & Merge)
+  | { kind: Level; id: string }
   /** Anything else that had to wait for one of those: it may name a new block,
    * or be about the text either side of a cut or a join. */
   | { kind: 'then'; run: () => void };
@@ -780,32 +782,48 @@ export class Graph {
     return ids.map((id) => this.resolve(id));
   }
 
-  /** An entity with the splits and merges the store hasn't made yet drawn in
-   * it, each block with what has been typed in it since, so that one left
-   * before the store has it still shows it. */
+  /** An entity with the changes to its outline that the store hasn't made yet
+   * drawn in it, each block cut or joined with what has been typed in it
+   * since, so that one left before the store has it still shows it. */
   private asQueued(entity: Entity): Entity {
     let blocks = entity.blocks;
+    for (const step of this.queue) {
+      blocks = this.drawStep(blocks, step);
+    }
+    return blocks === entity.blocks ? entity : { ...entity, blocks };
+  }
+
+  private drawStep(blocks: Block[], step: Queued): Block[] {
     const is = (id: string) => {
       const wanted = this.resolve(id);
       return (block: Block) => this.resolve(block.id) === wanted;
     };
     // A block that a later step merges away has no text, and is about to go.
     const now = (id: string) => this.queuedText(id) ?? '';
-    for (const step of this.queue) {
-      if (step.kind === 'split') {
-        blocks = splitOutline(
+    switch (step.kind) {
+      case 'split': {
+        return splitOutline(
           blocks,
           { ...step, head: now(step.id), tail: now(step.name) },
           is(step.id),
         );
-      } else if (step.kind === 'merge') {
-        blocks = mergeOutline(blocks, step, now(step.into), {
+      }
+      case 'merge': {
+        return mergeOutline(blocks, step, now(step.into), {
           gone: is(step.id),
           into: is(step.into),
         });
       }
+      case 'indent':
+      case 'outdent': {
+        const moved = moveOutline(blocks, step.kind, is(step.id));
+        return typeof moved === 'string' ? blocks : moved;
+      }
+      case 'typing':
+      case 'then': {
+        return blocks;
+      }
     }
-    return blocks === entity.blocks ? entity : { ...entity, blocks };
   }
 
   /** Takes changes made on another device, which the shell passes on.
@@ -959,6 +977,12 @@ export class Graph {
 
   private take(step: Queued) {
     switch (step.kind) {
+      case 'indent':
+      case 'outdent': {
+        this.replica[step.kind](this.resolve(step.id));
+        this.edited(undefined);
+        break;
+      }
       case 'then': {
         step.run();
         break;
@@ -1000,7 +1024,7 @@ export class Graph {
   /** Whether a change to the outline is queued. */
   private get restructuring() {
     return this.queue.some(
-      (step) => step.kind === 'split' || step.kind === 'merge',
+      (step) => step.kind !== 'typing' && step.kind !== 'then',
     );
   }
 
@@ -1166,12 +1190,26 @@ export class Graph {
     return name;
   }
 
-  indent(id: string) {
-    return this.edited(this.store.indent(this.resolve(id)));
-  }
-
-  outdent(id: string) {
-    return this.edited(this.store.outdent(this.resolve(id)));
+  /** Indents or outdents a block of `entity`, and says whether it moves. The
+   * page draws it moved until the store has moved it. */
+  move(level: Level, id: string, entity: EntityId): boolean {
+    const block = this.resolve(id);
+    const guess = moveOutline(
+      this.entity(entity).blocks,
+      level,
+      (other) => this.resolve(other.id) === block,
+    );
+    if (guess === 'nothing') {
+      return false;
+    }
+    if (guess === 'unsure') {
+      return this.edited(this.store[level](block));
+    }
+    this.queue.push({ kind: level, id });
+    this.touched = true;
+    this.notify();
+    void this.confirmLater();
+    return true;
   }
 
   /** Deletes an entity's first block if it is empty: the offer of a properties
