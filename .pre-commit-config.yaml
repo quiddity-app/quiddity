@@ -64,7 +64,7 @@ repos:
     - --no-progress
     - --fix=all
 - repo: https://github.com/renovatebot/pre-commit-hooks
-  rev: 283d78c470440fd8a49455f53fcd77bfc0c40656 # frozen: 45.60.4
+  rev: 937fe664fa1156feb39da89549cedafc742134b8 # frozen: 45.60.6
   hooks:
   - id: renovate-config-validator
     args:
