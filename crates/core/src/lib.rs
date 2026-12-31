@@ -55,6 +55,10 @@ pub use audit::{Audit, CommitAudit, EntityAudit, EntityHistory, Event, NodeAudit
 pub use check::{Flag, PropertyAt};
 pub use consistency::{Finding, check_consistency};
 pub use content::{Chunk, ChunkBlock, Content, Digest};
+
+/// The fewest items a thread is given of a loop run in parallel, so that a
+/// small graph isn't slowed by being shared out.
+const SPLIT: usize = 64;
 pub use contents::{BlockChange, BlockThen, ChangedBlock, Place};
 pub use day::{Day, NotADay};
 pub use devices::{AvailabilityTier, Device};

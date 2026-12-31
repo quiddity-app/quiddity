@@ -322,6 +322,11 @@ struct Inner {
     /// writes it back, so two merges at once could write back what the other
     /// had just moved. See [`Peer::tidy`].
     merging: Mutex<Merged>,
+    /// Lets one [`Peer::tidy`] onto Rayon's pool at a time. Indexing the graph
+    /// waits for other threads of the pool while `merging` is held, and a
+    /// waiting thread runs whatever is queued: a second tidy run there would
+    /// wait for `merging` on the thread that holds it, for ever.
+    tidying: Arc<tokio::sync::Mutex<()>>,
     /// The files the graph names: see [`Peer::named_files`].
     files: Mutex<NamedFiles>,
     allowed: Allowed,
@@ -524,6 +529,7 @@ impl Peer {
                 recorder: Recorder::new(),
                 tidier: Tidier::new(),
                 merging: Mutex::new(Merged::default()),
+                tidying: Arc::default(),
                 files: Mutex::new(NamedFiles::default()),
                 allowed,
                 trusted: Mutex::new(HashSet::new()),
@@ -1941,8 +1947,15 @@ impl Peer {
     /// Merges duplicates, records history and folds what is old: see
     /// `tidy_blocking`.
     pub async fn tidy(&self) -> Result<bool, quiddity_core::Error> {
+        // Waited for here, not on the pool, and given to the job, so that it
+        // is held until the work ends even if this future is dropped.
+        let turn = Arc::clone(&self.inner.tidying).lock_owned().await;
         let peer = self.clone();
-        offload(move || peer.tidy_blocking()).await
+        offload(move || {
+            let _turn = turn;
+            peer.tidy_blocking()
+        })
+        .await
     }
 
     /// Cuts and records this device's commits: see `record_history_blocking`.
@@ -4065,6 +4078,43 @@ mod tests {
         peer.graph().commit();
         peer.tidy_blocking().unwrap();
         assert!(peer.graph().text(first).unwrap().contains("more:: yes"));
+    }
+
+    /// A tidy that waited for `merging` on a pool thread could be one that the
+    /// thread holding it had picked up while indexing, which would never end.
+    #[tokio::test]
+    #[expect(
+        clippy::await_holding_lock,
+        reason = "held to stall a tidy, and nothing awaited here takes it"
+    )]
+    async fn only_one_tidy_at_a_time_takes_a_pool_thread() {
+        // One tidy is left holding a thread, so seeing that the others left
+        // one free takes two. The pool can only be sized before its first use.
+        drop(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build_global(),
+        );
+        if rayon::current_num_threads() < 2 {
+            return;
+        }
+        let peer = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "me");
+        let held = peer.inner.merging.lock();
+        let tidies: Vec<_> = (0..rayon::current_num_threads())
+            .map(|_| {
+                let peer = peer.clone();
+                tokio::spawn(async move { peer.tidy().await })
+            })
+            .collect();
+        tokio::task::yield_now().await;
+
+        // Queued behind the tidies, so it runs only if they left a thread.
+        let ran = tokio::time::timeout(Duration::from_secs(10), offload(|| ())).await;
+        drop(held);
+        for tidy in tidies {
+            tidy.await.unwrap().unwrap();
+        }
+        ran.expect("tidies waiting for one another filled the pool");
     }
 
     /// How many times `peer` has read the whole graph to tidy it.

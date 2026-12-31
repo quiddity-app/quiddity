@@ -7,6 +7,7 @@ use quiddity_syntax::{
     Block, Link, MetaProperty, Property, PropertyStyle, Qualifier, Value, is_broken_list,
     normalise_name, parse_block, parse_properties_block,
 };
+use rayon::prelude::*;
 
 use crate::contact::ContactMapping;
 use crate::effective::Effective;
@@ -125,6 +126,34 @@ impl ReadCache {
         self.build += 1;
     }
 
+    /// Parses, in parallel, whatever of `blocks` a build will ask for and
+    /// hasn't been parsed already, so that it then finds everything here.
+    /// Returns how many it parsed.
+    fn fill(&mut self, blocks: &[Scanned]) -> usize {
+        let build = self.build;
+        let reads = &self.reads;
+        let parsed: Vec<_> = blocks
+            .par_iter()
+            .enumerate()
+            .with_min_len(crate::SPLIT)
+            .filter_map(|(at, block)| {
+                // An entity itself is never parsed: only its first line is
+                // read, as its name.
+                block.parent?;
+                // An entity's first child comes straight after it.
+                let before = at.checked_sub(1).and_then(|before| blocks.get(before));
+                let first_child = before.is_some_and(|before| before.parent.is_none());
+                let held = reads.get(&block.id).is_some_and(|cached| {
+                    cached.first_child == first_child && cached.text == block.text
+                });
+                (!held).then(|| (block.id, Cached::new(&block.text, first_child, build)))
+            })
+            .collect();
+        let count = parsed.len();
+        self.reads.extend(parsed);
+        count
+    }
+
     /// Forgets the blocks the build that has just finished didn't read.
     fn finish(&mut self) {
         let build = self.build;
@@ -139,6 +168,15 @@ pub struct Mention {
     /// The name as that block wrote it, trimmed. The first in document order
     /// is the one an entity made for the name would take.
     pub name: String,
+}
+
+impl Mention {
+    fn of(source: BlockId, link: &Link) -> Self {
+        Self {
+            source,
+            name: link.name.trim().to_owned(),
+        }
+    }
 }
 
 /// An entity with a property whose key no entity has as a name: the property
@@ -390,6 +428,7 @@ impl Index {
     #[must_use]
     pub fn from_scan_with(blocks: &[Scanned], cache: &mut ReadCache, reading: &Reading) -> Self {
         cache.start();
+        cache.fill(blocks);
         let mut index = Self::default();
         index.read_entities(blocks, cache);
         index.merge_duplicates();
@@ -451,8 +490,9 @@ impl Index {
         index.compute_effective();
         // After the effective properties, which a link's qualifiers may use.
         let annual: Vec<_> = owners
-            .iter()
-            .flat_map(|&(block, entity)| {
+            .par_iter()
+            .with_min_len(crate::SPLIT)
+            .flat_map_iter(|&(block, entity)| {
                 index
                     .dated_journals(entity)
                     .into_iter()
@@ -562,9 +602,18 @@ impl Index {
     /// Records each link as a backlink and a mention of what it points at,
     /// then adds the journals of annual days.
     fn add_backlinks(&mut self, references: Vec<(BlockId, Link)>, annual: Vec<(BlockId, BlockId)>) {
-        let references_for_mentions = references.clone();
-        for (source, link) in references {
-            let Some((targets, ambiguous)) = self.targets(&link) else {
+        // Resolving only reads the index, so the links are resolved together,
+        // and then recorded in the order they came.
+        let found: Vec<_> = references
+            .par_iter()
+            .with_min_len(crate::SPLIT)
+            .map(|(_, link)| self.targets(link))
+            .collect();
+        for ((source, link), found) in references.into_iter().zip(found) {
+            let Some((targets, ambiguous)) = found else {
+                if link.qualifiers.is_empty() {
+                    self.mention_list(&link).push(Mention::of(source, &link));
+                }
                 continue;
             };
             if !ambiguous {
@@ -576,9 +625,6 @@ impl Index {
                     .or_default()
                     .push(Backlink { source, ambiguous });
             }
-        }
-        for &(source, ref link) in &references_for_mentions {
-            self.add_mention(source, link, None);
         }
         // Each list stays in document order, with these where they belong.
         for (source, journal) in annual {
@@ -716,19 +762,21 @@ impl Index {
         if !link.qualifiers.is_empty() || !matches!(self.resolve(link), Resolution::Missing) {
             return;
         }
+        let mention = Mention::of(source, link);
+        let position = &self.position;
         let list = self.mentions.entry(normalise_name(&link.name)).or_default();
-        let mention = Mention {
-            source,
-            name: link.name.trim().to_owned(),
-        };
         match at {
             None => list.push(mention),
             Some(at) => {
-                let position = &self.position;
                 let after = list.partition_point(|m| position[&m.source] <= at);
                 list.insert(after, mention);
             }
         }
+    }
+
+    /// The mentions of the name `link` is to.
+    fn mention_list(&mut self, link: &Link) -> &mut Vec<Mention> {
+        self.mentions.entry(normalise_name(&link.name)).or_default()
     }
 
     /// The names that are linked to and that no entity has, with where each is
@@ -1230,6 +1278,28 @@ mod tests {
 
     // Resolution and backlinks from prose are property-tested against an
     // oracle in tests/index.rs.
+
+    /// A build finds what `fill` parsed, so only its count shows that it
+    /// parsed what a build would ask for, and only that.
+    #[test]
+    fn what_a_build_will_ask_for_is_parsed_once() {
+        let graph = Graph::new();
+        let page = graph.create_block(None, None, "Page").unwrap();
+        graph.create_block(Some(page), None, "type:: note").unwrap();
+        let second = graph.create_block(Some(page), None, "second").unwrap();
+        let mut cache = ReadCache::default();
+        let blocks = graph.scan().unwrap();
+
+        assert_eq!(cache.fill(&blocks), 2, "every block but the entity");
+        assert_eq!(cache.fill(&blocks), 0);
+
+        graph.set_text(second, "changed").unwrap();
+        assert_eq!(cache.fill(&graph.scan().unwrap()), 1);
+
+        // The same text is read differently as the first child.
+        graph.move_block(second, Some(page), Some(0)).unwrap();
+        assert_eq!(cache.fill(&graph.scan().unwrap()), 2);
+    }
 
     #[test]
     fn links_in_values_and_block_refs() -> Result<()> {
