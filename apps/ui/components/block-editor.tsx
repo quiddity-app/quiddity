@@ -54,19 +54,27 @@ export function blockCommands(id: string, editing: () => Editing) {
   const head = (view: EditorView) => view.state.selection.main.head;
   const restructure =
     (
-      act: (graph: Editing['graph']) => boolean,
+      act: (graph: Editing['graph'], entity: Editing['entityId']) => boolean,
       done: string,
       refused: string,
     ) =>
     (view: EditorView) => {
-      const { graph, edit, announce } = editing();
+      const { graph, edit, announce, entityId } = editing();
       edit(id, head(view));
-      announce(act(graph) ? done : refused);
+      announce(act(graph, entityId) ? done : refused);
       return true;
     };
   return {
-    indent: restructure((g) => g.indent(id), 'Indented', "Can't indent"),
-    outdent: restructure((g) => g.outdent(id), 'Outdented', "Can't outdent"),
+    indent: restructure(
+      (g, entity) => g.move('indent', id, entity),
+      'Indented',
+      "Can't indent",
+    ),
+    outdent: restructure(
+      (g, entity) => g.move('outdent', id, entity),
+      'Outdented',
+      "Can't outdent",
+    ),
     moveUp: restructure(
       (g) => g.moveSibling(id, -1),
       'Moved up',
@@ -119,7 +127,7 @@ function outlinerKeys(
         if (!collapsed(view)) {
           return false;
         }
-        const { graph, edit } = latest.current;
+        const { graph, edit, entityId } = latest.current;
         // In the properties block each property is a line, so Enter starts
         // another, until it is pressed on the empty last line: that line was
         // only waiting for a property, so it goes and the body begins.
@@ -136,7 +144,7 @@ function outlinerKeys(
         // at the top level there is nowhere to go, so it splits as usual.
         if (view.state.doc.length === 0) {
           edit(id, 0);
-          if (graph.outdent(id)) {
+          if (graph.move('outdent', id, entityId)) {
             return true;
           }
         }
