@@ -83,7 +83,7 @@ jobs:
       with:
         toolchain: stable
         targets: wasm32-unknown-unknown
-    - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
+    - uses: taiki-e/install-action@2e53f2042a857e0917426871cbe3f2a9280eba17 # v2
       with:
         tool: wasm-bindgen@0.2.132
     - run: pnpm install --frozen-lockfile
