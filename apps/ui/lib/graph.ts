@@ -8,6 +8,7 @@ import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
+import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
@@ -219,6 +220,14 @@ const aboutEntities = (key: string) =>
   ['entities', 'favourites', 'start', 'devices'].includes(key) ||
   key.startsWith('m:');
 
+/** What the store hasn't taken yet, in the order it was done. */
+type Queued =
+  | { kind: 'typing'; id: string; typing: Unconfirmed }
+  | ({ kind: 'split' } & Split)
+  /** Anything else that had to wait for a split: it may name the new block,
+   * or be about the text either side of it. */
+  | { kind: 'then'; run: () => void };
+
 /**
  * The UI's replica of the graph. Reads are answered locally and kept until the
  * next edit; edits apply locally, tell subscribers, and go to the shell as
@@ -298,7 +307,9 @@ export class Graph {
   /** Tells subscribers now of typing they haven't heard about yet. Call
    * before a view that was being typed in goes back to showing the graph. */
   settle() {
-    if (this.typingNotice.pending) {
+    // Typing the store hasn't taken tells nobody, and a block it hasn't made
+    // is drawn from that typing.
+    if (this.typingNotice.pending || this.splitting) {
       this.notify();
     }
   }
@@ -327,7 +338,7 @@ export class Graph {
   }
 
   entity = (id: EntityId) =>
-    this.read<Entity>(`e:${id}`, () => this.replica.entity(id));
+    this.asQueued(this.read<Entity>(`e:${id}`, () => this.replica.entity(id)));
   entities = () =>
     this.read<EntityRef[]>('entities', () => this.replica.entities());
   summaries = () =>
@@ -454,12 +465,12 @@ export class Graph {
 
   /** The keys the properties block `block` probably lacks, likeliest first. */
   suggestProperties = (block: string, limit: number) =>
-    this.replica.suggestProperties(block, limit) as KeySuggestion[];
+    this.store.suggestProperties(this.resolve(block), limit) as KeySuggestion[];
 
   /** The aliases on the `alias::` line at `pos` of the properties block
    * `block`. Not cached: asked for when the actions menu opens. */
   aliasChoices = (block: string, pos: number) =>
-    this.replica.aliasChoices(block, pos) as AliasChoices;
+    this.store.aliasChoices(this.resolve(block), pos) as AliasChoices;
 
   /** The names an entity answers to besides its title. Not cached. */
   aliasNames = (entity: string) => this.replica.aliasNames(entity) as string[];
@@ -727,13 +738,63 @@ export class Graph {
 
   /** A block's text as it is now, which a rendered view may lag behind, with
    * what has been typed in it here whether or not the store has that yet. */
-  blockText = (id: string) =>
-    this.unconfirmed.get(id)?.text ?? this.replica.blockText(id);
+  blockText = (id: string): string => {
+    const block = this.resolve(id);
+    let text: string | undefined;
+    for (const step of this.queue) {
+      if (step.kind === 'typing' && this.resolve(step.id) === block) {
+        text = step.typing.text;
+      } else if (step.kind === 'split' && this.resolve(step.id) === block) {
+        text = step.head;
+      } else if (step.kind === 'split' && step.name === block) {
+        text = step.tail;
+      }
+    }
+    return text ?? this.replica.blockText(block);
+  };
+
+  /** What the page calls a block: the name it gave one it made before the
+   * store had, which it keeps so that the block's row and editor stay, and
+   * otherwise the block's ID. Every method that takes a block takes either. */
+  nameOf = (id: string) => this.pageNames.get(id) ?? id;
+
+  private resolve = (id: string) => this.ids.get(id) ?? id;
+
+  private resolveAll(ids: string[]) {
+    return ids.map((id) => this.resolve(id));
+  }
+
+  /** An entity with the splits the store hasn't made yet drawn in it. */
+  private asQueued(entity: Entity): Entity {
+    let blocks = entity.blocks;
+    for (const step of this.queue) {
+      if (step.kind === 'split') {
+        const split = this.resolve(step.id);
+        blocks = splitOutline(
+          blocks,
+          // With what has been typed since, so that a block left before the
+          // store has it still shows it.
+          {
+            ...step,
+            head: this.blockText(step.id),
+            tail: this.blockText(step.name),
+          },
+          (block) => this.resolve(block.id) === split,
+        );
+      }
+    }
+    return blocks === entity.blocks ? entity : { ...entity, blocks };
+  }
 
   /** Takes changes made on another device, which the shell passes on.
    * Views are told at once, as for any change that isn't typing. They are not
    * pushed back: the shell has them. */
   receive(updates: Uint8Array) {
+    // A split is made at an offset in the text as it was, which what has
+    // arrived may move: it goes first, as if it had got there first.
+    if (this.splitting) {
+      this.confirm();
+    }
     let brought: Uint8Array;
     try {
       brought = this.replica.import(updates);
@@ -819,20 +880,39 @@ export class Graph {
     return result;
   }
 
-  /** What has been typed that the store hasn't taken, by block. */
-  private readonly unconfirmed = new Map<string, Unconfirmed>();
+  private readonly queue: Queued[] = [];
+  /** The blocks this page named before the store did, each way round. */
+  private readonly ids = new Map<string, string>();
+  private readonly pageNames = new Map<string, string>();
+  private made = 0;
 
   /** Takes a splice typed in a block. The store gets it as it answers reads,
-   * in its own time, even the replica; until then `blockText` has it. */
+   * and until then it is kept here, over whatever the store says next. */
   spliceText(id: string, pos: number, len: number, insert: string) {
-    let typing = this.unconfirmed.get(id);
-    if (!typing) {
-      typing = new Unconfirmed(this.replica.blockText(id));
-      this.unconfirmed.set(id, typing);
-    }
-    typing.type(pos, len, insert);
+    this.typingIn(id).type(pos, len, insert);
     this.touched = true;
     void this.confirmLater();
+  }
+
+  /** The queued typing that more in this block adds to, which is none made
+   * before the block was last split. */
+  private typingIn(id: string): Unconfirmed {
+    const block = this.resolve(id);
+    for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+      const step = this.queue[i]!;
+      if (step.kind === 'typing' && this.resolve(step.id) === block) {
+        return step.typing;
+      }
+      if (
+        step.kind === 'split' &&
+        (this.resolve(step.id) === block || step.name === block)
+      ) {
+        break;
+      }
+    }
+    const typing = new Unconfirmed(this.blockText(id));
+    this.queue.push({ kind: 'typing', id, typing });
+    return typing;
   }
 
   private async confirmLater() {
@@ -840,34 +920,68 @@ export class Graph {
     this.confirm();
   }
 
-  /** Gives the store all that has been typed, in order. */
+  /** Gives the store all that is queued, in order. */
   private confirm() {
-    for (const [id, typing] of this.unconfirmed) {
-      this.unconfirmed.delete(id);
+    let step: Queued | undefined;
+    while ((step = this.queue.shift())) {
       try {
-        for (const splice of typing.splices()) {
-          this.apply(id, ...splice);
-        }
+        this.take(step);
       } catch (error) {
-        console.warn("Couldn't apply typing to the graph", error);
+        console.warn("Couldn't apply an edit to the graph", error);
       }
     }
+  }
+
+  private take(step: Queued) {
+    if (step.kind === 'then') {
+      step.run();
+    } else if (step.kind === 'split') {
+      const block = this.resolve(step.id);
+      // Where the store divided an earlier block differently from the guess,
+      // the caret was that much further on than in the store's text.
+      const created = this.replica.split(
+        block,
+        splitAt(step, this.replica.blockText(block)),
+      );
+      this.ids.set(step.name, created);
+      this.pageNames.set(created, step.name);
+      this.edited(undefined);
+      // Other devices couldn't be told it was open until it had an ID.
+      if (this.focused === step.name) {
+        void this.report();
+      }
+    } else {
+      const block = this.resolve(step.id);
+      // The store may not have split the block quite as was guessed.
+      step.typing.rebase(this.replica.blockText(block));
+      for (const splice of step.typing.splices()) {
+        this.apply(block, ...splice);
+      }
+    }
+  }
+
+  private get splitting() {
+    return this.queue.some((step) => step.kind === 'split');
   }
 
   /** Moves what the store hasn't taken over what it has just been told. */
   private rebaseTyping() {
-    for (const [id, typing] of this.unconfirmed) {
+    for (let i = this.queue.length - 1; i >= 0; i -= 1) {
+      const step = this.queue[i]!;
+      if (step.kind !== 'typing') {
+        continue;
+      }
       try {
-        typing.rebase(this.replica.blockText(id));
+        step.typing.rebase(this.replica.blockText(this.resolve(step.id)));
       } catch (error) {
         console.warn('A block being typed in has gone', error);
-        this.unconfirmed.delete(id);
+        this.queue.splice(i, 1);
       }
     }
   }
 
-  /** The replica, for an edit that isn't typing: it goes after what has been
-   * typed, as it would in the one queue to the store. */
+  /** The replica, for an edit that can't be queued yet: it goes after what
+   * is, as it would in the one queue to the store. */
   private get store() {
     this.confirm();
     return this.replica;
@@ -974,58 +1088,86 @@ export class Graph {
    * links it gained that go nowhere get an entity, and one made from a link
    * just corrected is renamed. Returns the ids made. */
   commitBlock(id: string, before: string) {
+    // It reads the block and what is around it, so a split goes first.
+    if (this.splitting) {
+      this.queue.push({
+        kind: 'then',
+        run: () => void this.commitBlock(id, before),
+      });
+      return [];
+    }
     // Leaving a block mostly changes nothing, and then it is no edit: no
     // views to tell, nothing read to forget, and nothing structural for the
     // shell, which would otherwise not hold back the typing that came before.
     const version = this.store.version();
-    const made = this.replica.commitBlock(id, before);
+    const made = this.replica.commitBlock(this.resolve(id), before);
     return versionCovers(version, this.replica.version())
       ? made
       : this.edited(made);
   }
 
-  /** Splits a block at `at`; returns the new block. */
+  /** Splits a block at `at` and returns what the page is to call the new one,
+   * which it can type in at once: the store makes it as it answers reads, and
+   * until then the outline is drawn as it will be. */
   split(id: string, at: number) {
-    return this.edited(this.store.split(id, at));
+    this.made += 1;
+    const name = `new:${this.made}`;
+    this.queue.push({
+      kind: 'split',
+      ...guessSplit(id, this.blockText(id), at, name),
+    });
+    this.touched = true;
+    this.notify();
+    void this.confirmLater();
+    return name;
   }
 
   indent(id: string) {
-    return this.edited(this.store.indent(id));
+    return this.edited(this.store.indent(this.resolve(id)));
   }
 
   outdent(id: string) {
-    return this.edited(this.store.outdent(id));
+    return this.edited(this.store.outdent(this.resolve(id)));
   }
 
   /** Deletes an entity's first block if it is empty: the offer of a properties
    * block that nothing was typed in. Says whether it went. */
-  dropEmptyFirstBlock(id: string) {
-    return this.edited(this.store.dropEmptyFirstBlock(id));
+  dropEmptyFirstBlock(id: string): boolean {
+    if (this.splitting) {
+      this.queue.push({
+        kind: 'then',
+        run: () => {
+          this.dropEmptyFirstBlock(id);
+        },
+      });
+      return false;
+    }
+    return this.edited(this.store.dropEmptyFirstBlock(this.resolve(id)));
   }
 
   /** Indents each block with its children, as one undo step. True if any moved. */
   indentBlocks(ids: string[]) {
-    return this.edited(this.store.indentBlocks(ids));
+    return this.edited(this.store.indentBlocks(this.resolveAll(ids)));
   }
 
   outdentBlocks(ids: string[]) {
-    return this.edited(this.store.outdentBlocks(ids));
+    return this.edited(this.store.outdentBlocks(this.resolveAll(ids)));
   }
 
   /** Deletes each block with its children, as one undo step. */
   deleteBlocks(ids: string[]) {
-    return this.edited(this.store.deleteBlocks(ids));
+    return this.edited(this.store.deleteBlocks(this.resolveAll(ids)));
   }
 
   /** The blocks with their children as the text to copy: a Markdown outline. */
   copyBlocks(ids: string[]) {
-    return this.store.copyBlocks(ids);
+    return this.store.copyBlocks(this.resolveAll(ids));
   }
 
   /** Adds the blocks `text` is an outline of after `after`, as one undo step.
    * Returns every block made, children included. */
   pasteBlocks(after: string, text: string) {
-    return this.edited(this.store.pasteBlocks(after, text));
+    return this.edited(this.store.pasteBlocks(this.resolve(after), text));
   }
 
   /** What pasting `text` into a block being edited should do. */
@@ -1036,20 +1178,22 @@ export class Graph {
   /** Pastes the outline `text` into the block `id` being edited, replacing
    * it if it is empty, as one undo step. Returns every block made. */
   pasteIntoBlock(id: string, text: string) {
-    return this.edited(this.store.pasteIntoBlock(id, text));
+    return this.edited(this.store.pasteIntoBlock(this.resolve(id), text));
   }
 
   /** Moves each block with its children among its siblings, as one undo step. */
   moveBlocks(ids: string[], delta: number) {
-    return this.edited(this.store.moveBlocks(ids, delta));
+    return this.edited(this.store.moveBlocks(this.resolveAll(ids), delta));
   }
 
   moveSibling(id: string, delta: number) {
-    return this.edited(this.store.moveSibling(id, delta));
+    return this.edited(this.store.moveSibling(this.resolve(id), delta));
   }
 
   mergeIntoPrevious(id: string): Merged | undefined {
-    return this.edited(this.store.mergeIntoPrevious(id) as Merged | undefined);
+    return this.edited(
+      this.store.mergeIntoPrevious(this.resolve(id)) as Merged | undefined,
+    );
   }
 
   /** The journal page for `day` (`YYYY-MM-DD`), made if there isn't one. */
@@ -1193,7 +1337,10 @@ export class Graph {
     try {
       await this.flush();
       const open = this.hidden ? undefined : this.focused;
-      const blocks = open === undefined ? [] : [open];
+      // A block the store hasn't made yet is reported once it has.
+      const block = open === undefined ? undefined : this.resolve(open);
+      const blocks =
+        block === undefined || block.startsWith('new:') ? [] : [block];
       const key = blocks.join(',');
       if (key === this.reported) {
         return;

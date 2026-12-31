@@ -75,6 +75,8 @@ function AddProperties() {
 /** Makes an announcement differ from the last, so that it is read again. */
 const NO_BREAK_SPACE = '\u{A0}';
 
+const NOTHING: ReadonlySet<string> = new Set();
+
 const plural = (n: number) => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 
 /** An entity's blocks, which can be edited in place. */
@@ -97,16 +99,24 @@ export function EditableOutline({
   const order = useMemo(() => flatten(blocks), [blocks]);
   const scope = useId();
   // Blocks selected as blocks, and the one the selection grows from.
-  const [selection, setSelection] = useState<{
-    anchor: string;
-    ids: ReadonlySet<string>;
-  } | null>(null);
+  const [chosen, setSelection] = useState<BlockSelection>(null);
   // Blocks that have gone (an undo, another device) stop counting, and a
-  // selection with none left is no selection.
-  const selected = useMemo<ReadonlySet<string>>(() => {
-    const here = new Set(order);
-    return new Set([...(selection?.ids ?? [])].filter((id) => here.has(id)));
-  }, [selection, order]);
+  // selection with none left is no selection. One selected before the store
+  // had made it is found by the name the page gave it, which it keeps.
+  const selection = useMemo<BlockSelection>(() => {
+    if (!chosen) {
+      return null;
+    }
+    const here = new Map(order.map((id) => [graph.nameOf(id), id]));
+    const now = (id: string) => here.get(graph.nameOf(id));
+    return {
+      anchor: now(chosen.anchor) ?? chosen.anchor,
+      ids: new Set(
+        [...chosen.ids].map((id) => now(id)).filter((id) => id !== undefined),
+      ),
+    };
+  }, [chosen, order, graph]);
+  const selected = selection?.ids ?? NOTHING;
   // What a screen reader is told. The same words said twice have to differ to
   // be said again, so a count goes with them.
   const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
@@ -216,7 +226,8 @@ export function EditableOutline({
       selected,
       scope,
       announce,
-      edit: (id, caret) => {
+      edit: (block, caret) => {
+        const id = graph.nameOf(block);
         graph.settle();
         for (const key of [...opened.current.keys()].filter(
           (other) => other !== id,

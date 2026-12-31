@@ -24,7 +24,8 @@
 		- The search panel's offer to create a page must wait for the answer, since until it comes nothing says the page is already there.
 		- Done for typing: the store takes it asynchronously, the replica included, and until it has, the page keeps the block's text as the store last had it and what was typed since (`lib/unconfirmed.ts`), and moves that over whatever the store says next. Anything else that edits waits its turn behind it.
 		- Still to come in the queue: revisions, which only mean something once the store is across IPC, and keeping the text on screen when its block has been deleted elsewhere.
-		- Structural edits become optimistic.
+		- Done for splitting a block, which is what Enter does: the page draws the new block under a name of its own (`lib/outline-split.ts`), takes typing and further splits against that, and keeps calling it by that name once the store has given it an ID, so its row and editor aren't remounted. What it draws is a guess at what the store will make, and the store's answer replaces it. Where the two differ, as when an `##id` line stays with its block, a later split's place is moved to match the store's text. A change from elsewhere sends what is queued to the replica first, which only the replica in the page allows.
+		- Still to come: indenting, outdenting and merging, which send the queue through and wait for the answer. So do moving, deleting and pasting blocks.
 	- In the shell
 		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke.
 		- The shell holds a `View` over the graph it syncs, and answers the same questions and takes the same edits. Undo, and settling a block's links when it is left, go with them.
