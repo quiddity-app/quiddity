@@ -5210,11 +5210,12 @@ dependencies = [
 name = "quiddity-contacts"
 version = "0.1.0"
 dependencies = [
- "futures",
  "proptest",
  "quiddity-core",
+ "quiddity-offload",
  "serde",
  "thiserror 2.0.28",
+ "tokio",
 ]
 
 [[package]]

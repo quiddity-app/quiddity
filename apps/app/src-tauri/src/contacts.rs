@@ -703,7 +703,9 @@ mod tests {
     /// values it has.
     async fn contacts_in(session: &Session) -> Vec<(String, usize)> {
         let graph = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
-        quiddity_contacts::contacts(&Index::build(&graph).unwrap())
+        quiddity_contacts::contacts(&Arc::new(graph))
+            .await
+            .unwrap()
             .into_iter()
             .map(|c| (c.name, c.entries.len()))
             .collect()

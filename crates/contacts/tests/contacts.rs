@@ -7,6 +7,7 @@ use proptest::prelude::*;
 use quiddity_contacts::{Contact, Entry, apply, contact_of, contacts, forget};
 use quiddity_core::contact::ContactField as F;
 use quiddity_core::{BlockId, Graph, Index, Result};
+use std::sync::Arc;
 
 /// Property entities for every field, some with labels, and one with a
 /// space in its name.
@@ -25,8 +26,16 @@ const PROPERTIES: &[(&str, &str)] = &[
     ("about", "note"),
 ];
 
-fn graph() -> Result<Graph> {
-    let graph = Graph::new();
+/// Runs `work` as the app does, in a runtime.
+fn block_on<T>(work: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime")
+        .block_on(work)
+}
+
+fn graph() -> Result<Arc<Graph>> {
+    let graph = Arc::new(Graph::new());
     for (name, field) in PROPERTIES {
         let entity = graph.create_block(None, None, name)?;
         graph.create_block(Some(entity), None, &format!("##contact({field})"))?;
@@ -34,7 +43,7 @@ fn graph() -> Result<Graph> {
     Ok(graph)
 }
 
-fn person(graph: &Graph, name: &str, properties: &str) -> Result<BlockId> {
+fn person(graph: &Arc<Graph>, name: &str, properties: &str) -> Result<BlockId> {
     let id = graph.create_block(None, None, name)?;
     if !properties.is_empty() {
         graph.create_block(Some(id), None, properties)?;
@@ -58,7 +67,11 @@ fn contact(name: &str, entries: Vec<Entry>) -> Contact {
     }
 }
 
-fn index(graph: &Graph) -> Result<Index> {
+fn listed(graph: &Arc<Graph>) -> Vec<Contact> {
+    block_on(contacts(graph)).expect("indexed")
+}
+
+fn index(graph: &Arc<Graph>) -> Result<Index> {
     Index::build(graph)
 }
 
@@ -68,7 +81,7 @@ fn sorted(mut entries: Vec<Entry>) -> Vec<Entry> {
 }
 
 /// The text of the entity's properties block.
-fn properties_text(graph: &Graph, id: BlockId) -> Result<String> {
+fn properties_text(graph: &Arc<Graph>, id: BlockId) -> Result<String> {
     Ok(graph
         .properties_block(id)?
         .map(|b| graph.text(b))
@@ -88,7 +101,7 @@ fn an_entity_with_a_mapped_value_is_a_contact() -> Result<()> {
     person(&graph, "Nothing", "")?;
     let index = index(&graph)?;
 
-    let all = contacts(&index);
+    let all = listed(&graph);
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0].id, jane.to_string());
     assert_eq!(all[0].name, "Jane Smith");
@@ -114,9 +127,8 @@ fn links_and_days_read_as_text() -> Result<()> {
         "Jane",
         "address:: [[Edinburgh]]\nborn:: [[2026-10-25]]\nabout:: ((abc))",
     )?;
-    let index = index(&graph)?;
     assert_eq!(
-        contacts(&index)[0].entries,
+        listed(&graph)[0].entries,
         [
             entry(F::Address, None, "Edinburgh"),
             entry(F::Birthday, None, "2026-10-25"),
@@ -254,7 +266,7 @@ fn a_new_entry_goes_in_the_nearest_property() -> Result<()> {
 
 #[test]
 fn an_entry_with_nowhere_to_go_is_dropped() -> Result<()> {
-    let graph = Graph::new();
+    let graph = Arc::new(Graph::new());
     let phone = graph.create_block(None, None, "phone")?;
     graph.create_block(Some(phone), None, "##contact(phone)")?;
     let jane = person(&graph, "Jane", "phone:: 1")?;
@@ -286,8 +298,7 @@ fn a_contact_with_no_entity_makes_one() -> Result<()> {
         properties_text(&graph, id)?,
         "mobile:: 07700 900456\nemail:: bob@example.com\nmobile:: second"
     );
-    let index = index(&graph)?;
-    assert_eq!(contacts(&index).len(), 1);
+    assert_eq!(listed(&graph).len(), 1);
     Ok(())
 }
 
@@ -314,7 +325,7 @@ fn nothing_to_make_it_from_makes_nothing() -> Result<()> {
         let applied = apply(&graph, &index(&graph)?, None, None, &desired)?;
         assert_eq!((applied.id, applied.changed), (None, false), "{desired:?}");
     }
-    let unmapped = Graph::new();
+    let unmapped = Arc::new(Graph::new());
     let desired = contact("Bob", vec![entry(F::Phone, None, "1")]);
     let applied = apply(&unmapped, &index(&unmapped)?, None, None, &desired)?;
     assert_eq!(applied.id, None);
@@ -353,7 +364,7 @@ fn forgetting_keeps_the_entity() -> Result<()> {
     )?;
     assert!(forget(&graph, &index(&graph)?, jane)?);
     assert_eq!(properties_text(&graph, jane)?, "type:: person\nalias:: J");
-    assert_eq!(contacts(&index(&graph)?), []);
+    assert_eq!(listed(&graph), []);
     assert!(
         !forget(&graph, &index(&graph)?, jane)?,
         "nothing left to remove"
@@ -393,7 +404,7 @@ fn an_entity_with_no_properties_gets_a_block_that_starts_with_a_property() -> Re
 fn a_property_whose_name_cant_be_a_key_is_not_written_to() -> Result<()> {
     // Not even a bracketed key can hold a bracket, so a value written under
     // this name would not read back as one.
-    let graph = Graph::new();
+    let graph = Arc::new(Graph::new());
     let phone = graph.create_block(None, None, "phone [work]")?;
     graph.create_block(Some(phone), None, "##contact(phone)")?;
     let jane = person(&graph, "Jane", "phone [work]:: 1")?;
@@ -411,7 +422,7 @@ fn a_property_whose_name_cant_be_a_key_is_not_written_to() -> Result<()> {
 
 #[test]
 fn a_property_whose_name_needs_brackets_is_written_in_them() -> Result<()> {
-    let graph = Graph::new();
+    let graph = Arc::new(Graph::new());
     let phone = graph.create_block(None, None, "phone (work)")?;
     graph.create_block(Some(phone), None, "##contact(phone)")?;
     let jane = person(&graph, "Jane", "")?;

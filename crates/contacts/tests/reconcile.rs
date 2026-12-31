@@ -8,15 +8,15 @@
 )]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use futures::executor::block_on;
 use proptest::prelude::*;
 use quiddity_contacts::{
     Arrivals, Choice, Contact, Edited, Entry, Error, Held, Match, Report, Store, Waiting, accept,
-    choose, contacts, reconcile, suggest,
+    choose, contacts, places, reconcile,
 };
 use quiddity_core::contact::ContactField as F;
-use quiddity_core::{BlockId, Graph, Index, Result};
+use quiddity_core::{BlockId, Graph, Result};
 
 #[derive(Debug, Clone)]
 struct Row {
@@ -292,8 +292,16 @@ impl Phone {
     }
 }
 
-fn graph() -> Result<Graph> {
-    let graph = Graph::new();
+/// Runs `work` as the app does, in a runtime.
+fn block_on<T>(work: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime")
+        .block_on(work)
+}
+
+fn graph() -> Result<Arc<Graph>> {
+    let graph = Arc::new(Graph::new());
     for (name, field) in [
         ("mobile", "phone:mobile"),
         ("phone", "phone"),
@@ -306,7 +314,7 @@ fn graph() -> Result<Graph> {
     Ok(graph)
 }
 
-fn person(graph: &Graph, name: &str, properties: &str) -> Result<BlockId> {
+fn person(graph: &Arc<Graph>, name: &str, properties: &str) -> Result<BlockId> {
     let id = graph.create_block(None, None, name)?;
     graph.create_block(Some(id), None, properties)?;
     Ok(id)
@@ -322,7 +330,7 @@ fn entry(field: F, label: Option<&str>, value: &str) -> Entry {
 
 /// [`reconcile`], with the report it gives when nothing fails.
 fn reconciled<S: Store>(
-    graph: &Graph,
+    graph: &Arc<Graph>,
     store: &mut S,
     arrivals: Arrivals,
 ) -> std::result::Result<Report, Error<S::Error>> {
@@ -333,7 +341,7 @@ fn reconciled<S: Store>(
 
 /// As [`reconciled`], for [`choose`].
 fn chosen<S: Store>(
-    graph: &Graph,
+    graph: &Arc<Graph>,
     store: &mut S,
     row: &str,
     choice: Choice,
@@ -343,12 +351,12 @@ fn chosen<S: Store>(
     Ok(report)
 }
 
-fn sync(graph: &Graph, phone: &mut Phone) -> Report {
+fn sync(graph: &Arc<Graph>, phone: &mut Phone) -> Report {
     reconciled(graph, phone, Arrivals::Take).expect("the fake store doesn't fail")
 }
 
-fn current(graph: &Graph) -> Vec<Contact> {
-    let mut all = contacts(&Index::build(graph).expect("indexed"));
+fn current(graph: &Arc<Graph>) -> Vec<Contact> {
+    let mut all = block_on(contacts(graph)).expect("indexed");
     all.sort_by(|a, b| a.id.cmp(&b.id));
     for c in &mut all {
         c.entries.sort();
@@ -356,7 +364,7 @@ fn current(graph: &Graph) -> Vec<Contact> {
     all
 }
 
-fn properties(graph: &Graph, id: BlockId) -> String {
+fn properties(graph: &Arc<Graph>, id: BlockId) -> String {
     graph
         .text(
             graph
@@ -938,21 +946,25 @@ fn two_of_one_name_arriving_together_make_one_page() -> Result<()> {
 
 /// Accepts all that would be suggested now, as the user who has just been
 /// shown it does.
-fn accept_all(graph: &Graph, phone: &mut Phone) -> std::result::Result<Report, Error<Refused>> {
+fn accept_all(
+    graph: &Arc<Graph>,
+    phone: &mut Phone,
+) -> std::result::Result<Report, Error<Refused>> {
     let shown = shown(graph, phone);
     let mut report = Report::default();
     block_on(accept(graph, phone, &shown, &mut report)).map(|()| report)
 }
 
 /// What each waiting row would be suggested as.
-fn shown(graph: &Graph, phone: &mut Phone) -> Vec<(String, Choice)> {
-    let index = Index::build(graph).expect("indexed");
+fn shown(graph: &Arc<Graph>, phone: &mut Phone) -> Vec<(String, Choice)> {
     let waiting = block_on(phone.waiting()).expect("the fake store doesn't fail");
-    waiting
-        .into_iter()
-        .filter_map(|w| match suggest(&index, &w.contact) {
-            Match::New => Some((w.row, Choice::New)),
-            Match::Into(id) => Some((w.row, Choice::Into(id))),
+    let (rows, arrived): (Vec<_>, Vec<_>) = waiting.into_iter().map(|w| (w.row, w.contact)).unzip();
+    let suggested = block_on(places(graph, arrived)).expect("indexed");
+    rows.into_iter()
+        .zip(suggested)
+        .filter_map(|(row, (to, _))| match to {
+            Match::New => Some((row, Choice::New)),
+            Match::Into(id) => Some((row, Choice::Into(id))),
             Match::Unsure(_) => None,
         })
         .collect()
@@ -994,23 +1006,23 @@ fn only_what_was_shown_and_is_still_so_is_accepted() -> Result<()> {
 #[test]
 fn a_contact_with_nothing_to_make_a_page_of_is_not_offered_one() -> Result<()> {
     let graph = graph()?;
-    let index = Index::build(&graph)?;
     let nothing = [
         arrive("Sam", vec![]),
         arrive("Sam", vec![mobile(" ")]),
         arrive("Sam", vec![entry(F::Website, None, "x.example")]),
         arrive("", vec![mobile("\n1")]),
     ];
-    for contact in nothing {
-        assert_eq!(
-            suggest(&index, &contact),
-            Match::Unsure(Vec::new()),
-            "{contact:?}"
-        );
-    }
+    let suggested = |contacts| -> Result<Vec<Match>> {
+        let places = block_on(places(&graph, contacts))?;
+        Ok(places.into_iter().map(|(to, _)| to).collect())
+    };
     assert_eq!(
-        suggest(&index, &arrive("Sam", vec![mobile("1")])),
-        Match::New
+        suggested(nothing.to_vec())?,
+        vec![Match::Unsure(Vec::new()); nothing.len()]
+    );
+    assert_eq!(
+        suggested(vec![arrive("Sam", vec![mobile("1")])])?,
+        [Match::New]
     );
     Ok(())
 }

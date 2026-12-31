@@ -1,6 +1,9 @@
+use std::borrow::Borrow;
+
 use quiddity_core::contact::{ContactField, ContactMapping};
 use quiddity_core::syntax::Value;
-use quiddity_core::{BlockId, Index};
+use quiddity_core::{BlockId, Graph, Index, Result};
+use quiddity_offload::offload;
 use serde::{Deserialize, Serialize};
 
 /// One value of a contact: a phone number, an email address and so on.
@@ -38,8 +41,16 @@ pub struct Contact {
 
 /// Every contact in the graph, in entity order. Duplicates that have been
 /// merged are left out, and so are entities with nothing to show.
-#[must_use]
-pub fn contacts(index: &Index) -> Vec<Contact> {
+pub async fn contacts<G>(graph: &G) -> Result<Vec<Contact>>
+where
+    G: Borrow<Graph> + Clone + Send + 'static,
+{
+    let graph = graph.clone();
+    offload(move || Ok(listed(&Index::build(graph.borrow())?))).await
+}
+
+/// [`contacts`], of a graph indexed already, on whichever thread asks.
+pub(crate) fn listed(index: &Index) -> Vec<Contact> {
     index
         .entities()
         .filter_map(|info| contact_of(index, info.id))

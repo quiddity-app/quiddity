@@ -14,10 +14,9 @@ mod model;
 mod sync;
 mod write;
 
-pub use matching::{Match, find, pages_named, suggest};
+pub use matching::{Match, Place, places};
 pub use model::{Contact, Entry, contact_of, contacts};
 pub use sync::{
-    Arrivals, Choice, Edited, Error, Held, Report, Source, Store, Waiting, accept, choose,
-    reconcile,
+    Arrivals, Choice, Edited, Error, Held, Report, Store, Waiting, accept, choose, reconcile,
 };
 pub use write::{Applied, apply, forget};

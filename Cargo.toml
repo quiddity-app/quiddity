@@ -21,7 +21,6 @@ quiddity-identity = { path = "crates/identity" }
 quiddity-offload = { path = "crates/offload" }
 quiddity-syntax = { path = "crates/syntax" }
 async-trait = "0.1.95"
-futures = "0.3.34"
 # No time zone database: the UI only needs civil dates and timestamps.
 rayon = "1.11"
 jiff = { version = "1.0", default-features = false, features = ["std"] }
