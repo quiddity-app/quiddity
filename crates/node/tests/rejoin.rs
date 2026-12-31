@@ -34,7 +34,7 @@ impl Devices {
         origin.create_block(Some(page), None, "shared").unwrap();
         origin.commit();
         let key = common::store(&tmp.path().join("others"));
-        key.init(true).unwrap();
+        key.init(true).await.unwrap();
         let key = key.key().unwrap();
         // Listed, so that the device keeps the history they share.
         origin
@@ -46,11 +46,11 @@ impl Devices {
             .unwrap();
 
         let store = common::store(&tmp.path().join("graph"));
-        store.init(true).unwrap();
-        let device = store.load().unwrap();
+        store.init(true).await.unwrap();
+        let device = store.load().await.unwrap();
         device.import(&origin.snapshot().unwrap()).unwrap();
         device.create_block(Some(page), None, "not sent").unwrap();
-        store.save(&device).unwrap();
+        store.save(device).await.unwrap();
 
         meanwhile(&origin, page);
         origin.commit();
@@ -84,9 +84,9 @@ impl Devices {
     }
 
     /// The page's blocks, in the device's file.
-    fn texts(&self) -> Vec<String> {
+    async fn texts(&self) -> Vec<String> {
         let store = common::store(&self.tmp.path().join("graph"));
-        texts(&store.load_to_read().unwrap(), self.page)
+        texts(&store.load_to_read().await.unwrap(), self.page)
     }
 }
 
@@ -120,7 +120,7 @@ async fn a_stranded_device_starts_again_and_its_edits_reach_the_others() {
         said.trim(),
         "rejoined: 1 blocks made again, 0 merged with others' edits, 0 left where the others have them"
     );
-    assert_eq!(devices.texts(), ["not sent", "shared", "theirs"]);
+    assert_eq!(devices.texts().await, ["not sent", "shared", "theirs"]);
     // The copy is of what the device had, not of what it has now.
     let page = fs::read_to_string(copy.join("entities/Page.md")).unwrap();
     assert!(
@@ -132,7 +132,7 @@ async fn a_stranded_device_starts_again_and_its_edits_reach_the_others() {
     assert_eq!(store.key().unwrap().public(), key);
     assert_ne!(store.node_id().unwrap(), node);
     // What it made again is a change of its own in the history.
-    let graph = store.load_to_read().unwrap();
+    let graph = store.load_to_read().await.unwrap();
     assert_eq!(
         graph.nodes_of(&key.to_string()),
         [store.node_id().unwrap()],
@@ -157,7 +157,7 @@ async fn a_device_that_cannot_rejoin_is_left_as_it_was() {
     let why = String::from_utf8_lossy(&refused.stderr);
     assert!(why.contains("isn't behind"), "{why}");
     assert!(!copy.exists());
-    assert_eq!(can_sync.texts(), ["not sent", "shared"]);
+    assert_eq!(can_sync.texts().await, ["not sent", "shared"]);
 
     let behind = Devices::apart(|graph, page| {
         graph.create_block(Some(page), None, "theirs").unwrap();
@@ -169,5 +169,5 @@ async fn a_device_that_cannot_rejoin_is_left_as_it_was() {
     let refused = behind.run("rejoin", &[&copy]).await;
     let why = String::from_utf8_lossy(&refused.stderr);
     assert!(why.contains("is not empty"), "{why}");
-    assert_eq!(behind.texts(), ["not sent", "shared"]);
+    assert_eq!(behind.texts().await, ["not sent", "shared"]);
 }

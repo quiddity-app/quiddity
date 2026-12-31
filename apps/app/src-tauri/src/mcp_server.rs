@@ -358,7 +358,7 @@ impl Task {
         let _ = self.stop.send(());
         drop(self.ended.await);
         self.saver.stop().await;
-        if let Err(e) = self.session.save() {
+        if let Err(e) = self.session.save().await {
             tracing::warn!(error = %e, "couldn't save what the MCP server wrote");
         }
     }
@@ -614,11 +614,12 @@ mod tests {
 
     /// A graph on disk in `dir`, opened.
     #[cfg(desktop)]
-    fn session(dir: &Path) -> Session {
+    async fn session(dir: &Path) -> Session {
         Session::open(
             &dir.join("graph"),
             quiddity_node::keyring::Keyring::new(dir.join("keys")),
         )
+        .await
         .unwrap()
     }
 
@@ -699,7 +700,7 @@ mod tests {
         };
         // Off by default: nothing listens.
         let off = server(tmp.path(), &settings).await;
-        off.start(&session(tmp.path())).await;
+        off.start(&session(tmp.path()).await).await;
         assert_eq!(off.status().await, Status::Off);
         assert!(
             tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -709,7 +710,7 @@ mod tests {
 
         settings.enabled = true;
         let on = server(tmp.path(), &settings).await;
-        on.start(&session(tmp.path())).await;
+        on.start(&session(tmp.path()).await).await;
         assert_eq!(on.status().await, Status::Listening { port });
         assert!(status_of(port, None).await.contains("401"));
         assert!(status_of(port, Some("Bearer wrong")).await.contains("401"));
@@ -717,7 +718,7 @@ mod tests {
 
         // A second server on the same port says why it couldn't.
         let other = server(tmp2.path(), &settings).await;
-        other.start(&session(tmp2.path())).await;
+        other.start(&session(tmp2.path()).await).await;
         assert!(matches!(other.status().await, Status::Failed { .. }));
         other.stop().await;
         assert_eq!(other.status().await, Status::Off);
@@ -737,7 +738,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("mcp-server.json"), b"{\"enabled\": tru").unwrap();
         let server = Server::new(Config::load(tmp.path()));
-        server.start(&session(tmp.path())).await;
+        server.start(&session(tmp.path()).await).await;
         assert_eq!(server.status().await, Status::Off);
     }
 
@@ -747,7 +748,7 @@ mod tests {
     #[tokio::test]
     async fn a_change_of_settings_restarts_the_server() {
         let tmp = tempfile::tempdir().unwrap();
-        let session = session(tmp.path());
+        let session = session(tmp.path()).await;
         let open = || Some(session.clone());
         let server = Server::new(Config::load(tmp.path()));
         let companions = Companions::new(vec![], vec![]);
@@ -783,7 +784,7 @@ mod tests {
     #[tokio::test]
     async fn looking_at_settings_starts_what_could_not_start_before() {
         let tmp = tempfile::tempdir().unwrap();
-        let session = session(tmp.path());
+        let session = session(tmp.path()).await;
         let open = || Some(session.clone());
         let unasked = || -> Option<Session> { panic!("nothing to restart") };
         let companions = Companions::new(vec![], vec![]);
@@ -865,7 +866,7 @@ mod tests {
             ..Settings::default()
         };
         let server = server(tmp.path(), &settings).await;
-        let session = session(tmp.path());
+        let session = session(tmp.path()).await;
         server.start(&session).await;
         let graph = session.peer().graph();
         graph
@@ -877,11 +878,9 @@ mod tests {
         drop(session);
         // The server lets go of the store when its connections have.
         let again = loop {
-            let opened = Session::open(
-                &tmp.path().join("graph"),
-                quiddity_node::keyring::Keyring::new(tmp.path().join("keys")),
-            );
-            if let Ok(again) = opened {
+            let dir = tmp.path().join("graph");
+            let keys = quiddity_node::keyring::Keyring::new(tmp.path().join("keys"));
+            if let Ok(again) = Session::open(&dir, keys).await {
                 break again;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -905,7 +904,7 @@ mod tests {
     #[tokio::test]
     async fn what_an_assistant_calls_is_logged_without_its_key() {
         let dir = tempfile::tempdir().unwrap();
-        let session = session(dir.path());
+        let session = session(dir.path()).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let task = Task::serve(&session, listener, Access::AddOnly, "sesame".to_owned());

@@ -29,8 +29,8 @@ fn chunks(from: u64, to: u64) -> ChunkRanges {
 
 /// A source with a 200,001-byte blob in it, and an empty target beside it.
 async fn pair() -> (SqliteBlobs, SqliteBlobs, Hash, Vec<tempfile::TempDir>) {
-    let (a, from) = graph();
-    let (b, to) = graph();
+    let (a, from) = graph().await;
+    let (b, to) = graph().await;
     let source = blob_store::open(&from).unwrap();
     let target = blob_store::open(&to).unwrap();
     let hash = source.add_bytes(bytes(200_001, 7)).await.unwrap().hash;
@@ -49,8 +49,8 @@ proptest! {
         cut in 0u64..130,
     ) {
         runtime().block_on(async {
-            let (_a, from) = graph();
-            let (_b, to) = graph();
+            let (_a, from) = graph().await;
+            let (_b, to) = graph().await;
             let source = blob_store::open(&from).unwrap();
             let target = blob_store::open(&to).unwrap();
             let data = bytes(len, seed);
@@ -156,7 +156,7 @@ fn observing_reports_what_is_held() {
 #[test]
 fn an_observed_blob_is_not_served() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let hash = Hash::new(b"not here yet");
         blobs.observe(hash).await.unwrap();
@@ -202,8 +202,8 @@ fn deleting_forgets_what_was_fetched() {
 #[test]
 fn a_fetch_over_the_limit_is_refused() {
     runtime().block_on(async {
-        let (_a, from) = graph();
-        let (_b, to) = graph();
+        let (_a, from) = graph().await;
+        let (_b, to) = graph().await;
         let source = blob_store::open(&from).unwrap();
         let target = blob_store::open_limited(&to, 5000).unwrap();
         let at = source.add_bytes(bytes(5000, 3)).await.unwrap().hash;

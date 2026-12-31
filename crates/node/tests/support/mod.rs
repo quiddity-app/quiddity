@@ -5,12 +5,12 @@
 use quiddity_node::keyring::Keyring;
 use quiddity_node::store::Store;
 
-pub fn graph() -> (tempfile::TempDir, Store) {
+pub async fn graph() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     // The device's key is in the graph's own temporary directory: a test never
     // touches a real one.
     let store = Store::new(dir.path(), Keyring::new(dir.path().join("keys")));
-    store.init(false).unwrap();
+    store.init(false).await.unwrap();
     (dir, store)
 }
 

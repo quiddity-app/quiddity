@@ -6,6 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use quiddity_core::{Asset, Graph, Index};
 use quiddity_node::blobs::{Blobs, Exported, Hash, Imported};
@@ -172,12 +173,12 @@ async fn files_survive_an_export_and_an_import_with_the_command_line() {
     let bytes: Vec<u8> = (0..70_000u32).map(|i| (i % 241) as u8).collect();
 
     let store = common::store(&a);
-    let graph = store.init(false).unwrap();
+    let graph = Arc::new(store.init(false).await.unwrap());
     let blobs = Blobs::open(&a).unwrap();
     let asset = describe(&graph, "data.bin", &bytes);
     describe(&graph, "elsewhere.txt", b"on another device");
     blobs.put(bytes.clone()).await.unwrap();
-    store.save(&graph).unwrap();
+    store.save(Arc::clone(&graph)).await.unwrap();
     blobs.shutdown().await.unwrap();
 
     assert_eq!(
@@ -206,7 +207,7 @@ async fn files_survive_an_export_and_an_import_with_the_command_line() {
         run(node(&b).arg("import").arg(&out)),
         "imported 2 entities\nimported 1 files"
     );
-    let loaded = common::store(&b).load().unwrap();
+    let loaded = common::store(&b).load().await.unwrap();
     let index = Index::build(&loaded).unwrap();
     let mut assets: Vec<_> = index.assets().map(|(_, a)| a).collect();
     assets.sort_by(|x, y| x.name.cmp(&y.name));
@@ -229,17 +230,15 @@ fn fail(command: &mut Command) -> String {
 /// A graph that has a file in it whose bytes have rotted, so that exporting it
 /// writes the entities and then fails on the file, which no longer matches its
 /// hash.
-fn graph_whose_files_cannot_be_read(dir: &Path) {
+async fn graph_whose_files_cannot_be_read(dir: &Path) {
     let store = common::store(dir);
-    let graph = store.init(false).unwrap();
+    let graph = store.init(false).await.unwrap();
     let bytes = b"some bytes";
     describe(&graph, "data.bin", bytes);
-    store.save(&graph).unwrap();
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let blobs = Blobs::open(dir).unwrap();
-        blobs.put(bytes.to_vec()).await.unwrap();
-        blobs.shutdown().await.unwrap();
-    });
+    store.save(graph).await.unwrap();
+    let blobs = Blobs::open(dir).unwrap();
+    blobs.put(bytes.to_vec()).await.unwrap();
+    blobs.shutdown().await.unwrap();
     let db = rusqlite::Connection::open(dir.join("graph.quiddity")).unwrap();
     let rotted = db
         .execute("UPDATE blob SET data = zeroblob(size)", [])
@@ -249,11 +248,11 @@ fn graph_whose_files_cannot_be_read(dir: &Path) {
 
 /// An export that can't write the files of its binaries is not left behind,
 /// whole-looking and without them, so the command can be run again.
-#[test]
-fn a_failure_writing_files_takes_out_the_whole_export() {
+#[tokio::test]
+async fn a_failure_writing_files_takes_out_the_whole_export() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
-    graph_whose_files_cannot_be_read(&a);
+    graph_whose_files_cannot_be_read(&a).await;
 
     // A directory that isn't there is not there afterwards either.
     let out = tmp.path().join("out");
@@ -269,11 +268,11 @@ fn a_failure_writing_files_takes_out_the_whole_export() {
 
 /// The export refuses a directory with things in it. That refusal must leave
 /// them alone, however the command goes on to fail.
-#[test]
-fn a_refused_directory_is_left_as_it_was() {
+#[tokio::test]
+async fn a_refused_directory_is_left_as_it_was() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
-    graph_whose_files_cannot_be_read(&a);
+    graph_whose_files_cannot_be_read(&a).await;
     let out = tmp.path().join("out");
     fs::create_dir_all(out.join("mine")).unwrap();
     fs::write(out.join("mine/notes.txt"), "keep").unwrap();
@@ -307,11 +306,11 @@ async fn a_running_node_exports_its_files_over_an_earlier_export() {
     let (graph_dir, out) = (tmp.path().join("g"), tmp.path().join("out"));
     let bytes = b"the file".to_vec();
     let store = common::store(&graph_dir);
-    let graph = store.init(false).unwrap();
+    let graph = Arc::new(store.init(false).await.unwrap());
     let blobs = Blobs::open(&graph_dir).unwrap();
     let asset = describe(&graph, "data.bin", &bytes);
     blobs.put(bytes.clone()).await.unwrap();
-    store.save(&graph).unwrap();
+    store.save(Arc::clone(&graph)).await.unwrap();
     blobs.shutdown().await.unwrap();
     drop(store);
     fs::create_dir_all(&out).unwrap();

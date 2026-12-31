@@ -162,14 +162,14 @@ async fn bytes_that_are_not_a_manifest_are_refused() {
 }
 
 /// A peer that has recorded some commits.
-fn recorded(edits: usize) -> (Peer, Vec<Content>) {
+async fn recorded(edits: usize) -> (Peer, Vec<Content>) {
     let peer = Peer::new(Graph::new_as(NodeId::new(1)), Allowed::Any, "me");
     let mut states = Vec::new();
     for n in 0..edits {
         peer.graph()
             .create_block(None, None, &format!("page {n}"))
             .unwrap();
-        peer.record_history(&[]).unwrap();
+        peer.record_history(Vec::new()).await.unwrap();
         states.push(Content::of(peer.graph()).unwrap());
     }
     (peer, states)
@@ -180,7 +180,7 @@ fn recorded(edits: usize) -> (Peer, Vec<Content>) {
 #[tokio::test]
 async fn contents_outlive_the_op_log() {
     let (_dir, store) = blobs();
-    let (peer, states) = recorded(4);
+    let (peer, states) = recorded(4).await;
     peer.set_blobs(store.clone());
     let commits = peer.graph().commits();
     assert_eq!(commits.len(), states.len());
@@ -236,7 +236,7 @@ async fn contents_outlive_the_op_log() {
 #[tokio::test]
 async fn recovery_follows_a_synced_manifest() {
     let (_dir, store) = blobs();
-    let (peer, states) = recorded(1);
+    let (peer, states) = recorded(1).await;
     let commit = peer.graph().commits().remove(0);
     let state = &states[0];
     peer.graph()
@@ -260,7 +260,7 @@ async fn recovery_follows_a_synced_manifest() {
 #[tokio::test]
 async fn a_manifest_that_cannot_be_read_stays_wanted() {
     let (_dir, store) = blobs();
-    let (peer, states) = recorded(1);
+    let (peer, states) = recorded(1).await;
     let commit = peer.graph().commits().remove(0);
     let state = &states[0];
     peer.graph()
@@ -279,7 +279,7 @@ async fn a_manifest_that_cannot_be_read_stays_wanted() {
 async fn a_manifest_found_whole_is_not_read_again() {
     for by in ["the fetcher", "the writer"] {
         let (_dir, store) = blobs();
-        let (peer, states) = recorded(1);
+        let (peer, states) = recorded(1).await;
         let commit = peer.graph().commits().remove(0);
         let digest = store.put_content(&states[0]).await.unwrap();
         peer.graph().record_content(commit.key, digest).unwrap();
@@ -300,7 +300,7 @@ async fn a_manifest_found_whole_is_not_read_again() {
 #[tokio::test]
 async fn a_chunk_deleted_since_is_missed() {
     let (_dir, store) = blobs();
-    let (peer, states) = recorded(1);
+    let (peer, states) = recorded(1).await;
     let commit = peer.graph().commits().remove(0);
     let digest = store.put_content(&states[0]).await.unwrap();
     peer.graph().record_content(commit.key, digest).unwrap();
@@ -333,7 +333,7 @@ fn damage(dir: &tempfile::TempDir, blob: Hash) {
 async fn a_damaged_blob_is_missed_and_written_again() {
     for part in ["manifest", "chunk"] {
         let (dir, store) = blobs();
-        let (peer, states) = recorded(1);
+        let (peer, states) = recorded(1).await;
         let commit = peer.graph().commits().remove(0);
         let state = &states[0];
         let digest = store.put_content(state).await.unwrap();
@@ -362,7 +362,7 @@ async fn a_damaged_proof_is_made_again() {
     let peer = Peer::new(Graph::new_as(NodeId::new(1)), Allowed::Any, "me");
     let page = "long ".repeat(10_000);
     peer.graph().create_block(None, None, &page).unwrap();
-    peer.record_history(&[]).unwrap();
+    peer.record_history(Vec::new()).await.unwrap();
     let commit = peer.graph().commits().remove(0);
     let state = Content::of(peer.graph()).unwrap();
     let digest = store.put_content(&state).await.unwrap();
@@ -390,7 +390,7 @@ async fn a_damaged_proof_is_made_again() {
 async fn a_record_of_nonsense_is_corrected() {
     for what in ["neither", "a chunk of another entity", "a chunk of nothing"] {
         let (_dir, store) = blobs();
-        let (peer, states) = recorded(1);
+        let (peer, states) = recorded(1).await;
         let commit = peer.graph().commits().remove(0);
         let state = &states[0];
         let wrong = if what == "neither" {
@@ -427,7 +427,7 @@ async fn a_record_of_nonsense_is_corrected() {
 #[tokio::test]
 async fn it_says_what_it_did_for_each_commit() {
     let (_dir, store) = blobs();
-    let (peer, _) = recorded(3);
+    let (peer, _) = recorded(3).await;
     let graph = peer.graph();
     let commits = graph.commits();
 
@@ -510,7 +510,7 @@ async fn it_says_what_it_did_for_each_commit() {
 /// A peer with nowhere to keep blobs writes nothing.
 #[tokio::test]
 async fn a_peer_without_a_store_writes_nothing() {
-    let (peer, _) = recorded(2);
+    let (peer, _) = recorded(2).await;
     let commits = peer.graph().commits();
     assert_eq!(
         peer.write_contents(&commits).await.unwrap(),
@@ -524,7 +524,7 @@ async fn a_peer_without_a_store_writes_nothing() {
 #[tokio::test]
 async fn a_commit_with_a_chunk_missing_is_written_again() {
     let (_dir, store) = blobs();
-    let (peer, states) = recorded(2);
+    let (peer, states) = recorded(2).await;
     let graph = peer.graph();
     write_contents(graph, &store, &graph.commits())
         .await
@@ -807,7 +807,7 @@ fn the_report_tags_each_kind_of_change() {
 async fn a_peer_reads_a_commits_changes_by_its_key() {
     use quiddity_node::{ChangeReport, CommitChangesError};
 
-    let (peer, _) = recorded(2);
+    let (peer, _) = recorded(2).await;
     let commits = peer.graph().commits();
     let last = commits.last().unwrap().key;
 

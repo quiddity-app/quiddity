@@ -10,6 +10,11 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   Devices don't have to merge for themselves to get the result.
   **It only says the order**: `merge_arrivals`, `record_history`, then
   `fold_history`, each of which does one of them and knows nothing of the rest.
+- **What takes time is offered to other crates only as async.** `Store::init`,
+  `load`, `load_to_read`, `previous` and `save`, and `Peer::tidy` and
+  `record_history`, do their work on Rayon (`quiddity-offload`) or, for disk
+  writes, a blocking thread. The synchronous forms (`*_blocking`) are private
+  to the crate, so nothing outside it can hold up an async thread by mistake.
 - **`serve` saves as changes arrive**, not only on Ctrl-C. The CLI test
   kills the server outright to check that.
 - **`serve --export DIR` exports on SIGUSR1** (unix), from the live graph in

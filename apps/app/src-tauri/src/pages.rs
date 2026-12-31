@@ -31,9 +31,14 @@ impl Pages {
 
     /// Applies a push of `updates` to the graph its page loaded, given the
     /// session that is shown.
-    pub fn push(&self, headers: &HeaderMap, updates: &[u8], shown: &Session) -> Result<(), Error> {
+    pub async fn push(
+        &self,
+        headers: &HeaderMap,
+        updates: Vec<u8>,
+        shown: &Session,
+    ) -> Result<(), Error> {
         let (page, typed) = said_of(headers);
-        self.session(page, shown)?.apply(updates, &typed)
+        self.session(page, shown)?.apply(updates, typed).await
     }
 
     /// Counts what the person picked in the graph `page` loaded, given the
@@ -75,8 +80,10 @@ mod tests {
     use super::*;
     use crate::running::Running;
 
-    fn open(dir: &Path) -> Session {
-        Session::open(dir, Keyring::new(dir.join("keys"))).unwrap()
+    async fn open(dir: &Path) -> Session {
+        Session::open(dir, Keyring::new(dir.join("keys")))
+            .await
+            .unwrap()
     }
 
     #[test]
@@ -92,12 +99,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_page_goes_on_with_the_graph_it_loaded() {
-        let _alone = process::TESTING.blocking_lock();
+    #[tokio::test]
+    async fn a_page_goes_on_with_the_graph_it_loaded() {
+        let _alone = process::TESTING.lock().await;
         process::forget();
         let tmp = tempfile::tempdir().unwrap();
-        let (old, new) = (open(&tmp.path().join("old")), open(&tmp.path().join("new")));
+        let (old, new) = (
+            open(&tmp.path().join("old")).await,
+            open(&tmp.path().join("new")).await,
+        );
         let dir = |session: &Session| session.store().dir().to_owned();
         let pages = Pages::default();
         pages.loaded("before".to_owned(), &old);
@@ -109,14 +119,15 @@ mod tests {
             running: Running::default(),
         });
         assert_eq!(dir(&pages.session("before", &new).unwrap()), dir(&old));
-        let ui = Graph::from_snapshot(&old.snapshot().unwrap()).unwrap();
+        let ui = Graph::from_snapshot(&old.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let made = ui.create_entity("Made in the old graph", &[]).unwrap();
         ui.commit();
         let mut headers = HeaderMap::new();
         headers.insert("x-page", "before".parse().unwrap());
         pages
-            .push(&headers, &ui.updates_since(&before).unwrap(), &new)
+            .push(&headers, ui.updates_since(&before).unwrap(), &new)
+            .await
             .unwrap();
         let name = |session: &Session| session.peer().graph().entity_name(made).ok();
         assert_eq!(name(&old).as_deref(), Some("Made in the old graph"));

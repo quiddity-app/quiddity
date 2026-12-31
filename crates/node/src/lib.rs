@@ -36,6 +36,7 @@ mod tidier;
 mod tiers;
 
 use parking_lot::{Mutex, MutexGuard};
+use std::borrow::Borrow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -468,6 +469,12 @@ impl Drop for Link<'_> {
             self.peer.disconnected(device);
         }
         bump(&self.peer.inner.status_changes);
+    }
+}
+
+impl Borrow<Graph> for Peer {
+    fn borrow(&self) -> &Graph {
+        self.graph()
     }
 }
 
@@ -1832,9 +1839,9 @@ impl Peer {
     /// The order matters: a merge is a change of this device's, so it is
     /// recorded with the rest, and what has just been recorded is there for
     /// folding to weigh up.
-    pub fn tidy(&self) -> Result<bool, quiddity_core::Error> {
+    pub(crate) fn tidy_blocking(&self) -> Result<bool, quiddity_core::Error> {
         let moved = self.merge_arrivals()?;
-        self.record_history(&[])?;
+        self.record_history_blocking(&[])?;
         self.fold_history()?;
         Ok(moved)
     }
@@ -1912,7 +1919,10 @@ impl Peer {
     /// the UI's. It is one step, so two cuts never overlap. A change that
     /// arrives between the step and the import is cut after it, and a move in
     /// it would then be taken to have come first.
-    pub fn record_history(&self, authors: &[NodeId]) -> Result<usize, quiddity_core::Error> {
+    pub(crate) fn record_history_blocking(
+        &self,
+        authors: &[NodeId],
+    ) -> Result<usize, quiddity_core::Error> {
         let graph = self.graph();
         let mut nodes = graph.nodes_of(self.device());
         nodes.push(graph.node_id());
@@ -1926,6 +1936,22 @@ impl Peer {
             bump(&self.inner.changes);
         }
         Ok(recorded)
+    }
+
+    /// Merges duplicates, records history and folds what is old: see
+    /// `tidy_blocking`.
+    pub async fn tidy(&self) -> Result<bool, quiddity_core::Error> {
+        let peer = self.clone();
+        offload(move || peer.tidy_blocking()).await
+    }
+
+    /// Cuts and records this device's commits: see `record_history_blocking`.
+    pub async fn record_history(
+        &self,
+        authors: Vec<NodeId>,
+    ) -> Result<usize, quiddity_core::Error> {
+        let peer = self.clone();
+        offload(move || peer.record_history_blocking(&authors)).await
     }
 
     /// Watches for changes to the graph, local or from peers.
@@ -2120,7 +2146,7 @@ impl Peer {
         offload(move || {
             // Before the import, so that a move in it can't be taken to have
             // come before our edits.
-            if let Err(e) = peer.record_history(&[]) {
+            if let Err(e) = peer.record_history_blocking(&[]) {
                 // History is not worth a sync: say so, and carry on.
                 error!(error = %e, "couldn't record history");
                 peer.record(
@@ -2910,13 +2936,10 @@ impl Saver {
 /// One save: the graph tidied on Rayon's pool, then written on a blocking
 /// thread, since that is mostly disk.
 async fn tidy_and_save(peer: Peer, store: store::Store) -> Result<(), String> {
-    let tidied = peer.clone();
-    offload(move || tidied.tidy().map(drop))
-        .await
-        .map_err(|e| e.to_string())?;
+    peer.tidy().await.map_err(|e| e.to_string())?;
     type Failed = Box<dyn std::error::Error + Send + Sync>;
     tokio::task::spawn_blocking(move || -> Result<(), Failed> {
-        store.save(peer.graph())?;
+        store.save_blocking(peer.graph())?;
         // After the save, which is what lists this device. Recording changes
         // the graph, so there is another save, once.
         peer.record_tier()?;
@@ -2957,8 +2980,7 @@ async fn write_on_change(peer: Peer) {
         // tidy ran. Any folds are announced on the peer's own channel, which
         // the saving task also watches, so marking this receiver unchanged
         // below doesn't lose them.
-        let tidied = peer.clone();
-        if let Err(e) = offload(move || tidied.tidy()).await {
+        if let Err(e) = peer.tidy().await {
             warn!(error = %e, "tidying before writing failed");
         }
         changes.mark_unchanged();
@@ -3182,16 +3204,16 @@ mod tests {
         };
         // Whichever Loro put first, this device speaks for its maker.
         let peer = Peer::new(graph, Allowed::Any, "me");
-        peer.record_history(&[other.node_id()]).unwrap();
+        peer.record_history_blocking(&[other.node_id()]).unwrap();
         for open in [first, second] {
             peer.set_focus([open.to_string()]);
-            assert!(!peer.tidy().unwrap(), "someone is typing in it");
+            assert!(!peer.tidy_blocking().unwrap(), "someone is typing in it");
         }
         peer.set_focus(Vec::<String>::new());
-        assert!(peer.tidy().unwrap());
+        assert!(peer.tidy_blocking().unwrap());
         assert_eq!(peer.graph().text(second).unwrap(), "");
         assert_eq!(peer.graph().entity_properties(page).unwrap().len(), 2);
-        assert!(!peer.tidy().unwrap(), "once");
+        assert!(!peer.tidy_blocking().unwrap(), "once");
     }
 
     #[test]
@@ -3210,10 +3232,10 @@ mod tests {
         let blocks = graph.children(page);
         graph.delete_block(blocks[1]).unwrap();
         let peer = Peer::new(graph, Allowed::Any, "me");
-        peer.record_history(&[other.node_id()]).unwrap();
-        assert!(peer.tidy().unwrap());
+        peer.record_history_blocking(&[other.node_id()]).unwrap();
+        assert!(peer.tidy_blocking().unwrap());
         assert_eq!(peer.graph().text(page).unwrap().lines().count(), 1);
-        assert!(!peer.tidy().unwrap(), "once");
+        assert!(!peer.tidy_blocking().unwrap(), "once");
     }
 
     #[test]
@@ -3221,7 +3243,7 @@ mod tests {
         let peer = Peer::new(Graph::new(), Allowed::Any, "me");
         let changes = peer.subscribe();
         peer.graph().create_block(None, None, "Page").unwrap();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(peer.graph().commits().len(), 1);
         assert_eq!(
             peer.graph().device_of(peer.graph().node_id()).as_deref(),
@@ -3229,8 +3251,8 @@ mod tests {
         );
         assert!(changes.has_changed().unwrap());
         let seen = *peer.subscribe().borrow();
-        assert_eq!(peer.record_history(&[]).unwrap(), 0);
-        assert!(!peer.tidy().unwrap());
+        assert_eq!(peer.record_history_blocking(&[]).unwrap(), 0);
+        assert!(!peer.tidy_blocking().unwrap());
         assert_eq!(*peer.subscribe().borrow(), seen);
         assert_eq!(peer.graph().commits().len(), 1);
     }
@@ -3258,10 +3280,10 @@ mod tests {
             .unwrap();
         let peer = Peer::new(graph, Allowed::Any, "me");
         // The first go records what is left, and starts the commits' clocks.
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         let before = peer.graph().commits().len();
         let changes = peer.subscribe();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(peer.graph().commits().len(), before, "too new to fold");
         assert!(!changes.has_changed().unwrap());
 
@@ -3269,7 +3291,7 @@ mod tests {
             .vouch_for("them", &peer.graph().version(), Timestamp::now())
             .unwrap();
         tokio::time::advance(Duration::from_hours(48)).await;
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert!(peer.graph().commits().len() < before);
         assert!(changes.has_changed().unwrap());
     }
@@ -3400,7 +3422,7 @@ mod tests {
         peer.set_tier(AvailabilityTier::Phone);
         for name in ["one", "two"] {
             peer.graph().create_block(None, None, name).unwrap();
-            peer.record_history(&[]).unwrap();
+            peer.record_history_blocking(&[]).unwrap();
         }
         let first = peer.graph().commits()[0].clone();
         let content = peer.graph().content_at(&first.version).unwrap().hash();
@@ -3480,7 +3502,7 @@ mod tests {
     #[test]
     fn a_blank_peer_records_nothing() {
         let peer = Peer::new(Graph::blank(), Allowed::Any, "me");
-        assert_eq!(peer.record_history(&[]).unwrap(), 0);
+        assert_eq!(peer.record_history_blocking(&[]).unwrap(), 0);
         assert_eq!(peer.graph().version(), Version::default());
     }
 
@@ -3983,19 +4005,19 @@ mod tests {
         let line = graph.create_block(Some(page), None, "a line").unwrap();
         graph.commit();
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         let ui = Graph::from_snapshot(&peer.graph().snapshot().unwrap()).unwrap();
         peer.graph().claim_node(ui.node_id(), "me").unwrap();
 
         peer.graph().delete_block(line).unwrap();
         peer.graph().commit();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         ui.set_text(line, "a line, finished").unwrap();
         ui.commit();
         peer.graph()
             .import(&ui.updates_since(&peer.graph().version()).unwrap())
             .unwrap();
-        assert!(peer.tidy().unwrap(), "something was rescued");
+        assert!(peer.tidy_blocking().unwrap(), "something was rescued");
     }
 
     /// A properties block left unmerged, a fence being in the way, is merged
@@ -4030,18 +4052,18 @@ mod tests {
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
         peer.graph().claim_node(other.node_id(), "me").unwrap();
         let moving = peer.graph().text(second).unwrap();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(peer.graph().text(second).unwrap(), moving, "fenced");
 
         let kept = peer.graph().text(first).unwrap().replace("\n```", "");
         peer.graph().set_text(first, &kept).unwrap();
         peer.graph().commit();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(peer.graph().text(second).unwrap(), "", "mended");
 
         peer.graph().set_text(second, "more:: yes").unwrap();
         peer.graph().commit();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert!(peer.graph().text(first).unwrap().contains("more:: yes"));
     }
 
@@ -4058,13 +4080,13 @@ mod tests {
         let block = graph.create_block(None, None, "a page").unwrap();
         graph.commit();
         let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "me");
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(reads(&peer), 1, "nothing has been looked at yet");
 
         peer.graph().set_text(block, "our page").unwrap();
         peer.graph().commit();
-        peer.tidy().unwrap();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(reads(&peer), 1, "our own typing and its records");
 
         let other = Graph::from_snapshot(&peer.graph().snapshot().unwrap()).unwrap();
@@ -4074,7 +4096,7 @@ mod tests {
         peer.graph()
             .import(&other.updates_since(&peer.graph().version()).unwrap())
             .unwrap();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(reads(&peer), 1, "another device's records");
 
         other.create_block(None, None, "their page").unwrap();
@@ -4082,9 +4104,9 @@ mod tests {
         peer.graph()
             .import(&other.updates_since(&peer.graph().version()).unwrap())
             .unwrap();
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(reads(&peer), 2, "another device's page");
-        peer.tidy().unwrap();
+        peer.tidy_blocking().unwrap();
         assert_eq!(reads(&peer), 2, "once");
     }
 }

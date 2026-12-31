@@ -546,12 +546,16 @@ impl Admission {
 }
 
 /// The graph as a peer that serves its files too, as a node in `tier`.
-fn open_node(
+async fn open_node(
     store: &Store,
     allowed: Allowed,
     tier: AvailabilityTier,
 ) -> anyhow::Result<(Peer, Blobs)> {
-    let peer = Peer::new(store.load()?, allowed, store.key()?.public().to_string());
+    let peer = Peer::new(
+        store.load().await?,
+        allowed,
+        store.key()?.public().to_string(),
+    );
     // `serve` holds the blob store, so the export reuses this handle.
     let blobs = Blobs::open(store.dir())?;
     peer.set_blobs(blobs.clone());
@@ -649,7 +653,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     };
     match cli.command {
         Command::Init { blank } => {
-            store.init(blank)?;
+            store.init(blank).await?;
             println!("{}", written_device(&store.key()?.public()));
         }
         Command::Import {
@@ -666,10 +670,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::ImportFiles { dir, dry_run } => {
             import_files(store, &dir, Mode::of(dry_run)).await?;
         }
-        Command::DecodeNames { dry_run } => decode_names(store, Mode::of(dry_run))?,
+        Command::DecodeNames { dry_run } => decode_names(store, Mode::of(dry_run)).await?,
         Command::Export { dir } => export(store, &dir).await?,
         Command::Snapshot { file } => {
-            tokio::fs::write(&file, store.load_to_read()?.publishable_snapshot()?).await?;
+            tokio::fs::write(&file, store.load_to_read().await?.publishable_snapshot()?).await?;
             println!("wrote {}", file.display());
         }
         Command::Names { file } => names(store, &file).await?,
@@ -678,15 +682,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             grace_days,
         } => collect_files(store, Mode::of(dry_run), grace_days).await?,
         Command::Allow { device } => {
-            let graph = store.load()?;
+            let graph = Arc::new(store.load().await?);
             allow_device(&graph, &device.to_string(), jiff::Timestamp::now())?;
-            store.save(&graph)?;
+            store.save(Arc::clone(&graph)).await?;
             println!("{} may connect", written_device(&device));
         }
-        Command::Remove { device } => remove(store, &device)?,
+        Command::Remove { device } => remove(store, &device).await?,
         Command::Id => println!("{}", written_device(&store.key()?.public())),
-        Command::Identify => identify(store)?,
-        Command::Devices => devices(store)?,
+        Command::Identify => identify(store).await?,
+        Command::Devices => devices(store).await?,
         Command::Serve {
             allow,
             allow_any,
@@ -792,7 +796,7 @@ async fn import(
     times: &HashMap<PathBuf, PageTimes>,
     mode: Mode,
 ) -> anyhow::Result<()> {
-    let graph = store.load()?;
+    let graph = Arc::new(store.load().await?);
     if graph.version() == quiddity_core::Version::default() {
         // Edits made before joining rest on nothing a compacted
         // device could apply.
@@ -813,7 +817,7 @@ async fn import(
     }
     merge_duplicates(&graph, &Index::build(&graph)?, &[])?;
     if !has_files(dir) {
-        store.save(&graph)?;
+        store.save(Arc::clone(&graph)).await?;
         println!("imported {} entities", imported.entities.len());
         say_what_was_left(&imported);
         return Ok(());
@@ -826,7 +830,7 @@ async fn import(
     };
     let files = blobs.import_assets(dir).await?;
     blobs.shutdown().await?;
-    store.save(&graph)?;
+    store.save(Arc::clone(&graph)).await?;
     println!("imported {} entities", imported.entities.len());
     say_what_was_left(&imported);
     let Some(mut attached) = attached else {
@@ -863,14 +867,14 @@ async fn import_files(store: &Store, dir: &Path, mode: Mode) -> anyhow::Result<(
             dir.display()
         );
     }
-    let graph = store.load()?;
+    let graph = Arc::new(store.load().await?);
     if mode == Mode::Preview {
         return preview_files(&graph, dir);
     }
     let blobs = Blobs::open(store.dir())?;
     let attached = attach_from(&graph, &blobs, dir).await?;
     blobs.shutdown().await?;
-    store.save(&graph)?;
+    store.save(Arc::clone(&graph)).await?;
     say_what_was_attached(&attached);
     Ok(())
 }
@@ -924,8 +928,8 @@ fn say_what_was_left(imported: &ImportedDir) {
 }
 
 /// Renames the entities whose names are percent-encoded.
-fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
-    let graph = store.load()?;
+async fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
+    let graph = Arc::new(store.load().await?);
     if graph.version() == quiddity_core::Version::default() {
         anyhow::bail!("this is a blank replica: sync it before renaming in it");
     }
@@ -940,7 +944,7 @@ fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
         println!("{name}: parent is {parent}");
     }
     if mode == Mode::Apply {
-        store.save(&graph)?;
+        store.save(Arc::clone(&graph)).await?;
     }
     let verb = if mode == Mode::Preview {
         "would rename"
@@ -953,7 +957,7 @@ fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
 
 /// Writes the graph, and its files if it has any, to a directory.
 async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
-    let graph = store.load_to_read()?;
+    let graph = store.load_to_read().await?;
     let existed = dir.exists();
     // `export_dir` takes out its own failures, and leaves alone a
     // directory it refused. Past it, `dir` held nothing before, so
@@ -980,7 +984,7 @@ async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
 
 /// Writes the name of every entity, one a line, to a file.
 async fn names(store: &Store, file: &Path) -> anyhow::Result<()> {
-    let names = quiddity_core::page_names(&store.load_to_read()?)?;
+    let names = quiddity_core::page_names(&store.load_to_read().await?)?;
     // Control characters are not allowed in a name, newlines included.
     tokio::fs::write(
         file,
@@ -996,7 +1000,7 @@ async fn names(store: &Store, file: &Path) -> anyhow::Result<()> {
 
 /// Deletes the files no entity refers to, once they are old enough.
 async fn collect_files(store: &Store, mode: Mode, grace_days: u32) -> anyhow::Result<()> {
-    let graph = store.load()?;
+    let graph = Arc::new(store.load().await?);
     if graph.version() == quiddity_core::Version::default() {
         anyhow::bail!("this is a blank replica: sync it before collecting its files");
     }
@@ -1014,7 +1018,7 @@ async fn collect_files(store: &Store, mode: Mode, grace_days: u32) -> anyhow::Re
     // This device has now seen what it judged, which other devices
     // wait for before they delete.
     if mode == Mode::Apply {
-        store.save(&graph)?;
+        store.save(Arc::clone(&graph)).await?;
     }
     println!("{} files in use", found.in_use);
     println!("{} unreferenced, not yet due", found.waiting);
@@ -1028,13 +1032,13 @@ async fn collect_files(store: &Store, mode: Mode, grace_days: u32) -> anyhow::Re
 }
 
 /// Prints the graph's identity, making one if it has none.
-fn identify(store: &Store) -> anyhow::Result<()> {
-    let graph = store.load()?;
+async fn identify(store: &Store) -> anyhow::Result<()> {
+    let graph = Arc::new(store.load().await?);
     let id = if let Some(id) = graph.graph_id() {
         id
     } else {
         let id = graph.assign_graph_id()?;
-        store.save(&graph)?;
+        store.save(Arc::clone(&graph)).await?;
         id
     };
     println!("{id}");
@@ -1042,23 +1046,23 @@ fn identify(store: &Store) -> anyhow::Result<()> {
 }
 
 /// Removes `device` from the graph, so that it is no longer let in.
-fn remove(store: &Store, device: &EndpointId) -> anyhow::Result<()> {
+async fn remove(store: &Store, device: &EndpointId) -> anyhow::Result<()> {
     if *device == store.key()?.public() {
         anyhow::bail!("that is this device: remove it from another");
     }
-    let graph = store.load()?;
+    let graph = Arc::new(store.load().await?);
     if !graph.remove_device(&device.to_string())? {
         anyhow::bail!("the graph doesn't list {}", written_device(device));
     }
-    store.save(&graph)?;
+    store.save(Arc::clone(&graph)).await?;
     println!("{} may no longer connect", written_device(device));
     Ok(())
 }
 
 /// Lists the devices that have joined the graph, the most recently seen first.
-fn devices(store: &Store) -> anyhow::Result<()> {
+async fn devices(store: &Store) -> anyhow::Result<()> {
     let me = store.key()?.public().to_string();
-    let mut devices = store.load_to_read()?.devices();
+    let mut devices = store.load_to_read().await?.devices();
     devices.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.id.cmp(&b.id)));
     for device in devices {
         let this = if device.id == me {
@@ -1132,14 +1136,19 @@ async fn serve(
     let mut nodes = Vec::new();
     for ((store, name), allowed) in stores.iter().zip(names).zip(allowed) {
         let me = store.key()?.public().to_string();
-        let others = store.load_to_read()?.devices().iter().any(|d| d.id != me);
+        let others = store
+            .load_to_read()
+            .await?
+            .devices()
+            .iter()
+            .any(|d| d.id != me);
         if matches!(&allowed, Allowed::Only(only) if only.is_empty()) && !others {
             anyhow::bail!(
                 "no device is allowed to connect to {name}: use `allow`, or --allow or --allow-any"
             );
         }
         // A node is the reason to run this: always on.
-        let (peer, blobs) = open_node(store, allowed, AvailabilityTier::Always)?;
+        let (peer, blobs) = open_node(store, allowed, AvailabilityTier::Always).await?;
         let export = export_for(export, &name, stores.len());
         nodes.push(Node {
             name,
@@ -1196,7 +1205,7 @@ async fn serve(
     let mut result = Ok(());
     for (node, server) in nodes.iter().zip(servers) {
         let stopped = self::net(server.shutdown().await);
-        let saved = node.store.save(node.peer.graph());
+        let saved = node.store.save(node.peer.clone()).await;
         result = result.and(stopped).and(saved.map_err(Into::into));
     }
     result
@@ -1246,7 +1255,7 @@ async fn mcp_node(
         // Unlike `serve`, a node with nobody to talk to is still of use
         // to the assistant, so no device being allowed is not an error.
         // The peer holds the blob store, and serves it.
-        let (peer, _) = open_node(store, allowed, tier)?;
+        let (peer, _) = open_node(store, allowed, tier).await?;
         let server = self::net(quiddity_node::serve(&peer, store.key()?, net.local).await)?;
         info!(graph = %name, id = %written_device(&server.endpoint().id()), "serving");
         quiddity_node::save_on_change(peer.clone(), store.clone());
@@ -1280,7 +1289,7 @@ async fn mcp_node(
     let mut result = Ok(());
     for (_, store, peer, server) in nodes {
         let stopped = self::net(server.shutdown().await);
-        let saved = store.save(peer.graph());
+        let saved = store.save(peer.clone()).await;
         result = result.and(stopped).and(saved.map_err(Into::into));
     }
     result
@@ -1294,7 +1303,7 @@ async fn sync(
     net: Net,
 ) -> anyhow::Result<()> {
     let peer = Peer::new(
-        store.load()?,
+        store.load().await?,
         Allowed::Only(HashSet::from([id])),
         store.key()?.public().to_string(),
     );
@@ -1302,9 +1311,8 @@ async fn sync(
     let endpoint = net.endpoint(store).await?;
     peer.connect(&endpoint, address(id, addr), Some(Duration::from_secs(2)))
         .await?;
-    let graph = peer.graph();
-    peer.tidy()?;
-    store.save(graph)?;
+    peer.tidy().await?;
+    store.save(peer.clone()).await?;
     endpoint.close().await;
     println!("synced");
     Ok(())
@@ -1326,7 +1334,7 @@ async fn start_again(
     copy: &Path,
     net: Net,
 ) -> anyhow::Result<()> {
-    let stranded = store.load()?;
+    let stranded = store.load().await?;
     let endpoint = net.endpoint(store).await?;
     let result = rejoin::rejoin(store, &stranded, &endpoint, address(id, addr), copy).await;
     endpoint.close().await;
@@ -1395,8 +1403,8 @@ mod tests {
         assert!(read_grant("a=").is_err());
     }
 
-    #[test]
-    fn a_graph_served_alone_needs_no_name_but_one_of_several_does() {
+    #[tokio::test]
+    async fn a_graph_served_alone_needs_no_name_but_one_of_several_does() {
         let keys = Keyring::new(std::env::temp_dir());
         let root = Store::new(PathBuf::from("/"), keys.clone());
         assert_eq!(names_of(std::slice::from_ref(&root)).unwrap(), [""]);

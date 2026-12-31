@@ -248,8 +248,10 @@ mod tests {
 
     use super::*;
 
-    fn live(dir: &Path) -> Live {
-        let session = Session::open(dir, Keyring::new(dir.join("keys"))).unwrap();
+    async fn live(dir: &Path) -> Live {
+        let session = Session::open(dir, Keyring::new(dir.join("keys")))
+            .await
+            .unwrap();
         Live {
             session,
             running: Running::default(),
@@ -266,9 +268,9 @@ mod tests {
     }
 
     /// One test, since what it holds is the process's.
-    #[test]
-    fn what_is_held_is_found_for_its_graph_and_lent_only_until_a_window_takes_it() {
-        let _alone = TESTING.blocking_lock();
+    #[tokio::test]
+    async fn what_is_held_is_found_for_its_graph_and_lent_only_until_a_window_takes_it() {
+        let _alone = TESTING.lock().await;
         forget();
         let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (a, b) = (first.path().join("a"), second.path().join("b"));
@@ -276,7 +278,7 @@ mod tests {
 
         // A window's session is found again, and is the same graph, not
         // another opened from the file.
-        let original = live(&a);
+        let original = live(&a).await;
         hold(original.clone());
         let found = take_for(&a).expect("the graph that is open");
         found
@@ -292,7 +294,7 @@ mod tests {
         assert!(look_for(&a).is_some(), "and it is still held");
 
         // A run's is let go when it is done, and the window's is not touched...
-        lend(live(&b));
+        lend(live(&b).await);
         assert!(take_for(&a).is_some(), "the window's graph is still there");
         assert!(session_in(&a, Lent::LeftOut).is_some());
         assert!(
@@ -309,7 +311,7 @@ mod tests {
         );
 
         // ...unless a window took it while the run was going.
-        lend(live(&b));
+        lend(live(&b).await);
         assert!(take_for(&b).is_some());
         assert!(release(&b).is_none());
         assert!(look_for(&b).is_some());
@@ -321,16 +323,16 @@ mod tests {
 
         // ...or it was shown by being switched to.
         forget();
-        lend(live(&b));
+        lend(live(&b).await);
         assert!(unshelve(&b).is_some());
         assert!(release(&b).is_none(), "it went to be shown");
         forget();
     }
 
     /// One test, since what it holds is the process's.
-    #[test]
-    fn a_graph_kept_in_the_background_is_found_and_taken_out_to_be_shown_again() {
-        let _alone = TESTING.blocking_lock();
+    #[tokio::test]
+    async fn a_graph_kept_in_the_background_is_found_and_taken_out_to_be_shown_again() {
+        let _alone = TESTING.lock().await;
         forget();
         let root = tempfile::tempdir().unwrap();
         let (a, b, c) = (
@@ -340,8 +342,8 @@ mod tests {
         );
         assert!(everyone().is_empty());
 
-        hold(live(&a));
-        let kept = live(&b);
+        hold(live(&a).await);
+        let kept = live(&b).await;
         shelve(kept.clone());
         let dirs = |lives: Vec<Live>| {
             lives
@@ -396,9 +398,9 @@ mod tests {
             .expect("nothing held: nothing to wait for");
 
         let dir = tempfile::tempdir().unwrap();
-        let held = live(&dir.path().join("a"));
+        let held = live(&dir.path().join("a")).await;
         hold(held.clone());
-        shelve(live(&dir.path().join("b")));
+        shelve(live(&dir.path().join("b")).await);
         tokio::time::timeout(std::time::Duration::from_secs(5), network_changed())
             .await
             .expect("sessions whose network isn't up, shown or kept");

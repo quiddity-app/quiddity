@@ -204,7 +204,7 @@ pub(crate) async fn open_rest(
             }
             continue;
         }
-        match Session::find(dir, keys.clone()) {
+        match Session::find(dir, keys.clone()).await {
             Ok(Some(session)) => {
                 let running = Running::default();
                 start(&session, &running).await;
@@ -264,7 +264,7 @@ async fn sync_with(
             live.session.peer().retry_now();
             return Ok(Outcome::Done(live.session.peer().settled(timeout).await));
         }
-        let Some(session) = Session::find(dir, keys)? else {
+        let Some(session) = Session::find(dir, keys).await? else {
             return Ok(Outcome::NoGraph);
         };
         let running = Running::default();
@@ -276,7 +276,7 @@ async fn sync_with(
         session
     };
     let state = session.peer().settled(timeout).await;
-    if let Err(e) = session.save() {
+    if let Err(e) = session.save().await {
         warn!(error = %e, "couldn't save the graph after syncing");
     }
     // Let go behind the opening lock, and only once the session's last
@@ -350,7 +350,9 @@ mod tests {
         assert!(!data.join("graphs").exists(), "nothing was made");
 
         let graph = data.join("graphs").join("Quiddity");
-        Session::create(&graph, Keyring::new(&config), false).unwrap();
+        Session::create(&graph, Keyring::new(&config), false)
+            .await
+            .unwrap();
         assert_eq!(
             sync(quick).await.unwrap(),
             Outcome::Done(SyncState::Alone),
@@ -367,7 +369,7 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("graph");
-        let session = Session::open(&dir, keys(&dir)).unwrap();
+        let session = Session::open(&dir, keys(&dir)).await.unwrap();
         process::hold(Live {
             session,
             running: Running::default(),
@@ -391,7 +393,7 @@ mod tests {
         assert!(!dir.join("graph.quiddity").exists());
 
         // A graph with nobody to sync with is done at once, and let go of.
-        Session::create(&dir, keys(&dir), false).unwrap();
+        Session::create(&dir, keys(&dir), false).await.unwrap();
         assert_eq!(
             once(&dir, Duration::from_secs(5)).await.unwrap(),
             Outcome::Done(SyncState::Alone)
@@ -402,7 +404,7 @@ mod tests {
         );
 
         // One a window has open is used and left held.
-        let window = Session::open(&dir, keys(&dir)).unwrap();
+        let window = Session::open(&dir, keys(&dir)).await.unwrap();
         process::hold(Live {
             session: window.clone(),
             running: Running::default(),
@@ -474,12 +476,16 @@ mod tests {
         let graphs = data.join("graphs");
         let sync = || sync_in_with(&data, &config, Duration::from_millis(200), offline);
         for name in ["Home", "Work"] {
-            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+            Session::create(&graphs.join(name), Keyring::new(&config), false)
+                .await
+                .unwrap();
         }
         // One with somebody to wait for is not settled, so it is what is reported.
-        let work = Session::open(&graphs.join("Work"), Keyring::new(&config)).unwrap();
+        let work = Session::open(&graphs.join("Work"), Keyring::new(&config))
+            .await
+            .unwrap();
         work.peer().allow("somebody").unwrap();
-        work.save().unwrap();
+        work.save().await.unwrap();
         drop(work);
         assert_eq!(
             sync().await.unwrap(),
@@ -515,13 +521,19 @@ mod tests {
         let (data, config) = (root.path().join("data"), root.path().join("config"));
         let graphs = data.join("graphs");
         for name in ["A", "B", "C"] {
-            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+            Session::create(&graphs.join(name), Keyring::new(&config), false)
+                .await
+                .unwrap();
         }
         // B is lent by a run that keeps binaries; C by one that doesn't (a
         // metered network), which a window couldn't use for files.
-        let b = Session::open(&graphs.join("B"), Keyring::new(&config)).unwrap();
+        let b = Session::open(&graphs.join("B"), Keyring::new(&config))
+            .await
+            .unwrap();
         b.keep_blobs().unwrap();
-        let c = Session::open(&graphs.join("C"), Keyring::new(&config)).unwrap();
+        let c = Session::open(&graphs.join("C"), Keyring::new(&config))
+            .await
+            .unwrap();
         for session in [b, c] {
             process::lend(Live {
                 session,
@@ -559,19 +571,23 @@ mod tests {
         let (data, config) = (root.path().join("data"), root.path().join("config"));
         let graphs = data.join("graphs");
         for name in ["A", "B", "C"] {
-            Session::create(&graphs.join(name), Keyring::new(&config), false).unwrap();
+            Session::create(&graphs.join(name), Keyring::new(&config), false)
+                .await
+                .unwrap();
         }
         // A directory with no graph in it is passed over.
         std::fs::create_dir_all(graphs.join("Empty")).unwrap();
         let library = Library::new(data.clone(), None);
         let shown = graphs.join("A");
-        let window = Session::open(&shown, Keyring::new(&config)).unwrap();
+        let window = Session::open(&shown, Keyring::new(&config)).await.unwrap();
         process::hold(Live {
             session: window,
             running: Running::default(),
         });
         // One of them is live already.
-        let c = Session::open(&graphs.join("C"), Keyring::new(&config)).unwrap();
+        let c = Session::open(&graphs.join("C"), Keyring::new(&config))
+            .await
+            .unwrap();
         c.peer().graph().create_block(None, None, "typed").unwrap();
         process::shelve(Live {
             session: c,

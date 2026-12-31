@@ -118,7 +118,7 @@ async fn start_graph(
     // the companions between `begin` deciding to start them and it being there.
     let change = companions.change().await;
     let session = begin(
-        Session::create(&dir, keys, how == Start::Join)?,
+        Session::create(&dir, keys, how == Start::Join).await?,
         &running,
         &change,
     )
@@ -161,7 +161,7 @@ async fn recover(
         Err(e) => return Err(Error::Keys(e.to_string())),
     };
     let change = companions.change().await;
-    match Session::recover(&dir, keys, how) {
+    match Session::recover(&dir, keys, how).await {
         Ok(session) => {
             let session = begin(session, &running, &change).await;
             app.manage(Mutex::new(session));
@@ -190,9 +190,9 @@ async fn load_graph(
     pages: State<'_, Pages>,
     page: String,
 ) -> Result<Response, Error> {
-    let session = state.lock();
+    let session = state.lock().clone();
     pages.loaded(page, &session);
-    Ok(Response::new(session.snapshot()?))
+    Ok(Response::new(session.snapshot().await?))
 }
 
 /// Updates from the UI's edits, as the request body. The `x-typed` header
@@ -208,7 +208,9 @@ async fn push_updates(
 ) -> Result<(), Error> {
     let updates = body_bytes(request.body())?;
     let shown = state.lock().clone();
-    pages.push(request.headers(), &updates, &shown)
+    pages
+        .push(request.headers(), updates.into_owned(), &shown)
+        .await
 }
 
 /// The bytes the UI sent as a request body. They arrive raw where the webview
@@ -271,7 +273,7 @@ async fn subscribe_updates(
     let task = tauri::async_runtime::spawn(async move {
         let mut changes = session.peer().subscribe();
         loop {
-            match session.ui_updates() {
+            match session.ui_updates().await {
                 Ok(Some(updates)) => {
                     // The UI has gone, such as when it reloaded: stop.
                     if channel.send(InvokeResponseBody::Raw(updates)).is_err() {
@@ -577,7 +579,7 @@ async fn replace_session(
     change.stop().await;
     let old = state.lock().clone();
     // A moment's typing may not be saved yet.
-    if let Err(e) = old.save() {
+    if let Err(e) = old.save().await {
         warn!(error = %e, "couldn't save the graph being left");
     }
     process::shelve(process::Live {
@@ -676,7 +678,7 @@ async fn switch_graph(
         Next::Resume(live)
     } else {
         let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
-        Next::Open(Session::open(&dir, keys)?)
+        Next::Open(Session::open(&dir, keys).await?)
     };
     replace_session(&state, &running, &library, &companions, &name, next).await
 }
@@ -695,7 +697,7 @@ async fn create_graph(
 ) -> Result<(), Error> {
     let (name, dir) = library.fresh(&name)?;
     let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
-    let session = Session::create(&dir, keys, sync)?;
+    let session = Session::create(&dir, keys, sync).await?;
     replace_session(
         &state,
         &running,
@@ -991,7 +993,7 @@ pub fn run() {
                 app.manage(Running::default());
                 // A graph that can't be opened is the UI's to deal with, with a
                 // window to do it in: exiting here would leave nothing on screen.
-                match Session::find(&dir, keys) {
+                match tauri::async_runtime::block_on(Session::find(&dir, keys)) {
                     Ok(Some(session)) => {
                         let running = app.state::<Running>();
                         let session = tauri::async_runtime::block_on(async {
@@ -1175,17 +1177,17 @@ impl leaving::Departure for Desktop {
         }
     }
 
-    fn save(&self) {
+    async fn save(&self) {
         // There is no session when the graph didn't open or hasn't been chosen.
         if let Some(session) = self.app.try_state::<Mutex<Session>>() {
             let session = session.lock().clone();
-            if let Err(e) = session.save() {
+            if let Err(e) = session.save().await {
                 error!(error = %e, "couldn't save the graph before leaving");
             }
         }
         // The graphs kept running in the background are saved the same.
         for live in process::everyone() {
-            if let Err(e) = live.session.save() {
+            if let Err(e) = live.session.save().await {
                 error!(error = %e, "couldn't save a graph before leaving");
             }
         }

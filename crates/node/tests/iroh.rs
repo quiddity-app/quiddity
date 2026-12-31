@@ -168,8 +168,11 @@ async fn merges_reach_connected_devices() {
     converged(&all).await;
     assert_eq!(Index::build(node.graph()).unwrap().duplicates().count(), 1);
 
-    assert!(node.tidy().unwrap(), "the duplicate's entry moves");
-    assert!(!node.tidy().unwrap(), "and then there's nothing to do");
+    assert!(node.tidy().await.unwrap(), "the duplicate's entry moves");
+    assert!(
+        !node.tidy().await.unwrap(),
+        "and then there's nothing to do"
+    );
     converged(&all).await;
     let graph = devices[0].graph();
     let journal = Index::build(graph).unwrap().journal(date).unwrap();
@@ -200,9 +203,12 @@ async fn tidying_rescues_what_was_written_under_a_deleted_block() {
         .import(&other.updates_since(&graph.version()).unwrap())
         .unwrap();
     let peer = Peer::new(graph, Allowed::Any, id("node"));
-    assert!(peer.tidy().unwrap());
+    assert!(peer.tidy().await.unwrap());
     assert_eq!(peer.graph().trashed().unwrap()[0].entity, late);
-    assert!(!peer.tidy().unwrap(), "and then there's nothing to do");
+    assert!(
+        !peer.tidy().await.unwrap(),
+        "and then there's nothing to do"
+    );
 }
 
 /// A device whose edits rest on history its peer has dropped (one that was
