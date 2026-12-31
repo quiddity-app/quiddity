@@ -74,7 +74,9 @@ function BlockRow({
 }: Readonly<{ block: Block; links: Record<string, ResolvedLink> }>) {
   const editing = useContext(EditingContext);
   const current = editing?.current;
-  const isEditing = current?.id === block.id;
+  // What the page calls it, which outlasts the store naming one made here.
+  const name = editing?.graph.nameOf(block.id) ?? block.id;
+  const isEditing = current?.id === name;
   const selected = editing?.selected.has(block.id) ?? false;
   // A block of nothing but properties is drawn as text lines, which need no bullet.
   // The bullet's place stays, so the lines line up with the text around them.
@@ -135,10 +137,10 @@ function BlockRow({
       <div className="min-w-0 flex-1 py-0.5">
         {isEditing ? (
           <BlockEditor
-            id={block.id}
+            id={name}
             caret={current.caret}
             properties={
-              block.propertiesBlock || (editing?.isOffered(block.id) ?? false)
+              block.propertiesBlock || (editing?.isOffered(name) ?? false)
             }
           />
         ) : (
@@ -177,10 +179,15 @@ export function Outline({
    * so that it can be told whether an entity is on show (`step-notice.tsx`). */
   shows?: EntityId;
 }>) {
+  const editing = useContext(EditingContext);
   return (
     <ul className="space-y-1" data-entity={shows}>
       {blocks.map((block) => (
-        <BlockRow key={block.id} block={block} links={links} />
+        <BlockRow
+          key={editing?.graph.nameOf(block.id) ?? block.id}
+          block={block}
+          links={links}
+        />
       ))}
     </ul>
   );

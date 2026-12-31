@@ -93,8 +93,9 @@ function outlinerKeys(
   const head = (view: EditorView) => view.state.selection.main.head;
   const collapsed = (view: EditorView) => view.state.selection.main.empty;
   const neighbour = (delta: -1 | 1) => {
-    const { order } = latest.current;
-    return order[order.indexOf(id) + delta];
+    const { graph, order } = latest.current;
+    const names = order.map((block) => graph.nameOf(block));
+    return names[names.indexOf(id) + delta];
   };
   const go = (to: string | undefined, caret: Caret) => {
     if (to === undefined) {
