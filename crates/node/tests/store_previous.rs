@@ -4,13 +4,13 @@ mod common;
 
 use rusqlite::Connection;
 
-#[test]
-fn the_previous_generation_requires_its_whole_log() {
+#[tokio::test]
+async fn the_previous_generation_requires_its_whole_log() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("graph.quiddity");
     let reader = common::store(&path);
-    let graph = reader.init(false).unwrap();
-    assert!(reader.previous().unwrap().is_none());
+    let graph = reader.init(false).await.unwrap();
+    assert!(reader.previous().await.unwrap().is_none());
 
     let db = Connection::open(&path).unwrap();
     let base = graph.version();
@@ -35,7 +35,7 @@ fn the_previous_generation_requires_its_whole_log() {
         .unwrap();
     }
 
-    let previous = reader.previous().unwrap().unwrap();
+    let previous = reader.previous().await.unwrap().unwrap();
     assert_eq!(previous.version(), graph.version());
     assert_eq!(previous.text(block).unwrap(), "second");
 
@@ -44,5 +44,5 @@ fn the_previous_generation_requires_its_whole_log() {
         [],
     )
     .unwrap();
-    assert!(reader.previous().unwrap().is_none());
+    assert!(reader.previous().await.unwrap().is_none());
 }

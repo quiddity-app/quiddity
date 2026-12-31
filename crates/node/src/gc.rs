@@ -242,7 +242,7 @@ pub async fn collect(
     let blobs = Blobs::open(graph_dir)?;
     let stored = blobs.stored().await?;
     let mut referenced = referenced(graph)?;
-    let previous = Store::file_only(graph_dir).previous()?;
+    let previous = Store::file_only(graph_dir).previous().await?;
     let graphs: Vec<&Graph> = std::iter::once(graph).chain(previous.as_ref()).collect();
     referenced.extend(kept_by_history(&graphs, &blobs).await?);
     let unreferenced: BTreeSet<Hash> = stored.difference(&referenced).copied().collect();

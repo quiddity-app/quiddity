@@ -20,6 +20,7 @@
 //! it is created readable by its owner only.
 
 use parking_lot::{Mutex, MutexGuard};
+use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -33,6 +34,7 @@ use std::time::Duration;
 use iroh::SecretKey;
 use jiff::{SignedDuration, Timestamp};
 use quiddity_core::{BlockId, Commit, Digest, Graph, Version};
+use quiddity_offload::offload;
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use tracing::{debug, info, instrument, warn};
@@ -353,6 +355,47 @@ impl Store {
         Self::new(dir.clone(), Keyring::new(dir))
     }
 
+    /// Makes a graph here and saves it: see `init_blocking`.
+    pub async fn init(&self, blank: bool) -> Result<Graph, StoreError> {
+        let store = self.clone();
+        offload(move || store.init_blocking(blank)).await
+    }
+
+    /// The graph, to edit and save: see `load_blocking`.
+    pub async fn load(&self) -> Result<Graph, StoreError> {
+        let store = self.clone();
+        offload(move || store.load_blocking()).await
+    }
+
+    /// The graph, to look at: see `load_to_read_blocking`.
+    pub async fn load_to_read(&self) -> Result<Graph, StoreError> {
+        let store = self.clone();
+        offload(move || store.load_to_read_blocking()).await
+    }
+
+    /// The previous generation: see `previous_blocking`.
+    pub async fn previous(&self) -> Result<Option<Graph>, StoreError> {
+        let store = self.clone();
+        offload(move || store.previous_blocking()).await
+    }
+
+    /// Saves the graph: see `save_blocking`. On a blocking thread rather than
+    /// Rayon's pool, since it is mostly disk.
+    ///
+    /// # Panics
+    ///
+    /// If the save does.
+    pub async fn save<G: Borrow<Graph> + Send + 'static>(
+        &self,
+        graph: G,
+    ) -> Result<(), StoreError> {
+        let store = self.clone();
+        match tokio::task::spawn_blocking(move || store.save_blocking(graph.borrow())).await {
+            Ok(saved) => saved,
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        }
+    }
+
     /// The graph's path as it was named, which is what to give anything else
     /// that opens the same graph.
     #[must_use]
@@ -399,7 +442,7 @@ impl Store {
     /// graph and until this store is dropped: another process that is making
     /// one here, or has made and opened one, is not written over.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
-    pub fn init(&self, blank: bool) -> Result<Graph, StoreError> {
+    pub(crate) fn init_blocking(&self, blank: bool) -> Result<Graph, StoreError> {
         if self.holds_graph() {
             return Err(StoreError::Exists(self.dir.clone()));
         }
@@ -417,7 +460,7 @@ impl Store {
         } else {
             Graph::new_as(node)
         };
-        self.save(&graph)?;
+        self.save_blocking(&graph)?;
         Ok(graph)
     }
 
@@ -444,7 +487,7 @@ impl Store {
     /// other process edits it meanwhile; a graph another process has open is
     /// [`StoreError::InUse`].
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
-    pub fn load(&self) -> Result<Graph, StoreError> {
+    pub(crate) fn load_blocking(&self) -> Result<Graph, StoreError> {
         self.lock()?;
         let graph = self.read()?;
         // The replica that is kept edits as the node it has always been, so that
@@ -459,7 +502,7 @@ impl Store {
     /// process has the graph open. It isn't the replica this device edits, so
     /// it has a node ID of its own, which nothing keeps, and must not be saved.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
-    pub fn load_to_read(&self) -> Result<Graph, StoreError> {
+    pub(crate) fn load_to_read_blocking(&self) -> Result<Graph, StoreError> {
         self.read()
     }
 
@@ -563,7 +606,7 @@ impl Store {
     /// The previous generation as a graph, if there is one and it can be read:
     /// what [`Store::load`] falls back to when the current snapshot can't be
     /// decoded. Nothing is kept of it, and it isn't the graph this device edits.
-    pub fn previous(&self) -> Result<Option<Graph>, StoreError> {
+    pub(crate) fn previous_blocking(&self) -> Result<Option<Graph>, StoreError> {
         let db = self.open()?;
         Ok(read_generation(&db, PREVIOUS)?.and_then(|held| assemble(&held).ok()))
     }
@@ -599,7 +642,7 @@ impl Store {
     /// history is compacted. The snapshot and the log it replaces are kept
     /// together as the previous generation.
     #[instrument(level = "debug", skip_all, fields(dir = %self.dir.display()))]
-    pub fn save(&self, graph: &Graph) -> Result<(), StoreError> {
+    pub(crate) fn save_blocking(&self, graph: &Graph) -> Result<(), StoreError> {
         self.write(graph, false)
     }
 
@@ -627,7 +670,7 @@ impl Store {
         self.replaced.store(true, Ordering::Relaxed);
         // Again, to say that this device has stored what was just written. The
         // next save says it if this one can't.
-        if let Err(e) = store.save(graph) {
+        if let Err(e) = store.save_blocking(graph) {
             warn!(error = %e, "couldn't record what this device has stored");
         }
         Ok(store)
@@ -1484,7 +1527,7 @@ mod tests {
     fn saving_records_the_device_and_compacts() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let id = store.key().unwrap().public().to_string();
         let block = graph.create_block(None, None, "").unwrap();
         for i in 0..300 {
@@ -1501,7 +1544,7 @@ mod tests {
             .query_row("SELECT data FROM snapshot", [], |r| r.get(0))
             .unwrap();
         assert!(saved.len() * 4 < graph.snapshot().unwrap().len());
-        let loaded = store.load().unwrap();
+        let loaded = store.load_blocking().unwrap();
         assert_eq!(loaded.text(block).unwrap(), graph.text(block).unwrap());
         assert_ne!(loaded.history_start(), Version::default());
         let devices = loaded.devices();
@@ -1517,7 +1560,7 @@ mod tests {
         for days in [29, 400] {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
-            let graph = store.init(false).unwrap();
+            let graph = store.init_blocking(false).unwrap();
             let seen = Timestamp::now() - SignedDuration::from_hours(24 * days);
             graph
                 .vouch_for("silent", &Version::default(), seen)
@@ -1525,7 +1568,7 @@ mod tests {
             graph.create_block(None, None, "since").unwrap();
             graph.commit();
             store.write(&graph, true).unwrap();
-            let start = store.load().unwrap().history_start();
+            let start = store.load_blocking().unwrap().history_start();
             assert_eq!(start, Version::default(), "after {days} days");
         }
     }
@@ -1536,7 +1579,7 @@ mod tests {
     fn a_device_too_far_behind_is_let_go() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         graph
             .vouch_for("behind", &Version::default(), Timestamp::now())
             .unwrap();
@@ -1551,7 +1594,7 @@ mod tests {
             graph.commit();
         }
         store.write(&graph, true).unwrap();
-        let start = store.load().unwrap().history_start();
+        let start = store.load_blocking().unwrap().history_start();
         assert_ne!(start, Version::default());
     }
 
@@ -1563,7 +1606,7 @@ mod tests {
         for (contents, kept) in [(Contents::Ignored, false), (Contents::Kept, true)] {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path()).with_contents(contents);
-            let graph = store.init(false).unwrap();
+            let graph = store.init_blocking(false).unwrap();
             let block = graph.create_block(None, None, "one").unwrap();
             graph.commit();
             let node = graph.node_id();
@@ -1577,7 +1620,7 @@ mod tests {
             graph.commit();
             let version = cut[0].version.clone();
             store.write(&graph, true).unwrap();
-            let loaded = store.load().unwrap();
+            let loaded = store.load_blocking().unwrap();
             assert_eq!(
                 loaded.content_at(&version).is_ok(),
                 kept,
@@ -1593,7 +1636,7 @@ mod tests {
             }
             store.write(&graph, true).unwrap();
             assert_eq!(
-                store.load().unwrap().content_at(&version).is_ok(),
+                store.load_blocking().unwrap().content_at(&version).is_ok(),
                 kept,
                 "a manifest alone does not keep the chunks"
             );
@@ -1605,7 +1648,7 @@ mod tests {
             }
             store.write(&graph, true).unwrap();
             assert!(
-                store.load().unwrap().content_at(&version).is_err(),
+                store.load_blocking().unwrap().content_at(&version).is_err(),
                 "{contents:?} once its content is recorded"
             );
         }
@@ -1631,7 +1674,7 @@ mod tests {
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path()).with_contents(Contents::Kept);
-            let graph = store.init(false).unwrap();
+            let graph = store.init_blocking(false).unwrap();
             let block = graph.create_block(None, None, "one").unwrap();
             graph.create_block(None, None, "another").unwrap();
             graph.commit();
@@ -1677,7 +1720,11 @@ mod tests {
             graph.record_content(commit.key, recorded).unwrap();
             store.write(&graph, true).unwrap();
             assert_eq!(
-                store.load().unwrap().content_at(&commit.version).is_ok(),
+                store
+                    .load_blocking()
+                    .unwrap()
+                    .content_at(&commit.version)
+                    .is_ok(),
                 spoilt != Spoilt::Nothing,
                 "{spoilt:?}"
             );
@@ -1717,7 +1764,7 @@ mod tests {
             let case = format!("{own:?}, {other:?} {stored:?}, {content:?}");
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path()).with_contents(Contents::Kept);
-            let graph = store.init(false).unwrap();
+            let graph = store.init_blocking(false).unwrap();
             let id = store.key().unwrap().public().to_string();
             graph.record_tier(&id, own).unwrap();
             let before = graph.version();
@@ -1762,7 +1809,11 @@ mod tests {
             );
             store.write(&graph, true).unwrap();
             assert_eq!(
-                store.load().unwrap().content_at(&commit.version).is_err(),
+                store
+                    .load_blocking()
+                    .unwrap()
+                    .content_at(&commit.version)
+                    .is_err(),
                 dropped,
                 "{case}: the saved graph"
             );
@@ -1773,7 +1824,7 @@ mod tests {
     fn a_commit_recorded_after_the_scan_keeps_its_history() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path()).with_contents(Contents::Kept);
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let block = graph.create_block(None, None, "one").unwrap();
         graph.commit();
         let cut = graph
@@ -1813,7 +1864,7 @@ mod tests {
     fn a_failed_save_claims_nothing_new() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let id = store.key().unwrap().public().to_string();
         let claim = |graph: &Graph| {
             graph
@@ -1823,7 +1874,7 @@ mod tests {
                 .unwrap()
                 .stored
         };
-        let on_disk = store.load().unwrap().version();
+        let on_disk = store.load_blocking().unwrap().version();
 
         // Make the commit fail: another connection holds the write lock, which
         // readers don't, with write-ahead logging.
@@ -1834,22 +1885,22 @@ mod tests {
         graph.create_block(None, None, "unsaved").unwrap();
         graph.commit();
         let edited = graph.version();
-        store.save(&graph).unwrap_err();
+        store.save_blocking(&graph).unwrap_err();
 
         assert!(!claim(&graph).includes(&edited));
         assert_eq!(claim(&graph), on_disk);
         // And once the reader is done, the save goes through.
         drop(reader);
-        store.save(&graph).unwrap();
-        assert_eq!(store.load().unwrap().version(), graph.version());
+        store.save_blocking(&graph).unwrap();
+        assert_eq!(store.load_blocking().unwrap().version(), graph.version());
     }
 
     #[test]
     fn a_save_leaves_nothing_to_add_until_the_graph_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
-        store.save(&graph).unwrap();
+        let graph = store.init_blocking(false).unwrap();
+        store.save_blocking(&graph).unwrap();
         assert!(store.has_saved(&graph));
         graph.create_block(None, None, "new").unwrap();
         graph.commit();
@@ -1862,7 +1913,7 @@ mod tests {
     fn a_save_records_what_the_file_held_before() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let id = store.key().unwrap().public().to_string();
         let claim = |graph: &Graph| {
             graph
@@ -1872,21 +1923,21 @@ mod tests {
                 .unwrap()
                 .stored
         };
-        let first = store.load().unwrap().version();
+        let first = store.load_blocking().unwrap().version();
         graph.create_block(None, None, "second").unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         assert_eq!(claim(&graph), first);
 
         // A fresh handle that loads the file records what it found there. The
         // first lets go of the graph, which only one handle at a time edits.
         drop(store);
         let loaded = store_at(tmp.path());
-        let graph = loaded.load().unwrap();
+        let graph = loaded.load_blocking().unwrap();
         let found = graph.version();
         graph.create_block(None, None, "third").unwrap();
         graph.commit();
-        loaded.save(&graph).unwrap();
+        loaded.save_blocking(&graph).unwrap();
         assert_eq!(claim(&graph), found);
     }
 
@@ -1896,7 +1947,7 @@ mod tests {
     fn a_save_keeps_the_previous_snapshot() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let block = graph.create_block(None, None, "first").unwrap();
         graph.commit();
         store.write(&graph, true).unwrap();
@@ -1909,7 +1960,7 @@ mod tests {
             .unwrap()
             .execute("UPDATE snapshot SET data = x'' WHERE id = 1", [])
             .unwrap();
-        let loaded = store.load().unwrap();
+        let loaded = store.load_blocking().unwrap();
         assert_eq!(loaded.text(block).unwrap(), "first");
     }
 
@@ -1920,7 +1971,7 @@ mod tests {
     fn a_small_edit_is_appended_and_the_snapshot_left_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let first = graph.create_block(None, None, "first").unwrap();
         for i in 0..200 {
             graph
@@ -1949,14 +2000,14 @@ mod tests {
         for (i, text) in ["one", "two", "three"].into_iter().enumerate() {
             graph.set_text(first, text).unwrap();
             graph.commit();
-            store.save(&graph).unwrap();
+            store.save_blocking(&graph).unwrap();
             assert_eq!(base(), written, "the snapshot is not rewritten");
             assert_eq!(
                 rows("SELECT count(*) FROM update_log WHERE generation = 1"),
                 i64::try_from(i).unwrap() + 1
             );
         }
-        let loaded = store.load().unwrap();
+        let loaded = store.load_blocking().unwrap();
         assert_eq!(loaded.text(first).unwrap(), "three");
         assert_eq!(loaded.version(), graph.version());
     }
@@ -1968,7 +2019,7 @@ mod tests {
     fn a_log_that_outgrows_the_snapshot_is_folded_into_a_new_one() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let block = graph.create_block(None, None, "first").unwrap();
         graph.commit();
         store.write(&graph, true).unwrap();
@@ -1983,11 +2034,11 @@ mod tests {
         db.execute(
             "INSERT INTO update_log (generation, seq, data) VALUES (1, 1, ?1)",
             [graph
-                .updates_since(&store.load().unwrap().version())
+                .updates_since(&store.load_blocking().unwrap().version())
                 .unwrap()],
         )
         .unwrap();
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "third");
+        assert_eq!(store.load_blocking().unwrap().text(block).unwrap(), "third");
 
         // A save that is larger than half the (small) snapshot folds.
         for i in 0..50 {
@@ -1996,7 +2047,7 @@ mod tests {
                 .unwrap();
         }
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         let log: i64 = db
             .query_row(
                 "SELECT count(*) FROM update_log WHERE generation = 1",
@@ -2013,11 +2064,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(previous, 1, "the old log goes with the old snapshot");
-        assert_eq!(store.load().unwrap().version(), graph.version());
+        assert_eq!(store.load_blocking().unwrap().version(), graph.version());
 
         db.execute("UPDATE snapshot SET data = x'' WHERE id = 1", [])
             .unwrap();
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "third");
+        assert_eq!(store.load_blocking().unwrap().text(block).unwrap(), "third");
     }
 
     /// However small its chunks, a log that has grown long is folded, because
@@ -2026,7 +2077,7 @@ mod tests {
     fn a_long_log_is_folded_however_small_its_chunks() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let block = graph.create_block(None, None, "first").unwrap();
         for i in 0..200 {
             graph
@@ -2047,14 +2098,17 @@ mod tests {
         for i in 0..MAX_LOG_CHUNKS {
             graph.set_text(block, &format!("edit {i}")).unwrap();
             graph.commit();
-            store.save(&graph).unwrap();
+            store.save_blocking(&graph).unwrap();
             assert_eq!(chunks(), i + 1, "appended");
         }
         graph.set_text(block, "one more").unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         assert_eq!(chunks(), 0, "folded");
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "one more");
+        assert_eq!(
+            store.load_blocking().unwrap().text(block).unwrap(),
+            "one more"
+        );
     }
 
     /// A chunk of the log that can't be applied is a bad generation, like a
@@ -2063,7 +2117,7 @@ mod tests {
     fn a_bad_log_chunk_falls_back_to_the_previous_generation() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let block = graph.create_block(None, None, "first").unwrap();
         for i in 0..200 {
             graph
@@ -2075,8 +2129,11 @@ mod tests {
         store.write(&graph, true).unwrap();
         graph.set_text(block, "second").unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "second");
+        store.save_blocking(&graph).unwrap();
+        assert_eq!(
+            store.load_blocking().unwrap().text(block).unwrap(),
+            "second"
+        );
 
         store
             .connect()
@@ -2086,7 +2143,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert_eq!(store.load().unwrap().text(block).unwrap(), "first");
+        assert_eq!(store.load_blocking().unwrap().text(block).unwrap(), "first");
     }
 
     /// A graph is edited by one store at a time (stores stand in for processes:
@@ -2097,17 +2154,17 @@ mod tests {
     fn a_graph_is_edited_by_one_store_at_a_time() {
         let tmp = tempfile::tempdir().unwrap();
         let first = store_at(tmp.path());
-        first.init(false).unwrap();
-        first.load().unwrap();
+        first.init_blocking(false).unwrap();
+        first.load_blocking().unwrap();
         // The clone is the same holder: the save-on-change task has one.
-        first.clone().load().unwrap();
+        first.clone().load_blocking().unwrap();
 
         let second = store_at(tmp.path());
-        assert!(matches!(second.load(), Err(StoreError::InUse(dir)) if dir == tmp.path()));
-        second.load_to_read().unwrap();
+        assert!(matches!(second.load_blocking(), Err(StoreError::InUse(dir)) if dir == tmp.path()));
+        second.load_to_read_blocking().unwrap();
 
         drop(first);
-        second.load().unwrap();
+        second.load_blocking().unwrap();
     }
 
     /// Making a graph takes its lock too, from before looking for one, so a
@@ -2120,12 +2177,18 @@ mod tests {
         // lock, but no graph is in it yet.
         first.key().unwrap();
         first.lock().unwrap();
-        assert!(matches!(second.init(false), Err(StoreError::InUse(_))));
-        let made = first.init(false).unwrap().graph_id();
-        assert!(matches!(second.load(), Err(StoreError::InUse(_))));
-        assert!(matches!(second.init(false), Err(StoreError::Exists(_))));
+        assert!(matches!(
+            second.init_blocking(false),
+            Err(StoreError::InUse(_))
+        ));
+        let made = first.init_blocking(false).unwrap().graph_id();
+        assert!(matches!(second.load_blocking(), Err(StoreError::InUse(_))));
+        assert!(matches!(
+            second.init_blocking(false),
+            Err(StoreError::Exists(_))
+        ));
         drop(first);
-        assert_eq!(second.load().unwrap().graph_id(), made);
+        assert_eq!(second.load_blocking().unwrap().graph_id(), made);
     }
 
     /// Looking at a graph writes nothing, even one that this device has never
@@ -2134,16 +2197,19 @@ mod tests {
     fn reading_a_graph_places_no_node_id() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let db = store.connect().unwrap();
         db.execute("DELETE FROM node", []).unwrap();
-        let read = store.load_to_read().unwrap();
+        let read = store.load_to_read_blocking().unwrap();
         let kept: i64 = db
             .query_row("SELECT COUNT(*) FROM node", [], |r| r.get(0))
             .unwrap();
         assert_eq!(kept, 0);
         assert_ne!(read.node_id(), store.node_id().unwrap());
-        assert_eq!(store.load().unwrap().node_id(), store.node_id().unwrap());
+        assert_eq!(
+            store.load_blocking().unwrap().node_id(),
+            store.node_id().unwrap()
+        );
     }
 
     /// Reading beside a process that saves gives the graph as it was at some
@@ -2152,7 +2218,7 @@ mod tests {
     fn reading_beside_a_save_never_goes_back() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         for i in 0..100 {
             graph
                 .create_block(None, None, &format!("block {i}"))
@@ -2170,7 +2236,7 @@ mod tests {
             });
             let mut last = 0;
             while !done.load(Ordering::Relaxed) {
-                let read = patiently(|| store.load_to_read()).roots().len();
+                let read = patiently(|| store.load_to_read_blocking()).roots().len();
                 assert!(read >= last, "{read} after {last}");
                 last = read;
             }
@@ -2185,22 +2251,25 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (real, alias) = (tmp.path().join("real.quiddity"), tmp.path().join("alias"));
         let store = store_named(&real, tmp.path());
-        store.init(false).unwrap();
-        store.load().unwrap();
+        store.init_blocking(false).unwrap();
+        store.load_blocking().unwrap();
         symlink(&real, &alias).unwrap();
 
         let through = store_named(&alias, tmp.path());
-        assert!(matches!(through.load(), Err(StoreError::InUse(_))));
+        assert!(matches!(through.load_blocking(), Err(StoreError::InUse(_))));
         assert!(through.set_aside().is_err());
         assert!(real.exists(), "it was not moved");
 
         let (folder, link) = (tmp.path().join("folder"), tmp.path().join("link"));
         let inside = store_at(&folder);
         fs::create_dir(&folder).unwrap();
-        inside.init(false).unwrap();
-        inside.load().unwrap();
+        inside.init_blocking(false).unwrap();
+        inside.load_blocking().unwrap();
         symlink(&folder, &link).unwrap();
-        assert!(matches!(store_at(&link).load(), Err(StoreError::InUse(_))));
+        assert!(matches!(
+            store_at(&link).load_blocking(),
+            Err(StoreError::InUse(_))
+        ));
     }
 
     /// Only a file that isn't there is one yet to be made.
@@ -2227,18 +2296,18 @@ mod tests {
             tmp.path().join("real.quiddity"),
             tmp.path().join("alias.quiddity"),
         );
-        let old = store_named(&real, tmp.path()).init(false).unwrap();
+        let old = store_named(&real, tmp.path()).init_blocking(false).unwrap();
         symlink(&real, &alias).unwrap();
         let store = store_named(&alias, tmp.path());
-        store.load().unwrap();
+        store.load_blocking().unwrap();
         store.set_aside().unwrap();
-        let new = store.init(false).unwrap();
+        let new = store.init_blocking(false).unwrap();
         assert_ne!(new.graph_id(), old.graph_id());
 
         let other = store_named(&alias, tmp.path());
-        assert!(matches!(other.load(), Err(StoreError::InUse(_))));
+        assert!(matches!(other.load_blocking(), Err(StoreError::InUse(_))));
         // The old graph is nobody's now.
-        let left = store_named(&real, tmp.path()).load().unwrap();
+        let left = store_named(&real, tmp.path()).load_blocking().unwrap();
         assert_eq!(left.graph_id(), old.graph_id());
     }
 
@@ -2247,7 +2316,10 @@ mod tests {
     fn loading_a_graph_that_is_not_there_is_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("nowhere");
-        assert!(matches!(store_at(&dir).load(), Err(StoreError::Missing(_))));
+        assert!(matches!(
+            store_at(&dir).load_blocking(),
+            Err(StoreError::Missing(_))
+        ));
         assert!(!dir.exists());
     }
 
@@ -2258,10 +2330,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = (tmp.path().join("a.quiddity"), tmp.path().join("b.quiddity"));
         let (a, b) = (store_named(&a, tmp.path()), store_named(&b, tmp.path()));
-        a.init(false).unwrap();
-        b.init(false).unwrap();
-        a.load().unwrap();
-        b.load().unwrap();
+        a.init_blocking(false).unwrap();
+        b.init_blocking(false).unwrap();
+        a.load_blocking().unwrap();
+        b.load_blocking().unwrap();
     }
 
     /// Several processes' saves each add to the log, none replacing another's.
@@ -2269,7 +2341,7 @@ mod tests {
     fn concurrent_saves_each_add_to_the_log() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         for i in 0..200 {
             graph
                 .create_block(None, None, &format!("block {i} ").repeat(20))
@@ -2281,7 +2353,7 @@ mod tests {
             for _ in 0..4 {
                 s.spawn(|| {
                     for _ in 0..5 {
-                        patiently(|| store.save(&graph));
+                        patiently(|| store.save_blocking(&graph));
                     }
                 });
             }
@@ -2296,7 +2368,7 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(seqs, (1..=20).collect::<Vec<_>>());
-        assert_eq!(store.load().unwrap().version(), graph.version());
+        assert_eq!(store.load_blocking().unwrap().version(), graph.version());
     }
 
     /// Without a previous generation a bad snapshot is an error, not an
@@ -2307,8 +2379,8 @@ mod tests {
     fn a_replaced_graph_is_saved_no_more() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
-        let old = store.load().unwrap();
+        store.init_blocking(false).unwrap();
+        let old = store.load_blocking().unwrap();
         old.create_block(None, None, "Old").unwrap();
         let saver = store.clone();
 
@@ -2316,12 +2388,15 @@ mod tests {
         new.create_block(None, None, "New").unwrap();
         let renewed = store.replace(&new).unwrap();
         for store in [&store, &saver] {
-            assert!(matches!(store.save(&old), Err(StoreError::Replaced)));
+            assert!(matches!(
+                store.save_blocking(&old),
+                Err(StoreError::Replaced)
+            ));
         }
         new.create_block(None, None, "Newer").unwrap();
-        renewed.save(&new).unwrap();
+        renewed.save_blocking(&new).unwrap();
         // Loaded as the graph that was put there, under the lock already held.
-        let loaded = renewed.load().unwrap();
+        let loaded = renewed.load_blocking().unwrap();
         assert_eq!(loaded.version(), new.version());
         assert_eq!(loaded.node_id(), new.node_id());
     }
@@ -2330,13 +2405,13 @@ mod tests {
     fn a_bad_snapshot_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         store
             .connect()
             .unwrap()
             .execute("UPDATE snapshot SET data = x'' WHERE id = 1", [])
             .unwrap();
-        assert!(store.load().is_err());
+        assert!(store.load_blocking().is_err());
     }
 
     /// Savers on separate threads don't trample each other.
@@ -2344,17 +2419,17 @@ mod tests {
     fn concurrent_saves_all_succeed() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
                     for _ in 0..10 {
-                        store.save(&graph).unwrap();
+                        store.save_blocking(&graph).unwrap();
                     }
                 });
             }
         });
-        store.load().unwrap();
+        store.load_blocking().unwrap();
     }
 
     /// A blank replica saves as it is, and doesn't record itself: that
@@ -2363,8 +2438,8 @@ mod tests {
     fn a_blank_replica_records_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(true).unwrap();
-        assert_eq!(store.load().unwrap().version(), Version::default());
+        store.init_blocking(true).unwrap();
+        assert_eq!(store.load_blocking().unwrap().version(), Version::default());
     }
 
     /// A directory with no graph says so, and where, rather than reporting
@@ -2372,7 +2447,7 @@ mod tests {
     #[test]
     fn loading_where_there_is_no_graph_names_the_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        let err = store_at(tmp.path()).load().unwrap_err();
+        let err = store_at(tmp.path()).load_blocking().unwrap_err();
         assert!(matches!(err, StoreError::Missing(_)), "{err:?}");
         let message = err.to_string();
         assert!(message.contains(&tmp.path().display().to_string()));
@@ -2385,7 +2460,7 @@ mod tests {
     fn the_endpoint_key_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(true).unwrap();
+        store.init_blocking(true).unwrap();
         let key = store.key().unwrap();
         assert_eq!(store.key().unwrap().public(), key.public());
         assert_eq!(store_at(tmp.path()).key().unwrap().public(), key.public());
@@ -2399,7 +2474,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let mode = fs::metadata(store.file()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -2418,10 +2493,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("graph");
         let store = Store::new(&dir, Keyring::new(tmp.path().join("keys")));
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         graph.create_block(None, None, "text").unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         let names: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -2455,11 +2530,11 @@ mod tests {
         for (what, sql) in cases {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
-            store.init(false).unwrap();
+            store.init_blocking(false).unwrap();
             store.connect().unwrap().execute_batch(sql).unwrap();
-            let err = store.load().unwrap_err();
+            let err = store.load_blocking().unwrap_err();
             assert!(matches!(err, StoreError::Unreadable(..)), "{what}: {err:?}");
-            assert!(store.save(&Graph::new()).is_err(), "{what}");
+            assert!(store.save_blocking(&Graph::new()).is_err(), "{what}");
         }
     }
 
@@ -2472,7 +2547,7 @@ mod tests {
             b"not a database, but long enough to look like one",
         )
         .unwrap();
-        assert!(store_at(tmp.path()).load().is_err());
+        assert!(store_at(tmp.path()).load_blocking().is_err());
     }
 
     /// Setting a graph aside keeps every byte, and leaves nothing to load,
@@ -2483,21 +2558,24 @@ mod tests {
         let store = store_at(tmp.path());
         assert!(store.set_aside().unwrap().is_empty());
 
-        let graph = store.init(false).unwrap();
-        store.save(&graph).unwrap();
+        let graph = store.init_blocking(false).unwrap();
+        store.save_blocking(&graph).unwrap();
         let key = store.key().unwrap();
         let before = fs::read(store.file()).unwrap();
         let moved = store.set_aside().unwrap();
 
         assert_eq!(moved.len(), 1);
         assert_eq!(fs::read(&moved[0]).unwrap(), before);
-        assert!(matches!(store.load().unwrap_err(), StoreError::Missing(_)));
+        assert!(matches!(
+            store.load_blocking().unwrap_err(),
+            StoreError::Missing(_)
+        ));
         // The device's identity isn't part of the graph that was set aside.
         assert_eq!(store.key().unwrap().public(), key.public());
 
         // What the old file held says nothing about the new one: a graph
         // started now has stored nothing yet.
-        let fresh = store.init(false).unwrap();
+        let fresh = store.init_blocking(false).unwrap();
         let id = store.key().unwrap().public().to_string();
         let own = fresh.devices().into_iter().find(|d| d.id == id).unwrap();
         assert_eq!(own.stored, Version::default());
@@ -2515,8 +2593,11 @@ mod tests {
             b"not a database, and long enough to look like one",
         )
         .unwrap();
-        assert!(store.load().is_err());
-        assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
+        assert!(store.load_blocking().is_err());
+        assert!(matches!(
+            store.init_blocking(false),
+            Err(StoreError::Exists(_))
+        ));
         // Opening the file for real is SQLite's to do as it likes with a
         // journal, so the journal is put there after.
         fs::write(tmp.path().join(format!("{FILE}-journal")), b"a hot journal").unwrap();
@@ -2536,8 +2617,8 @@ mod tests {
         assert_eq!(fs::read(picks).unwrap(), b"some picks");
         assert!(!tmp.path().join(format!("{FILE}.picks")).exists());
 
-        store.init(false).unwrap();
-        store.load().unwrap();
+        store.init_blocking(false).unwrap();
+        store.load_blocking().unwrap();
     }
 
     /// The device's ID can be asked for before there is a graph, and is the
@@ -2547,8 +2628,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
         let key = store.key().unwrap();
-        assert!(matches!(store.load().unwrap_err(), StoreError::Missing(_)));
-        store.init(false).unwrap();
+        assert!(matches!(
+            store.load_blocking().unwrap_err(),
+            StoreError::Missing(_)
+        ));
+        store.init_blocking(false).unwrap();
         assert_eq!(store.key().unwrap().public(), key.public());
     }
 
@@ -2575,13 +2659,13 @@ mod tests {
         for layout in 1..=5 {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
-            let graph = store.init(false).unwrap();
+            let graph = store.init_blocking(false).unwrap();
             let block = graph.create_block(None, None, "kept").unwrap();
             graph.commit();
             store.write(&graph, true).unwrap();
             as_layout(&store, layout);
 
-            assert_eq!(store.load().unwrap().text(block).unwrap(), "kept");
+            assert_eq!(store.load_blocking().unwrap().text(block).unwrap(), "kept");
             let db = store.connection().unwrap();
             let now: i32 = db
                 .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -2609,19 +2693,22 @@ mod tests {
         let keys = tempfile::tempdir().unwrap();
         let file = tmp.path().join("deeper/still/notes.quiddity");
         let store = store_named(&file, keys.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let key = store.key().unwrap();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
 
         let beside: Vec<_> = fs::read_dir(file.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(without_lock(beside), ["notes.quiddity"]);
-        assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
+        assert!(matches!(
+            store.init_blocking(false),
+            Err(StoreError::Exists(_))
+        ));
         drop(store);
         let again = store_named(&file, keys.path());
-        assert_eq!(again.load().unwrap().version(), graph.version());
+        assert_eq!(again.load_blocking().unwrap().version(), graph.version());
         assert_eq!(again.key().unwrap().public(), key.public());
     }
 
@@ -2633,17 +2720,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let keys = tempfile::tempdir().unwrap();
         let original = tmp.path().join("graph.quiddity");
-        let graph = store_named(&original, keys.path()).init(false).unwrap();
+        let graph = store_named(&original, keys.path())
+            .init_blocking(false)
+            .unwrap();
         let renamed = tmp.path().join("my notes");
         fs::rename(&original, &renamed).unwrap();
         assert_eq!(
-            store_named(&renamed, keys.path()).load().unwrap().version(),
+            store_named(&renamed, keys.path())
+                .load_blocking()
+                .unwrap()
+                .version(),
             graph.version()
         );
 
         let odd = tmp.path().join("odd.quiddity");
         fs::create_dir(&odd).unwrap();
-        store_named(&odd, keys.path()).init(false).unwrap();
+        store_named(&odd, keys.path()).init_blocking(false).unwrap();
         assert!(odd.join("graph.quiddity").is_file());
     }
 
@@ -2667,14 +2759,23 @@ mod tests {
         let old = tmp.path().join(OLD_SNAPSHOT);
         fs::write(&old, b"a graph").unwrap();
         let store = store_at(tmp.path());
-        assert!(matches!(store.load(), Err(StoreError::OldLayout(_))));
-        assert!(matches!(store.init(false), Err(StoreError::OldLayout(_))));
+        assert!(matches!(
+            store.load_blocking(),
+            Err(StoreError::OldLayout(_))
+        ));
+        assert!(matches!(
+            store.init_blocking(false),
+            Err(StoreError::OldLayout(_))
+        ));
         assert!(!store.file().exists());
 
         let keys = tempfile::tempdir().unwrap();
         let beside = store_named(tmp.path().join("mine.quiddity"), keys.path());
-        assert!(matches!(beside.load(), Err(StoreError::Missing(_))));
-        beside.init(false).unwrap();
+        assert!(matches!(
+            beside.load_blocking(),
+            Err(StoreError::Missing(_))
+        ));
+        beside.init_blocking(false).unwrap();
         assert_eq!(fs::read(&old).unwrap(), b"a graph");
         beside.set_aside().unwrap();
         assert!(old.exists());
@@ -2700,7 +2801,7 @@ mod tests {
         assert_eq!(names, [OLD_KEY, "blobs", OLD_SNAPSHOT]);
         assert_eq!(fs::read(&moved[2]).unwrap(), b"a graph");
 
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         assert_eq!(store.key().unwrap().public(), key.public());
     }
 
@@ -2710,13 +2811,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let keys = tempfile::tempdir().unwrap();
         let store = store_named(tmp.path().join("mine.quiddity"), keys.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let moved = store.set_aside().unwrap();
         assert_eq!(moved.len(), 1);
         let name = moved[0].file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("mine.quiddity.damaged-"), "{name}");
         assert_eq!(moved[0].parent().unwrap(), tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
     }
 
     /// Making a graph where one is already refuses.
@@ -2724,8 +2825,11 @@ mod tests {
     fn init_does_not_replace_a_graph() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
-        assert!(matches!(store.init(false), Err(StoreError::Exists(_))));
+        store.init_blocking(false).unwrap();
+        assert!(matches!(
+            store.init_blocking(false),
+            Err(StoreError::Exists(_))
+        ));
     }
 
     /// What each way of getting a key gives: the derived key is exactly what
@@ -2735,7 +2839,7 @@ mod tests {
     fn a_new_graphs_key_is_derived_from_the_device_key_and_the_files_salt() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let key = store.key().unwrap();
 
         let db = store.connect().unwrap();
@@ -2753,7 +2857,7 @@ mod tests {
         assert_ne!(key.to_bytes(), salt.to_bytes().repeat(2)[..32]);
 
         // And neither it nor the device's key is in the file.
-        store.save(&Graph::new()).unwrap();
+        store.save_blocking(&Graph::new()).unwrap();
         let file = fs::read(store.file()).unwrap();
         let contains = |needle: &[u8]| file.windows(needle.len()).any(|w| w == needle);
         assert!(
@@ -2778,8 +2882,8 @@ mod tests {
         let at = |name: &str, keys: &Keyring| Store::new(tmp.path().join(name), keys.clone());
 
         let (one, two) = (at("one", &keys), at("two", &keys));
-        one.init(false).unwrap();
-        two.init(false).unwrap();
+        one.init_blocking(false).unwrap();
+        two.init_blocking(false).unwrap();
         assert_ne!(one.key().unwrap().public(), two.key().unwrap().public());
 
         // The file copied beside it, for the same device: the same device,
@@ -2806,7 +2910,7 @@ mod tests {
         let keys = Keyring::new(tmp.path().join("keys"));
         for name in ["a", "b", "c"] {
             let store = Store::new(tmp.path().join(name), keys.clone());
-            store.init(false).unwrap();
+            store.init_blocking(false).unwrap();
             store.key().unwrap();
         }
         let mut names: Vec<_> = fs::read_dir(keys.dir())
@@ -2828,7 +2932,7 @@ mod tests {
         let salts: Vec<_> = (0..8)
             .map(|i| {
                 let store = store_at(tmp.path().join(format!("g{i}")));
-                store.init(false).unwrap();
+                store.init_blocking(false).unwrap();
                 salt_in(&store.connect().unwrap()).unwrap().to_bytes()
             })
             .collect();
@@ -2851,7 +2955,7 @@ mod tests {
             graph.commit();
             // Made by another device, so that this one's key is not made on the way.
             let maker = Store::new(tmp.path(), Keyring::new(tmp.path().join("maker's keys")));
-            maker.init(false).unwrap();
+            maker.init_blocking(false).unwrap();
             maker.write(&graph, true).unwrap();
             drop(maker);
             // Make the file what the last build made: no salt, and its own key.
@@ -2875,7 +2979,7 @@ mod tests {
                 "the device's key was not asked for"
             );
             // Loading it does ask: what the replica edits as is tied to the device.
-            assert_eq!(store.load().unwrap().text(block).unwrap(), "kept");
+            assert_eq!(store.load_blocking().unwrap().text(block).unwrap(), "kept");
             assert!(store.keyring.dir().exists());
             // And a blob can be kept in it, which layout 1 couldn't.
             store
@@ -2895,7 +2999,7 @@ mod tests {
     fn a_file_of_layout_3_keeps_its_salt() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let (key, salt) = (
             store.key().unwrap().public(),
             salt_in(&store.connect().unwrap()).unwrap(),
@@ -2904,7 +3008,7 @@ mod tests {
         assert_eq!(store.key().unwrap().public(), key);
         assert_eq!(layout(&store), LAYOUT);
         assert_eq!(salt_in(&store.connect().unwrap()).unwrap(), salt);
-        assert!(store.load().is_ok());
+        assert!(store.load_blocking().is_ok());
     }
 
     /// Opening a file of an earlier layout from several threads at once: the
@@ -2918,7 +3022,7 @@ mod tests {
             for old in [1, 2, 3, 4, 5] {
                 let tmp = tempfile::tempdir().unwrap();
                 let store = store_at(tmp.path());
-                store.init(false).unwrap();
+                store.init_blocking(false).unwrap();
                 as_layout(&store, old);
                 let salts: Vec<_> = std::thread::scope(|s| {
                     (0..6)
@@ -2950,7 +3054,7 @@ mod tests {
     fn a_stale_reading_of_the_layout_is_not_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         as_layout(&store, 1);
         let mut late = store.connect().unwrap();
         // Another process converts the file; this one is about to as well.
@@ -2971,7 +3075,7 @@ mod tests {
         for old in [1, 2, 3, 4, 5] {
             let tmp = tempfile::tempdir().unwrap();
             let store = store_at(tmp.path());
-            store.init(false).unwrap();
+            store.init_blocking(false).unwrap();
             as_layout(&store, old);
             store
                 .connect()
@@ -2979,7 +3083,7 @@ mod tests {
                 .execute_batch("CREATE TABLE extra (x)")
                 .unwrap();
             assert!(matches!(
-                store.load().unwrap_err(),
+                store.load_blocking().unwrap_err(),
                 StoreError::Unreadable(..)
             ));
             assert_eq!(layout(&store), old, "not converted");
@@ -2992,17 +3096,17 @@ mod tests {
     fn saving_without_a_usable_device_key_changes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         graph.create_block(None, None, "before").unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         let before = fs::read(store.file()).unwrap();
 
         fs::write(store.keyring.dir().join("device.key"), "damaged\n").unwrap();
         graph.create_block(None, None, "after").unwrap();
         graph.commit();
         assert!(matches!(
-            store.save(&graph).unwrap_err(),
+            store.save_blocking(&graph).unwrap_err(),
             StoreError::DeviceKey(..)
         ));
         assert!(matches!(
@@ -3018,19 +3122,19 @@ mod tests {
     fn a_replica_edits_as_one_node_however_often_it_is_opened() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         let node = store.node_id().unwrap();
         assert_eq!(graph.node_id(), node);
         for i in 0..5 {
-            let graph = store.load().unwrap();
+            let graph = store.load_blocking().unwrap();
             assert_eq!(graph.node_id(), node);
             graph
                 .create_block(None, None, &format!("round {i}"))
                 .unwrap();
             graph.commit();
-            store.save(&graph).unwrap();
+            store.save_blocking(&graph).unwrap();
         }
-        let graph = store.load().unwrap();
+        let graph = store.load_blocking().unwrap();
         assert_eq!(graph.version().nodes(), [node], "one peer, not six");
         assert_eq!(graph.roots().len(), 5);
         assert_eq!(store.node_id().unwrap(), node);
@@ -3040,7 +3144,7 @@ mod tests {
     fn a_blank_replica_edits_as_its_node_too() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(true).unwrap();
+        let graph = store.init_blocking(true).unwrap();
         assert_eq!(graph.node_id(), store.node_id().unwrap());
         assert_eq!(graph.version().nodes(), []);
     }
@@ -3050,7 +3154,7 @@ mod tests {
     fn loading_from_the_previous_generation_applies_it_too() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        let graph = store.init(false).unwrap();
+        let graph = store.init_blocking(false).unwrap();
         graph.create_block(None, None, "x").unwrap();
         graph.commit();
         store.write(&graph, true).unwrap();
@@ -3060,7 +3164,7 @@ mod tests {
             .unwrap()
             .execute("UPDATE snapshot SET data = X'00' WHERE id = 1", [])
             .unwrap();
-        let loaded = store.load().unwrap();
+        let loaded = store.load_blocking().unwrap();
         assert_eq!(loaded.node_id(), store.node_id().unwrap());
     }
 
@@ -3072,10 +3176,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
         let on_first = Store::new(&first, Keyring::new(tmp.path().join("keys 1")));
-        let graph = on_first.init(false).unwrap();
+        let graph = on_first.init_blocking(false).unwrap();
         graph.create_block(None, None, "from the first").unwrap();
         graph.commit();
-        on_first.save(&graph).unwrap();
+        on_first.save_blocking(&graph).unwrap();
         let original = on_first.node_id().unwrap();
 
         fs::create_dir_all(&second).unwrap();
@@ -3090,7 +3194,7 @@ mod tests {
             "the first is as it was"
         );
 
-        let graph = on_second.load().unwrap();
+        let graph = on_second.load_blocking().unwrap();
         assert_eq!(graph.node_id(), moved);
         graph.create_block(None, None, "from the second").unwrap();
         graph.commit();
@@ -3107,7 +3211,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let keys = Keyring::new(tmp.path().join("keys"));
         let one = Store::new(tmp.path().join("one"), keys.clone());
-        one.init(false).unwrap();
+        one.init_blocking(false).unwrap();
         let copy = Store::new(tmp.path().join("copy"), keys);
         fs::create_dir_all(copy.dir()).unwrap();
         fs::copy(one.file(), copy.file()).unwrap();
@@ -3128,7 +3232,7 @@ mod tests {
     fn the_node_id_is_kept_sealed() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let node = store.node_id().unwrap();
         let stored: Vec<u8> = store
             .connect()
@@ -3154,7 +3258,7 @@ mod tests {
     fn a_damaged_node_id_is_replaced_once() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let before = store.node_id().unwrap();
         store
             .connect()
@@ -3173,7 +3277,7 @@ mod tests {
     #[test]
     fn processes_asking_together_agree_on_a_node_id() {
         let tmp = tempfile::tempdir().unwrap();
-        store_at(tmp.path()).init(false).unwrap();
+        store_at(tmp.path()).init_blocking(false).unwrap();
         store_at(tmp.path())
             .connect()
             .unwrap()
@@ -3196,7 +3300,7 @@ mod tests {
     fn a_graph_with_its_own_endpoint_key_has_a_node_id() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let own = SecretKey::generate();
         store
             .connect()
@@ -3207,7 +3311,7 @@ mod tests {
             )
             .unwrap();
         let node = store.node_id().unwrap();
-        assert_eq!(store.load().unwrap().node_id(), node);
+        assert_eq!(store.load_blocking().unwrap().node_id(), node);
         assert_eq!(store.key().unwrap().public(), own.public());
     }
 
@@ -3251,10 +3355,10 @@ mod tests {
     }
 
     fn edit(store: &Store, text: &str) -> Graph {
-        let graph = store.load().unwrap();
+        let graph = store.load_blocking().unwrap();
         graph.create_block(None, None, text).unwrap();
         graph.commit();
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         graph
     }
 
@@ -3264,7 +3368,7 @@ mod tests {
     fn a_copy_beside_the_original_edits_as_another_node() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         edit(&original, "before the copy");
         let node = original.node_id().unwrap();
         assert_eq!(
@@ -3312,7 +3416,7 @@ mod tests {
         let device = Device::new();
         let named = |name: &str| device.graph(&format!("{name}.quiddity"));
         let original = named("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         assert!(original.file().is_file(), "named by its file");
 
@@ -3328,7 +3432,7 @@ mod tests {
     fn a_graph_that_is_moved_is_the_same_node_at_its_new_place() {
         let device = Device::new();
         let before = device.graph("before");
-        before.init(false).unwrap();
+        before.init_blocking(false).unwrap();
         let node = before.node_id().unwrap();
         fs::rename(before.dir(), device.tmp.path().join("after")).unwrap();
         drop(before);
@@ -3339,7 +3443,7 @@ mod tests {
             Some(device.canonical(&after)),
             "and the table has followed it"
         );
-        assert_eq!(after.load().unwrap().node_id(), node);
+        assert_eq!(after.load_blocking().unwrap().node_id(), node);
     }
 
     /// A copy whose original has since been deleted is what is left of it.
@@ -3347,7 +3451,7 @@ mod tests {
     fn a_copy_whose_original_has_gone_is_the_same_node() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         let copy = device.copy(&original, "copy");
         fs::remove_dir_all(original.dir()).unwrap();
@@ -3360,7 +3464,7 @@ mod tests {
     fn the_one_opened_first_keeps_the_node() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         // The table loses what it knew, and a copy is opened before the original.
         fs::remove_file(
@@ -3385,7 +3489,7 @@ mod tests {
     fn a_link_to_a_graph_is_the_same_graph() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         let link = device.tmp.path().join("link");
         symlink(original.dir(), &link).unwrap();
@@ -3399,7 +3503,7 @@ mod tests {
     fn looking_at_the_other_place_does_not_change_it() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         let copy = device.copy(&original, "copy");
         as_layout(&original, 3);
@@ -3418,7 +3522,7 @@ mod tests {
     fn an_other_place_that_cannot_be_read_is_taken_to_hold_the_node() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         let copy = device.copy(&original, "copy");
         fs::write(
@@ -3434,7 +3538,7 @@ mod tests {
     fn a_table_of_places_that_cannot_be_used_does_not_stop_a_graph_opening() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         fs::write(
             device.keys().dir().join("places.sqlite3"),
@@ -3442,7 +3546,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(original.node_id().unwrap(), node);
-        assert_eq!(original.load().unwrap().node_id(), node);
+        assert_eq!(original.load_blocking().unwrap().node_id(), node);
         // (It also can't notice a copy: that is what is lost.)
         assert_eq!(device.copy(&original, "copy").node_id().unwrap(), node);
     }
@@ -3452,7 +3556,7 @@ mod tests {
     fn copies_opened_together_fork_once() {
         let device = Device::new();
         let original = device.graph("original");
-        original.init(false).unwrap();
+        original.init_blocking(false).unwrap();
         let node = original.node_id().unwrap();
         let copy = device.copy(&original, "copy");
         let ids: Vec<_> = std::thread::scope(|s| {
@@ -3474,12 +3578,12 @@ mod tests {
     fn a_retired_node_id_is_kept_by_saving() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         edit(&store, "before");
         let node = store.node_id().unwrap();
 
         // Another replica that edits as the same node, and has made more.
-        let twin = store.load().unwrap();
+        let twin = store.load_blocking().unwrap();
         let twin = Graph::from_snapshot(&twin.snapshot().unwrap()).unwrap();
         twin.set_node_id(node).unwrap();
         for text in ["t1", "t2"] {
@@ -3487,7 +3591,7 @@ mod tests {
         }
         twin.commit();
 
-        let graph = store.load().unwrap();
+        let graph = store.load_blocking().unwrap();
         graph.create_block(None, None, "mine").unwrap();
         graph.commit();
         let refused = graph.import(&twin.updates_since(&graph.version()).unwrap());
@@ -3495,9 +3599,9 @@ mod tests {
         let new = graph.node_id();
         assert_ne!(new, node);
 
-        store.save(&graph).unwrap();
+        store.save_blocking(&graph).unwrap();
         assert_eq!(store.node_id().unwrap(), new);
-        assert_eq!(store.load().unwrap().node_id(), new);
+        assert_eq!(store.load_blocking().unwrap().node_id(), new);
         let places = Places::new(store.keyring.dir());
         assert_eq!(
             places.lookup(new).unwrap(),
@@ -3511,11 +3615,11 @@ mod tests {
     fn saving_a_graph_that_retired_nothing_leaves_the_node_id_alone() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_at(tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         let node = store.node_id().unwrap();
         let other = Graph::new();
         assert_ne!(other.node_id(), node);
-        store.save(&other).unwrap();
+        store.save_blocking(&other).unwrap();
         assert_eq!(store.node_id().unwrap(), node);
     }
 
@@ -3555,7 +3659,7 @@ mod tests {
     fn a_node_id_is_read_from_the_first_layout_to_have_one() {
         let tmp = tempfile::tempdir().unwrap();
         let store = store_named(tmp.path().join("graph"), tmp.path());
-        store.init(false).unwrap();
+        store.init_blocking(false).unwrap();
         as_layout(&store, NODE_SINCE);
         assert!(matches!(store.peek_node_id(), Peek::Holds(_)));
     }

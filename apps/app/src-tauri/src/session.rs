@@ -16,7 +16,7 @@ use std::sync::Arc;
 use iroh::EndpointAddr;
 use jiff::Timestamp;
 use quiddity_contacts::Source as _;
-use quiddity_core::{Changes, Graph, Index, Version};
+use quiddity_core::{Changes, Graph, Index, NodeId, Version};
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::picks::{Choice, Picks};
@@ -26,7 +26,6 @@ use quiddity_offload::offload;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
 use tracing::{error, warn};
 
 /// How this device stands with the others, for the UI. `state` is `alone` (no
@@ -297,18 +296,13 @@ impl Given {
 
 impl<S: Send> SavingFirst<'_, S> {
     async fn save(&mut self) -> Result<(), Error> {
-        let (store, peer) = (self.session.store.clone(), self.session.peer.clone());
-        spawn_blocking(move || {
-            let graph = peer.graph();
-            graph.commit();
-            // A row the graph gave nothing new costs no save.
-            if !store.has_saved(graph) {
-                store.save(graph)?;
-            }
-            Ok::<_, Error>(())
-        })
-        .await
-        .map_err(|e| Error::Contacts(e.to_string()))?
+        let (store, peer) = (&self.session.store, &self.session.peer);
+        peer.graph().commit();
+        // A row the graph gave nothing new costs no save.
+        if !store.has_saved(peer.graph()) {
+            store.save(peer.clone()).await?;
+        }
+        Ok(())
     }
 }
 
@@ -446,11 +440,11 @@ impl Session {
     ///
     /// Nobody may connect yet except the devices the graph lists, and the
     /// ones [`Session::allow`] lets in.
-    pub fn open(dir: &Path, keys: Keyring) -> Result<Self, Error> {
+    pub async fn open(dir: &Path, keys: Keyring) -> Result<Self, Error> {
         let store = Store::new(dir, keys);
-        let graph = match store.load() {
+        let graph = match store.load().await {
             Ok(graph) => graph,
-            Err(quiddity_node::StoreError::Missing(_)) => store.init(false)?,
+            Err(quiddity_node::StoreError::Missing(_)) => store.init(false).await?,
             Err(e) => return Err(e.into()),
         };
         Self::from_graph(store, graph)
@@ -476,24 +470,24 @@ impl Session {
     /// Makes a graph in `dir`, which must not hold one, and opens it. With
     /// `blank` it is empty and waits to be filled by syncing with another
     /// device that has the graph; otherwise it is a graph of its own.
-    pub fn create(dir: &Path, keys: Keyring, blank: bool) -> Result<Self, Error> {
+    pub async fn create(dir: &Path, keys: Keyring, blank: bool) -> Result<Self, Error> {
         let store = Store::new(dir, keys);
-        let graph = store.init(blank)?;
+        let graph = store.init(blank).await?;
         Self::from_graph(store, graph)
     }
 
     /// Writes the graph out now, rather than a moment after it last changed.
-    pub fn save(&self) -> Result<(), Error> {
-        Ok(self.store.save(self.peer.graph())?)
+    pub async fn save(&self) -> Result<(), Error> {
+        Ok(self.store.save(self.peer.clone()).await?)
     }
 
     /// Opens the graph in `dir`, or says there is none (`None`) without making
     /// one: a device with no graph has to be told whether to start one or join
     /// another's, and starting one by default is how two devices end up with
     /// graphs that will never merge.
-    pub fn find(dir: &Path, keys: Keyring) -> Result<Option<Self>, Error> {
+    pub async fn find(dir: &Path, keys: Keyring) -> Result<Option<Self>, Error> {
         let store = Store::new(dir, keys);
-        match store.load() {
+        match store.load().await {
             Ok(graph) => Self::from_graph(store, graph).map(Some),
             Err(quiddity_node::StoreError::Missing(_)) => Ok(None),
             Err(e) => Err(e.into()),
@@ -507,15 +501,15 @@ impl Session {
     }
 
     /// Opens the graph in `dir` after it couldn't be opened, as `how` says.
-    pub fn recover(dir: &Path, keys: Keyring, how: Recovery) -> Result<Self, Error> {
+    pub async fn recover(dir: &Path, keys: Keyring, how: Recovery) -> Result<Self, Error> {
         if how == Recovery::Retry {
-            return Self::open(dir, keys);
+            return Self::open(dir, keys).await;
         }
         // One store throughout, so that the lock is held throughout: nobody
         // else can open or make a graph here in between.
         let store = Store::new(dir, keys);
         store.set_aside()?;
-        let graph = store.init(how == Recovery::Blank)?;
+        let graph = store.init(how == Recovery::Blank).await?;
         Self::from_graph(store, graph)
     }
 
@@ -542,7 +536,7 @@ impl Session {
             quiddity_node::rejoin::rejoin(&self.store, graph, &endpoint, from, &copy).await;
         endpoint.close().await;
         let (store, done) = result?;
-        let graph = store.load()?;
+        let graph = store.load().await?;
         let session = Self::from_graph(store, graph)?;
         // The same file's, which is open already.
         if let Some(blobs) = self.peer.blobs() {
@@ -627,10 +621,14 @@ impl Session {
 
     /// The whole graph, for the UI to start its replica from. A UI that asks
     /// again has started over, so what it has is this and nothing else.
-    pub fn snapshot(&self) -> Result<Vec<u8>, Error> {
-        let snapshot = self.peer.graph().snapshot()?;
-        *self.ui() = Graph::version_of_updates(&snapshot)?;
-        Ok(snapshot)
+    pub async fn snapshot(&self) -> Result<Vec<u8>, Error> {
+        let session = self.clone();
+        offload(move || {
+            let snapshot = session.peer.graph().snapshot()?;
+            *session.ui() = Graph::version_of_updates(&snapshot)?;
+            Ok(snapshot)
+        })
+        .await
     }
 
     /// The UI says what it has, as an encoded version: what it is sent next
@@ -643,7 +641,12 @@ impl Session {
     /// What the graph has changed to that the UI has not been told of: edits
     /// from other devices, and the shell's own (merging duplicates, say).
     /// None if there is nothing. What it returns, the UI is taken to have.
-    pub fn ui_updates(&self) -> Result<Option<Vec<u8>>, Error> {
+    pub async fn ui_updates(&self) -> Result<Option<Vec<u8>>, Error> {
+        let session = self.clone();
+        offload(move || session.ui_updates_blocking()).await
+    }
+
+    fn ui_updates_blocking(&self) -> Result<Option<Vec<u8>>, Error> {
         let graph = self.peer.graph();
         let mut ui = self.ui();
         let now = graph.version();
@@ -673,8 +676,8 @@ impl Session {
     /// A failure is also kept in the network log, since the UI only logs it to
     /// a console that a phone's owner never sees: otherwise the cloud stays
     /// green while nothing is being saved.
-    pub fn apply(&self, updates: &[u8], typed: &[String]) -> Result<(), Error> {
-        let applied = self.apply_updates(updates, typed);
+    pub async fn apply(&self, updates: Vec<u8>, typed: Vec<String>) -> Result<(), Error> {
+        let applied = self.apply_updates(updates, typed).await;
         if let Err(e) = &applied {
             error!(error = %e, "couldn't apply the page's changes");
             self.peer.record(
@@ -686,7 +689,29 @@ impl Session {
         applied
     }
 
-    fn apply_updates(&self, updates: &[u8], typed: &[String]) -> Result<(), Error> {
+    async fn apply_updates(&self, updates: Vec<u8>, typed: Vec<String>) -> Result<(), Error> {
+        let session = self.clone();
+        let authors = offload(move || session.take_in(&updates)).await?;
+        self.peer.record_history(authors).await?;
+        self.peer.tidy().await?;
+        let saved = self.store.save(self.peer.clone()).await;
+        self.peer
+            .set_save_problem(saved.as_ref().err().map(ToString::to_string));
+        // The graph in memory has the edit whether or not the disk does, so
+        // the other devices hear it either way: a disk that won't take a
+        // write must not also keep this device's edits to itself.
+        if typed.is_empty() {
+            self.peer.changed();
+        }
+        for block in &typed {
+            self.peer.edited(block.as_str());
+        }
+        saved?;
+        Ok(())
+    }
+
+    /// Imports the UI's updates, and says which nodes wrote them.
+    fn take_in(&self, updates: &[u8]) -> Result<Vec<NodeId>, Error> {
         let graph = self.peer.graph();
         let before = graph.version();
         graph.import(updates)?;
@@ -696,22 +721,7 @@ impl Session {
         // The UI's replica is a new node each launch, so what it wrote is
         // claimed for this device as it arrives.
         let authors = quiddity_node::new_authors(&before, &imported);
-        self.peer.record_history(&authors)?;
-        self.peer.tidy()?;
-        let saved = self.store.save(graph);
-        self.peer
-            .set_save_problem(saved.as_ref().err().map(ToString::to_string));
-        // The graph in memory has the edit whether or not the disk does, so
-        // the other devices hear it either way: a disk that won't take a
-        // write must not also keep this device's edits to itself.
-        if typed.is_empty() {
-            self.peer.changed();
-        }
-        for block in typed {
-            self.peer.edited(block.as_str());
-        }
-        saved?;
-        Ok(())
+        Ok(authors)
     }
 
     /// Says which blocks the user has open, to the other devices. Moving off a
@@ -931,14 +941,8 @@ impl Session {
         allow(dead_code, reason = "only Android has contacts to keep")
     )]
     async fn check_saving(&self) -> Result<(), Error> {
-        let (store, peer) = (self.store.clone(), self.peer.clone());
-        spawn_blocking(move || {
-            let graph = peer.graph();
-            graph.commit();
-            Ok::<_, Error>(store.save(graph)?)
-        })
-        .await
-        .map_err(|e| Error::Contacts(e.to_string()))?
+        self.peer.graph().commit();
+        Ok(self.store.save(self.peer.clone()).await?)
     }
 
     /// For each waiting contact, where accepting it would put it, and the
@@ -1001,16 +1005,13 @@ impl Session {
         graph.commit();
         let changed = graph.version() != before;
         if changed {
-            self.peer.tidy()?;
+            self.peer.tidy().await?;
         }
         // The phone no longer has an edit it gave when the last save failed, so
         // that is tried again though nothing is new.
         let mut saved = Ok(());
         if changed || unsaved {
-            let (store, peer) = (self.store.clone(), self.peer.clone());
-            saved = spawn_blocking(move || store.save(peer.graph()))
-                .await
-                .map_err(|e| Error::Contacts(e.to_string()))?;
+            saved = self.store.save(self.peer.clone()).await;
             self.peer
                 .set_save_problem(saved.as_ref().err().map(ToString::to_string));
         }
@@ -1058,12 +1059,12 @@ mod tests {
         Store::new(dir, keys(dir))
     }
 
-    fn open(dir: &Path) -> Result<Session, Error> {
-        Session::open(dir, keys(dir))
+    async fn open(dir: &Path) -> Result<Session, Error> {
+        Session::open(dir, keys(dir)).await
     }
 
-    fn recover(dir: &Path, how: Recovery) -> Result<Session, Error> {
-        Session::recover(dir, keys(dir), how)
+    async fn recover(dir: &Path, how: Recovery) -> Result<Session, Error> {
+        Session::recover(dir, keys(dir), how).await
     }
 
     /// A device with no graph isn't given one: it has to be told whether to
@@ -1126,7 +1127,9 @@ mod tests {
         use quiddity_contacts::Store;
 
         let dir = tempfile::tempdir().unwrap();
-        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys")))
+            .await
+            .unwrap();
         let mut asked = Asked::default();
         let mut store = session.saving_first(&mut asked).await.unwrap();
         store.edited().await.unwrap();
@@ -1170,7 +1173,9 @@ mod tests {
         use quiddity_contacts::Store;
 
         let dir = tempfile::tempdir().unwrap();
-        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys")))
+            .await
+            .unwrap();
         // Not yet saved, as an edit isn't for a moment after it is made.
         session.peer().graph().create_entity("Jane", &[]).unwrap();
         unsaveable(dir.path());
@@ -1188,7 +1193,9 @@ mod tests {
         use quiddity_contacts::Store;
 
         let dir = tempfile::tempdir().unwrap();
-        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).unwrap();
+        let session = Session::open(dir.path(), Keyring::new(dir.path().join("keys")))
+            .await
+            .unwrap();
         session.peer().graph().create_entity("Jane", &[]).unwrap();
         let mut asked = Asked::default();
         let mut store = session.saving_first(&mut asked).await.unwrap();
@@ -1199,54 +1206,60 @@ mod tests {
         assert_eq!(asked.0.len(), 2);
     }
 
-    #[test]
-    fn a_device_with_no_graph_is_told_so_and_not_given_one() {
+    #[tokio::test]
+    async fn a_device_with_no_graph_is_told_so_and_not_given_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("graph");
-        assert!(Session::find(&path, keys(&path)).unwrap().is_none());
+        assert!(Session::find(&path, keys(&path)).await.unwrap().is_none());
         assert!(!path.join("graph.quiddity").exists());
     }
 
-    #[test]
-    fn starting_makes_a_graph_of_its_own_or_one_to_join() {
+    #[tokio::test]
+    async fn starting_makes_a_graph_of_its_own_or_one_to_join() {
         let dir = tempfile::tempdir().unwrap();
         let (own, joined) = (dir.path().join("own"), dir.path().join("joined"));
-        let new = Session::create(&own, keys(&own), false).unwrap();
-        let join = Session::create(&joined, keys(&joined), true).unwrap();
+        let new = Session::create(&own, keys(&own), false).await.unwrap();
+        let join = Session::create(&joined, keys(&joined), true).await.unwrap();
         assert!(!new.joining(), "its own graph has history");
         assert!(join.joining(), "a joined one has none until one arrives");
         // Either is found afterwards, and starting never replaces it. A graph
         // is open in one session at a time, so these let go first.
         drop((new, join));
-        assert!(Session::find(&own, keys(&own)).unwrap().is_some());
-        assert!(Session::find(&joined, keys(&joined)).unwrap().is_some());
+        assert!(Session::find(&own, keys(&own)).await.unwrap().is_some());
+        assert!(
+            Session::find(&joined, keys(&joined))
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(matches!(
-            Session::create(&own, keys(&own), false),
+            Session::create(&own, keys(&own), false).await,
             Err(Error::Store(quiddity_node::StoreError::Exists(_)))
         ));
         assert!(
             Session::find(&joined, keys(&joined))
+                .await
                 .unwrap()
                 .unwrap()
                 .joining()
         );
     }
 
-    #[test]
-    fn creates_a_graph_when_there_is_none() {
+    #[tokio::test]
+    async fn creates_a_graph_when_there_is_none() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("graph");
-        let session = open(&path).unwrap();
+        let session = open(&path).await.unwrap();
         assert!(path.join("graph.quiddity").exists());
-        Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
     }
 
     /// What is picked is counted for the entity and the keys, survives a
     /// restart, and says so to whoever is listening.
-    #[test]
-    fn picks_are_counted_and_kept() {
+    #[tokio::test]
+    async fn picks_are_counted_and_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         assert_eq!(session.picked(), Picked::default());
         let heard = session.subscribe_picked();
         let pick = |entity: Option<&str>| Pick {
@@ -1259,7 +1272,7 @@ mod tests {
         assert!(session.pick(pick(Some("~nobody"))).is_err());
         drop(session);
 
-        let picked = open(dir.path()).unwrap().picked();
+        let picked = open(dir.path()).await.unwrap().picked();
         let rounded = |counts: &BTreeMap<String, f64>| -> Vec<(String, String)> {
             let counts = counts.iter();
             counts
@@ -1272,31 +1285,37 @@ mod tests {
     }
 
     /// The UI's side of it: start from the snapshot, edit, send the updates.
-    #[test]
-    fn the_uis_edits_are_applied_and_survive_a_restart() {
+    #[tokio::test]
+    async fn the_uis_edits_are_applied_and_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let session = open(dir.path()).await.unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let page = ui.create_entity("Typed in the UI", &[]).unwrap();
         ui.commit();
         session
-            .apply(&ui.updates_since(&before).unwrap(), &[])
+            .apply(ui.updates_since(&before).unwrap(), Vec::new())
+            .await
             .unwrap();
         drop(session);
 
-        let reopened = open(dir.path()).unwrap();
-        let graph = Graph::from_snapshot(&reopened.snapshot().unwrap()).unwrap();
+        let reopened = open(dir.path()).await.unwrap();
+        let graph = Graph::from_snapshot(&reopened.snapshot().await.unwrap()).unwrap();
         assert_eq!(graph.entity_name(page).unwrap(), "Typed in the UI");
     }
 
-    #[test]
-    fn nonsense_is_refused_and_changes_nothing() {
+    #[tokio::test]
+    async fn nonsense_is_refused_and_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let before = session.snapshot().unwrap();
-        assert!(session.apply(b"not an update", &[]).is_err());
-        assert_eq!(session.snapshot().unwrap(), before);
+        let session = open(dir.path()).await.unwrap();
+        let before = session.snapshot().await.unwrap();
+        assert!(
+            session
+                .apply(b"not an update".to_vec(), Vec::new())
+                .await
+                .is_err()
+        );
+        assert_eq!(session.snapshot().await.unwrap(), before);
         // The cloud can't tell the person this, so the network log does.
         let events = session.peer().events();
         let failed = events.last().expect("the failure was not recorded");
@@ -1361,7 +1380,7 @@ mod tests {
     async fn a_joining_session_says_what_it_is_offered_before_it_takes_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("graph");
-        let session = Session::create(&path, keys(&path), true).unwrap();
+        let session = Session::create(&path, keys(&path), true).await.unwrap();
         let server = quiddity_node::serve(session.peer(), session.store().key().unwrap(), local())
             .await
             .unwrap();
@@ -1400,15 +1419,16 @@ mod tests {
     #[tokio::test]
     async fn the_uis_edits_reach_other_devices() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         let (server, guest, connection) = joined(&session).await;
 
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let page = ui.create_entity("Typed in the UI", &[]).unwrap();
         ui.commit();
         session
-            .apply(&ui.updates_since(&before).unwrap(), &[])
+            .apply(ui.updates_since(&before).unwrap(), Vec::new())
+            .await
             .unwrap();
         wait_for("the edit to arrive", || {
             guest
@@ -1427,9 +1447,9 @@ mod tests {
     #[tokio::test]
     async fn an_edit_that_could_not_be_saved_still_reaches_other_devices() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         let (server, guest, connection) = joined(&session).await;
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let page = ui
             .create_entity("Typed while the disk failed", &[])
@@ -1443,7 +1463,8 @@ mod tests {
 
         assert!(
             session
-                .apply(&ui.updates_since(&before).unwrap(), &[])
+                .apply(ui.updates_since(&before).unwrap(), Vec::new())
+                .await
                 .is_err()
         );
         wait_for("the edit to arrive", || {
@@ -1460,16 +1481,16 @@ mod tests {
 
     /// The cloud says so when nothing is being kept, and stops saying so once
     /// something is.
-    #[test]
-    fn a_save_that_fails_is_in_the_sync_details_until_one_works() {
+    #[tokio::test]
+    async fn a_save_that_fails_is_in_the_sync_details_until_one_works() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let session = open(dir.path()).await.unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let push = |name: &str| {
             let before = ui.version();
             ui.create_entity(name, &[]).unwrap();
             ui.commit();
-            session.apply(&ui.updates_since(&before).unwrap(), &[])
+            session.apply(ui.updates_since(&before).unwrap(), Vec::new())
         };
         assert_eq!(session.sync_details().save_problem, None);
 
@@ -1477,12 +1498,12 @@ mod tests {
         let kept = dir.path().join("kept");
         std::fs::rename(&file, &kept).unwrap();
         std::fs::create_dir(&file).unwrap();
-        assert!(push("Lost").is_err());
+        assert!(push("Lost").await.is_err());
         assert!(session.sync_details().save_problem.is_some());
 
         std::fs::remove_dir(&file).unwrap();
         std::fs::rename(&kept, &file).unwrap();
-        push("Kept").unwrap();
+        push("Kept").await.unwrap();
         assert_eq!(session.sync_details().save_problem, None);
     }
 
@@ -1491,24 +1512,27 @@ mod tests {
     #[tokio::test]
     async fn typing_is_held_back_until_it_is_seen_or_over() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         session.peer().set_edit_idle(Duration::from_mins(1));
         let (server, guest, connection) = joined(&session).await;
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
 
-        let type_in = |name: &str, block: &str| {
+        let type_in = async |name: &str, block: &str| {
             let before = ui.version();
             let page = ui.create_entity(name, &[]).unwrap();
             ui.commit();
             let updates = ui.updates_since(&before).unwrap();
-            session.apply(&updates, &[block.to_owned()]).unwrap();
+            session
+                .apply(updates, vec![block.to_owned()])
+                .await
+                .unwrap();
             page
         };
         let arrived = |page| guest.graph().entity_name(page).is_ok();
 
         // Typing in a block the user has open, and nobody else has: held.
         session.set_focus(&["a".to_owned()]);
-        let first = type_in("Held", "a");
+        let first = type_in("Held", "a").await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(!arrived(first), "held back while typing");
 
@@ -1522,7 +1546,7 @@ mod tests {
             session.peer().watched("b")
         })
         .await;
-        let second = type_in("Seen", "b");
+        let second = type_in("Seen", "b").await;
         wait_for("the watched typing to arrive", || arrived(second)).await;
 
         connection.abort();
@@ -1533,7 +1557,7 @@ mod tests {
     #[tokio::test]
     async fn the_open_blocks_are_seen_by_other_devices() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         let (server, guest, connection) = joined(&session).await;
 
         session.set_focus(&["a".to_owned(), "b".to_owned()]);
@@ -1566,11 +1590,11 @@ mod tests {
     /// A device that has joined a graph lists the others; one that hasn't
     /// has nothing to list them in, so trusts them for now. Either way the ID
     /// has to be one.
-    #[test]
-    fn allowing_a_device_lists_it_or_trusts_it() {
+    #[tokio::test]
+    async fn allowing_a_device_lists_it_or_trusts_it() {
         let id = iroh::SecretKey::generate().public().to_string();
 
-        let joined = open(tempfile::tempdir().unwrap().path()).unwrap();
+        let joined = open(tempfile::tempdir().unwrap().path()).await.unwrap();
         joined.allow(&id).unwrap();
         assert!(joined.peer().graph().devices().iter().any(|d| d.id == id));
         assert!(matches!(
@@ -1579,18 +1603,18 @@ mod tests {
         ));
 
         let dir = tempfile::tempdir().unwrap();
-        store(dir.path()).init(true).unwrap();
-        let blank = open(dir.path()).unwrap();
+        store(dir.path()).init(true).await.unwrap();
+        let blank = open(dir.path()).await.unwrap();
         blank.allow(&id).unwrap();
         assert!(blank.peer().graph().devices().is_empty());
     }
 
     /// A graph that can't be read stops the session opening, and each way of
     /// going on does what it says without deleting what is there.
-    #[test]
-    fn a_damaged_graph_can_be_recovered_from() {
-        let damaged = |dir: &Path| {
-            store(dir).init(false).unwrap();
+    #[tokio::test]
+    async fn a_damaged_graph_can_be_recovered_from() {
+        let damaged = async |dir: &Path| {
+            store(dir).init(false).await.unwrap();
             std::fs::write(dir.join("graph.quiddity"), b"not a snapshot").unwrap();
         };
         let kept = |dir: &Path| {
@@ -1605,12 +1629,12 @@ mod tests {
         };
 
         let dir = tempfile::tempdir().unwrap();
-        damaged(dir.path());
-        assert!(open(dir.path()).is_err());
-        assert!(recover(dir.path(), Recovery::Retry).is_err());
+        damaged(dir.path()).await;
+        assert!(open(dir.path()).await.is_err());
+        assert!(recover(dir.path(), Recovery::Retry).await.is_err());
         assert_eq!(kept(dir.path()), 0, "retrying changes nothing");
 
-        let blank = recover(dir.path(), Recovery::Blank).unwrap();
+        let blank = recover(dir.path(), Recovery::Blank).await.unwrap();
         assert_eq!(blank.peer().graph().version(), Version::default());
         assert_eq!(kept(dir.path()), 1);
         assert_eq!(
@@ -1626,19 +1650,19 @@ mod tests {
         );
 
         let dir = tempfile::tempdir().unwrap();
-        damaged(dir.path());
-        let fresh = recover(dir.path(), Recovery::Fresh).unwrap();
+        damaged(dir.path()).await;
+        let fresh = recover(dir.path(), Recovery::Fresh).await.unwrap();
         assert_ne!(fresh.peer().graph().version(), Version::default());
         assert_eq!(kept(dir.path()), 1);
         // And it opens as any graph does now.
         drop(fresh);
-        open(dir.path()).unwrap();
+        open(dir.path()).await.unwrap();
     }
 
-    #[test]
-    fn the_sync_details_carry_this_devices_id_and_the_networks_log() {
+    #[tokio::test]
+    async fn the_sync_details_carry_this_devices_id_and_the_networks_log() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(&dir.path().join("graph")).unwrap();
+        let session = open(&dir.path().join("graph")).await.unwrap();
         assert!(session.sync_details().log.is_empty());
         session
             .peer()
@@ -1654,27 +1678,27 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_device_id_is_the_endpoint_id() {
+    #[tokio::test]
+    async fn the_device_id_is_the_endpoint_id() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         let key = session.store().key().unwrap();
         let id = session.device_id().unwrap();
         assert_eq!(id, key.public().to_string());
         // The same on the next start: the key is kept.
         drop(session);
-        let again = open(dir.path()).unwrap();
+        let again = open(dir.path()).await.unwrap();
         assert_eq!(again.device_id().unwrap(), id);
     }
 
     /// Starts a UI replica from the session, as the app does.
-    fn ui_replica(session: &Session) -> Graph {
-        Graph::from_snapshot(&session.snapshot().unwrap()).unwrap()
+    async fn ui_replica(session: &Session) -> Graph {
+        Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap()
     }
 
     /// Another device's edit, as it arrives at the session's graph.
-    fn from_elsewhere(session: &Session, name: &str) -> quiddity_core::BlockId {
-        let other = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+    async fn from_elsewhere(session: &Session, name: &str) -> quiddity_core::BlockId {
+        let other = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let before = other.version();
         let page = other.create_entity(name, &[]).unwrap();
         other.commit();
@@ -1688,35 +1712,44 @@ mod tests {
 
     /// Changes that come from other devices are sent to the UI once, and
     /// leave it with the same graph.
-    #[test]
-    fn other_devices_changes_reach_the_ui_once() {
+    #[tokio::test]
+    async fn other_devices_changes_reach_the_ui_once() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = ui_replica(&session);
-        assert_eq!(session.ui_updates().unwrap(), None, "nothing yet");
+        let session = open(dir.path()).await.unwrap();
+        let ui = ui_replica(&session).await;
+        assert_eq!(session.ui_updates().await.unwrap(), None, "nothing yet");
 
-        let page = from_elsewhere(&session, "From another device");
-        let updates = session.ui_updates().unwrap().expect("something to send");
+        let page = from_elsewhere(&session, "From another device").await;
+        let updates = session
+            .ui_updates()
+            .await
+            .unwrap()
+            .expect("something to send");
         ui.import(&updates).unwrap();
         assert_eq!(ui.entity_name(page).unwrap(), "From another device");
         assert_eq!(ui.version(), session.peer().graph().version());
-        assert_eq!(session.ui_updates().unwrap(), None, "and only once");
+        assert_eq!(session.ui_updates().await.unwrap(), None, "and only once");
     }
 
     /// What was sent is only taken to have arrived until the UI says otherwise.
-    #[test]
-    fn a_ui_that_missed_something_is_sent_it_again() {
+    #[tokio::test]
+    async fn a_ui_that_missed_something_is_sent_it_again() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = ui_replica(&session);
-        let missed = from_elsewhere(&session, "Missed");
-        session.ui_updates().unwrap().expect("lost on the way");
-        from_elsewhere(&session, "Later");
-        let later = session.ui_updates().unwrap().unwrap();
+        let session = open(dir.path()).await.unwrap();
+        let ui = ui_replica(&session).await;
+        let missed = from_elsewhere(&session, "Missed").await;
+        session
+            .ui_updates()
+            .await
+            .unwrap()
+            .expect("lost on the way");
+        from_elsewhere(&session, "Later").await;
+        let later = session.ui_updates().await.unwrap().unwrap();
         assert!(ui.import(&later).is_err(), "it rests on what was missed");
 
         session.ui_is_at(&ui.version().encode()).unwrap();
-        ui.import(&session.ui_updates().unwrap().unwrap()).unwrap();
+        ui.import(&session.ui_updates().await.unwrap().unwrap())
+            .unwrap();
         assert_eq!(ui.entity_name(missed).unwrap(), "Missed");
         assert_eq!(ui.version(), session.peer().graph().version());
         assert!(session.ui_is_at(b"not a version").is_err());
@@ -1725,12 +1758,12 @@ mod tests {
     /// A device that joins a compacted graph holds it from a snapshot, which
     /// the UI, still blank, must be given whole: updates from nothing would
     /// never apply.
-    #[test]
-    fn a_blank_ui_is_given_a_compacted_graph_whole() {
+    #[tokio::test]
+    async fn a_blank_ui_is_given_a_compacted_graph_whole() {
         let dir = tempfile::tempdir().unwrap();
-        store(dir.path()).init(true).unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = ui_replica(&session);
+        store(dir.path()).init(true).await.unwrap();
+        let session = open(dir.path()).await.unwrap();
+        let ui = ui_replica(&session).await;
         assert_eq!(ui.version(), Version::default());
 
         let source = Graph::new();
@@ -1746,55 +1779,57 @@ mod tests {
             .import(&compacted.snapshot().unwrap())
             .unwrap();
 
-        ui.import(&session.ui_updates().unwrap().unwrap()).unwrap();
+        ui.import(&session.ui_updates().await.unwrap().unwrap())
+            .unwrap();
         assert_eq!(ui.version(), session.peer().graph().version());
-        assert_eq!(session.ui_updates().unwrap(), None);
+        assert_eq!(session.ui_updates().await.unwrap(), None);
     }
 
     /// What the UI pushed is not sent back to it. Saving records the device
     /// in the graph, which the UI has not seen, so something small may follow
     /// a push; once the UI has it, there is nothing.
-    #[test]
-    fn the_uis_own_edits_do_not_come_back() {
+    #[tokio::test]
+    async fn the_uis_own_edits_do_not_come_back() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        let ui = ui_replica(&session);
-        let untouched = ui_replica(&session);
+        let session = open(dir.path()).await.unwrap();
+        let ui = ui_replica(&session).await;
+        let untouched = ui_replica(&session).await;
         let before = ui.version();
         let page = ui.create_entity("Typed in the UI", &[]).unwrap();
         ui.commit();
         session
-            .apply(&ui.updates_since(&before).unwrap(), &[])
+            .apply(ui.updates_since(&before).unwrap(), Vec::new())
+            .await
             .unwrap();
 
-        if let Some(record) = session.ui_updates().unwrap() {
+        if let Some(record) = session.ui_updates().await.unwrap() {
             // The record rests on the edit, so a replica that never saw the
             // edit can't take it: the edit is not in it.
             assert!(untouched.import(&record).is_err(), "the edit came back");
             ui.import(&record).unwrap();
         }
         assert_eq!(ui.version(), session.peer().graph().version());
-        assert_eq!(session.ui_updates().unwrap(), None);
+        assert_eq!(session.ui_updates().await.unwrap(), None);
         assert_eq!(ui.entity_name(page).unwrap(), "Typed in the UI");
 
         // Nor does it hide what came from elsewhere in between.
-        from_elsewhere(&session, "Meanwhile");
-        assert!(session.ui_updates().unwrap().is_some());
+        from_elsewhere(&session, "Meanwhile").await;
+        assert!(session.ui_updates().await.unwrap().is_some());
     }
 
     /// A UI that starts over is given everything again, and told only what
     /// is newer than that.
-    #[test]
-    fn a_ui_that_starts_over_is_not_sent_what_it_has() {
+    #[tokio::test]
+    async fn a_ui_that_starts_over_is_not_sent_what_it_has() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
-        from_elsewhere(&session, "Before the reload");
-        let fresh = ui_replica(&session);
-        assert_eq!(session.ui_updates().unwrap(), None);
+        let session = open(dir.path()).await.unwrap();
+        from_elsewhere(&session, "Before the reload").await;
+        let fresh = ui_replica(&session).await;
+        assert_eq!(session.ui_updates().await.unwrap(), None);
 
-        let page = from_elsewhere(&session, "After");
+        let page = from_elsewhere(&session, "After").await;
         fresh
-            .import(&session.ui_updates().unwrap().unwrap())
+            .import(&session.ui_updates().await.unwrap().unwrap())
             .unwrap();
         assert_eq!(fresh.entity_name(page).unwrap(), "After");
     }
@@ -1804,7 +1839,7 @@ mod tests {
     #[tokio::test]
     async fn the_sync_state_is_named_for_the_ui() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         assert_eq!(session.sync_details().state, "alone");
 
         let (server, guest, connection) = joined(&session).await;
@@ -1832,7 +1867,7 @@ mod tests {
     #[tokio::test]
     async fn a_file_is_kept_by_its_hash() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         session.keep_blobs().unwrap();
         let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
 
@@ -1855,7 +1890,7 @@ mod tests {
     #[tokio::test]
     async fn without_a_store_files_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let session = open(dir.path()).unwrap();
+        let session = open(dir.path()).await.unwrap();
         assert!(matches!(
             session.put_blob(b"x".to_vec()).await,
             Err(Error::NoBlobs)
@@ -1871,13 +1906,13 @@ mod tests {
         use quiddity_node::blobs::Blobs;
 
         let (home_dir, guest_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let home = open(home_dir.path()).unwrap();
+        let home = open(home_dir.path()).await.unwrap();
         home.keep_blobs().unwrap();
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 249) as u8).collect();
         let hash = home.put_blob(bytes.clone()).await.unwrap();
 
         // The UI says in the graph what the file is, as an edit like any other.
-        let ui = Graph::from_snapshot(&home.snapshot().unwrap()).unwrap();
+        let ui = Graph::from_snapshot(&home.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let file = ui.create_block(None, None, "data.bin").unwrap();
         let asset = quiddity_core::Asset {
@@ -1888,7 +1923,8 @@ mod tests {
         };
         ui.create_block(Some(file), None, &asset.line()).unwrap();
         ui.commit();
-        home.apply(&ui.updates_since(&before).unwrap(), &[])
+        home.apply(ui.updates_since(&before).unwrap(), Vec::new())
+            .await
             .unwrap();
 
         let server = quiddity_node::serve(home.peer(), home.store().key().unwrap(), local())

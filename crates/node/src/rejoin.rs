@@ -56,9 +56,16 @@ pub async fn rejoin(
     fresh.connect(endpoint, from, Some(QUIET)).await?;
     let done = fresh.graph().rejoin(stranded)?;
     // As commits of this device's, before anything else can be recorded.
-    fresh.record_history(&[])?;
+    fresh.record_history(Vec::new()).await?;
     export_dir(stranded, copy)?;
-    let store = store.replace(fresh.graph())?;
+    let store = {
+        let (store, fresh) = (store.clone(), fresh.clone());
+        // On a blocking thread, as a save is.
+        match tokio::task::spawn_blocking(move || store.replace(fresh.graph())).await {
+            Ok(replaced) => replaced?,
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        }
+    };
     info!(
         made = done.rebased.renamed.len(),
         merged = done.rebased.merged.len(),

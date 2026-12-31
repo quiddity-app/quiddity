@@ -13,7 +13,7 @@ use quiddity_node::{Allowed, Peer, save_on_change};
 async fn a_change_is_saved_until_the_task_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path(), Keyring::new(dir.path()));
-    let graph = store.init(false).unwrap();
+    let graph = store.init(false).await.unwrap();
     let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "device");
     let saver = save_on_change(peer.clone(), store.clone());
 
@@ -24,6 +24,7 @@ async fn a_change_is_saved_until_the_task_is_stopped() {
     let saved = async {
         while !store
             .load()
+            .await
             .unwrap()
             .version()
             .includes(&peer.graph().version())
@@ -50,7 +51,7 @@ async fn the_tier_is_saved_with_the_device() {
     let store = Store::new(dir.path(), Keyring::new(dir.path()));
     let me = store.key().unwrap().public().to_string();
     let peer = Peer::new(
-        store.init(false).unwrap(),
+        store.init(false).await.unwrap(),
         Allowed::Only(HashSet::new()),
         &me,
     );
@@ -64,6 +65,7 @@ async fn the_tier_is_saved_with_the_device() {
     let saved = async {
         while !store
             .load()
+            .await
             .unwrap()
             .devices()
             .iter()
@@ -82,7 +84,7 @@ async fn the_tier_is_saved_with_the_device() {
 async fn a_save_that_fails_is_in_the_network_log() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path(), Keyring::new(dir.path()));
-    let graph = store.init(false).unwrap();
+    let graph = store.init(false).await.unwrap();
     let peer = Peer::new(graph, Allowed::Only(HashSet::new()), "device");
     let saver = save_on_change(peer.clone(), store.clone());
 
@@ -116,12 +118,12 @@ async fn a_save_that_fails_is_in_the_network_log() {
     saver.stop().await;
 }
 
-#[test]
-fn watchers_hear_when_saving_starts_or_stops_failing_and_only_then() {
+#[tokio::test]
+async fn watchers_hear_when_saving_starts_or_stops_failing_and_only_then() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path(), Keyring::new(dir.path()));
     let peer = Peer::new(
-        store.init(false).unwrap(),
+        store.init(false).await.unwrap(),
         Allowed::Only(HashSet::new()),
         "device",
     );

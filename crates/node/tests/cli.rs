@@ -47,18 +47,23 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
 /// A graph that something has open to edit is refused at once by a command
 /// that would edit it, and not overwritten later; commands that only read go
 /// on working.
-#[test]
-fn a_graph_open_elsewhere_is_not_edited_by_a_second_process() {
+#[tokio::test]
+async fn a_graph_open_elsewhere_is_not_edited_by_a_second_process() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("graph");
     let store = common::store(&dir);
-    store.init(false).unwrap();
-    store.load().unwrap();
+    store.init(false).await.unwrap();
+    store.load().await.unwrap();
 
     let md = tmp.path().join("md");
     fs::create_dir_all(&md).unwrap();
     fs::write(md.join("Hello.md"), "- hello\n").unwrap();
-    let refused = node(&dir).arg("import").arg(&md).output().unwrap();
+    let mut import = node(&dir);
+    import.arg("import").arg(&md);
+    let refused = tokio::task::spawn_blocking(move || import.output())
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!refused.status.success());
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains("open in another process"), "{stderr}");
@@ -377,8 +382,8 @@ fn a_graph_has_an_id_that_identify_prints() {
 /// A graph from before graphs had IDs (`tests/fixtures/before-graph-ids.loro`,
 /// made by the build that preceded them) is still a graph: it opens, and
 /// `identify` gives it an ID that is kept, and leaves its content as it was.
-#[test]
-fn a_graph_from_before_ids_is_given_one_by_identify() {
+#[tokio::test]
+async fn a_graph_from_before_ids_is_given_one_by_identify() {
     use quiddity_core::Graph;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -387,10 +392,10 @@ fn a_graph_from_before_ids_is_given_one_by_identify() {
     assert_eq!(old.graph_id(), None);
     let before = old.snapshot().unwrap();
     let store = common::store(&dir);
-    store.init(false).unwrap();
-    store.save(&old).unwrap();
+    store.init(false).await.unwrap();
+    store.save(old).await.unwrap();
     assert_eq!(
-        store.load_to_read().unwrap().graph_id(),
+        store.load_to_read().await.unwrap().graph_id(),
         None,
         "saving gives none"
     );
@@ -400,7 +405,7 @@ fn a_graph_from_before_ids_is_given_one_by_identify() {
     assert!(id.starts_with("qgi_"), "{id}");
     assert_eq!(run(node(&dir).arg("identify")), id, "it is kept");
 
-    let loaded = common::store(&dir).load_to_read().unwrap();
+    let loaded = common::store(&dir).load_to_read().await.unwrap();
     assert_eq!(loaded.graph_id().unwrap().to_string(), id);
     let names = |graph: &Graph| {
         let mut names: Vec<_> = graph
@@ -583,10 +588,10 @@ fn exported_page(graph: &Path, name: &str) -> String {
 }
 
 /// The tier the device that keeps `graph` says it is in, once the node is gone.
-fn recorded_tier(graph: &Path) -> Option<AvailabilityTier> {
+async fn recorded_tier(graph: &Path) -> Option<AvailabilityTier> {
     let store = common::store(graph);
     let me = store.key().unwrap().public().to_string();
-    let devices = store.load_to_read().unwrap().devices();
+    let devices = store.load_to_read().await.unwrap().devices();
     devices.into_iter().find(|d| d.id == me).unwrap().tier
 }
 
@@ -594,8 +599,8 @@ fn recorded_tier(graph: &Path) -> Option<AvailabilityTier> {
 /// the protocol and nothing else, an edit made through it is saved by the time
 /// the process has gone, and closing standard input is how it is told to stop.
 /// It lasts only as long as its client, and tells the other devices so.
-#[test]
-fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
+#[tokio::test]
+async fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
     let tmp = tempfile::tempdir().unwrap();
     let graph = tmp.path().join("g");
     run(node(&graph).arg("init"));
@@ -606,7 +611,10 @@ fn mcp_speaks_only_json_rpc_on_stdout_and_saves_what_is_added() {
     drop(client.stdin.take());
     assert!(client.process.wait().unwrap().success());
     assert!(exported_page(&graph, "From an assistant").contains("- Hello"));
-    assert_eq!(recorded_tier(&graph), Some(AvailabilityTier::McpServer));
+    assert_eq!(
+        recorded_tier(&graph).await,
+        Some(AvailabilityTier::McpServer)
+    );
 }
 
 /// A client that stops a server by signal, rather than by closing its input,
@@ -683,8 +691,8 @@ fn post_to(addr: &str, path: &str, host: &str, body: &str) -> String {
 /// that says where, answers a client, refuses a `Host` it wasn't told of, and
 /// stops cleanly on a signal. It is as available as `serve` is.
 #[cfg(unix)]
-#[test]
-fn mcp_serves_http_when_asked() {
+#[tokio::test]
+async fn mcp_serves_http_when_asked() {
     let tmp = tempfile::tempdir().unwrap();
     let graph = tmp.path().join("g");
     run(node(&graph).arg("init"));
@@ -727,7 +735,7 @@ fn mcp_serves_http_when_asked() {
             .success()
     );
     assert!(process.wait().unwrap().success());
-    assert_eq!(recorded_tier(&graph), Some(AvailabilityTier::Always));
+    assert_eq!(recorded_tier(&graph).await, Some(AvailabilityTier::Always));
 }
 
 /// With several `--graph`s, each is served at a path of its name, and any other

@@ -113,10 +113,11 @@ mod tests {
             &tmp.path().join("graph"),
             Keyring::new(tmp.path().join("keys")),
         )
+        .await
         .unwrap();
         session.keep_blobs().unwrap();
         let hash = session.put_blob(b"kept".to_vec()).await.unwrap();
-        let origin = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+        let origin = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let key = iroh::SecretKey::generate();
         // Listed, so that the session keeps the history it shares with it.
         session.allow(&key.public().to_string()).unwrap();
@@ -146,7 +147,7 @@ mod tests {
         std::fs::write(&taken, "").unwrap();
         let (session, failed) = rejoin(session, &running, id, &net, taken).await;
         assert!(failed.is_err());
-        session.save().unwrap();
+        session.save().await.unwrap();
 
         let copy = tmp.path().join("copy");
         let (renewed, done) = rejoin(session.clone(), &running, id, &net, copy.clone()).await;
@@ -175,12 +176,12 @@ mod tests {
         assert_eq!(renewed.blob(&hash).await.unwrap(), b"kept");
 
         assert!(matches!(
-            session.save(),
+            session.save().await,
             Err(Error::Store(quiddity_node::StoreError::Replaced))
         ));
-        renewed.save().unwrap();
+        renewed.save().await.unwrap();
         assert_eq!(
-            names(&renewed.store().load_to_read().unwrap()),
+            names(&renewed.store().load_to_read().await.unwrap()),
             ["Not sent", "Theirs"]
         );
         server.shutdown().await.unwrap();

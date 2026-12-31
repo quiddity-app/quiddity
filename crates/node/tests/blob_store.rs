@@ -18,7 +18,7 @@ use support::{EDGES, bytes, graph, runtime};
 #[test]
 fn blobs_are_kept_in_the_file() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let mut kept = Vec::new();
         for (i, len) in EDGES.into_iter().enumerate() {
@@ -51,7 +51,7 @@ fn blobs_are_kept_in_the_file() {
 #[test]
 fn absent_blobs_are_absent() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let hash = Hash::new(b"absent");
         assert!(!blobs.has(hash).await.unwrap());
@@ -69,7 +69,7 @@ fn absent_blobs_are_absent() {
 #[test]
 fn deleting_removes_only_what_is_named() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let a = blobs.add_bytes(&b"one"[..]).await.unwrap().hash;
         let b = blobs.add_bytes(&b"two"[..]).await.unwrap().hash;
@@ -103,7 +103,7 @@ proptest! {
         parts in prop::collection::vec((0u64..130, 0u64..40), 0..4),
     ) {
         runtime().block_on(async {
-            let (_dir, graph) = graph();
+            let (_dir, graph) = graph().await;
             let sqlite = blob_store::open(&graph).unwrap();
             let oracle: BlobStore = MemStore::new().into();
             let data = bytes(len, seed);
@@ -122,7 +122,7 @@ proptest! {
 #[test]
 fn the_empty_blob_is_always_there() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         assert!(blobs.has(Hash::EMPTY).await.unwrap());
         assert!(blobs.get_bytes(Hash::EMPTY).await.unwrap().is_empty());
@@ -143,7 +143,7 @@ fn ranges_are_read_as_asked() {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         for (i, len) in EDGES.into_iter().enumerate().skip(1) {
             let data = bytes(len, u8::try_from(i).unwrap());
@@ -199,7 +199,7 @@ fn ranges_are_read_as_asked() {
 #[test]
 fn blobs_over_the_limit_are_refused() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open_limited(&graph, 100).unwrap();
         let at = bytes(100, 1);
         let over = bytes(101, 1);
@@ -217,7 +217,7 @@ fn blobs_over_the_limit_are_refused() {
 #[test]
 fn files_are_not_imported_by_path() {
     runtime().block_on(async {
-        let (dir, graph) = graph();
+        let (dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let file = dir.path().join("file");
         std::fs::write(&file, b"contents").unwrap();
@@ -234,7 +234,7 @@ fn files_are_not_imported_by_path() {
 #[test]
 fn encoding_what_is_absent_is_an_error() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let oracle: BlobStore = MemStore::new().into();
         for hash in [Hash::new(b"absent"), Hash::EMPTY] {
@@ -256,7 +256,7 @@ fn encoding_what_is_absent_is_an_error() {
 #[test]
 fn observing_a_whole_blob_says_so() {
     runtime().block_on(async {
-        let (_dir, graph) = graph();
+        let (_dir, graph) = graph().await;
         let blobs = blob_store::open(&graph).unwrap();
         let hash = blobs.add_bytes(bytes(5000, 2)).await.unwrap().hash;
         let seen = blobs.observe(hash).await.unwrap();

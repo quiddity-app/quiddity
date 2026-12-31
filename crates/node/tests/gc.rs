@@ -7,6 +7,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use proptest::collection::vec;
@@ -119,7 +120,7 @@ fn a_file_keeps_its_first_sighting_and_is_forgotten_when_referenced_again() {
 /// bytes, one of which is then dropped from the graph.
 struct World {
     dir: tempfile::TempDir,
-    graph: Graph,
+    graph: Arc<Graph>,
     kept: Hash,
     dropped: Hash,
     dropped_entity: BlockId,
@@ -151,7 +152,7 @@ impl World {
         graph.commit();
         Self {
             dir,
-            graph,
+            graph: graph.into(),
             kept: entities[0].0,
             dropped: entities[1].0,
             dropped_entity: entities[1].1,
@@ -289,7 +290,7 @@ async fn the_blobs_of_a_commit_the_previous_generation_lists_are_kept() {
     let w = World::new().await;
     let (commits, history) = w.with_history().await;
     let store = Store::new(w.path(), Keyring::new(w.path()));
-    store.save(&w.graph).unwrap();
+    store.save(Arc::clone(&w.graph)).await.unwrap();
     // Enough to push the log past half the snapshot, so that the next save
     // writes a snapshot afresh and leaves this one as the previous generation.
     for i in 0..400 {
@@ -297,8 +298,8 @@ async fn the_blobs_of_a_commit_the_previous_generation_lists_are_kept() {
             .create_block(None, None, &format!("filler {i}"))
             .unwrap();
     }
-    store.save(&w.graph).unwrap();
-    assert!(store.previous().unwrap().is_some());
+    store.save(Arc::clone(&w.graph)).await.unwrap();
+    assert!(store.previous().await.unwrap().is_some());
 
     let keys: Vec<_> = commits.iter().map(|c| c.key).collect();
     w.graph.fold_commits(&keys).unwrap();
@@ -651,14 +652,14 @@ async fn the_command_notes_and_then_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("graph");
     let store = common::store(&path);
-    let graph = store.init(false).unwrap();
+    let graph = Arc::new(store.init(false).await.unwrap());
     let blobs = Blobs::open(&path).unwrap();
     let kept = blobs.put(&b"in use"[..]).await.unwrap();
     let loose = blobs.put(&b"loose"[..]).await.unwrap();
     let asset = Asset::new(&kept.to_string(), "text/plain", 6, Some("in use.txt")).unwrap();
     file(&graph, &asset);
     graph.commit();
-    store.save(&graph).unwrap();
+    store.save(Arc::clone(&graph)).await.unwrap();
     blobs.shutdown().await.unwrap();
     drop(store);
 

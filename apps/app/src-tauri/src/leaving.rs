@@ -62,7 +62,7 @@ pub trait Departure {
     /// nothing is written after the save.
     async fn stop_writers(&self);
     /// Writes the graph out.
-    fn save(&self);
+    async fn save(&self);
     /// Lets the process end, or restart. If that asks to leave again, `begin`
     /// lets it through.
     fn exit(&self);
@@ -160,7 +160,7 @@ impl Leaving {
             Err(e) => warn!(error = %e, "couldn't ask the page to save before leaving"),
         }
         to.stop_writers().await;
-        to.save();
+        to.save().await;
         if self.finish() != Stage::TakenOver {
             to.exit();
         }
@@ -224,7 +224,7 @@ mod tests {
             self.steps.lock().push("stop");
         }
 
-        fn save(&self) {
+        async fn save(&self) {
             self.steps.lock().push("save");
         }
 

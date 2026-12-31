@@ -674,15 +674,17 @@ mod tests {
     use super::*;
     use crate::companions::Companions;
 
-    fn open(dir: &Path) -> Session {
-        Session::open(dir, Keyring::new(dir.join("keys"))).unwrap()
+    async fn open(dir: &Path) -> Session {
+        Session::open(dir, Keyring::new(dir.join("keys")))
+            .await
+            .unwrap()
     }
 
     /// A session whose graph has a `mobile` property that fills a phone
     /// number, and someone called `who` with one.
-    fn with(dir: &Path, who: &str) -> Session {
-        let session = open(dir);
-        let ui = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+    async fn with(dir: &Path, who: &str) -> Session {
+        let session = open(dir).await;
+        let ui = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         let before = ui.version();
         let mobile = ui.create_block(None, None, "mobile").unwrap();
         ui.create_block(Some(mobile), None, "##contact(phone:mobile)")
@@ -691,15 +693,16 @@ mod tests {
             .unwrap();
         ui.commit();
         session
-            .apply(&ui.updates_since(&before).unwrap(), &[])
+            .apply(ui.updates_since(&before).unwrap(), Vec::new())
+            .await
             .unwrap();
         session
     }
 
     /// The contacts of the graph in `session`: each one's name, and how many
     /// values it has.
-    fn contacts_in(session: &Session) -> Vec<(String, usize)> {
-        let graph = Graph::from_snapshot(&session.snapshot().unwrap()).unwrap();
+    async fn contacts_in(session: &Session) -> Vec<(String, usize)> {
+        let graph = Graph::from_snapshot(&session.snapshot().await.unwrap()).unwrap();
         quiddity_contacts::contacts(&Index::build(&graph).unwrap())
             .into_iter()
             .map(|c| (c.name, c.entries.len()))
@@ -888,7 +891,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_happens_while_contacts_are_off() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         assert!(
             step(&session, &phone, Look::Everything, &mut Recent::default())
@@ -903,7 +906,7 @@ mod tests {
     #[tokio::test]
     async fn a_poll_looks_only_for_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().account = true;
         assert!(
@@ -926,15 +929,15 @@ mod tests {
     #[tokio::test]
     async fn an_edit_on_the_phone_is_kept_and_sent_on() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().account = true;
         step(&session, &phone, Look::Everything, &mut Recent::default())
             .await
             .unwrap();
         // The UI has all there is.
-        session.snapshot().unwrap();
-        assert!(session.ui_updates().unwrap().is_none());
+        session.snapshot().await.unwrap();
+        assert!(session.ui_updates().await.unwrap().is_none());
 
         phone.edit("Jane");
         let report = step(&session, &phone, Look::Edits, &mut Recent::default())
@@ -944,12 +947,16 @@ mod tests {
 
         assert!(report.changed);
         assert!(
-            session.ui_updates().unwrap().is_some(),
+            session.ui_updates().await.unwrap().is_some(),
             "the UI is told, as of an edit from another device"
         );
         drop(session);
-        let reopened = open(dir.path());
-        assert_eq!(contacts_in(&reopened), [("Jane".to_owned(), 2)], "saved");
+        let reopened = open(dir.path()).await;
+        assert_eq!(
+            contacts_in(&reopened).await,
+            [("Jane".to_owned(), 2)],
+            "saved"
+        );
     }
 
     /// The phone's flag went when it gave the edit, so only a poll that finds
@@ -957,7 +964,7 @@ mod tests {
     #[tokio::test]
     async fn an_edit_that_couldnt_be_saved_is_saved_when_it_can_be() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().account = true;
         step(&session, &phone, Look::Everything, &mut Recent::default())
@@ -996,13 +1003,16 @@ mod tests {
             .unwrap();
         assert!(!session.unsaved());
         drop((changes, session));
-        assert_eq!(contacts_in(&open(dir.path())), [("Jane".to_owned(), 2)]);
+        assert_eq!(
+            contacts_in(&open(dir.path()).await).await,
+            [("Jane".to_owned(), 2)]
+        );
     }
 
     #[tokio::test]
     async fn an_app_that_dies_as_it_writes_to_the_phone_has_saved_the_graph() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().account = true;
         step(&session, &phone, Look::Everything, &mut Recent::default())
@@ -1016,7 +1026,10 @@ mod tests {
             .await
             .unwrap();
         assert!(phone.on().dies_writing.is_none(), "the phone was written");
-        assert_eq!(contacts_in(&open(left.path())), [("Jane".to_owned(), 2)]);
+        assert_eq!(
+            contacts_in(&open(left.path()).await).await,
+            [("Jane".to_owned(), 2)]
+        );
     }
 
     async fn until(what: &str, done: impl Fn() -> bool) {
@@ -1032,7 +1045,7 @@ mod tests {
     #[tokio::test]
     async fn the_loop_goes_at_once_on_a_change_and_on_a_poll_until_it_is_stopped() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let (full, polled) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (f, p) = (Arc::clone(&full), Arc::clone(&polled));
         let (stop, stopped) = oneshot::channel();
@@ -1062,7 +1075,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn changes_that_keep_coming_are_one_go_once_they_stop() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let goes = Arc::new(AtomicUsize::new(0));
         let g = Arc::clone(&goes);
         let (_stop, stopped) = oneshot::channel();
@@ -1092,7 +1105,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn changes_that_dont_stop_dont_keep_the_phone_waiting() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let goes = Arc::new(AtomicUsize::new(0));
         let g = Arc::clone(&goes);
         let (_stop, stopped) = oneshot::channel();
@@ -1123,7 +1136,7 @@ mod tests {
         let looks: Arc<parking_lot::Mutex<Vec<Look>>> = Arc::default();
         let l = Arc::clone(&looks);
         let (_stop, stopped) = oneshot::channel();
-        let found = open(dir.path());
+        let found = open(dir.path()).await;
         let find = move || Some(found.clone());
         tokio::spawn(run(find, stopped, POLL, QUIET, move |_, look| {
             let mut looks = l.lock();
@@ -1162,19 +1175,22 @@ mod tests {
         tokio::time::sleep(POLL * 3).await;
         assert!(!looked(1), "there is no graph to look at");
 
-        *open_now.lock() = Some(open(dir.path()));
+        *open_now.lock() = Some(open(dir.path()).await);
         until("it is found", || looked(2)).await;
         assert_eq!(looks.lock()[..2], [Look::Everything, Look::Edits]);
 
         // Its lock is free once the go is over, or it couldn't be opened again.
         drop(open_now.lock().take());
         let again = parking_lot::Mutex::new(None);
-        until("its lock is free", || {
-            let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys")));
+        for _ in 0..2000 {
+            let opened = Session::open(dir.path(), Keyring::new(dir.path().join("keys"))).await;
             *again.lock() = opened.ok();
-            again.lock().is_some()
-        })
-        .await;
+            if again.lock().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(again.lock().is_some(), "its lock is free");
         looks.lock().clear();
         *open_now.lock() = again.into_inner();
         until("it is found again", || looked(1)).await;
@@ -1184,7 +1200,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_waits_for_the_go_in_progress() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let started = Arc::new(AtomicUsize::new(0));
         let s = Arc::clone(&started);
         // The go waits to be let finish.
@@ -1220,7 +1236,7 @@ mod tests {
     async fn a_graph_outside_the_library_takes_its_edits_too() {
         let root = tempfile::tempdir().unwrap();
         let outside = root.path().join("elsewhere/Family");
-        let family = with(&outside, "Jane");
+        let family = with(&outside, "Jane").await;
         RUNNING.with(|all| *all.lock() = vec![family.clone()]);
         let phone = Fake::default();
         let library = Library::new(root.path().to_owned(), Some(outside));
@@ -1235,7 +1251,7 @@ mod tests {
         phone.edit("Jane");
 
         contacts.turn_off(&change, &family).await.unwrap();
-        assert_eq!(contacts_in(&family), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&family).await, [("Jane".to_owned(), 2)]);
     }
 
     /// Two graphs on one phone, both running, and what keeps its contacts.
@@ -1267,12 +1283,12 @@ mod tests {
     }
 
     impl Two {
-        fn new() -> Self {
+        async fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
             let library = Library::new(root.path().to_owned(), None);
             let dir = |name: &str| -> PathBuf { library.dir(name) };
-            let home = with(&dir("Home"), "Jane");
-            let work = with(&dir("Work.v2"), "Bob");
+            let home = with(&dir("Home"), "Jane").await;
+            let work = with(&dir("Work.v2"), "Bob").await;
             RUNNING.with(|all| *all.lock() = vec![home.clone(), work.clone()]);
             let phone = Fake::default();
             let contacts = Arc::new(Contacts::new(phone.clone(), library, find));
@@ -1316,7 +1332,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn only_the_graph_the_setting_names_has_the_phone_whichever_is_shown() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.show(&two.home).await;
         let off = two.contacts.view(&two.home).await.unwrap();
         assert!(!off.status.enabled && off.graph.is_none());
@@ -1338,14 +1354,14 @@ mod tests {
         until("the edit is taken in", || two.phone.on().edited.is_empty()).await;
         two.companions.change().await.retire().await;
         assert_eq!(two.phone.names(), ["Jane"]);
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
-        assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.work).await, [("Bob".to_owned(), 1)]);
     }
 
     /// The user was asked about the graph they were looking at.
     #[tokio::test]
     async fn leave_given_for_one_graph_isnt_for_the_next_one_shown() {
-        let two = Two::new();
+        let two = Two::new().await;
         let dir = || two.home.store().dir().to_owned();
         let asked = two.contacts.ask(dir(), "Home").await.unwrap();
         let change = two.companions.change().await;
@@ -1359,7 +1375,7 @@ mod tests {
     /// Android can decline without an error.
     #[tokio::test]
     async fn a_phone_that_doesnt_do_as_asked_isnt_taken_to_have() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.phone.on().stuck = true;
         assert!(two.keep(&two.home).await.is_err());
         assert_eq!(two.phone.graph(), None, "there is no account");
@@ -1378,7 +1394,7 @@ mod tests {
 
     #[tokio::test]
     async fn contacts_that_are_on_go_on_when_the_app_starts_again() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.companions.change().await.settle().await;
         assert!(
             two.contacts.looping().await.is_none(),
@@ -1392,7 +1408,7 @@ mod tests {
 
     #[tokio::test]
     async fn moving_the_phone_to_another_graph_gives_the_first_its_edits() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
         two.show(&two.work).await;
@@ -1402,26 +1418,26 @@ mod tests {
         assert_eq!(moved.graph.as_deref(), Some("Work.v2"));
         two.phone_has("Bob").await;
         two.companions.change().await.retire().await;
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
-        assert_eq!(contacts_in(&two.work), [("Bob".to_owned(), 1)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.work).await, [("Bob".to_owned(), 1)]);
     }
 
     /// The next graph's loop may take a while to have its first go, or fail.
     #[tokio::test]
     async fn a_phone_that_is_moved_has_none_of_the_first_graphs_contacts() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
         two.contacts.stop().await;
 
         two.contacts.hand_over("Work.v2".to_owned()).await.unwrap();
         assert!(two.phone.names().is_empty());
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 1)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 1)]);
     }
 
     #[tokio::test]
     async fn the_phone_isnt_moved_from_a_graph_that_cant_take_its_edits() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
         two.show(&two.work).await;
@@ -1441,7 +1457,7 @@ mod tests {
 
     #[tokio::test]
     async fn turning_contacts_off_keeps_the_edits_and_clears_the_phone() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
         // From the other graph's window, which is where they may be noticed.
@@ -1452,7 +1468,7 @@ mod tests {
         let off = two.contacts.turn_off(&change, &two.work).await.unwrap();
         assert!(!off.status.enabled && off.graph.is_none());
         assert!(two.phone.names().is_empty());
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 2)]);
         assert!(
             two.contacts.looping().await.is_none(),
             "no graph has the phone"
@@ -1462,7 +1478,7 @@ mod tests {
     /// The loop leaves it alone, but the edits would go with the account.
     #[tokio::test]
     async fn a_graph_a_background_run_lent_takes_the_edits_when_contacts_go() {
-        let two = Two::new();
+        let two = Two::new().await;
         let home = two.home.store().dir().to_owned();
         LENT.with(|of| *of.lock() = Some(home));
         two.phone.on().account = true;
@@ -1482,12 +1498,12 @@ mod tests {
         assert_eq!(two.phone.on().edited.len(), 1, "the loop took it");
 
         two.contacts.turn_off(&change, &two.work).await.unwrap();
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 2)]);
     }
 
     #[tokio::test]
     async fn a_waiting_contact_is_listed_until_the_user_says_what_it_is() {
-        let two = Two::new();
+        let two = Two::new().await;
         {
             let mut on = two.phone.on();
             (on.account, on.graph) = (true, Some("Home".into()));
@@ -1541,7 +1557,7 @@ mod tests {
             .unwrap();
         assert!(view.waiting.is_empty(), "{view:?}");
         assert_eq!(view.recent.matched, ["Jane"]);
-        assert_eq!(contacts_in(&two.home), [("Jane".to_owned(), 2)]);
+        assert_eq!(contacts_in(&two.home).await, [("Jane".to_owned(), 2)]);
 
         // Another graph that isn't open can't take an edit, so they don't move,
         // and what was listed stays.
@@ -1563,7 +1579,7 @@ mod tests {
     #[tokio::test]
     async fn what_was_done_is_recorded_though_it_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().account = true;
         step(&session, &phone, Look::Everything, &mut Recent::default())
@@ -1608,7 +1624,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_is_recorded_as_made_though_its_row_cant_be_written() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().edited = vec![Edited {
             row: "new".into(),
@@ -1684,7 +1700,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_asked_for_again_is_the_one_already_made() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let mut refusing = Refusing(phone.clone());
@@ -1696,7 +1712,7 @@ mod tests {
 
         let keys = Keyring::new(dir.path().join("keys"));
         drop(session);
-        let session = Session::open(dir.path(), keys).unwrap();
+        let session = Session::open(dir.path(), keys).await.unwrap();
         session
             .choose_contact(&mut phone.rows(), "new", Choice::New, |_| {})
             .await
@@ -1716,7 +1732,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_is_made_again_if_the_one_made_has_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let mut refusing = Refusing(phone.clone());
@@ -1741,7 +1757,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_asked_for_after_one_was_taken_in_is_that_one() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().edited = vec![Edited {
             row: "new".into(),
@@ -1769,7 +1785,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_asked_for_again_is_found_though_the_row_has_been_edited() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         let at = |row: &str| {
             vec![Waiting {
@@ -1795,7 +1811,7 @@ mod tests {
     #[tokio::test]
     async fn each_row_is_given_back_its_own_page() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().waiting = [("1:1", "Sam"), ("2:1", "Kim")]
             .map(|(row, name)| Waiting {
@@ -1827,7 +1843,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_page_is_made_after_joining_another_failed() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().waiting = waiting_for("Sam Hill");
         let jane = Index::build(session.peer().graph()).unwrap().named("Jane")[0];
@@ -1847,7 +1863,7 @@ mod tests {
     #[tokio::test]
     async fn writing_rows_the_graph_made_keeps_no_note_of_them() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         session
             .reconcile_contacts(&mut phone.rows(), Arrivals::Take, |_| {})
@@ -1867,7 +1883,7 @@ mod tests {
     #[tokio::test]
     async fn no_page_is_made_for_a_choice_that_cant_be_saved() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let phone = Fake::default();
         phone.on().waiting = vec![Waiting {
             row: "new".into(),
@@ -1883,12 +1899,12 @@ mod tests {
             .accept_contacts(&mut phone.rows(), &shown, |_| {})
             .await;
         assert!(accepted.is_err());
-        assert_eq!(contacts_in(&session), [("Jane".to_owned(), 1)]);
+        assert_eq!(contacts_in(&session).await, [("Jane".to_owned(), 1)]);
     }
 
     #[tokio::test]
     async fn contacts_stay_on_while_the_phone_has_edits_that_cant_be_saved() {
-        let two = Two::new();
+        let two = Two::new().await;
         two.show(&two.home).await;
         two.keep(&two.home).await.unwrap();
         two.phone_has("Jane").await;
@@ -1925,7 +1941,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_change_of_mind_about_review_waits_its_turn() {
-        let two = Two::new();
+        let two = Two::new().await;
         // Another thread has the turn until it is told to let go.
         let (took, taken) = mpsc::channel();
         let (let_go, told) = mpsc::channel::<()>();
@@ -1947,7 +1963,7 @@ mod tests {
     #[tokio::test]
     async fn a_contact_with_no_name_is_listed_with_the_page_it_would_join() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "111");
+        let session = with(dir.path(), "111").await;
         let contact = Contact {
             id: String::new(),
             name: String::new(),
@@ -1964,7 +1980,7 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_couldnt_be_finished_is_signalled() {
         let dir = tempfile::tempdir().unwrap();
-        let session = with(dir.path(), "Jane");
+        let session = with(dir.path(), "Jane").await;
         let mut changes = session.peer().subscribe();
         changes.borrow_and_update();
         let mut phone = Fake::default().rows();
@@ -2016,7 +2032,7 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_contacts_with_no_doubt_are_accepted_together() {
-        let two = Two::new();
+        let two = Two::new().await;
         {
             let mut on = two.phone.on();
             (on.account, on.graph) = (true, Some("Home".into()));
@@ -2064,7 +2080,7 @@ mod tests {
             .unwrap();
         assert!(view.waiting.is_empty(), "{view:?}");
         assert_eq!(view.recent.made, ["Sam Hill"]);
-        assert_eq!(contacts_in(&two.home).len(), 2);
+        assert_eq!(contacts_in(&two.home).await.len(), 2);
         let view = two
             .contacts
             .review(&two.home, Arrivals::Take)

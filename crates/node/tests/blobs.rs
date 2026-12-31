@@ -219,7 +219,7 @@ async fn make_history(peer: &Peer) -> [Hash; 2] {
     let mut first = None;
     for name in ["one", "two"] {
         peer.graph().create_block(None, None, name).unwrap();
-        peer.record_history(&[]).unwrap();
+        peer.record_history(Vec::new()).await.unwrap();
         first.get_or_insert_with(|| Content::of(peer.graph()).unwrap());
     }
     peer.write_contents(&peer.graph().commits()).await.unwrap();

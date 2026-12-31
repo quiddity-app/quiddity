@@ -195,8 +195,10 @@ mod tests {
         }
     }
 
-    fn session(dir: &Path) -> Session {
-        Session::open(dir, Keyring::new(dir.join("keys"))).unwrap()
+    async fn session(dir: &Path) -> Session {
+        Session::open(dir, Keyring::new(dir.join("keys")))
+            .await
+            .unwrap()
     }
 
     fn two() -> (Companions, Arc<Noted>, Log) {
@@ -214,7 +216,7 @@ mod tests {
     #[tokio::test]
     async fn all_are_started_and_stopped_and_one_is_restarted_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let session = session(dir.path());
+        let session = session(dir.path()).await;
         let (companions, a, log) = two();
         let change = companions.change().await;
         change.start(&session).await;
@@ -230,7 +232,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_starts_once_the_app_is_leaving() {
         let dir = tempfile::tempdir().unwrap();
-        let session = session(dir.path());
+        let session = session(dir.path()).await;
         let (companions, a, log) = two();
         companions.change().await.retire().await;
         assert_eq!(said(&log), ["stop a", "stop b"]);
@@ -243,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn a_resident_stays_while_graphs_come_and_go() {
         let dir = tempfile::tempdir().unwrap();
-        let session = session(dir.path());
+        let session = session(dir.path()).await;
         let log = Log::default();
         let resident = Arc::new(Noted("resident", Arc::clone(&log)));
         let companions = Companions::new(
