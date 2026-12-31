@@ -52,7 +52,8 @@ the current entity in the middle, open secondaries on the right.
   and returns a name the page keeps for the new block; until the store has made
   it, `entity` draws it (`lib/outline-split.ts`). What the page holds about a
   block being edited is by `graph.nameOf(block.id)`, and every `Graph` method
-  that takes a block takes that name or the ID.
+  that takes a block takes that name or the ID. `mergeIntoPrevious` queues the
+  same way (`lib/outline-merge.ts`).
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. The sidebar,

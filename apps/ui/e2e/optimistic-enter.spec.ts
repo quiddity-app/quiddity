@@ -1,14 +1,10 @@
 import { editor, expect, openEntity, test } from './fixtures';
+import { drawn, hold, release } from './held';
 
 import type { Page } from '@playwright/test';
 
 // Enter makes a block the next character has to go into, before a store on the
 // other side of IPC could have named it. These hold the store's answers back.
-
-const hold = (page: Page) =>
-  page.evaluate(() => window.__quiddityRemote!.holdAnswers());
-const release = (page: Page) =>
-  page.evaluate(() => window.__quiddityRemote!.releaseAnswers());
 
 const rows = (page: Page) => page.locator('main article > ul li');
 
@@ -121,17 +117,6 @@ test('a block the page named offers actions once it holds properties', async ({
 
   await expect(page.getByRole('menu')).toContainText('favourite::');
 });
-
-/** The outline as drawn: each block's own text, nested as it is. */
-const drawn = (page: Page) =>
-  page.locator('main article > ul').evaluate(function read(list): unknown[] {
-    return [...list.children].map((row) => {
-      const body = row.lastElementChild!;
-      const text = body.querySelector(':scope > :first-child')!.textContent;
-      const children = body.querySelector('ul');
-      return children ? [text, read(children)] : [text];
-    });
-  });
 
 // A block with children, one without, and one nested; at each end and between.
 const places = ['start', 'middle', 'end'] as const;

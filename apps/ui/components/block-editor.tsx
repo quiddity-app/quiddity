@@ -165,8 +165,8 @@ function outlinerKeys(
         if (fixed()) {
           return true;
         }
-        const { graph, edit } = latest.current;
-        const merged = graph.mergeIntoPrevious(id);
+        const { graph, edit, entityId } = latest.current;
+        const merged = graph.mergeIntoPrevious(id, entityId);
         if (merged) {
           edit(merged.into, merged.at);
         }

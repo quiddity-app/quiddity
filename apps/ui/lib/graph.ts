@@ -8,6 +8,7 @@ import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
+import { guessMerge, mergeOutline, type Merge } from './outline-merge';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
 import { withTimeout } from './timeout';
@@ -23,6 +24,7 @@ import {
 
 import type { Begin, GraphList, Problem, Recovery } from './recovery';
 import type {
+  Block,
   AliasChoices,
   BlockHit,
   Check,
@@ -224,8 +226,9 @@ const aboutEntities = (key: string) =>
 type Queued =
   | { kind: 'typing'; id: string; typing: Unconfirmed }
   | ({ kind: 'split' } & Split)
-  /** Anything else that had to wait for a split: it may name the new block,
-   * or be about the text either side of it. */
+  | ({ kind: 'merge' } & Merge)
+  /** Anything else that had to wait for one of those: it may name a new block,
+   * or be about the text either side of a cut or a join. */
   | { kind: 'then'; run: () => void };
 
 /**
@@ -309,7 +312,7 @@ export class Graph {
   settle() {
     // Typing the store hasn't taken tells nobody, and a block it hasn't made
     // is drawn from that typing.
-    if (this.typingNotice.pending || this.splitting) {
+    if (this.typingNotice.pending || this.restructuring) {
       this.notify();
     }
   }
@@ -739,6 +742,15 @@ export class Graph {
   /** A block's text as it is now, which a rendered view may lag behind, with
    * what has been typed in it here whether or not the store has that yet. */
   blockText = (id: string): string => {
+    const text = this.queuedText(id);
+    if (text === undefined) {
+      throw new Error(`No block ${id}`);
+    }
+    return text;
+  };
+
+  /** `blockText`, or undefined for a block that a queued merge takes away. */
+  private queuedText(id: string): string | undefined {
     const block = this.resolve(id);
     let text: string | undefined;
     for (const step of this.queue) {
@@ -748,10 +760,14 @@ export class Graph {
         text = step.head;
       } else if (step.kind === 'split' && step.name === block) {
         text = step.tail;
+      } else if (step.kind === 'merge' && this.resolve(step.into) === block) {
+        text = step.text;
+      } else if (step.kind === 'merge' && this.resolve(step.id) === block) {
+        return undefined;
       }
     }
     return text ?? this.replica.blockText(block);
-  };
+  }
 
   /** What the page calls a block: the name it gave one it made before the
    * store had, which it keeps so that the block's row and editor stay, and
@@ -764,23 +780,29 @@ export class Graph {
     return ids.map((id) => this.resolve(id));
   }
 
-  /** An entity with the splits the store hasn't made yet drawn in it. */
+  /** An entity with the splits and merges the store hasn't made yet drawn in
+   * it, each block with what has been typed in it since, so that one left
+   * before the store has it still shows it. */
   private asQueued(entity: Entity): Entity {
     let blocks = entity.blocks;
+    const is = (id: string) => {
+      const wanted = this.resolve(id);
+      return (block: Block) => this.resolve(block.id) === wanted;
+    };
+    // A block that a later step merges away has no text, and is about to go.
+    const now = (id: string) => this.queuedText(id) ?? '';
     for (const step of this.queue) {
       if (step.kind === 'split') {
-        const split = this.resolve(step.id);
         blocks = splitOutline(
           blocks,
-          // With what has been typed since, so that a block left before the
-          // store has it still shows it.
-          {
-            ...step,
-            head: this.blockText(step.id),
-            tail: this.blockText(step.name),
-          },
-          (block) => this.resolve(block.id) === split,
+          { ...step, head: now(step.id), tail: now(step.name) },
+          is(step.id),
         );
+      } else if (step.kind === 'merge') {
+        blocks = mergeOutline(blocks, step, now(step.into), {
+          gone: is(step.id),
+          into: is(step.into),
+        });
       }
     }
     return blocks === entity.blocks ? entity : { ...entity, blocks };
@@ -790,9 +812,9 @@ export class Graph {
    * Views are told at once, as for any change that isn't typing. They are not
    * pushed back: the shell has them. */
   receive(updates: Uint8Array) {
-    // A split is made at an offset in the text as it was, which what has
-    // arrived may move: it goes first, as if it had got there first.
-    if (this.splitting) {
+    // A split or a merge is made at an offset in the text as it was, which
+    // what has arrived may move: it goes first, as if it had got there first.
+    if (this.restructuring) {
       this.confirm();
     }
     let brought: Uint8Array;
@@ -904,8 +926,11 @@ export class Graph {
         return step.typing;
       }
       if (
-        step.kind === 'split' &&
-        (this.resolve(step.id) === block || step.name === block)
+        (step.kind === 'split' &&
+          (this.resolve(step.id) === block || step.name === block)) ||
+        (step.kind === 'merge' &&
+          (this.resolve(step.id) === block ||
+            this.resolve(step.into) === block))
       ) {
         break;
       }
@@ -933,35 +958,50 @@ export class Graph {
   }
 
   private take(step: Queued) {
-    if (step.kind === 'then') {
-      step.run();
-    } else if (step.kind === 'split') {
-      const block = this.resolve(step.id);
-      // Where the store divided an earlier block differently from the guess,
-      // the caret was that much further on than in the store's text.
-      const created = this.replica.split(
-        block,
-        splitAt(step, this.replica.blockText(block)),
-      );
-      this.ids.set(step.name, created);
-      this.pageNames.set(created, step.name);
-      this.edited(undefined);
-      // Other devices couldn't be told it was open until it had an ID.
-      if (this.focused === step.name) {
-        void this.report();
+    switch (step.kind) {
+      case 'then': {
+        step.run();
+        break;
       }
-    } else {
-      const block = this.resolve(step.id);
-      // The store may not have split the block quite as was guessed.
-      step.typing.rebase(this.replica.blockText(block));
-      for (const splice of step.typing.splices()) {
-        this.apply(block, ...splice);
+      case 'merge': {
+        this.replica.mergeIntoPrevious(this.resolve(step.id));
+        this.edited(undefined);
+        break;
+      }
+      case 'split': {
+        const block = this.resolve(step.id);
+        // Where the store divided an earlier block differently from the guess,
+        // the caret was that much further on than in the store's text.
+        const created = this.replica.split(
+          block,
+          splitAt(step, this.replica.blockText(block)),
+        );
+        this.ids.set(step.name, created);
+        this.pageNames.set(created, step.name);
+        this.edited(undefined);
+        // Other devices couldn't be told it was open until it had an ID.
+        if (this.focused === step.name) {
+          void this.report();
+        }
+        break;
+      }
+      case 'typing': {
+        const block = this.resolve(step.id);
+        // The store may not have cut or joined it quite as was guessed.
+        step.typing.rebase(this.replica.blockText(block));
+        for (const splice of step.typing.splices()) {
+          this.apply(block, ...splice);
+        }
+        break;
       }
     }
   }
 
-  private get splitting() {
-    return this.queue.some((step) => step.kind === 'split');
+  /** Whether a change to the outline is queued. */
+  private get restructuring() {
+    return this.queue.some(
+      (step) => step.kind === 'split' || step.kind === 'merge',
+    );
   }
 
   /** Moves what the store hasn't taken over what it has just been told. */
@@ -1088,8 +1128,12 @@ export class Graph {
    * links it gained that go nowhere get an entity, and one made from a link
    * just corrected is renamed. Returns the ids made. */
   commitBlock(id: string, before: string) {
-    // It reads the block and what is around it, so a split goes first.
-    if (this.splitting) {
+    // A block that is to be merged away has nothing left to settle.
+    if (this.queuedText(id) === undefined) {
+      return [];
+    }
+    // It reads the block and what is around it, so those go first.
+    if (this.restructuring) {
       this.queue.push({
         kind: 'then',
         run: () => void this.commitBlock(id, before),
@@ -1133,7 +1177,7 @@ export class Graph {
   /** Deletes an entity's first block if it is empty: the offer of a properties
    * block that nothing was typed in. Says whether it went. */
   dropEmptyFirstBlock(id: string): boolean {
-    if (this.splitting) {
+    if (this.restructuring) {
       this.queue.push({
         kind: 'then',
         run: () => {
@@ -1190,10 +1234,29 @@ export class Graph {
     return this.edited(this.store.moveSibling(this.resolve(id), delta));
   }
 
-  mergeIntoPrevious(id: string): Merged | undefined {
-    return this.edited(
-      this.store.mergeIntoPrevious(this.resolve(id)) as Merged | undefined,
+  /** Merges a block of `entity` into the one before it, and says where
+   * editing goes on. As with a split, the page draws it until the store has
+   * done it, unless what it has drawn doesn't say what the store would do. */
+  mergeIntoPrevious(id: string, entity: EntityId): Merged | undefined {
+    const block = this.resolve(id);
+    const guess = guessMerge(
+      this.entity(entity).blocks,
+      (other) => this.resolve(other.id) === block,
+      (other) => this.blockText(other.id),
     );
+    if (guess === 'nothing') {
+      return undefined;
+    }
+    if (guess === 'unsure') {
+      return this.edited(
+        this.store.mergeIntoPrevious(block) as Merged | undefined,
+      );
+    }
+    this.queue.push({ kind: 'merge', ...guess });
+    this.touched = true;
+    this.notify();
+    void this.confirmLater();
+    return { into: guess.into, at: guess.at };
   }
 
   /** The journal page for `day` (`YYYY-MM-DD`), made if there isn't one. */
