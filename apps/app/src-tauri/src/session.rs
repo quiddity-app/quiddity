@@ -514,9 +514,8 @@ impl Session {
         let endpoint = quiddity_node::bind(self.store.key()?, local)
             .await
             .map_err(|e| Error::Network(e.to_string()))?;
-        let graph = self.peer.graph();
         let result =
-            quiddity_node::rejoin::rejoin(&self.store, graph, &endpoint, from, &copy).await;
+            quiddity_node::rejoin::rejoin(&self.store, &self.peer, &endpoint, from, &copy).await;
         endpoint.close().await;
         let (store, done) = result?;
         let graph = store.load().await?;

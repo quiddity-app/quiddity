@@ -40,7 +40,7 @@ fn listing(dir: &Path) -> Vec<String> {
 async fn export_writes_each_file_once_and_counts_what_is_missing() {
     let (store, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let blobs = Blobs::open(store.path()).unwrap();
-    let graph = Graph::new();
+    let graph = Arc::new(Graph::new());
     let cat = describe(&graph, "cat.png", b"cat bytes");
     // The same bytes under another name make another entity, one file.
     describe(&graph, "copy of cat.png", b"cat bytes");
@@ -75,7 +75,7 @@ async fn export_writes_each_file_once_and_counts_what_is_missing() {
 async fn export_makes_no_directory_when_there_is_nothing_to_put_in_it() {
     let (store, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let blobs = Blobs::open(store.path()).unwrap();
-    let graph = Graph::new();
+    let graph = Arc::new(Graph::new());
     assert_eq!(
         blobs.export_assets(&graph, out.path()).await.unwrap(),
         Exported::default()

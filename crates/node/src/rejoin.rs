@@ -2,6 +2,7 @@
 //! history the others have kept, without losing what it changed meanwhile. See
 //! [Compaction](../../docs/Compaction.md).
 
+use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
@@ -9,6 +10,7 @@ use std::time::Duration;
 use iroh::{Endpoint, EndpointAddr};
 use quiddity_core::files::export_dir;
 use quiddity_core::{Graph, Rejoined};
+use quiddity_offload::offload;
 use tracing::info;
 
 use crate::store::Store;
@@ -39,13 +41,16 @@ pub enum Error {
 /// Returns the store that has the result, to load it from. `store` and its
 /// clones save nothing more ([`StoreError::Replaced`]). Nothing should be
 /// editing `stranded` meanwhile: an edit made after this reads it is lost.
-pub async fn rejoin(
+pub async fn rejoin<G>(
     store: &Store,
-    stranded: &Graph,
+    stranded: &G,
     endpoint: &Endpoint,
     from: EndpointAddr,
     copy: &Path,
-) -> Result<(Store, Rejoined), Error> {
+) -> Result<(Store, Rejoined), Error>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+{
     // As this device, which the other lists, but with nothing: so it is sent a
     // snapshot, as a device that is joining is.
     let fresh = Peer::new(
@@ -54,10 +59,20 @@ pub async fn rejoin(
         endpoint.id().to_string(),
     );
     fresh.connect(endpoint, from, Some(QUIET)).await?;
-    let done = fresh.graph().rejoin(stranded)?;
+    let done = {
+        let (fresh, stranded) = (fresh.clone(), stranded.clone());
+        offload(move || fresh.graph().rejoin(stranded.borrow())).await?
+    };
     // As commits of this device's, before anything else can be recorded.
     fresh.record_history(Vec::new()).await?;
-    export_dir(stranded, copy)?;
+    {
+        let (stranded, copy) = (stranded.clone(), copy.to_owned());
+        // Mostly writing files, so on a blocking thread.
+        match tokio::task::spawn_blocking(move || export_dir(stranded.borrow(), &copy)).await {
+            Ok(written) => written?,
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        };
+    }
     let store = {
         let (store, fresh) = (store.clone(), fresh.clone());
         // On a blocking thread, as a save is.
