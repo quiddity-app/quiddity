@@ -105,14 +105,11 @@ fn append(dir: &Path, entry: Value, limits: Limits) -> std::io::Result<()> {
 /// `call` as it is logged, in the shape the UI reads (`McpCall`).
 fn entry(graph: &Graph, key: &str, at: Timestamp, call: Call, limits: Limits) -> Value {
     let contents = call.changes.map(|changes| {
-        let index = Index::build(graph)
-            .inspect_err(|e| tracing::warn!(error = %e, "couldn't name the pages changed"))
-            .ok();
         let total = changes.len();
         let changes: Vec<Value> = changes
             .into_iter()
             .take(limits.blocks)
-            .map(|changed| block_changed(graph, index.as_ref(), changed))
+            .map(|changed| block_changed(graph, call.index.as_deref(), changed))
             .collect();
         json!({ "changes": changes, "total": total, "elsewhere": 0 })
     });
@@ -193,6 +190,8 @@ fn place(graph: &Graph, index: Option<&Index>, place: Place) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn call(tool: &str, changes: Option<Vec<ChangedBlock>>) -> Call {
@@ -202,6 +201,7 @@ mod tests {
             arguments: serde_json::Map::new(),
             error: None,
             changes,
+            index: None,
         }
     }
 
@@ -234,7 +234,10 @@ mod tests {
             dir.path(),
             &graph,
             "sesame",
-            call("append_to_page", Some(vec![added])),
+            Call {
+                index: Some(Arc::new(Index::build(&graph).unwrap())),
+                ..call("append_to_page", Some(vec![added]))
+            },
         );
         let kept = read(dir.path());
         assert_eq!(kept.len(), 1);

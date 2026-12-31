@@ -218,7 +218,7 @@ pub enum Access {
 }
 
 /// A tool call an assistant made, and what it did to the graph.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Call {
     /// What the client says it is called, if it has said.
     pub client: Option<String>,
@@ -230,6 +230,10 @@ pub struct Call {
     /// What it did to the graph: nothing for a call that only read. `None` if
     /// it wrote and what it wrote couldn't be read back.
     pub changes: Option<Vec<ChangedBlock>>,
+    /// An index of the graph as the call left it, for naming what it changed:
+    /// the one the next call reads. `None` if it changed nothing, or the graph
+    /// couldn't be indexed.
+    pub index: Option<Arc<Index>>,
 }
 
 /// Who is told of each tool call.
@@ -264,7 +268,13 @@ pub struct Mcp {
     peer: Peer,
     tool_router: ToolRouter<Self>,
     watch: Option<Watch>,
+    index: Kept,
 }
+
+/// The index last built, shared by every clone of an [`Mcp`], with the version
+/// of the graph it was built from. Building one reads and parses every block,
+/// which in a large graph is nearly all that a call costs.
+type Kept = Arc<parking_lot::Mutex<Option<(Version, Arc<Index>)>>>;
 
 impl Mcp {
     #[must_use]
@@ -281,6 +291,7 @@ impl Mcp {
             peer,
             tool_router,
             watch: None,
+            index: Kept::default(),
         }
     }
 
@@ -295,7 +306,7 @@ impl Mcp {
         self.peer.graph()
     }
 
-    /// Runs a tool on Rayon's pool: each reads the whole graph to index it.
+    /// Runs a tool on Rayon's pool: one may read the whole graph.
     async fn on_rayon<T: Send + 'static>(
         &self,
         tool: impl FnOnce(&Self) -> T + Send + 'static,
@@ -305,15 +316,26 @@ impl Mcp {
     }
 
     /// The graph and an index of it, as they are now.
-    fn read(&self) -> Result<(&Graph, Index), Failure> {
+    fn read(&self) -> Result<(&Graph, Arc<Index>), Failure> {
         let graph = self.graph();
-        Ok((graph, Index::build(graph).map_err(failure)?))
+        // Taken before the graph is read, so that a change made meanwhile has
+        // the next call build again.
+        let version = graph.version();
+        if let Some((built, index)) = &*self.index.lock()
+            && *built == version
+        {
+            return Ok((graph, Arc::clone(index)));
+        }
+        // Not under the lock: a call for what is already kept needn't wait.
+        let index = Arc::new(Index::build(graph).map_err(failure)?);
+        *self.index.lock() = Some((version, Arc::clone(&index)));
+        Ok((graph, index))
     }
 
     /// The graph and an index, for a write: refused while the graph is a
     /// blank replica, since an edit with nothing beneath it couldn't be
     /// applied by a device that has compacted its history.
-    fn write(&self) -> Result<(&Graph, Index), Failure> {
+    fn write(&self) -> Result<(&Graph, Arc<Index>), Failure> {
         if self.graph().version() == Version::default() {
             return Err(
                 "this graph is empty and has not synced with another device yet: \
@@ -939,6 +961,20 @@ impl ServerHandler for Mcp {
             .contents_by(node, before)
             .inspect_err(|e| warn!(%tool, "couldn't read what a tool call changed: {e}"))
             .ok();
+        // Indexed before the next call has its turn, so that it finds this
+        // kept and doesn't build another.
+        let index = match &changes {
+            Some(changes) if !changes.is_empty() => {
+                self.on_rayon(|this| {
+                    this.read()
+                        .inspect_err(|e| warn!("couldn't name the pages changed: {e}"))
+                        .ok()
+                        .map(|(_, index)| index)
+                })
+                .await
+            }
+            _ => None,
+        };
         drop(turn);
         let call = Call {
             client,
@@ -946,8 +982,9 @@ impl ServerHandler for Mcp {
             arguments,
             error: refusal(&answer),
             changes,
+            index,
         };
-        // What is told may well index the graph, to name what changed.
+        // What is told may well be slow: it is the app's log, written to disk.
         let told = Arc::clone(&watch.told);
         offload(move || told(call)).await;
         answer
@@ -1194,15 +1231,15 @@ pub async fn serve_http(
         graphs
             .into_iter()
             .map(|(name, peer)| {
-                let watch = watch.clone();
+                let mcp = Mcp::new(peer, access);
+                let mcp = match &watch {
+                    Some(watch) => mcp.watched(watch.clone()),
+                    None => mcp,
+                };
+                // Made once, and cloned for each request, so that they share
+                // the index.
                 let service = StreamableHttpService::new(
-                    move || {
-                        let mcp = Mcp::new(peer.clone(), access);
-                        Ok(match &watch {
-                            Some(watch) => mcp.watched(watch.clone()),
-                            None => mcp,
-                        })
-                    },
+                    move || Ok(mcp.clone()),
                     Arc::new(LocalSessionManager::default()),
                     config.clone(),
                 );
@@ -1345,7 +1382,29 @@ async fn unknown_graph<B>(
 
 #[cfg(test)]
 mod tests {
-    use super::{failure, percent_decoded};
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use quiddity_core::Graph;
+
+    use super::{Access, Mcp, failure, percent_decoded};
+    use crate::{Allowed, Peer};
+
+    #[test]
+    fn the_index_is_built_again_only_once_the_graph_has_changed() {
+        let peer = Peer::new(Graph::new(), Allowed::Only(HashSet::new()), "me");
+        let mcp = Mcp::new(peer.clone(), Access::ReadOnly);
+        let (_, first) = mcp.read().unwrap();
+        let (_, again) = mcp.clone().read().unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+
+        // Seen before it is committed, as another writer may be part way through.
+        let page = peer.graph().create_block(None, None, "Summit").unwrap();
+        let (_, changed) = mcp.read().unwrap();
+        assert_eq!(changed.named("Summit"), [page]);
+        let (_, after) = mcp.read().unwrap();
+        assert!(Arc::ptr_eq(&changed, &after));
+    }
 
     /// The model corrects itself from what a tool says went wrong.
     #[test]

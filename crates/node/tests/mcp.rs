@@ -897,9 +897,16 @@ async fn a_watched_server_tells_of_each_call_and_what_it_changed() {
     assert_eq!(calls[0].client.as_deref(), Some("rmcp"));
     assert_eq!(calls[0].error, None);
     assert_eq!(calls[0].changes, Some(vec![]));
+    // Only a call that changed something has pages to name.
+    assert!(calls[0].index.is_none());
     assert_eq!(serde_json::Value::Object(calls[1].arguments.clone()), args);
     let changes = calls[1].changes.as_ref().unwrap();
     assert_eq!(changes.len(), 1);
+    let index = calls[1].index.as_ref().unwrap();
+    assert_eq!(
+        index.entity_of(changes[0].block),
+        Some(changes[0].entity.id)
+    );
     assert_eq!(
         changes[0].change,
         BlockChange::Added {
