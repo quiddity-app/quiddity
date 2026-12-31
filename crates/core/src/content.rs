@@ -14,6 +14,7 @@
 //! fetched as a blob under its own digest. What keeps one from passing for the
 //! other is the tag each begins with.
 
+use rayon::prelude::*;
 use std::fmt;
 
 use loro::ExportMode;
@@ -187,7 +188,8 @@ pub(crate) fn chunks(blocks: Vec<Scanned>) -> Vec<Chunk> {
         }
     }
     chunks
-        .into_iter()
+        .into_par_iter()
+        .with_min_len(crate::SPLIT)
         .map(|(entity, bytes)| Chunk {
             entity,
             hash: digest(&bytes),

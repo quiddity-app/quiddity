@@ -74,6 +74,10 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The fewest items a thread is given of a loop run in parallel, so that a
+/// small graph isn't slowed by being shared out.
+const SPLIT: usize = 64;
+
 #[derive(Debug)]
 pub struct View {
     graph: Graph,

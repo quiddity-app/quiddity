@@ -10,6 +10,7 @@
 //!   journals/2026-10-25.md
 //! ```
 
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -241,14 +242,18 @@ pub fn import_dir_dated<S: std::hash::BuildHasher>(
     }
     // Every file is read before any is imported, since a journal needs to know
     // whether a page that comes after it links to it by date.
-    let mut parsed = Vec::with_capacity(files.len());
-    for path in files {
-        let mut outline = parse_outline(&fs::read_to_string(&path)?, indent);
-        if logseq {
-            outline.properties = outline.properties.map(|p| logseq::read_lists(&p));
-        }
-        parsed.push((path, outline));
-    }
+    let parsed: Vec<io::Result<_>> = files
+        .into_par_iter()
+        .map(|path| {
+            let mut outline = parse_outline(&fs::read_to_string(&path)?, indent);
+            if logseq {
+                outline.properties = outline.properties.map(|p| logseq::read_lists(&p));
+            }
+            Ok((path, outline))
+        })
+        .collect();
+    // So that the error is that of the first file in order which has one.
+    let parsed = parsed.into_iter().collect::<io::Result<Vec<_>>>()?;
     let linked = if logseq {
         logseq::linked_days(dir, parsed.iter().map(|(_, outline)| outline))
     } else {
