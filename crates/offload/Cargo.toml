@@ -16,7 +16,7 @@ rayon.workspace = true
 tokio = { version = "1", features = ["sync", "rt"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "test-util", "time"] }
+tokio = { version = "=1.55.1", features = ["macros", "test-util", "time"] }
 
 [lints]
 workspace = true
