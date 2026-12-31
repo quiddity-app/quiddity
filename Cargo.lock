@@ -5322,6 +5322,7 @@ dependencies = [
  "jiff",
  "proptest",
  "quiddity-core",
+ "rayon",
  "serde",
  "thiserror 2.0.30",
 ]

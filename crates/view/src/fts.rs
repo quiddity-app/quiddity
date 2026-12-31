@@ -14,6 +14,7 @@
 //! A block's `##id` line and an entity's `alias` lines aren't searched. An ID
 //! is for the program, and other names are found with titles.
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use quiddity_core::ref_id::is_id;
@@ -239,7 +240,7 @@ impl View {
             return Ok(Vec::new());
         }
         let index = self.index()?;
-        let mut candidates = Vec::new();
+        let mut blocks = Vec::new();
         let corpus = self.corpus()?;
         let mut entity = None;
         for scanned in corpus.iter() {
@@ -250,13 +251,18 @@ impl View {
             let Some(entity) = entity else {
                 continue;
             };
-            candidates.push(Candidate {
-                block: scanned.id,
-                entity,
-                text: &scanned.text,
-                tokens: searched(&scanned.text),
-            });
+            blocks.push((scanned.id, entity, scanned.text.as_str()));
         }
+        let candidates: Vec<_> = blocks
+            .into_par_iter()
+            .with_min_len(crate::SPLIT)
+            .map(|(block, entity, text)| Candidate {
+                block,
+                entity,
+                text,
+                tokens: searched(text),
+            })
+            .collect();
 
         let total = as_f64(candidates.len());
         let average = as_f64(candidates.iter().map(|c| c.tokens.len()).sum::<usize>()) / total;
@@ -264,16 +270,17 @@ impl View {
             .iter()
             .map(|term| {
                 let has = |c: &&Candidate<'_>| term.found(&c.tokens).next().is_some();
-                let df = as_f64(candidates.iter().filter(has).count());
+                let holding = candidates.par_iter().with_min_len(crate::SPLIT);
+                let df = as_f64(holding.filter(has).count());
                 idf(total, df)
             })
             .collect();
 
-        let mut scored = Vec::new();
-        for c in &candidates {
+        let score = |c| -> Option<(&Candidate<'_>, f64)> {
+            let c: &Candidate<'_> = c;
             let counts: Vec<usize> = terms.iter().map(|t| t.found(&c.tokens).count()).collect();
             if counts.contains(&0) {
-                continue;
+                return None;
             }
             let length = as_f64(c.tokens.len()) / average;
             let mut score: f64 = counts
@@ -284,8 +291,13 @@ impl View {
             if terms.len() > 1 && together(&terms, &c.tokens) {
                 score *= PHRASE;
             }
-            scored.push((c, score));
-        }
+            Some((c, score))
+        };
+        let mut scored: Vec<_> = candidates
+            .par_iter()
+            .with_min_len(crate::SPLIT)
+            .filter_map(score)
+            .collect();
         // Equal scores keep a fixed order, whatever order the blocks came in.
         scored.sort_by(|(a, x), (b, y)| y.total_cmp(x).then_with(|| a.block.cmp(&b.block)));
         scored.truncate(limit);

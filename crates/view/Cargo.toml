@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rayon.workspace = true
 jiff.workspace = true
 quiddity-core.workspace = true
 serde = { version = "1", features = ["derive"] }
