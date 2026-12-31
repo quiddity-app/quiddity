@@ -18,6 +18,7 @@ rust-version = "1.100.1"
 [workspace.dependencies]
 quiddity-core = { path = "crates/core" }
 quiddity-identity = { path = "crates/identity" }
+quiddity-offload = { path = "crates/offload" }
 quiddity-syntax = { path = "crates/syntax" }
 async-trait = "0.1.95"
 futures = "0.3.34"

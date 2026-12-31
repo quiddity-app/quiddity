@@ -34,7 +34,6 @@ mod mcp_activity;
 mod mcp_server;
 mod menu;
 mod multicast;
-mod offload;
 mod pages;
 mod phone;
 mod private_file;

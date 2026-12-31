@@ -83,7 +83,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   (`process::session_in`) and reconciles (`quiddity_contacts::reconcile`) when it is
   first there, when it changes (after a quiet moment), and on a poll that only
   looks for an edit; `step` is one go. **Calls to the phone are async and awaited where they are.
-  CPU-bound work goes to Rayon** (`offload.rs`: indexing the graph), and
+  CPU-bound work goes to Rayon** (`quiddity-offload`: indexing the graph), and
   saving the graph to a blocking thread. **It holds no `Session` between goes, and
   leaves out a graph a background run lent** (`Lent::LeftOut`): the run has to
   drop the last of its session for the graph's file lock to be free. `stop`

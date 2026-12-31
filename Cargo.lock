@@ -5175,7 +5175,7 @@ dependencies = [
  "quiddity-contacts",
  "quiddity-core",
  "quiddity-node",
- "rayon",
+ "quiddity-offload",
  "serde",
  "serde_json",
  "tauri",
@@ -5269,9 +5269,9 @@ dependencies = [
  "proptest",
  "quiddity-core",
  "quiddity-identity",
+ "quiddity-offload",
  "quiddity-sync",
  "range-collections",
- "rayon",
  "rmcp",
  "rusqlite",
  "serde",
@@ -5281,6 +5281,14 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "quiddity-offload"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "tokio",
 ]
 
 [[package]]

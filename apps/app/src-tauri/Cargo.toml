@@ -20,7 +20,7 @@ async-trait.workspace = true
 getrandom = "0.4"
 iroh = "=1.7.0"
 jiff.workspace = true
-rayon.workspace = true
+quiddity-offload.workspace = true
 quiddity-contacts = { path = "../../../crates/contacts" }
 quiddity-core = { path = "../../../crates/core" }
 quiddity-node = { path = "../../../crates/node" }
@@ -56,6 +56,8 @@ tauri-plugin-background-sync = { path = "../plugins/background-sync" }
 tauri-plugin-connectivity = { path = "../plugins/connectivity" }
 
 [dev-dependencies]
+# For the tests that pause Tokio's clock.
+quiddity-offload = { workspace = true, features = ["paused-clock"] }
 # For `src/android.rs`, which the tests compile on any platform.
 jni = "=0.22.5"
 # An app with no window, for what is kept through a plugin.
