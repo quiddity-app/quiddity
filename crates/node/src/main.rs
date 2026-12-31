@@ -1,6 +1,7 @@
 //! `quiddity-node`: a bare-bones command line for a graph on disk, and the
 //! headless sync node.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ use quiddity_core::files::{
 use quiddity_core::logseq_files::linked_files;
 use quiddity_core::outline::PageTimes;
 use quiddity_core::{AvailabilityTier, Changes, DeviceId, Graph, IdError, Index, merge_duplicates};
-use quiddity_node::blobs::{Blobs, Exported};
+use quiddity_node::blobs::{Blobs, Exported, assets_of};
 use quiddity_node::debug_http;
 use quiddity_node::gc;
 use quiddity_node::keyring::Keyring;
@@ -352,8 +353,12 @@ async fn export_replacing(peer: &Peer, blobs: &Blobs, dir: &Path) -> anyhow::Res
             tokio::fs::remove_dir_all(path).await?;
         }
     }
-    let written = export_dir(peer.graph(), &staging)?;
-    if let Err(e) = export_assets_if_any(blobs, peer.graph(), &staging).await {
+    let written = {
+        let (peer, staging) = (peer.clone(), staging.clone());
+        // Off the async threads, which are serving meanwhile.
+        tokio::task::spawn_blocking(move || export_dir(peer.graph(), &staging)).await??
+    };
+    if let Err(e) = export_assets_if_any(blobs, peer, &staging).await {
         discard_export(&staging, false);
         return Err(e);
     }
@@ -393,12 +398,15 @@ fn swap_in(staging: &Path, dir: &Path, old: &Path) -> anyhow::Result<()> {
 }
 
 /// Writes the files of the graph's binaries into an export of it, if it has any.
-async fn export_assets_if_any(
+async fn export_assets_if_any<G>(
     blobs: &Blobs,
-    graph: &Graph,
+    graph: &G,
     dir: &Path,
-) -> anyhow::Result<Option<Exported>> {
-    if Index::build(graph)?.assets().next().is_none() {
+) -> anyhow::Result<Option<Exported>>
+where
+    G: Borrow<Graph> + Clone + Send + 'static,
+{
+    if assets_of(graph).await?.is_empty() {
         return Ok(None);
     }
     Ok(Some(blobs.export_assets(graph, dir).await?))
@@ -408,10 +416,10 @@ async fn export_assets_if_any(
 /// call: for a command, which has no node holding it.
 async fn export_files(
     store: &Store,
-    graph: &Graph,
+    graph: &Arc<Graph>,
     dir: &Path,
 ) -> anyhow::Result<Option<Exported>> {
-    if Index::build(graph)?.assets().next().is_none() {
+    if assets_of(graph).await?.is_empty() {
         return Ok(None);
     }
     let blobs = Blobs::open(store.dir())?;
@@ -957,7 +965,7 @@ async fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
 
 /// Writes the graph, and its files if it has any, to a directory.
 async fn export(store: &Store, dir: &Path) -> anyhow::Result<()> {
-    let graph = store.load_to_read().await?;
+    let graph = Arc::new(store.load_to_read().await?);
     let existed = dir.exists();
     // `export_dir` takes out its own failures, and leaves alone a
     // directory it refused. Past it, `dir` held nothing before, so
@@ -1334,7 +1342,7 @@ async fn start_again(
     copy: &Path,
     net: Net,
 ) -> anyhow::Result<()> {
-    let stranded = store.load().await?;
+    let stranded = Arc::new(store.load().await?);
     let endpoint = net.endpoint(store).await?;
     let result = rejoin::rejoin(store, &stranded, &endpoint, address(id, addr), copy).await;
     endpoint.close().await;

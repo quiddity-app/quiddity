@@ -6,6 +6,7 @@
 //! iroh-blobs' own protocol. Every device keeps every blob for now.
 
 use parking_lot::{Mutex, MutexGuard};
+use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -17,7 +18,8 @@ use iroh_blobs::HashAndFormat;
 use iroh_blobs::provider::events::{
     AbortReason, ConnectMode, EventMask, EventSender, ProviderMessage,
 };
-use quiddity_core::{BlockId, Graph, Index};
+use quiddity_core::{Asset, BlockId, Graph, Index};
+use quiddity_offload::offload;
 
 use crate::blob_store::{self, SqliteBlobs};
 use crate::store::Store;
@@ -37,6 +39,19 @@ pub enum BlobError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Graph(#[from] quiddity_core::Error),
+}
+
+/// The binaries `graph` names, found on Rayon since it takes an index.
+pub async fn assets_of<G>(graph: &G) -> quiddity_core::Result<Vec<Asset>>
+where
+    G: Borrow<Graph> + Clone + Send + 'static,
+{
+    let graph = graph.clone();
+    offload(move || {
+        let index = Index::build(graph.borrow())?;
+        Ok(index.assets().map(|(_, asset)| asset.clone()).collect())
+    })
+    .await
 }
 
 /// What [`Blobs::export_assets`] did.
@@ -173,12 +188,15 @@ impl Blobs {
     /// refer to them by path and be read by anything. An asset whose bytes
     /// are not here yet is counted, not written. Whole files are read into
     /// memory, one at a time.
-    pub async fn export_assets(&self, graph: &Graph, dir: &Path) -> Result<Exported, BlobError> {
-        let index = Index::build(graph)?;
+    pub async fn export_assets<G>(&self, graph: &G, dir: &Path) -> Result<Exported, BlobError>
+    where
+        G: Borrow<Graph> + Clone + Send + 'static,
+    {
+        let named = assets_of(graph).await?;
         let assets = dir.join("assets");
         let mut seen = HashSet::new();
         let mut done = Exported::default();
-        for (_, asset) in index.assets() {
+        for asset in named {
             let Ok(hash) = asset.hash.parse::<Hash>() else {
                 continue;
             };
