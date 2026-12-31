@@ -308,7 +308,7 @@ struct Task {
     /// Saves what an assistant writes. The network saves too, but not when it
     /// is off (`QUIDDITY_NO_SYNC`) or couldn't start, and the server mustn't
     /// tell an assistant a write succeeded that nothing would keep.
-    saver: tokio::task::AbortHandle,
+    saver: quiddity_node::Saver,
     session: Session,
 }
 
@@ -357,7 +357,7 @@ impl Task {
         // A server that has already ended has nothing to stop.
         let _ = self.stop.send(());
         drop(self.ended.await);
-        self.saver.abort();
+        self.saver.stop().await;
         if let Err(e) = self.session.save() {
             tracing::warn!(error = %e, "couldn't save what the MCP server wrote");
         }
@@ -875,7 +875,7 @@ mod tests {
         session.peer().changed();
         server.stop().await;
         drop(session);
-        // The aborted saver lets go of the store when it is next polled.
+        // The server lets go of the store when its connections have.
         let again = loop {
             let opened = Session::open(
                 &tmp.path().join("graph"),

@@ -37,14 +37,9 @@ async fn a_change_is_saved_until_the_task_is_stopped() {
 
     // Stopping it lets go of the peer, which the app relies on when it
     // switches graphs: nothing else is left holding the graph's files.
-    saver.abort();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !saver.is_finished() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the task was not stopped");
+    tokio::time::timeout(Duration::from_secs(10), saver.stop())
+        .await
+        .expect("the task was not stopped");
 }
 
 /// A device says which tier it is in, once it is listed, and what it said is
@@ -80,7 +75,7 @@ async fn the_tier_is_saved_with_the_device() {
     tokio::time::timeout(Duration::from_secs(10), saved)
         .await
         .expect("the tier was never saved");
-    saver.abort();
+    saver.stop().await;
 }
 
 #[tokio::test]
@@ -118,7 +113,7 @@ async fn a_save_that_fails_is_in_the_network_log() {
     assert_eq!(event.level, Level::Problem);
     // The cloud's state says so too: the connection is no evidence of a save.
     assert!(peer.sync_details().save_problem.is_some());
-    saver.abort();
+    saver.stop().await;
 }
 
 #[test]

@@ -65,6 +65,7 @@ use quiddity_core::{
     Arrived, Asset, AvailabilityTier, BlockId, Commit, CommitKey, DeviceId, Graph, IdError, Index,
     NodeId, Turns, Version, join_properties_blocks, left_to_merge, merge_duplicates, settle_names,
 };
+use quiddity_offload::offload;
 use quiddity_sync::{
     DecodeError, FrameError, FrameReader, Habits, Message, Presence, Record, Session, State,
     frame_header,
@@ -2108,6 +2109,32 @@ impl Peer {
         synced?
     }
 
+    /// Takes what a message brings into the graph, on Rayon's pool, and returns
+    /// the session with what to reply.
+    async fn import(
+        &self,
+        mut session: Session,
+        message: Message,
+    ) -> (Session, Result<Vec<Message>, quiddity_sync::Error>) {
+        let peer = self.clone();
+        offload(move || {
+            // Before the import, so that a move in it can't be taken to have
+            // come before our edits.
+            if let Err(e) = peer.record_history(&[]) {
+                // History is not worth a sync: say so, and carry on.
+                error!(error = %e, "couldn't record history");
+                peer.record(
+                    Level::Problem,
+                    None,
+                    format!("couldn't record history: {e}"),
+                );
+            }
+            let replies = session.receive(peer.graph(), message, Timestamp::now());
+            (session, replies)
+        })
+        .await
+    }
+
     /// Syncs with `remote`, the device that the connection's other end has
     /// proved itself to be.
     async fn sync(
@@ -2167,20 +2194,14 @@ impl Peer {
                     return Err(Error::OtherDevice(device.clone()));
                 }
                 let carries_graph = matches!(message, Message::Updates(_) | Message::Snapshot(_));
-                if carries_graph {
-                    // Before the import, so that a move in it can't
-                    // be taken to have come before our edits.
-                    if let Err(e) = self.record_history(&[]) {
-                        // History is not worth a sync: say so, and carry on.
-                        error!(error = %e, "couldn't record history");
-                        self.record(
-                            Level::Problem,
-                            None,
-                            format!("couldn't record history: {e}"),
-                        );
-                    }
-                }
-                for reply in session.receive(graph, message, Timestamp::now())? {
+                let replies = if carries_graph {
+                    let (back, replies) = self.import(session, message).await;
+                    session = back;
+                    replies?
+                } else {
+                    session.receive(graph, message, Timestamp::now())?
+                };
+                for reply in replies {
                     write(&mut send, &reply).await?;
                 }
                 self.check_accepted(&session)?;
@@ -2271,7 +2292,14 @@ impl Peer {
                         return Ok(());
                     }
                     self.check_not_removed(remote)?;
-                    if let Some(message) = session.flush(graph, Timestamp::now())? {
+                    let peer = self.clone();
+                    let (back, message) = offload(move || {
+                        let message = session.flush(peer.graph(), Timestamp::now());
+                        (session, message)
+                    })
+                    .await;
+                    session = back;
+                    if let Some(message) = message? {
                         write(&mut send, &message).await?;
                     }
                     self.check_accepted(&session)?;
@@ -2807,12 +2835,13 @@ const WRITE_AFTER: Duration = Duration::from_mins(1);
 /// commit that hasn't been written (`Contents::Kept`). A peer given a blob store
 /// after this is called saves as one without.
 ///
-/// Aborting the handle it returns stops both, and lets the peer go.
+/// [`Saver::stop`] stops both, and lets the peer go. Dropping the handle
+/// leaves them running.
 #[allow(
     clippy::must_use_candidate,
     reason = "the command line saves for as long as it runs, and never stops"
 )]
-pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHandle {
+pub fn save_on_change(peer: Peer, store: store::Store) -> Saver {
     let mut changes = peer.subscribe();
     let (store, writer) = match peer.blobs() {
         Some(_) => (
@@ -2821,25 +2850,35 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
         ),
         None => (store, None),
     };
+    let (stop, mut stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
         // Dropped with the task, which stops the writer.
         let mut tasks = JoinSet::new();
         if let Some(peer) = writer {
             tasks.spawn(write_on_change(peer));
         }
-        while changes.changed().await.is_ok() {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+        // Only an asked for stop: a dropped handle is not one.
+        let stopped = async move {
+            if (&mut stopped).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(stopped);
+        loop {
+            // Waited for between saves only, so that a save under way is
+            // finished, and has let go of the graph, when `stop` returns.
+            let due = async {
+                changes.changed().await?;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Ok::<_, watch::error::RecvError>(())
+            };
+            tokio::select! {
+                due = due => if due.is_err() { return },
+                () = &mut stopped => return,
+            }
             changes.mark_unchanged();
-            let saved = (|| -> Result<(), Box<dyn std::error::Error>> {
-                peer.tidy()?;
-                store.save(peer.graph())?;
-                // After the save, which is what lists this device. Recording
-                // changes the graph, so there is another save, once.
-                peer.record_tier()?;
-                peer.record_horizons()?;
-                Ok(())
-            })();
-            peer.set_save_problem(saved.as_ref().err().map(ToString::to_string));
+            let saved = tidy_and_save(peer.clone(), store.clone()).await;
+            peer.set_save_problem(saved.as_ref().err().cloned());
             if let Err(e) = saved {
                 error!(error = %e, "saving failed");
                 // Where a phone's owner can see it: the log is not kept
@@ -2848,7 +2887,45 @@ pub fn save_on_change(peer: Peer, store: store::Store) -> tokio::task::AbortHand
             }
         }
     });
-    task.abort_handle()
+    Saver { stop, task }
+}
+
+/// The task that [`save_on_change`] starts.
+#[derive(Debug)]
+pub struct Saver {
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Saver {
+    /// Stops saving, and returns once nothing of it holds the store. A change
+    /// that was waiting to be saved is left for the caller to save.
+    pub async fn stop(self) {
+        // A task that has already ended has nothing to stop.
+        let _ = self.stop.send(());
+        drop(self.task.await);
+    }
+}
+
+/// One save: the graph tidied on Rayon's pool, then written on a blocking
+/// thread, since that is mostly disk.
+async fn tidy_and_save(peer: Peer, store: store::Store) -> Result<(), String> {
+    let tidied = peer.clone();
+    offload(move || tidied.tidy().map(drop))
+        .await
+        .map_err(|e| e.to_string())?;
+    type Failed = Box<dyn std::error::Error + Send + Sync>;
+    tokio::task::spawn_blocking(move || -> Result<(), Failed> {
+        store.save(peer.graph())?;
+        // After the save, which is what lists this device. Recording changes
+        // the graph, so there is another save, once.
+        peer.record_tier()?;
+        peer.record_horizons()?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Whether every commit settled in `now` had settled in `before`, so that
@@ -2880,7 +2957,8 @@ async fn write_on_change(peer: Peer) {
         // tidy ran. Any folds are announced on the peer's own channel, which
         // the saving task also watches, so marking this receiver unchanged
         // below doesn't lose them.
-        if let Err(e) = peer.tidy() {
+        let tidied = peer.clone();
+        if let Err(e) = offload(move || tidied.tidy()).await {
             warn!(error = %e, "tidying before writing failed");
         }
         changes.mark_unchanged();

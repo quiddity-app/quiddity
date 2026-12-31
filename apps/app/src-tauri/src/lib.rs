@@ -792,7 +792,7 @@ fn start_network(session: &Session, running: &Running) {
                 if local.is_none() {
                     multicast::down();
                 }
-                saver.abort();
+                saver.stop().await;
                 if let Err(e) = server.shutdown().await {
                     warn!(error = %e, "couldn't close the endpoint");
                 }
