@@ -9,12 +9,13 @@ rust-version.workspace = true
 
 [dependencies]
 quiddity-core.workspace = true
+quiddity-offload = { path = "../offload" }
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-futures.workspace = true
 proptest.workspace = true
+tokio = { version = "1", features = ["rt"] }
 
 [lints]
 workspace = true

@@ -7,13 +7,15 @@
 //! there. [`reconcile`] takes the edits into the graph, then makes the store
 //! match the graph.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use quiddity_core::{BlockId, Graph, Index};
+use quiddity_offload::offload;
 use serde::{Deserialize, Serialize};
 
 use crate::matching::{Match, find, suggest};
-use crate::model::{Contact, Entry, contact_of, contacts};
+use crate::model::{Contact, Entry, contact_of, listed};
 use crate::write::{apply, forget};
 
 /// A row of the store, which was edited, made or deleted since it was last put.
@@ -76,28 +78,6 @@ pub struct Held {
 /// read, and a store whose rows can change meanwhile fails a write to one that
 /// has, rather than lose an edit that nothing has read. The next [`reconcile`]
 /// takes the edit in.
-/// The graph a store is kept in step with, and how to index it.
-///
-/// Building an index reads the whole graph, so whoever reconciles on an async
-/// runtime can have it built somewhere else. A [`Graph`] builds it where it is
-/// asked.
-pub trait Source: Sync {
-    fn graph(&self) -> &Graph;
-
-    /// An index of the graph as it is now.
-    fn index(&self) -> impl Future<Output = quiddity_core::Result<Index>> + Send;
-}
-
-impl Source for Graph {
-    fn graph(&self) -> &Graph {
-        self
-    }
-
-    fn index(&self) -> impl Future<Output = quiddity_core::Result<Index>> + Send {
-        std::future::ready(Index::build(self))
-    }
-}
-
 pub trait Store: Send {
     type Error: std::error::Error + Send + 'static;
 
@@ -186,23 +166,27 @@ pub struct Report {
 ///
 /// `report` is added to as rows are done, so that it tells of those even if a
 /// later one fails.
-pub async fn reconcile<G: Source, S: Store>(
-    source: &G,
+pub async fn reconcile<G, S>(
+    graph: &G,
     store: &mut S,
     arrivals: Arrivals,
     report: &mut Report,
-) -> Result<(), Error<S::Error>> {
+) -> Result<(), Error<S::Error>>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+    S: Store,
+{
     let edits = store.edited().await.map_err(Error::Store)?;
     // The rows that arrived this time, which have all the user gave them.
     let mut arrived = HashSet::new();
-    let mut index = source.index().await?;
+    let mut index = index_of(graph).await?;
     for edit in edits {
         if edit.id.is_none() && !edit.deleted {
             arrived.insert(edit.row.clone());
         }
-        take(source, &mut index, store, edit, arrivals, report).await?;
+        take(graph, &mut index, store, edit, arrivals, report).await?;
     }
-    hand_over(&index, store, &arrived, report).await
+    hand_over(index, store, &arrived, report).await
 }
 
 /// Makes a waiting row what the user says it is, and then makes the store have
@@ -210,18 +194,22 @@ pub async fn reconcile<G: Source, S: Store>(
 /// for [`reconcile`], and one said to be a page that has gone stays waiting.
 ///
 /// `report` is added to as [`reconcile`]'s is.
-pub async fn choose<G: Source, S: Store>(
-    source: &G,
+pub async fn choose<G, S>(
+    graph: &G,
     store: &mut S,
     row: &str,
     choice: Choice,
     report: &mut Report,
-) -> Result<(), Error<S::Error>> {
+) -> Result<(), Error<S::Error>>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+    S: Store,
+{
     let waiting = store.waiting().await.map_err(Error::Store)?;
     let Some(waiting) = waiting.into_iter().find(|w| w.row == row) else {
         return Ok(());
     };
-    let mut index = source.index().await?;
+    let mut index = index_of(graph).await?;
     // Listed, and gone since: to make another would not be what was asked.
     if let Choice::Into(id) = choice
         && index.entity(index.canonical(id)).is_none()
@@ -239,11 +227,11 @@ pub async fn choose<G: Source, S: Store>(
         Choice::New => Match::New,
         Choice::Into(id) => Match::Into(id),
     };
-    put_into(source, &mut index, store, edit, to, report).await?;
+    put_into(graph, &mut index, store, edit, to, report).await?;
     let arrived = HashSet::from([waiting.row]);
     // The choice is made, and is reported. The rest of the store can be left
     // to `reconcile` if it can't be had now, say for an edit made meanwhile.
-    report.unfinished = hand_over(&index, store, &arrived, report).await.is_err();
+    report.unfinished = hand_over(index, store, &arrived, report).await.is_err();
     Ok(())
 }
 
@@ -253,13 +241,17 @@ pub async fn choose<G: Source, S: Store>(
 ///
 /// `report` is added to as rows are done, so that it tells of those even if a
 /// later one fails.
-pub async fn accept<G: Source, S: Store>(
-    source: &G,
+pub async fn accept<G, S>(
+    graph: &G,
     store: &mut S,
     shown: &[(String, Choice)],
     report: &mut Report,
-) -> Result<(), Error<S::Error>> {
-    let mut index = source.index().await?;
+) -> Result<(), Error<S::Error>>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+    S: Store,
+{
+    let mut index = index_of(graph).await?;
     // All judged before any is taken, as taking one can settle the doubt about
     // another, which the user was never asked about.
     let mut agreed = store.waiting().await.map_err(Error::Store)?;
@@ -286,21 +278,31 @@ pub async fn accept<G: Source, S: Store>(
             contact: waiting.contact,
             deleted: false,
         };
-        put_into(source, &mut index, store, edit, to, report).await?;
+        put_into(graph, &mut index, store, edit, to, report).await?;
     }
     // As in `choose`.
-    report.unfinished = hand_over(&index, store, &arrived, report).await.is_err();
+    report.unfinished = hand_over(index, store, &arrived, report).await.is_err();
     Ok(())
+}
+
+/// An index of the graph as it is now. Building one reads the whole graph, so
+/// it is done on Rayon.
+async fn index_of<G>(graph: &G) -> quiddity_core::Result<Index>
+where
+    G: Borrow<Graph> + Clone + Send + 'static,
+{
+    let graph = graph.clone();
+    offload(move || Index::build(graph.borrow())).await
 }
 
 /// Makes the store have exactly the graph's contacts, one row for each.
 async fn hand_over<S: Store>(
-    index: &Index,
+    index: Index,
     store: &mut S,
     arrived: &HashSet<String>,
     report: &mut Report,
 ) -> Result<(), Error<S::Error>> {
-    let wanted = contacts(index);
+    let wanted = offload(move || listed(&index)).await;
     let mut rows: HashMap<String, Vec<Held>> = HashMap::new();
     for h in store.held().await.map_err(Error::Store)? {
         if !h.contact.id.is_empty() {
@@ -354,21 +356,25 @@ async fn hand_over<S: Store>(
 /// One edit in the store, made to the graph. The row it came from is put or
 /// removed after, by the pass over the whole store, unless it has no entity
 /// yet to be found by. `index` is of the graph, and is kept so.
-async fn take<G: Source, S: Store>(
-    source: &G,
+async fn take<G, S>(
+    graph: &G,
     index: &mut Index,
     store: &mut S,
     edit: Edited,
     arrivals: Arrivals,
     report: &mut Report,
-) -> Result<(), Error<S::Error>> {
+) -> Result<(), Error<S::Error>>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+    S: Store,
+{
     let id: Option<BlockId> = edit.id.as_deref().and_then(|id| id.parse().ok());
     if edit.deleted {
         if let Some(id) = id
-            && forget(source.graph(), index, id)?
+            && forget(graph.borrow(), index, id)?
         {
             report.changed = true;
-            *index = source.index().await?;
+            *index = index_of(graph).await?;
         }
         store.remove(&edit.row).await.map_err(Error::Store)?;
         report.removed += 1;
@@ -381,19 +387,23 @@ async fn take<G: Source, S: Store>(
         None if arrivals == Arrivals::Review => Match::Unsure(Vec::new()),
         None => find(index, &edit.contact),
     };
-    put_into(source, index, store, edit, to, report).await
+    put_into(graph, index, store, edit, to, report).await
 }
 
 /// Makes an edit to the page it is of, and puts the row as the graph then has
 /// it.
-async fn put_into<G: Source, S: Store>(
-    source: &G,
+async fn put_into<G, S>(
+    graph: &G,
     index: &mut Index,
     store: &mut S,
     edit: Edited,
     to: Match,
     report: &mut Report,
-) -> Result<(), Error<S::Error>> {
+) -> Result<(), Error<S::Error>>
+where
+    G: Borrow<Graph> + Clone + Send + Sync + 'static,
+    S: Store,
+{
     let name = edit.contact.name.clone();
     let into = match to {
         Match::Into(id) => Some(id),
@@ -405,7 +415,7 @@ async fn put_into<G: Source, S: Store>(
         }
     };
     let applied = apply(
-        source.graph(),
+        graph.borrow(),
         index,
         into,
         edit.base.as_ref(),
@@ -419,7 +429,7 @@ async fn put_into<G: Source, S: Store>(
             .map(|entry| (name.clone(), entry)),
     );
     if applied.changed {
-        *index = source.index().await?;
+        *index = index_of(graph).await?;
     }
     let Some(entity) = applied.id else {
         // Nothing to make an entity of. What is on the row stays there.

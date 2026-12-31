@@ -25,9 +25,12 @@ out, with no platform in it.
   unexercised.
 - **`Store` is async**, because a phone answers when it pleases, and its
   futures are `Send`, so that whoever reconciles can do so on an async runtime.
-  The crate needs none itself: the tests use `futures::executor::block_on`.
-- **The graph is indexed through `Source`**, so that the app can have it built
-  off its async threads. Build a new index there, not with `Index::build`.
+- **Whatever reads the whole graph is async and runs on Rayon**
+  (`quiddity-offload`, which needs a Tokio runtime): `contacts`, `places` and
+  the indexing in `reconcile`. They take the graph as something owned that
+  lends it (`Borrow<Graph>`: the app's `Peer`, or an `Arc<Graph>`). Build a new
+  index with `index_of`, not `Index::build`. `contact_of`, `apply` and `forget`
+  stay synchronous: they do one entity's work on an index the caller has.
 - **`reconcile` takes edits first, then makes the store match the graph.**
   Don't swap them: the store would be overwritten with the graph's contacts
   before its edits were read. A row that was edited is always put again, even

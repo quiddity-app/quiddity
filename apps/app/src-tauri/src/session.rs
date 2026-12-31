@@ -15,7 +15,6 @@ use std::sync::Arc;
 
 use iroh::EndpointAddr;
 use jiff::Timestamp;
-use quiddity_contacts::Source as _;
 use quiddity_core::{Changes, Graph, Index, NodeId, Version};
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
@@ -306,20 +305,6 @@ impl<S: Send> SavingFirst<'_, S> {
     }
 }
 
-/// The open graph as reconciling needs it: indexed on Rayon's pool.
-struct Indexed(Peer);
-
-impl quiddity_contacts::Source for Indexed {
-    fn graph(&self) -> &Graph {
-        self.0.graph()
-    }
-
-    fn index(&self) -> impl Future<Output = quiddity_core::Result<Index>> + Send {
-        let peer = self.0.clone();
-        offload(move || Index::build(peer.graph()))
-    }
-}
-
 /// Why a store that has the graph saved first failed.
 #[derive(Debug, thiserror::Error)]
 enum Unwritten<E: std::error::Error + 'static> {
@@ -394,9 +379,7 @@ impl<S: quiddity_contacts::Store> quiddity_contacts::Store for SavingFirst<'_, S
     }
 }
 
-/// Where a waiting contact would go, and the pages of its name, as their IDs
-/// and names.
-pub type Place = (quiddity_contacts::Match, Vec<(String, String)>);
+pub use quiddity_contacts::Place;
 
 /// The graph as it was before a change to the contacts in it.
 struct Changing {
@@ -844,10 +827,10 @@ impl Session {
         record: impl FnOnce(&quiddity_contacts::Report) + Send,
     ) -> Result<quiddity_contacts::Report, Error> {
         let mut store = self.saving_first(store).await?;
-        let source = Indexed(self.peer.clone());
         let changing = self.begin_change();
         let mut report = quiddity_contacts::Report::default();
-        let done = quiddity_contacts::reconcile(&source, &mut store, arrivals, &mut report).await;
+        let done =
+            quiddity_contacts::reconcile(&self.peer, &mut store, arrivals, &mut report).await;
         self.end_change(changing, report, done, record).await
     }
 
@@ -865,10 +848,9 @@ impl Session {
     ) -> Result<quiddity_contacts::Report, Error> {
         self.check_saving().await?;
         let mut store = self.saving_first(store).await?;
-        let source = Indexed(self.peer.clone());
         let changing = self.begin_change();
         let mut report = quiddity_contacts::Report::default();
-        let done = quiddity_contacts::accept(&source, &mut store, shown, &mut report).await;
+        let done = quiddity_contacts::accept(&self.peer, &mut store, shown, &mut report).await;
         self.end_change(changing, report, done, record).await
     }
 
@@ -888,11 +870,21 @@ impl Session {
         self.check_saving().await?;
         let choice = self.given_already(row, choice).await?;
         let mut store = self.saving_first(store).await?;
-        let source = Indexed(self.peer.clone());
         let changing = self.begin_change();
         let mut report = quiddity_contacts::Report::default();
-        let done = quiddity_contacts::choose(&source, &mut store, row, choice, &mut report).await;
+        let done =
+            quiddity_contacts::choose(&self.peer, &mut store, row, choice, &mut report).await;
         self.end_change(changing, report, done, record).await
+    }
+
+    /// An index of the graph as it is now, built on Rayon.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has contacts to keep")
+    )]
+    async fn index(&self) -> quiddity_core::Result<Index> {
+        let peer = self.peer.clone();
+        offload(move || Index::build(peer.graph())).await
     }
 
     #[cfg_attr(
@@ -904,7 +896,7 @@ impl Session {
             store,
             session: self,
             arriving: HashSet::new(),
-            before: Indexed(self.peer.clone()).index().await?,
+            before: self.index().await?,
         })
     }
 
@@ -928,7 +920,7 @@ impl Session {
         let Some(page) = page else {
             return Ok(choice);
         };
-        let index = Indexed(self.peer.clone()).index().await?;
+        let index = self.index().await?;
         let there = index.entity(index.canonical(page)).is_some();
         Ok(if there { Choice::Into(page) } else { choice })
     }
@@ -955,22 +947,7 @@ impl Session {
         &self,
         contacts: Vec<quiddity_contacts::Contact>,
     ) -> Result<Vec<Place>, Error> {
-        let peer = self.peer.clone();
-        offload(move || {
-            let index = Index::build(peer.graph())?;
-            Ok(contacts
-                .iter()
-                .map(|contact| {
-                    let pages = quiddity_contacts::pages_named(&index, contact)
-                        .into_iter()
-                        .filter_map(|id| index.entity(id))
-                        .map(|page| (page.id.to_string(), page.name.clone()))
-                        .collect();
-                    (quiddity_contacts::suggest(&index, contact), pages)
-                })
-                .collect())
-        })
-        .await
+        Ok(quiddity_contacts::places(&self.peer, contacts).await?)
     }
 
     #[cfg_attr(
