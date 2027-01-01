@@ -8,12 +8,53 @@
 //! because their own tier is the first they try; and where there are none,
 //! the devices on mains sync among themselves, with the rest dialling them.
 //!
+//! Devices heard on the local network (see `crate::nearby`) are dialled as well,
+//! at once, whatever their tier. One in a higher tier than ours goes first:
+//! those that aren't nearby wait until it couldn't be reached. Only a higher one
+//! does, since it dials the hierarchy above itself and so passes on what it is
+//! given, where two of a tier that stopped at each other could be cut off from
+//! everything.
+//!
 //! This is only the rules, as functions of what is known about each device.
 //! `Peer::dial_listed` keeps the state they read.
 
 use std::collections::BTreeMap;
 
 use quiddity_core::AvailabilityTier;
+
+/// Where a device is in the order of dialling: its tier, or ahead of them all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Rank {
+    Tier(AvailabilityTier),
+    Nearby,
+}
+
+/// Whether a device has been heard on the local network.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Whereabouts {
+    Nearby,
+    Unknown,
+}
+
+/// How a device is dialled by one in `own`, if it is at all.
+///
+/// A nearby device always is, even one below `own`. One above `own` ranks ahead
+/// of every tier.
+pub(crate) fn rank_dialled(
+    own: AvailabilityTier,
+    theirs: Option<AvailabilityTier>,
+    whereabouts: Whereabouts,
+) -> Option<Rank> {
+    if whereabouts == Whereabouts::Unknown {
+        return tier_dialled(own, theirs).map(Rank::Tier);
+    }
+    let theirs = theirs.unwrap_or(AvailabilityTier::Always);
+    Some(if theirs > own {
+        Rank::Nearby
+    } else {
+        Rank::Tier(theirs)
+    })
+}
 
 /// The tier to dial a device as, if it is to be dialled at all: `None` for
 /// one below `own`.
@@ -38,15 +79,28 @@ pub(crate) fn tier_dialled(
 /// Devices in one tier don't hold each other back, so the top tier is always
 /// dialled, and a tier of devices that are all unavailable lets the next
 /// through.
-pub(crate) fn may_dial(
-    tier: AvailabilityTier,
-    tiers: &BTreeMap<String, AvailabilityTier>,
+pub(crate) fn may_dial<R: Ord>(
+    rank: &R,
+    ranks: &BTreeMap<String, R>,
     unavailable: impl Fn(&str) -> bool,
 ) -> bool {
-    tiers
+    ranks
         .iter()
-        .filter(|&(_, &theirs)| theirs > tier)
+        .filter(|&(_, theirs)| theirs > rank)
         .all(|(device, _)| unavailable(device))
+}
+
+/// Whether the task dialling `device` is to go on: it is one of those `ranks`
+/// says to dial, or it is `wanted` still and `linked`. Ending the task of a
+/// linked device could end the connection, and a connection isn't ended for
+/// its device not being chosen now.
+pub(crate) fn keeps_dialling<R, W, L>(
+    device: &str,
+    ranks: &BTreeMap<String, R>,
+    wanted: &BTreeMap<String, W>,
+    linked: &BTreeMap<String, L>,
+) -> bool {
+    ranks.contains_key(device) || wanted.contains_key(device) && linked.contains_key(device)
 }
 
 #[cfg(test)]
@@ -116,7 +170,7 @@ mod tests {
         ) {
             let may: BTreeSet<String> = tiers
                 .iter()
-                .filter(|&(_, &t)| may_dial(t, &tiers, |d| unavailable.contains(d)))
+                .filter(|&(_, &t)| may_dial(&t, &tiers, |d| unavailable.contains(d)))
                 .map(|(d, _)| d.clone())
                 .collect();
             prop_assert_eq!(may, dialled_by_descending(&tiers, &unavailable));
@@ -125,7 +179,7 @@ mod tests {
         #[test]
         fn the_highest_tier_is_always_dialled((tiers, unavailable) in devices()) {
             if let Some(&top) = tiers.values().max() {
-                prop_assert!(may_dial(top, &tiers, |d| unavailable.contains(d)));
+                prop_assert!(may_dial(&top, &tiers, |d| unavailable.contains(d)));
             }
         }
 
@@ -133,7 +187,7 @@ mod tests {
         #[test]
         fn every_tier_is_dialled_once_all_are_unavailable((tiers, _) in devices()) {
             for &tier in tiers.values() {
-                prop_assert!(may_dial(tier, &tiers, |_| true));
+                prop_assert!(may_dial(&tier, &tiers, |_| true));
             }
         }
 
@@ -149,8 +203,8 @@ mod tests {
                 down(d) || tiers.get(d).is_some_and(|&t| t <= tier)
             };
             prop_assert_eq!(
-                may_dial(tier, &tiers, down),
-                may_dial(tier, &tiers, with_lower_up)
+                may_dial(&tier, &tiers, down),
+                may_dial(&tier, &tiers, with_lower_up)
             );
         }
 
@@ -174,10 +228,41 @@ mod tests {
             ("laptop".to_owned(), Mains),
             ("other laptop".to_owned(), Mains),
         ]);
-        assert!(may_dial(Always, &tiers, |_| false));
-        assert!(!may_dial(Mains, &tiers, |_| false));
+        assert!(may_dial(&Always, &tiers, |_| false));
+        assert!(!may_dial(&Mains, &tiers, |_| false));
         // Two laptops in one tier are both dialled, when the node is unavailable.
-        assert!(may_dial(Mains, &tiers, |d| d == "node"));
+        assert!(may_dial(&Mains, &tiers, |d| d == "node"));
+    }
+
+    proptest! {
+        /// Being nearby only ever adds a device, or moves it ahead, and it
+        /// moves ahead only when it is in a higher tier than this one.
+        #[test]
+        fn a_nearby_device_is_always_dialled(own in tier(), theirs in prop::option::of(tier())) {
+            let near = rank_dialled(own, theirs, Whereabouts::Nearby);
+            let far = rank_dialled(own, theirs, Whereabouts::Unknown);
+            prop_assert_eq!(far, tier_dialled(own, theirs).map(Rank::Tier));
+            let theirs = theirs.unwrap_or(Always);
+            let expected = if theirs > own {
+                Rank::Nearby
+            } else {
+                Rank::Tier(theirs)
+            };
+            prop_assert_eq!(near, Some(expected));
+            prop_assert!(near >= far);
+        }
+    }
+
+    #[test]
+    fn a_device_not_chosen_is_kept_only_while_wanted_and_linked() {
+        let all = BTreeMap::from([("laptop".to_owned(), 1)]);
+        let none = BTreeMap::<String, u8>::new();
+        let linked = BTreeMap::from([("laptop".to_owned(), 1)]);
+        let alone = BTreeMap::<String, u8>::new();
+        assert!(keeps_dialling("laptop", &all, &all, &alone), "chosen");
+        assert!(keeps_dialling("laptop", &none, &all, &linked), "linked");
+        assert!(!keeps_dialling("laptop", &none, &all, &alone));
+        assert!(!keeps_dialling("laptop", &none, &none, &linked), "removed");
     }
 
     #[test]

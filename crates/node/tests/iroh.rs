@@ -1987,6 +1987,160 @@ async fn only_the_highest_reachable_tier_is_dialled() {
     }
 }
 
+/// A device that hears one of a higher tier on the local network dials it
+/// alone, and the rest only once it has stopped being there. A connection made
+/// to one nearby that wouldn't otherwise be dialled stays when it is no longer
+/// heard.
+#[tokio::test]
+async fn a_higher_device_nearby_goes_before_the_hierarchy() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let (always, always_router, always_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+    let (mains, mains_router, mains_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Mains).await;
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    home.set_handshake_timeout(Duration::from_millis(500));
+    // Long enough that the nearby device is heard within it.
+    home.set_nearby_grace(Duration::from_millis(500));
+    home.expect_nearby();
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![always_addr, mains_addr])),
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        always.graph().roots().is_empty(),
+        "nothing is dialled while listening"
+    );
+    home.found_nearby(mains_router.endpoint().id());
+    converged(&[&home, &mains]).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(always.graph().roots().is_empty(), "the node is left alone");
+
+    home.lost_nearby(mains_router.endpoint().id());
+    converged(&[&home, &always]).await;
+
+    dialler.abort();
+    for router in [home_router, always_router, mains_router] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// A device nearby is dialled whatever its tier. A lower one doesn't stand in
+/// for the hierarchy, and the connection to one that is no longer heard is
+/// kept.
+#[tokio::test]
+async fn a_device_nearby_is_dialled_as_well_and_kept() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Mains);
+    let (always, always_router, always_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+    let (phone, phone_router, phone_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Phone).await;
+    home.set_redial(Duration::from_millis(50), Duration::from_millis(200));
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![always_addr, phone_addr])),
+    );
+    converged(&[&home, &always]).await;
+    assert!(phone.graph().roots().is_empty(), "below our own tier");
+
+    home.found_nearby(phone_router.endpoint().id());
+    converged(&[&home, &always, &phone]).await;
+
+    home.lost_nearby(phone_router.endpoint().id());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    edit(&home, "after it was lost");
+    converged(&[&home, &phone]).await;
+
+    dialler.abort();
+    for router in [home_router, always_router, phone_router] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// Two devices of a tier that hear each other still dial the hierarchy, so
+/// that the pair of them isn't cut off from it.
+#[tokio::test]
+async fn a_peer_nearby_in_our_own_tier_doesnt_stand_in_for_the_hierarchy() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    home.set_tier(AvailabilityTier::Phone);
+    let (always, always_router, always_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Always).await;
+    let (phone, phone_router, phone_addr) =
+        tiered(&home, &home_router, AvailabilityTier::Phone).await;
+    home.found_nearby(phone_router.endpoint().id());
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![always_addr, phone_addr])),
+    );
+    converged(&[&home, &always, &phone]).await;
+
+    dialler.abort();
+    for router in [home_router, always_router, phone_router] {
+        router.shutdown().await.unwrap();
+    }
+}
+
+/// A device that has been left for a long while is dialled as soon as it is
+/// heard on the local network.
+#[tokio::test]
+async fn hearing_a_device_cuts_its_wait_short() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    let key = SecretKey::generate();
+    let id = key.public();
+    home.allow(&id.to_string()).unwrap();
+    let away = Peer::new(
+        Graph::blank(),
+        Allowed::Only(HashSet::from([home_router.endpoint().id()])),
+        id.to_string(),
+    );
+    home.set_redial(Duration::from_mins(5), Duration::from_mins(5));
+    home.set_handshake_timeout(Duration::from_millis(200));
+    let addresses = Arc::new(Mutex::new(Vec::new()));
+    let dialler = dialler(&home, &home_router, Arc::clone(&addresses));
+    // Long enough for the first attempt to have failed.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let (endpoint, addr) = bind(&key).await;
+    addresses.lock().push(addr);
+    let router = Router::builder(endpoint).accept(ALPN, away.clone()).spawn();
+    home.found_nearby(id);
+    converged(&[&home, &away]).await;
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    router.shutdown().await.unwrap();
+}
+
+/// A device that isn't in the graph is ignored, however near it is.
+#[tokio::test]
+async fn a_stranger_nearby_is_not_dialled() {
+    let (home, home_router, _) = member(Graph::new()).await;
+    edit(&home, "from home");
+    let (stranger, stranger_router, stranger_addr) = member(Graph::blank()).await;
+    let dialler = dialler(
+        &home,
+        &home_router,
+        Arc::new(Mutex::new(vec![stranger_addr])),
+    );
+    home.found_nearby(stranger_router.endpoint().id());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(stranger.events().is_empty(), "never dialled");
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    stranger_router.shutdown().await.unwrap();
+}
+
 /// With nothing in the highest tier reachable, the next is dialled, every
 /// device in it, and the highest is still tried again: if it comes back it
 /// is connected to as well, and the tier below goes on as it was.

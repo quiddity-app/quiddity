@@ -26,6 +26,7 @@ pub mod keyring;
 mod link_new;
 pub mod logseq;
 pub mod mcp;
+mod nearby;
 mod offers;
 pub mod picks;
 pub mod places;
@@ -57,7 +58,6 @@ use iroh::endpoint::{
 };
 use iroh::protocol::{AcceptError, IncomingFilterOutcome, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
-use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
 pub use offers::Offer;
 use offers::{Answer, Offers};
@@ -357,6 +357,8 @@ struct Inner {
     /// Bumped when `tiering` changes, or a device comes or goes, so dialling
     /// tasks that are waiting their turn look again.
     tiering_changes: watch::Sender<u64>,
+    /// Bumped when a device is heard on the local network, or no longer is.
+    nearby_changes: watch::Sender<u64>,
     /// Bumped to start the waits between dialling attempts again from the
     /// shortest, without dialling any sooner than that: see [`Peer::restart_tiers`].
     delay_resets: watch::Sender<u64>,
@@ -410,9 +412,16 @@ struct Gate {
 struct Tiering {
     /// This device's own tier, if it has been told it: see [`Peer::set_tier`].
     own: Option<AvailabilityTier>,
-    /// The devices being dialled, with the tier each is dialled as. Those
-    /// below `own` aren't among them.
-    dialled: BTreeMap<String, AvailabilityTier>,
+    /// The devices being dialled, with the rank each is dialled as. Those
+    /// below `own` aren't among them, unless they are nearby.
+    dialled: BTreeMap<String, tiers::Rank>,
+    /// The devices heard on the local network: see [`Peer::found_nearby`].
+    nearby: BTreeSet<String>,
+    /// Counts the times listening for `nearby` has started afresh, so that
+    /// what an earlier listener says it has lost is not believed.
+    session: u64,
+    /// Whether anything is listening for devices on the local network.
+    listening: Option<Listening>,
     /// The devices dialled, since tiering was last started again, that
     /// couldn't be reached.
     unreachable: BTreeSet<String>,
@@ -424,6 +433,16 @@ struct Tiering {
     failed: BTreeSet<String>,
 }
 
+/// The wait a device gives those nearby to be heard, before it dials any
+/// other, unless no tier is above its own.
+#[derive(Debug, Clone, Copy)]
+struct Listening {
+    until: tokio::time::Instant,
+}
+
+/// How long that wait is. mDNS asks again every 700 ms.
+const NEARBY_GRACE: Duration = Duration::from_secs(2);
+
 /// How a peer dials: how long it waits between attempts, at first and at
 /// most, how long it waits for one to connect, and how long for one that owes
 /// it something and has gone quiet.
@@ -433,6 +452,7 @@ struct Dialling {
     max: Duration,
     handshake: Duration,
     stalled: Duration,
+    grace: Duration,
 }
 
 #[derive(Debug)]
@@ -517,9 +537,11 @@ impl Peer {
                     max: REDIAL_MAX,
                     handshake: HANDSHAKE,
                     stalled: STALLED,
+                    grace: NEARBY_GRACE,
                 }),
                 tiering: Mutex::new(Tiering::default()),
                 tiering_changes: watch::Sender::new(0),
+                nearby_changes: watch::Sender::new(0),
                 delay_resets: watch::Sender::new(0),
                 redial_resets: watch::Sender::new(0),
                 gate_changes: watch::Sender::new(0),
@@ -661,9 +683,154 @@ impl Peer {
     /// It starts the tiers again too (see [`Peer::set_tier`]): every device
     /// is tried afresh from the highest tier down.
     pub fn retry_now(&self) {
+        self.listen_again();
         self.tiering().unreachable.clear();
         bump(&self.inner.tiering_changes);
         bump(&self.inner.redial_resets);
+    }
+
+    /// Says that something is listening for devices on the local network, so
+    /// a device that one of them could be ahead of (any not
+    /// [`AvailabilityTier::Always`]) gives them a moment to be heard before it
+    /// dials any other, now and on [`Peer::retry_now`]. `serve` calls it when
+    /// mDNS starts.
+    pub fn expect_nearby(&self) {
+        let until = tokio::time::Instant::now() + self.dialling().grace;
+        self.tiering().listening = Some(Listening { until });
+        bump(&self.inner.tiering_changes);
+    }
+
+    /// How long [`Peer::expect_nearby`] has others wait.
+    pub fn set_nearby_grace(&self, grace: Duration) {
+        self.dialling().grace = grace;
+    }
+
+    /// Gives the local network another moment, if there is anything listening
+    /// to it and no wait is running: the network may be a new one.
+    fn listen_again(&self) {
+        let grace = self.dialling().grace;
+        let now = tokio::time::Instant::now();
+        if let Some(listening) = &mut self.tiering().listening
+            && listening.until <= now
+        {
+            listening.until = now + grace;
+        }
+    }
+
+    /// Says that `device` has been heard on the local network. If it is one
+    /// this peer would connect to anyway (listed or trusted), it is dialled
+    /// at once whatever its tier, and one in a higher tier than ours before
+    /// any other (see `tiers.rs`). Anyone else's is ignored.
+    pub fn found_nearby(&self, device: EndpointId) {
+        self.note_nearby(self.tiering(), device);
+    }
+
+    /// [`Peer::found_nearby`], as heard by the listening `session`: ignored if
+    /// another has started since.
+    fn find(&self, session: u64, device: EndpointId) {
+        let tiering = self.tiering();
+        if tiering.session == session {
+            self.note_nearby(tiering, device);
+        }
+    }
+
+    /// Adds `device` to those heard, under the lock the caller took, so that
+    /// no other listening can start between its check and this.
+    fn note_nearby(&self, mut tiering: MutexGuard<'_, Tiering>, device: EndpointId) {
+        let device = device.to_string();
+        if !tiering.nearby.insert(device.clone()) {
+            return;
+        }
+        // Worth another try, whatever the last one came to.
+        tiering.unreachable.remove(&device);
+        drop(tiering);
+        bump(&self.inner.tiering_changes);
+        bump(&self.inner.nearby_changes);
+    }
+
+    /// Says that `device` is no longer heard on the local network. A
+    /// connection to it stays up.
+    pub fn lost_nearby(&self, device: EndpointId) {
+        self.drop_nearby(self.tiering(), device);
+    }
+
+    /// Takes `device` from those heard, under the lock the caller took.
+    fn drop_nearby(&self, mut tiering: MutexGuard<'_, Tiering>, device: EndpointId) {
+        if !tiering.nearby.remove(&device.to_string()) {
+            return;
+        }
+        drop(tiering);
+        bump(&self.inner.tiering_changes);
+        bump(&self.inner.nearby_changes);
+    }
+
+    /// Forgets who is nearby, as a new endpoint starts to listen: the one
+    /// before may never have heard that a device left. Returns which
+    /// listening this is, for [`Peer::find`] and [`Peer::lose`].
+    fn forget_nearby(&self) -> u64 {
+        let session = {
+            let mut tiering = self.tiering();
+            tiering.nearby.clear();
+            tiering.session += 1;
+            tiering.session
+        };
+        bump(&self.inner.tiering_changes);
+        bump(&self.inner.nearby_changes);
+        session
+    }
+
+    /// [`Peer::lost_nearby`], as heard by the listening `session`: ignored if
+    /// another has started since.
+    fn lose(&self, session: u64, device: EndpointId) {
+        let tiering = self.tiering();
+        if tiering.session == session {
+            self.drop_nearby(tiering, device);
+        }
+    }
+
+    fn is_nearby(&self, device: &str) -> bool {
+        self.tiering().nearby.contains(device)
+    }
+
+    /// When the wait of [`Peer::expect_nearby`] ends, if this device is in it.
+    fn listening_until(&self) -> Option<tokio::time::Instant> {
+        let tiering = self.tiering();
+        // No one is above the highest, so it has nothing to wait to hear.
+        let outranked = tiering
+            .own
+            .is_some_and(|own| own < AvailabilityTier::Always);
+        tiering
+            .listening
+            .map(|l| l.until)
+            .filter(|&until| outranked && until > tokio::time::Instant::now())
+    }
+
+    /// Whether `device` is to wait for the local network: for something to be
+    /// heard there, or for a higher device that has been to be tried.
+    fn held_for_nearby(&self, device: &str) -> bool {
+        if self.is_nearby(device) {
+            return false;
+        }
+        if self.listening_until().is_some() {
+            return true;
+        }
+        // Copied, as in `may_dial`.
+        let linked = self.linked();
+        let refused = self.refused_devices();
+        let tiering = self.tiering();
+        tiering.dialled.iter().any(|(other, &rank)| {
+            rank == tiers::Rank::Nearby
+                && !refused.contains(other)
+                && (linked.contains(other) || !tiering.unreachable.contains(other))
+        })
+    }
+
+    fn refused_devices(&self) -> BTreeSet<String> {
+        self.inner.refused.lock().keys().cloned().collect()
+    }
+
+    fn linked(&self) -> BTreeSet<String> {
+        self.presence().links.keys().cloned().collect()
     }
 
     /// Which tier this device is in, for as long as it runs: a headless node
@@ -799,24 +966,43 @@ impl Peer {
         bump(&self.inner.delay_resets);
     }
 
-    /// Whether `device` may be dialled yet: every device of a higher tier has
-    /// been tried and couldn't be reached. A device this isn't dialling, or
-    /// one that is connected, isn't held back by its own tier.
+    /// Whether `device` may be dialled yet: it is nearby, or it isn't held
+    /// for the local network and every device of a higher tier has been tried
+    /// and couldn't be reached. A device this isn't dialling isn't dialled,
+    /// and one that is connected isn't held back by its own tier.
     fn may_dial(&self, device: &str) -> bool {
         // Copied, so that the two locks are never held together.
-        let linked: BTreeSet<String> = self.presence().links.keys().cloned().collect();
-        let tiering = self.tiering();
-        let Some(&tier) = tiering.dialled.get(device) else {
+        let linked = self.linked();
+        {
+            let tiering = self.tiering();
+            if !tiering.dialled.contains_key(device) {
+                return false;
+            }
+            if tiering.nearby.contains(device) {
+                return true;
+            }
+        }
+        if self.held_for_nearby(device) {
             return false;
-        };
-        tiers::may_dial(tier, &tiering.dialled, |other| {
-            tiering.unreachable.contains(other) && !linked.contains(other)
+        }
+        let refused = self.refused_devices();
+        let tiering = self.tiering();
+        tiering.dialled.get(device).is_some_and(|rank| {
+            tiers::may_dial(rank, &tiering.dialled, |other| {
+                // A nearby device that has refused is no stand-in for the
+                // rest, even if it connected long enough to do so.
+                refused.contains(other) && tiering.dialled.get(other) == Some(&tiers::Rank::Nearby)
+                    || tiering.unreachable.contains(other) && !linked.contains(other)
+            })
         })
     }
 
     /// Waits until `device` may be dialled, or until it has connected to us,
     /// or until it has come into view (see [`Peer::in_view`]): then there is
     /// no one to spare it for.
+    ///
+    /// A device held for the local network (see `held_for_nearby`) isn't
+    /// let through for coming into view.
     ///
     /// `sighted` is whether the device was already in view, and is kept up to
     /// date: only coming into view admits it, once, so a device that is seen
@@ -829,8 +1015,11 @@ impl Peer {
         sighted: &mut bool,
     ) {
         loop {
+            // Read before deciding, so that a wait that ends meanwhile is
+            // slept for no time, not for ever.
+            let listening = self.listening_until();
             let live = self.in_view(device);
-            let appeared = live && !*sighted;
+            let appeared = live && !*sighted && !self.held_for_nearby(device);
             *sighted = live;
             if appeared || self.presence().links.contains_key(device) || self.may_dial(device) {
                 return;
@@ -839,6 +1028,7 @@ impl Peer {
             tokio::select! {
                 _ = tiering_changes.changed() => {}
                 _ = presence_changes.changed() => {}
+                () = sleep_until(listening) => {}
             }
         }
     }
@@ -877,6 +1067,8 @@ impl Peer {
         let address = Arc::new(address);
         let mut changes = self.subscribe();
         let mut trust_changes = self.inner.trust_changes.subscribe();
+        let mut nearby_changes = self.inner.nearby_changes.subscribe();
+        let mut link_changes = self.inner.link_changes.subscribe();
         let mut dialling: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
         let mut tasks = JoinSet::new();
         // A new address means the network changed, and a device that was out of
@@ -899,38 +1091,50 @@ impl Peer {
                 .filter(|(device, _)| !self.graph().is_removed(device))
                 .collect();
             wanted.extend(self.graph().devices().into_iter().map(|d| (d.id, d.tier)));
-            // The tier each is dialled as, those below this device's own left
-            // out: they dial it.
+            // The rank each is dialled as, those below this device's own left
+            // out unless they are nearby: they dial it.
             let own = self.tiering().own.unwrap_or(AvailabilityTier::Always);
-            let tiers: BTreeMap<String, AvailabilityTier> = wanted
-                .into_iter()
+            let nearby = self.tiering().nearby.clone();
+            let ranks: BTreeMap<String, tiers::Rank> = wanted
+                .iter()
                 // A name that isn't an endpoint ID can't be dialled, so
                 // mustn't hold back the tiers below it either.
                 .filter(|(device, _)| {
-                    *device != self.inner.device && device.parse::<EndpointId>().is_ok()
+                    **device != self.inner.device && device.parse::<EndpointId>().is_ok()
                 })
-                .filter_map(|(device, theirs)| {
-                    tiers::tier_dialled(own, theirs).map(|tier| (device, tier))
+                .filter_map(|(device, &theirs)| {
+                    let whereabouts = if nearby.contains(device) {
+                        tiers::Whereabouts::Nearby
+                    } else {
+                        tiers::Whereabouts::Unknown
+                    };
+                    tiers::rank_dialled(own, theirs, whereabouts).map(|rank| (device.clone(), rank))
                 })
                 .collect();
             {
                 let mut tiering = self.tiering();
-                if tiering.dialled != tiers {
-                    tiering.dialled.clone_from(&tiers);
+                if tiering.dialled != ranks {
+                    tiering.dialled.clone_from(&ranks);
                     bump(&self.inner.tiering_changes);
                 }
             }
             // Stop dialling a device that is no longer wanted, such as one
-            // that has been removed from the list. A device that comes back is
-            // started afresh below.
-            dialling.retain(|device, task| {
-                let keep = tiers.contains_key(device);
-                if !keep {
-                    task.abort();
-                }
-                keep
-            });
-            for device in tiers.into_keys() {
+            // that has been removed from the list, and one that wouldn't be
+            // dialled now (it was nearby, say) once it isn't connected. A
+            // device that comes back is started afresh below.
+            {
+                // Held while the tasks are aborted, so that a link is either
+                // seen here or made after what it was to be kept by.
+                let presence = self.presence();
+                dialling.retain(|device, task| {
+                    let keep = tiers::keeps_dialling(device, &ranks, &wanted, &presence.links);
+                    if !keep {
+                        task.abort();
+                    }
+                    keep
+                });
+            }
+            for device in ranks.into_keys() {
                 let Ok(id) = device.parse::<EndpointId>() else {
                     continue;
                 };
@@ -956,6 +1160,9 @@ impl Peer {
                         return;
                     }
                 }
+                // The senders of these are in `self`, so they don't fail.
+                _ = nearby_changes.changed() => {}
+                _ = link_changes.changed() => {}
             }
         }
     }
@@ -998,6 +1205,8 @@ impl Peer {
         // Whether the device was in view when last looked at: see
         // `Peer::in_view`.
         let mut sighted = false;
+        let mut nearby_changes = self.inner.nearby_changes.subscribe();
+        let mut nearby = self.is_nearby(device);
         loop {
             // A device in a lower tier waits for the higher ones, which, if
             // they can't be reached, are what makes this one's turn.
@@ -1012,7 +1221,12 @@ impl Peer {
             }
             if !self.presence().links.contains_key(device) {
                 debug!(device, "dialling");
-                self.record(Level::Info, Some(device), "dialling".to_owned());
+                let how = if self.is_nearby(device) {
+                    "dialling, heard on the local network"
+                } else {
+                    "dialling"
+                };
+                self.record(Level::Info, Some(device), how.to_owned());
                 let before = epoch();
                 let result = self.connect(endpoint, address(id), None).await;
                 // The device was linked while this was awaited, so the worker
@@ -1079,6 +1293,20 @@ impl Peer {
                             // Some other device's, perhaps: keep waiting.
                             if epoch() != seen {
                                 wait_again = true;
+                                break;
+                            }
+                        }
+                        _ = nearby_changes.changed() => {
+                            // Dial at once when it is first heard on the
+                            // local network, however long the wait had grown.
+                            let heard = self.is_nearby(device);
+                            let came = heard && !nearby;
+                            nearby = heard;
+                            if came
+                                && !self.presence().links.contains_key(device)
+                                && self.refusal(device).is_none()
+                            {
+                                delay = min;
                                 break;
                             }
                         }
@@ -2690,6 +2918,14 @@ fn told_why(e: Error) -> Error {
         .map_or(e, |(_, why)| why)
 }
 
+/// Sleeps until `at`, or for ever with nothing to wait for.
+async fn sleep_until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Why an endpoint could not be started.
 pub type NetError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -2698,6 +2934,15 @@ pub type NetError = Box<dyn std::error::Error + Send + Sync>;
 /// Otherwise it looks devices up through n0's servers and by mDNS on the local
 /// network.
 pub async fn bind(key: SecretKey, local: Option<SocketAddr>) -> Result<Endpoint, NetError> {
+    bind_for(key, local, None).await
+}
+
+/// [`bind`], telling `peer` which devices mDNS hears.
+async fn bind_for(
+    key: SecretKey,
+    local: Option<SocketAddr>,
+    peer: Option<&Peer>,
+) -> Result<Endpoint, NetError> {
     debug!(?local, "binding an endpoint");
     let builder = match local {
         Some(addr) => Endpoint::builder(presets::Minimal)
@@ -2711,28 +2956,9 @@ pub async fn bind(key: SecretKey, local: Option<SocketAddr>) -> Result<Endpoint,
         .bind()
         .await?;
     if local.is_none() {
-        add_mdns(&endpoint);
+        nearby::add_mdns(&endpoint, peer).await;
     }
     Ok(endpoint)
-}
-
-/// Adds mDNS lookup beside the n0 ones, so that devices on the same network
-/// are found with no relay or internet, and all are tried at once. It is added
-/// after binding, not as part of it: a host that allows no multicast fails to
-/// start it, and that must cost the local lookup only, not the endpoint.
-fn add_mdns(endpoint: &Endpoint) {
-    let added = MdnsAddressLookup::builder()
-        .build(endpoint.id())
-        .map_err(|e| e.to_string())
-        .and_then(|mdns| {
-            endpoint
-                .address_lookup()
-                .map(|lookup| lookup.add(mdns))
-                .map_err(|e| e.to_string())
-        });
-    if let Err(error) = added {
-        warn!(%error, "no local network lookup: devices are found through n0 only");
-    }
 }
 
 /// A peer on the network: an endpoint that serves it and, unless it is
@@ -2791,7 +3017,7 @@ pub async fn serve_at(
     local: Option<SocketAddr>,
     known: HashMap<EndpointId, SocketAddr>,
 ) -> Result<Server, NetError> {
-    let mut router = Router::builder(bind(key, local).await?)
+    let mut router = Router::builder(bind_for(key, local, Some(peer)).await?)
         .incoming_filter(Arc::new(ignore_unreadable))
         .accept(ALPN, peer.clone());
     let blobs = peer.blobs();
@@ -3155,7 +3381,9 @@ fn peer_went_away(e: &Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Waker};
 
     use super::*;
 
@@ -3585,9 +3813,18 @@ mod tests {
     fn a_device_waits_for_the_tiers_above_it() {
         let peer = Peer::new(Graph::new(), Allowed::Any, "me");
         peer.tiering().dialled = BTreeMap::from([
-            ("node".to_owned(), AvailabilityTier::Always),
-            ("laptop".to_owned(), AvailabilityTier::Mains),
-            ("tablet".to_owned(), AvailabilityTier::Mains),
+            (
+                "node".to_owned(),
+                tiers::Rank::Tier(AvailabilityTier::Always),
+            ),
+            (
+                "laptop".to_owned(),
+                tiers::Rank::Tier(AvailabilityTier::Mains),
+            ),
+            (
+                "tablet".to_owned(),
+                tiers::Rank::Tier(AvailabilityTier::Mains),
+            ),
         ]);
         assert!(peer.may_dial("node"));
         assert!(!peer.may_dial("laptop"), "the node hasn't been tried");
@@ -3601,6 +3838,159 @@ mod tests {
         peer.unreachable("node");
         assert!(!peer.may_dial("laptop"));
         assert!(!peer.may_dial("stranger"), "one that isn't being dialled");
+    }
+
+    /// A peer in `own`, dialling a device nearby that is ahead of the tiers,
+    /// and one of each of two tiers.
+    fn hearing(own: AvailabilityTier) -> Peer {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        let mut tiering = peer.tiering();
+        tiering.own = Some(own);
+        tiering.nearby = BTreeSet::from(["near".to_owned()]);
+        tiering.dialled = BTreeMap::from([
+            ("near".to_owned(), tiers::Rank::Nearby),
+            (
+                "node".to_owned(),
+                tiers::Rank::Tier(AvailabilityTier::Always),
+            ),
+            (
+                "laptop".to_owned(),
+                tiers::Rank::Tier(AvailabilityTier::Mains),
+            ),
+        ]);
+        drop(tiering);
+        peer
+    }
+
+    #[test]
+    fn a_device_ahead_nearby_holds_back_the_rest_until_it_cant_be_reached() {
+        let peer = hearing(AvailabilityTier::Phone);
+        assert!(peer.may_dial("near"));
+        assert!(!peer.may_dial("node"));
+        peer.unreachable("near");
+        assert!(peer.may_dial("node"));
+        assert!(!peer.may_dial("laptop"), "the tiers still hold");
+
+        // It dialled out and failed, but came in at the same time.
+        peer.connected("near");
+        peer.unreachable("near");
+        assert!(!peer.may_dial("node"));
+    }
+
+    #[test]
+    fn a_device_nearby_that_refuses_holds_nothing_back() {
+        let peer = hearing(AvailabilityTier::Phone);
+        peer.inner
+            .refused
+            .lock()
+            .insert("near".to_owned(), Refusal::Behind);
+        assert!(peer.may_dial("node"));
+        // A refusal by a device of a tier changes nothing about the tiers.
+        peer.inner
+            .refused
+            .lock()
+            .insert("node".to_owned(), Refusal::Behind);
+        assert!(!peer.may_dial("laptop"));
+    }
+
+    #[test]
+    fn coming_into_view_doesnt_pass_a_device_nearby() {
+        let peer = hearing(AvailabilityTier::Phone);
+        // The laptop is linked to us and says so, without a link being counted.
+        let mut laptop = Presence::new("laptop".to_owned(), 1);
+        laptop.connect("me");
+        peer.presence().presence.connect("laptop");
+        for record in laptop.outgoing("me") {
+            peer.presence().presence.receive("laptop", record);
+        }
+        assert!(peer.in_view("laptop"));
+        let passes = || {
+            let mut tiering = peer.inner.tiering_changes.subscribe();
+            let mut presence = peer.subscribe_presence();
+            let mut sighted = false;
+            let mut wait = Context::from_waker(Waker::noop());
+            std::pin::pin!(peer.wait_for_turn("laptop", &mut tiering, &mut presence, &mut sighted))
+                .poll(&mut wait)
+                .is_ready()
+        };
+        assert!(!passes());
+        peer.unreachable("near");
+        assert!(passes(), "with no device nearby to wait for, it does");
+    }
+
+    #[test]
+    fn a_device_waits_for_one_nearby_that_is_linked_or_untried() {
+        let peer = hearing(AvailabilityTier::Phone);
+        assert!(peer.held_for_nearby("node"), "untried");
+        peer.unreachable("near");
+        assert!(!peer.held_for_nearby("node"));
+        peer.connected("near");
+        peer.unreachable("near");
+        assert!(peer.held_for_nearby("node"), "linked");
+        assert!(!peer.held_for_nearby("near"), "never for itself");
+    }
+
+    #[test]
+    fn only_a_device_that_one_nearby_could_be_ahead_of_listens_first() {
+        assert!(hearing(AvailabilityTier::Phone).listening_until().is_none());
+        for (own, listens) in [
+            (AvailabilityTier::Phone, true),
+            (AvailabilityTier::Mains, true),
+            (AvailabilityTier::Always, false),
+        ] {
+            let peer = hearing(own);
+            peer.set_nearby_grace(Duration::from_mins(1));
+            peer.expect_nearby();
+            assert_eq!(peer.listening_until().is_some(), listens, "{own:?}");
+            assert!(peer.may_dial("near"), "never held");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_network_is_listened_to_again() {
+        let peer = hearing(AvailabilityTier::Phone);
+        peer.unreachable("near");
+        peer.retry_now();
+        assert!(peer.listening_until().is_none(), "nothing is listening");
+
+        peer.unreachable("near");
+        peer.expect_nearby();
+        let first = peer.listening_until().unwrap();
+        assert_eq!(first, tokio::time::Instant::now() + NEARBY_GRACE);
+        tokio::time::sleep(NEARBY_GRACE / 2).await;
+        peer.retry_now();
+        assert_eq!(peer.listening_until(), Some(first), "not put off");
+
+        // To the very instant it ends.
+        tokio::time::advance(first - tokio::time::Instant::now()).await;
+        assert!(peer.listening_until().is_none());
+        peer.retry_now();
+        assert_eq!(
+            peer.listening_until(),
+            Some(tokio::time::Instant::now() + NEARBY_GRACE)
+        );
+    }
+
+    #[test]
+    fn hearing_a_device_wakes_the_dialler_once() {
+        let peer = Peer::new(Graph::new(), Allowed::Any, "me");
+        let id = SecretKey::generate().public();
+        let mut changes = peer.inner.nearby_changes.subscribe();
+        let mut changed = || {
+            let changed = changes.has_changed().unwrap();
+            changes.mark_unchanged();
+            changed
+        };
+        peer.unreachable(&id.to_string());
+        peer.found_nearby(id);
+        assert!(changed() && peer.is_nearby(&id.to_string()));
+        assert!(peer.tiering().unreachable.is_empty(), "worth another try");
+        peer.found_nearby(id);
+        assert!(!changed(), "already known");
+        peer.lost_nearby(id);
+        assert!(changed() && !peer.is_nearby(&id.to_string()));
+        peer.lost_nearby(id);
+        assert!(!changed());
     }
 
     /// A device's tier is recorded once it is listed, which saving does, and

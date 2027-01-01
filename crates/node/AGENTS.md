@@ -224,6 +224,12 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   that can't be reached isn't dialled on every presence change, and one that is
   still live through others when our link to it ends hasn't come into view, so
   a device that connects and closes isn't dialled in a loop.
+- **Devices heard on the local network rank ahead if they are in a higher tier**
+  (`Rank`, `rank_dialled`; `docs/Availability tiers.md`). `nearby.rs` only
+  hears (and holds a loss back 30 s); `Peer::found_nearby` and `lost_nearby` are
+  how it says so, which tests call directly, mDNS being untestable here.
+  **A dialling task is only aborted when its device is no longer wanted, or is
+  not chosen and not linked**: aborting it can drop the connection.
 - **`serve` and `save_on_change` are the library's, shared by the CLI and
   the app shell.** `serve` binds the endpoint, runs the router and (unless
   `local`) the dialler; dropping the `Server` stops the dialler, and
