@@ -917,13 +917,13 @@ mod tests {
         let id = format!("Mcp-Session-Id: {id}\r\n");
         let initialised = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
         post(port, "sesame", &id, initialised).await;
-        let append = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"append_to_journal","arguments":{"text":"my key is sesame"}}}"#;
+        let append = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"op":"journal","text":"my key is sesame"}}}"#;
         post(port, "sesame", &id, append).await;
         task.stop().await;
 
         let logged = mcp_activity::read(session.store().dir());
         assert_eq!(logged.len(), 1, "{logged:?}");
-        assert_eq!(logged[0]["tool"], "append_to_journal");
+        assert_eq!(logged[0]["tool"], "add journal");
         assert_eq!(logged[0]["arguments"]["text"], "my key is [API key]");
         assert!(logged[0]["contents"]["total"].as_u64().unwrap() > 0);
         assert!(!serde_json::to_string(&logged).unwrap().contains("sesame"));

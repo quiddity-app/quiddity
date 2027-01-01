@@ -54,15 +54,23 @@ async fn connect_as(graph: Graph, access: Access) -> (Peer, Client) {
 
 /// Calls a tool: whether it failed, and what it said.
 async fn call(client: &Client, tool: &'static str, args: serde_json::Value) -> (bool, String) {
-    let args = match args {
-        serde_json::Value::Object(args) => args,
+    match args {
+        serde_json::Value::Object(args) => call_named(client, tool, args).await,
         other => panic!("arguments are an object, not {other}"),
-    };
+    }
+}
+
+/// As `call`, for a name read from the listing.
+async fn call_named(
+    client: &Client,
+    tool: &str,
+    args: serde_json::Map<String, serde_json::Value>,
+) -> (bool, String) {
     // A tool that panics never answers, so a mutant that makes one panic would
     // wait out cargo-mutants' timeout; failing here is quicker, and counts as caught.
     let result = tokio::time::timeout(
         Duration::from_secs(10),
-        client.call_tool(CallToolRequestParams::new(tool).with_arguments(args)),
+        client.call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(args)),
     )
     .await
     .unwrap_or_else(|_| panic!("{tool} did not answer"))
@@ -89,6 +97,21 @@ async fn refused(client: &Client, tool: &'static str, args: serde_json::Value) -
     text
 }
 
+/// What the server offers, each as a tool and one of its operations.
+async fn offered(client: &Client) -> Vec<String> {
+    let mut offered = Vec::new();
+    for tool in client.list_all_tools().await.unwrap() {
+        for op in tool.input_schema["properties"]["op"]["enum"]
+            .as_array()
+            .unwrap()
+        {
+            offered.push(format!("{} {}", tool.name, op.as_str().unwrap()));
+        }
+    }
+    offered.sort();
+    offered
+}
+
 /// The text of the blocks under the page called `name`.
 fn blocks(peer: &Peer, name: &str) -> Vec<String> {
     let graph = peer.graph();
@@ -101,33 +124,52 @@ fn blocks(peer: &Peer, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// What a client asks its user's leave by.
 #[tokio::test]
-async fn only_the_tools_that_read_are_marked_read_only() {
-    let (_, client) = connect(graph()).await;
-    let tools = client.list_all_tools().await.unwrap();
-    let mut read_only: Vec<_> = tools
-        .iter()
-        .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
-        .map(|t| t.name.to_string())
+async fn only_the_tool_that_reads_is_marked_read_only() {
+    let (_, client) = connect_as(graph(), Access::Editable).await;
+    let mut hints: Vec<_> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| {
+            let hints = t.annotations.unwrap();
+            (
+                t.name.to_string(),
+                hints.read_only_hint,
+                hints.destructive_hint,
+            )
+        })
         .collect();
-    read_only.sort();
+    hints.sort();
+    let hint = |name: &str, read_only, destructive| (name.to_owned(), Some(read_only), destructive);
     assert_eq!(
-        read_only,
-        ["get_journal", "get_page", "list_pages", "query", "search"]
-    );
-    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    all.sort();
-    assert_eq!(
-        all,
+        hints,
         [
-            "append_to_journal",
-            "append_to_page",
-            "create_page",
-            "get_journal",
-            "get_page",
-            "list_pages",
-            "query",
-            "search"
+            hint("add", false, Some(false)),
+            hint("change", false, Some(true)),
+            hint("delete", false, Some(true)),
+            hint("read", true, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn adding_offers_nothing_that_changes_or_deletes() {
+    let (_, client) = connect(graph()).await;
+    assert_eq!(
+        offered(&client).await,
+        [
+            "add append",
+            "add journal",
+            "add page",
+            "read help",
+            "read journal",
+            "read list",
+            "read page",
+            "read query",
+            "read search"
         ]
     );
 }
@@ -135,7 +177,12 @@ async fn only_the_tools_that_read_are_marked_read_only() {
 #[tokio::test]
 async fn search_puts_pages_named_for_it_first_and_shows_what_matched() {
     let (_, client) = connect(graph()).await;
-    let found = ok(&client, "search", object!({ "query": "SUMMIT" }).into()).await;
+    let found = ok(
+        &client,
+        "read",
+        object!({ "op": "search",  "query": "SUMMIT" }).into(),
+    )
+    .await;
     assert!(found.starts_with("2 pages match"), "{found}");
     let (summit, jane) = (
         found.find("## Summit").unwrap(),
@@ -145,7 +192,12 @@ async fn search_puts_pages_named_for_it_first_and_shows_what_matched() {
     assert!(summit < jane, "{found}");
     assert!(found.contains("- Met at [[Summit]] last year"), "{found}");
     assert!(!found.contains("Alice"), "{found}");
-    refused(&client, "search", object!({ "query": "  " }).into()).await;
+    refused(
+        &client,
+        "read",
+        object!({ "op": "search",  "query": "  " }).into(),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -157,14 +209,24 @@ async fn search_cuts_long_blocks_and_counts_the_ones_it_leaves_out() {
         graph.create_block(Some(page), None, &text).unwrap();
     }
     let (_, client) = connect(graph).await;
-    let found = ok(&client, "search", object!({ "query": "needle" }).into()).await;
+    let found = ok(
+        &client,
+        "read",
+        object!({ "op": "search",  "query": "needle" }).into(),
+    )
+    .await;
     assert_eq!(found.matches("- needle").count(), 3, "{found}");
     assert!(found.contains("(and 2 more blocks)"), "{found}");
     assert!(found.contains("…"), "{found}");
     assert!(!found.contains(&"x".repeat(250)), "{found}");
 
     // Nothing is left out when every match is shown, so nothing is said of it.
-    let few = ok(&client, "search", object!({ "query": "conference" }).into()).await;
+    let few = ok(
+        &client,
+        "read",
+        object!({ "op": "search",  "query": "conference" }).into(),
+    )
+    .await;
     assert!(few.contains("- A conference in Edinburgh"), "{few}");
     assert!(!few.contains("more blocks"), "{few}");
 }
@@ -172,13 +234,28 @@ async fn search_cuts_long_blocks_and_counts_the_ones_it_leaves_out() {
 #[tokio::test]
 async fn a_page_is_its_outline_and_the_pages_that_link_to_it() {
     let (_, client) = connect(graph()).await;
-    let page = ok(&client, "get_page", object!({ "name": "summit" }).into()).await;
+    let page = ok(
+        &client,
+        "read",
+        object!({ "op": "page",  "page": "summit" }).into(),
+    )
+    .await;
     assert!(page.contains("A conference in Edinburgh"), "{page}");
     assert!(page.contains("Linked from:\n- [[Jane]]"), "{page}");
-    let jane = ok(&client, "get_page", object!({ "name": "Jane" }).into()).await;
+    let jane = ok(
+        &client,
+        "read",
+        object!({ "op": "page",  "page": "Jane" }).into(),
+    )
+    .await;
     assert!(jane.contains("type:: person"), "{jane}");
     assert!(!jane.contains("Linked from"), "{jane}");
-    let said = refused(&client, "get_page", object!({ "name": "Nobody" }).into()).await;
+    let said = refused(
+        &client,
+        "read",
+        object!({ "op": "page",  "page": "Nobody" }).into(),
+    )
+    .await;
     assert!(said.contains("no page called"), "{said}");
 }
 
@@ -187,7 +264,12 @@ async fn a_name_two_pages_share_is_not_guessed_at() {
     let graph = graph();
     graph.create_block(None, None, "Alice").unwrap();
     let (_, client) = connect(graph).await;
-    let said = refused(&client, "get_page", object!({ "name": "alice" }).into()).await;
+    let said = refused(
+        &client,
+        "read",
+        object!({ "op": "page",  "page": "alice" }).into(),
+    )
+    .await;
     assert!(said.contains("more than one"), "{said}");
 }
 
@@ -196,27 +278,32 @@ async fn queries_and_listings_name_pages() {
     let (_, client) = connect(graph()).await;
     let people = ok(
         &client,
-        "query",
-        object!({ "query": "#type(person)" }).into(),
+        "read",
+        object!({ "op": "query",  "query": "#type(person)" }).into(),
     )
     .await;
     assert_eq!(people, "2 pages found\n- Jane\n- Alice\n");
     let one = ok(
         &client,
-        "query",
-        object!({ "query": "#type(person)", "limit": 1 }).into(),
+        "read",
+        object!({ "op": "query",  "query": "#type(person)", "limit": 1 }).into(),
     )
     .await;
     assert_eq!(one, "2 pages found\n- Jane\n");
-    let said = refused(&client, "query", object!({ "query": "#type(" }).into()).await;
+    let said = refused(
+        &client,
+        "read",
+        object!({ "op": "query",  "query": "#type(" }).into(),
+    )
+    .await;
     assert!(said.contains("can't read the query"), "{said}");
 
-    let all = ok(&client, "list_pages", object!({}).into()).await;
+    let all = ok(&client, "read", object!({ "op": "list", }).into()).await;
     assert_eq!(all, "4 pages\n- 2026-10-25\n- Alice\n- Jane\n- Summit\n");
     let later = ok(
         &client,
-        "list_pages",
-        object!({ "offset": 1, "limit": 2 }).into(),
+        "read",
+        object!({ "op": "list",  "offset": 1, "limit": 2 }).into(),
     )
     .await;
     assert_eq!(later, "4 pages\n- Alice\n- Jane\n");
@@ -233,22 +320,36 @@ async fn a_listing_is_a_page_of_twenty_unless_asked_for_another_size() {
     let (_, client) = connect(graph).await;
     let lines = |text: String| text.lines().count() - 1;
     assert_eq!(
-        lines(ok(&client, "list_pages", object!({}).into()).await),
+        lines(ok(&client, "read", object!({ "op": "list", }).into()).await),
         20
     );
     // At least one, and as many as are asked for.
     assert_eq!(
-        lines(ok(&client, "list_pages", object!({ "limit": 0 }).into()).await),
+        lines(
+            ok(
+                &client,
+                "read",
+                object!({ "op": "list",  "limit": 0 }).into()
+            )
+            .await
+        ),
         1
     );
     assert_eq!(
-        lines(ok(&client, "list_pages", object!({ "limit": 99 }).into()).await),
+        lines(
+            ok(
+                &client,
+                "read",
+                object!({ "op": "list",  "limit": 99 }).into()
+            )
+            .await
+        ),
         30
     );
     let search = ok(
         &client,
-        "search",
-        object!({ "query": "page", "limit": 0 }).into(),
+        "read",
+        object!({ "op": "search",  "query": "page", "limit": 0 }).into(),
     )
     .await;
     assert_eq!(search.matches("\n## ").count(), 1, "{search}");
@@ -259,26 +360,26 @@ async fn a_journal_is_read_by_day() {
     let (_, client) = connect(graph()).await;
     let day = ok(
         &client,
-        "get_journal",
-        object!({ "date": "2026-10-25" }).into(),
+        "read",
+        object!({ "op": "journal",  "date": "2026-10-25" }).into(),
     )
     .await;
     assert!(day.contains("##journal(2026-10-25)"), "{day}");
     let none = ok(
         &client,
-        "get_journal",
-        object!({ "date": "2026-10-26" }).into(),
+        "read",
+        object!({ "op": "journal",  "date": "2026-10-26" }).into(),
     )
     .await;
     assert_eq!(none, "There is no journal for 2026-10-26 yet.");
     refused(
         &client,
-        "get_journal",
-        object!({ "date": "yesterday" }).into(),
+        "read",
+        object!({ "op": "journal",  "date": "yesterday" }).into(),
     )
     .await;
     // Today has no journal in this graph, whatever today is.
-    let today = ok(&client, "get_journal", object!({}).into()).await;
+    let today = ok(&client, "read", object!({ "op": "journal", }).into()).await;
     assert!(today.starts_with("There is no journal for 20"), "{today}");
 }
 
@@ -289,15 +390,15 @@ async fn adding_to_a_journal_makes_it_and_tells_the_peer() {
     changes.mark_unchanged();
     ok(
         &client,
-        "append_to_journal",
-        object!({ "text": " Walked the dog ", "date": "2026-10-26" }).into(),
+        "add",
+        object!({ "op": "journal",  "text": " Walked the dog ", "date": "2026-10-26" }).into(),
     )
     .await;
     assert!(changes.has_changed().unwrap(), "the saver was not told");
     ok(
         &client,
-        "append_to_journal",
-        object!({ "text": "Then lunch", "date": "2026-10-26" }).into(),
+        "add",
+        object!({ "op": "journal",  "text": "Then lunch", "date": "2026-10-26" }).into(),
     )
     .await;
     assert_eq!(
@@ -314,14 +415,14 @@ async fn adding_to_a_journal_makes_it_and_tells_the_peer() {
     );
     refused(
         &client,
-        "append_to_journal",
-        object!({ "text": "  " }).into(),
+        "add",
+        object!({ "op": "journal",  "text": "  " }).into(),
     )
     .await;
     refused(
         &client,
-        "append_to_journal",
-        object!({ "text": "x", "date": "soon" }).into(),
+        "add",
+        object!({ "op": "journal",  "text": "x", "date": "soon" }).into(),
     )
     .await;
 }
@@ -331,8 +432,8 @@ async fn adding_to_a_page_goes_at_the_end_and_never_makes_one() {
     let (peer, client) = connect(graph()).await;
     ok(
         &client,
-        "append_to_page",
-        object!({ "page": "summit", "text": "Second day was better" }).into(),
+        "add",
+        object!({ "op": "append",  "page": "summit", "text": "Second day was better" }).into(),
     )
     .await;
     assert_eq!(
@@ -341,8 +442,8 @@ async fn adding_to_a_page_goes_at_the_end_and_never_makes_one() {
     );
     let said = refused(
         &client,
-        "append_to_page",
-        object!({ "page": "Nowhere", "text": "x" }).into(),
+        "add",
+        object!({ "op": "append",  "page": "Nowhere", "text": "x" }).into(),
     )
     .await;
     assert!(said.contains("no page called"), "{said}");
@@ -359,8 +460,9 @@ async fn a_new_page_has_its_outline_and_an_old_one_is_left_alone() {
     let (peer, client) = connect(graph()).await;
     ok(
         &client,
-        "create_page",
-        object!({ "name": " Trip ", "outline": "- Pack\n\t- Socks\n- Book train" }).into(),
+        "add",
+        object!({ "op": "page",  "page": " Trip ", "outline": "- Pack\n\t- Socks\n- Book train" })
+            .into(),
     )
     .await;
     assert_eq!(blocks(&peer, "Trip"), ["Pack", "Book train"]);
@@ -372,16 +474,26 @@ async fn a_new_page_has_its_outline_and_an_old_one_is_left_alone() {
     // An outline's own title doesn't rename the page.
     ok(
         &client,
-        "create_page",
-        object!({ "name": "Plain", "outline": "title:: Other\n\n- One" }).into(),
+        "add",
+        object!({ "op": "page",  "page": "Plain", "outline": "title:: Other\n\n- One" }).into(),
     )
     .await;
     assert_eq!(blocks(&peer, "Plain"), ["One"]);
-    ok(&client, "create_page", object!({ "name": "Empty" }).into()).await;
+    ok(
+        &client,
+        "add",
+        object!({ "op": "page",  "page": "Empty" }).into(),
+    )
+    .await;
     assert!(blocks(&peer, "Empty").is_empty());
 
     for name in ["jane", "  ", "Two\nlines"] {
-        refused(&client, "create_page", object!({ "name": name }).into()).await;
+        refused(
+            &client,
+            "add",
+            object!({ "op": "page",  "page": name }).into(),
+        )
+        .await;
     }
     assert_eq!(blocks(&peer, "Jane").len(), 2);
 }
@@ -391,21 +503,26 @@ async fn a_replica_that_has_not_joined_a_graph_is_not_written_to() {
     let (peer, client) = connect(Graph::blank()).await;
     let said = refused(
         &client,
-        "append_to_journal",
-        object!({ "text": "x", "date": "2026-10-26" }).into(),
+        "add",
+        object!({ "op": "journal",  "text": "x", "date": "2026-10-26" }).into(),
     )
     .await;
     assert!(said.contains("has not synced"), "{said}");
-    refused(&client, "create_page", object!({ "name": "A" }).into()).await;
     refused(
         &client,
-        "append_to_page",
-        object!({ "page": "A", "text": "x" }).into(),
+        "add",
+        object!({ "op": "page",  "page": "A" }).into(),
+    )
+    .await;
+    refused(
+        &client,
+        "add",
+        object!({ "op": "append",  "page": "A", "text": "x" }).into(),
     )
     .await;
     assert!(peer.graph().roots().is_empty());
     // Reading it is fine.
-    ok(&client, "list_pages", object!({}).into()).await;
+    ok(&client, "read", object!({ "op": "list", }).into()).await;
 }
 
 /// The ID of the block on `page` whose text is `text`.
@@ -423,50 +540,54 @@ fn id_of(peer: &Peer, page: &str, text: &str) -> String {
 #[tokio::test]
 async fn editing_is_offered_only_when_asked_for() {
     let (_, client) = connect_as(graph(), Access::Editable).await;
-    let tools = client.list_all_tools().await.unwrap();
-    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    all.sort();
     assert_eq!(
-        all,
+        offered(&client).await,
         [
-            "add_property",
-            "append_to_block",
-            "append_to_journal",
-            "append_to_page",
-            "create_page",
-            "delete_block",
-            "delete_page",
-            "edit_block",
-            "edit_property",
-            "get_journal",
-            "get_page",
-            "list_blocks",
-            "list_pages",
-            "query",
-            "remove_property",
-            "rename_page",
-            "search"
+            "add append",
+            "add child",
+            "add journal",
+            "add page",
+            "add property",
+            "change block",
+            "change property",
+            "change remove_property",
+            "change rename",
+            "delete block",
+            "delete page",
+            "read blocks",
+            "read help",
+            "read journal",
+            "read list",
+            "read page",
+            "read query",
+            "read search"
         ]
     );
-    // Only listing the blocks reads.
-    let read_only = tools
-        .iter()
-        .filter(|t| t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true))
-        .any(|t| t.name == "list_blocks");
-    assert!(read_only);
-    // Asking for one that is not offered fails, rather than quietly working.
-    let (_, client) = connect(graph()).await;
-    let args = object!({ "name": "Alice" });
+    // Asking for one that is not offered fails, rather than quietly working,
+    // and says what is.
+    let (peer, client) = connect(graph()).await;
+    let args = object!({ "op": "page", "page": "Alice" });
     let result = client
-        .call_tool(CallToolRequestParams::new("delete_page").with_arguments(args))
+        .call_tool(CallToolRequestParams::new("delete").with_arguments(args))
         .await;
-    assert!(result.is_err() || result.unwrap().is_error == Some(true));
+    let said = result.unwrap_err().to_string();
+    assert!(said.contains("tool not found"), "{said}");
+    let args = object!({ "op": "child", "id": "x", "text": "y" });
+    let said = refused(&client, "add", args.into()).await;
+    assert!(said.contains("append(page, text)"), "{said}");
+    assert!(!said.contains("child"), "{said}");
+    assert_eq!(blocks(&peer, "Alice"), ["type:: person"]);
 }
 
 #[tokio::test]
 async fn blocks_are_listed_with_ids_and_edited_in_place() {
     let (peer, client) = connect_as(graph(), Access::Editable).await;
-    let listing = ok(&client, "list_blocks", object!({ "page": "Jane" }).into()).await;
+    let listing = ok(
+        &client,
+        "read",
+        object!({ "op": "blocks",  "page": "Jane" }).into(),
+    )
+    .await;
     let id = id_of(&peer, "Jane", "type:: person");
     assert!(
         listing.contains(&format!("- [{id}] type:: person")),
@@ -476,11 +597,16 @@ async fn blocks_are_listed_with_ids_and_edited_in_place() {
 
     ok(
         &client,
-        "append_to_block",
-        object!({ "id": met, "text": "In the bar" }).into(),
+        "add",
+        object!({ "op": "child",  "id": met, "text": "In the bar" }).into(),
     )
     .await;
-    let listing = ok(&client, "list_blocks", object!({ "page": "Jane" }).into()).await;
+    let listing = ok(
+        &client,
+        "read",
+        object!({ "op": "blocks",  "page": "Jane" }).into(),
+    )
+    .await;
     let child = listing.lines().find(|l| l.contains("In the bar")).unwrap();
     assert!(
         child.starts_with("  - ["),
@@ -489,8 +615,8 @@ async fn blocks_are_listed_with_ids_and_edited_in_place() {
 
     ok(
         &client,
-        "edit_block",
-        object!({ "id": met, "text": "Met at [[Summit]] in 2025" }).into(),
+        "change",
+        object!({ "op": "block",  "id": met, "text": "Met at [[Summit]] in 2025" }).into(),
     )
     .await;
     assert_eq!(
@@ -501,7 +627,12 @@ async fn blocks_are_listed_with_ids_and_edited_in_place() {
     let kept = graph.children(graph.children(Index::build(graph).unwrap().named("Jane")[0])[1]);
     assert_eq!(kept.len(), 1, "editing a block keeps its children");
 
-    ok(&client, "delete_block", object!({ "id": met }).into()).await;
+    ok(
+        &client,
+        "delete",
+        object!({ "op": "block",  "id": met }).into(),
+    )
+    .await;
     assert_eq!(blocks(&peer, "Jane"), ["type:: person"]);
 }
 
@@ -512,23 +643,28 @@ async fn a_block_that_is_not_one_is_refused() {
     for id in ["nonsense", "", page.as_str()] {
         refused(
             &client,
-            "edit_block",
-            object!({ "id": id, "text": "x" }).into(),
+            "change",
+            object!({ "op": "block",  "id": id, "text": "x" }).into(),
         )
         .await;
-        refused(&client, "delete_block", object!({ "id": id }).into()).await;
         refused(
             &client,
-            "append_to_block",
-            object!({ "id": id, "text": "x" }).into(),
+            "delete",
+            object!({ "op": "block",  "id": id }).into(),
+        )
+        .await;
+        refused(
+            &client,
+            "add",
+            object!({ "op": "child",  "id": id, "text": "x" }).into(),
         )
         .await;
     }
     let id = id_of(&peer, "Jane", "type:: person");
     refused(
         &client,
-        "edit_block",
-        object!({ "id": id, "text": " " }).into(),
+        "change",
+        object!({ "op": "block",  "id": id, "text": " " }).into(),
     )
     .await;
     assert_eq!(blocks(&peer, "Jane").len(), 2);
@@ -539,26 +675,26 @@ async fn a_renamed_page_keeps_its_old_name_and_cannot_take_another_pages() {
     let (peer, client) = connect_as(graph(), Access::Editable).await;
     refused(
         &client,
-        "rename_page",
-        object!({ "page": "Jane", "new_name": "Alice" }).into(),
+        "change",
+        object!({ "op": "rename",  "page": "Jane", "new_name": "Alice" }).into(),
     )
     .await;
     refused(
         &client,
-        "rename_page",
-        object!({ "page": "Jane", "new_name": "  " }).into(),
+        "change",
+        object!({ "op": "rename",  "page": "Jane", "new_name": "  " }).into(),
     )
     .await;
     refused(
         &client,
-        "rename_page",
-        object!({ "page": "Jane", "new_name": "Jane\nDoe" }).into(),
+        "change",
+        object!({ "op": "rename",  "page": "Jane", "new_name": "Jane\nDoe" }).into(),
     )
     .await;
     ok(
         &client,
-        "rename_page",
-        object!({ "page": "Jane", "new_name": "Jane Doe" }).into(),
+        "change",
+        object!({ "op": "rename",  "page": "Jane", "new_name": "Jane Doe" }).into(),
     )
     .await;
     let index = Index::build(peer.graph()).unwrap();
@@ -569,28 +705,21 @@ async fn a_renamed_page_keeps_its_old_name_and_cannot_take_another_pages() {
 /// says about itself: nothing that takes a block's ID, or deletes a page.
 #[tokio::test]
 async fn editing_properties_offers_nothing_that_changes_the_rest_of_a_page() {
-    let offered = async |access| {
+    let of = async |access| {
         let (_, client) = connect_as(graph(), access).await;
-        let tools = client.list_all_tools().await.unwrap();
-        tools
-            .iter()
-            .map(|t| t.name.to_string())
-            .collect::<HashSet<_>>()
+        offered(&client).await.into_iter().collect::<HashSet<_>>()
     };
-    let (add, properties) = (
-        offered(Access::AddOnly).await,
-        offered(Access::EditProperties).await,
-    );
+    let (add, properties) = (of(Access::AddOnly).await, of(Access::EditProperties).await);
     assert!(add.is_subset(&properties));
     let mut more: Vec<_> = properties.difference(&add).collect();
     more.sort();
     assert_eq!(
         more,
         [
-            "add_property",
-            "edit_property",
-            "remove_property",
-            "rename_page"
+            "add property",
+            "change property",
+            "change remove_property",
+            "change rename"
         ]
     );
 }
@@ -602,18 +731,18 @@ async fn a_pages_properties_are_changed_an_entry_at_a_time() {
     let body = "Met at [[Summit]] last year";
     for (tool, args, properties) in [
         (
-            "add_property",
-            object!({ "page": "jane", "entry": "born:: 1970" }),
+            "add",
+            object!({ "op": "property",  "page": "jane", "entry": "born:: 1970" }),
             "type:: person\nborn:: 1970",
         ),
         (
-            "edit_property",
-            object!({ "page": "Jane", "entry": "born:: 1970", "new_entry": "born:: 1971" }),
+            "change",
+            object!({ "op": "property",  "page": "Jane", "entry": "born:: 1970", "new_entry": "born:: 1971" }),
             "type:: person\nborn:: 1971",
         ),
         (
-            "remove_property",
-            object!({ "page": "Jane", "entry": "type:: person" }),
+            "change",
+            object!({ "op": "remove_property",  "page": "Jane", "entry": "type:: person" }),
             "born:: 1971",
         ),
     ] {
@@ -622,25 +751,25 @@ async fn a_pages_properties_are_changed_an_entry_at_a_time() {
         assert!(changes.has_changed().unwrap(), "{tool} told nobody");
         assert_eq!(blocks(&peer, "Jane"), [properties, body]);
     }
-    let again = object!({ "page": "Jane", "entry": "born:: 1971" });
-    let said = ok(&client, "add_property", again.into()).await;
+    let again = object!({ "op": "property", "page": "Jane", "entry": "born:: 1971" });
+    let said = ok(&client, "add", again.into()).await;
     assert!(said.contains("already"), "{said}");
 
     // The title is shown among the properties, so it is asked for as one.
-    let title = object!({ "page": "Jane", "entry": "title:: Jane", "new_entry": "title:: J" });
-    let said = refused(&client, "edit_property", title.into()).await;
-    assert!(said.contains("rename_page"), "{said}");
+    let title = object!({ "op": "property", "page": "Jane", "entry": "title:: Jane", "new_entry": "title:: J" });
+    let said = refused(&client, "change", title.into()).await;
+    assert!(said.contains("op `rename`"), "{said}");
     // The body isn't a property, whatever it is asked for as.
-    let args = object!({ "page": "Jane", "entry": body });
-    refused(&client, "remove_property", args.into()).await;
+    let args = object!({ "op": "remove_property", "page": "Jane", "entry": body });
+    refused(&client, "change", args.into()).await;
     assert_eq!(blocks(&peer, "Jane"), ["born:: 1971", body]);
 }
 
 #[tokio::test]
 async fn a_journal_is_not_renamed() {
     let (peer, client) = connect_as(graph(), Access::EditProperties).await;
-    let args = object!({ "page": "2026-10-25", "new_name": "Sunday" });
-    let said = refused(&client, "rename_page", args.into()).await;
+    let args = object!({ "op": "rename", "page": "2026-10-25", "new_name": "Sunday" });
+    let said = refused(&client, "change", args.into()).await;
     assert!(said.contains("journal"), "{said}");
     assert_eq!(blocks(&peer, "2026-10-25"), ["##journal(2026-10-25)"]);
 }
@@ -648,7 +777,12 @@ async fn a_journal_is_not_renamed() {
 #[tokio::test]
 async fn deleting_a_page_removes_it() {
     let (peer, client) = connect_as(graph(), Access::Editable).await;
-    ok(&client, "delete_page", object!({ "name": "Alice" }).into()).await;
+    ok(
+        &client,
+        "delete",
+        object!({ "op": "page",  "page": "Alice" }).into(),
+    )
+    .await;
     assert!(
         Index::build(peer.graph())
             .unwrap()
@@ -660,9 +794,14 @@ async fn deleting_a_page_removes_it() {
     assert_eq!(trashed[0].name, "Alice");
     assert!(trashed[0].at.is_some());
     let inside = peer.graph().children(trashed[0].entity)[0].to_string();
-    let args = object!({ "id": inside, "text": "y" });
-    refused(&client, "edit_block", args.into()).await;
-    refused(&client, "delete_page", object!({ "name": "Alice" }).into()).await;
+    let args = object!({ "op": "block", "id": inside, "text": "y" });
+    refused(&client, "change", args.into()).await;
+    refused(
+        &client,
+        "delete",
+        object!({ "op": "page",  "page": "Alice" }).into(),
+    )
+    .await;
     assert!(!Index::build(peer.graph()).unwrap().named("Jane").is_empty());
 }
 
@@ -670,19 +809,28 @@ async fn deleting_a_page_removes_it() {
 async fn a_replica_that_has_not_joined_is_not_edited() {
     let (peer, client) = connect_as(Graph::blank(), Access::Editable).await;
     for (tool, args) in [
-        ("edit_block", object!({ "id": "x", "text": "y" })),
-        ("delete_block", object!({ "id": "x" })),
-        ("append_to_block", object!({ "id": "x", "text": "y" })),
-        ("rename_page", object!({ "page": "A", "new_name": "B" })),
-        ("delete_page", object!({ "name": "A" })),
-        ("add_property", object!({ "page": "A", "entry": "a:: 1" })),
         (
-            "remove_property",
-            object!({ "page": "A", "entry": "a:: 1" }),
+            "change",
+            object!({ "op": "block",  "id": "x", "text": "y" }),
+        ),
+        ("delete", object!({ "op": "block",  "id": "x" })),
+        ("add", object!({ "op": "child",  "id": "x", "text": "y" })),
+        (
+            "change",
+            object!({ "op": "rename",  "page": "A", "new_name": "B" }),
+        ),
+        ("delete", object!({ "op": "page",  "page": "A" })),
+        (
+            "add",
+            object!({ "op": "property",  "page": "A", "entry": "a:: 1" }),
         ),
         (
-            "edit_property",
-            object!({ "page": "A", "entry": "a:: 1", "new_entry": "a:: 2" }),
+            "change",
+            object!({ "op": "remove_property",  "page": "A", "entry": "a:: 1" }),
+        ),
+        (
+            "change",
+            object!({ "op": "property",  "page": "A", "entry": "a:: 1", "new_entry": "a:: 2" }),
         ),
     ] {
         let said = refused(&client, tool, args.into()).await;
@@ -694,12 +842,16 @@ async fn a_replica_that_has_not_joined_is_not_edited() {
 #[tokio::test]
 async fn read_only_offers_nothing_that_writes() {
     let (_, client) = connect_as(graph(), Access::ReadOnly).await;
-    let tools = client.list_all_tools().await.unwrap();
-    let mut all: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    all.sort();
     assert_eq!(
-        all,
-        ["get_journal", "get_page", "list_pages", "query", "search"]
+        offered(&client).await,
+        [
+            "read help",
+            "read journal",
+            "read list",
+            "read page",
+            "read query",
+            "read search"
+        ]
     );
 }
 
@@ -805,8 +957,8 @@ async fn over_several_graphs_each_tool_says_which_it_is_for() {
 
     ok(
         &client,
-        "append_to_page",
-        serde_json::json!({"graph": "b", "page": "Jane", "text": "only in b"}),
+        "add",
+        serde_json::json!({ "op": "append", "graph": "b", "page": "Jane", "text": "only in b"}),
     )
     .await;
     assert_eq!(blocks(&b, "Jane").last().unwrap(), "only in b");
@@ -814,15 +966,15 @@ async fn over_several_graphs_each_tool_says_which_it_is_for() {
     // What is read is read from the graph asked for.
     let found = ok(
         &client,
-        "search",
-        serde_json::json!({"graph": "a", "query": "only in b"}),
+        "read",
+        serde_json::json!({ "op": "search", "graph": "a", "query": "only in b"}),
     )
     .await;
     assert!(!found.contains("Jane"), "{found}");
     let found = ok(
         &client,
-        "search",
-        serde_json::json!({"graph": "b", "query": "only in b"}),
+        "read",
+        serde_json::json!({ "op": "search", "graph": "b", "query": "only in b"}),
     )
     .await;
     assert!(found.contains("Jane"), "{found}");
@@ -832,11 +984,11 @@ async fn over_several_graphs_each_tool_says_which_it_is_for() {
 async fn a_call_over_several_graphs_that_names_none_is_told_which_there_are() {
     let (a, b, client) = connect_several().await;
     for args in [
-        serde_json::json!({"query": "Jane"}),
-        serde_json::json!({"graph": "c", "query": "Jane"}),
-        serde_json::json!({"graph": 7, "query": "Jane"}),
+        serde_json::json!({"op": "search", "query": "Jane"}),
+        serde_json::json!({"op": "search", "graph": "c", "query": "Jane"}),
+        serde_json::json!({"op": "search", "graph": 7, "query": "Jane"}),
     ] {
-        let said = refused(&client, "search", args).await;
+        let said = refused(&client, "read", args).await;
         assert!(said.contains("one of a, b"), "{said}");
     }
     assert!(blocks(&a, "Jane").len() == 2 && blocks(&b, "Jane").len() == 2);
@@ -860,8 +1012,141 @@ async fn over_one_graph_the_tools_are_as_they_were() {
     }
     let info = client.peer_info().unwrap();
     assert!(!info.instructions.as_deref().unwrap().contains("several"));
-    let found = ok(&client, "search", serde_json::json!({"query": "Jane"})).await;
+    let found = ok(
+        &client,
+        "read",
+        serde_json::json!({ "op": "search", "query": "Jane"}),
+    )
+    .await;
     assert!(found.contains("Jane"), "{found}");
+}
+
+/// The definitions say little, so a call that gets one wrong is told how.
+#[tokio::test]
+async fn a_call_that_gets_the_arguments_wrong_is_told_what_they_are() {
+    let (peer, client) = connect(graph()).await;
+    for args in [
+        serde_json::json!({}),
+        serde_json::json!({"op": "nonsense"}),
+        serde_json::json!({"op": 7}),
+    ] {
+        let said = refused(&client, "read", args).await;
+        assert!(said.contains("page(page)"), "{said}");
+        assert!(said.contains("journal(date?)"), "{said}");
+    }
+    for args in [
+        serde_json::json!({"op": "page"}),
+        serde_json::json!({"op": "page", "page": 7}),
+        serde_json::json!({"op": "page", "page": null}),
+        serde_json::json!({"op": "page", "name": "Jane"}),
+    ] {
+        let said = refused(&client, "read", args).await;
+        assert!(said.starts_with("`read` takes page(page)"), "{said}");
+    }
+    // A misspelt argument is not passed over, as `day` would then mean today.
+    let args = serde_json::json!({"op": "journal", "day": "2026-10-25", "text": "x"});
+    let said = refused(&client, "add", args).await;
+    assert!(said.contains("`day`"), "{said}");
+    assert_eq!(peer.graph().roots().len(), 4);
+    // A refusal that isn't about the arguments is left as it is.
+    let said = refused(
+        &client,
+        "read",
+        serde_json::json!({"op": "page", "page": "Nobody"}),
+    )
+    .await;
+    assert!(said.starts_with("there is no page"), "{said}");
+    // Arguments sent as null are the same as left out.
+    ok(
+        &client,
+        "read",
+        serde_json::json!({"op": "page", "page": "Jane", "limit": null}),
+    )
+    .await;
+}
+
+/// Every argument a signature names is one the operation takes, and every one
+/// it doesn't mark as optional is one it needs.
+#[tokio::test]
+async fn each_signature_says_what_its_operation_takes() {
+    let (_, client) = connect_as(graph(), Access::Editable).await;
+    let tools = client.list_all_tools().await.unwrap();
+    for tool in tools {
+        let description = tool.description.clone().unwrap();
+        let (_, ops) = description.split_once("Ops: ").unwrap();
+        for signature in ops.trim_end_matches('.').split("), ") {
+            let (op, params) = signature.trim_end_matches(')').split_once('(').unwrap();
+            let params: Vec<&str> = params.split(", ").filter(|p| !p.is_empty()).collect();
+            let value = |param: &str| match tool.input_schema["properties"][param]["type"].as_str()
+            {
+                Some("integer") => serde_json::json!(1),
+                Some("string") => serde_json::json!("x"),
+                other => panic!("{param} of {op} is {other:?}"),
+            };
+            let mut args = serde_json::Map::new();
+            args.insert("op".into(), op.into());
+            for param in params.iter().filter(|p| !p.ends_with('?')) {
+                args.insert((*param).into(), value(param));
+            }
+            // With only what it needs, it gets as far as looking.
+            let (_, said) = call_named(&client, &tool.name, args.clone()).await;
+            assert!(!said.starts_with('`'), "{op}: {said}");
+            for param in params.iter().filter(|p| !p.ends_with('?')) {
+                let mut short = args.clone();
+                short.remove(*param);
+                let (failed, said) = call_named(&client, &tool.name, short).await;
+                assert!(failed && said.contains(param), "{op}: {said}");
+            }
+            for param in params.iter().filter_map(|p| p.strip_suffix('?')) {
+                let mut more = args.clone();
+                more.insert(param.into(), value(param));
+                let (_, said) = call_named(&client, &tool.name, more).await;
+                assert!(!said.starts_with('`'), "{op}: {said}");
+            }
+        }
+    }
+}
+
+/// The descriptions are all an assistant knows before its first call.
+#[tokio::test]
+async fn each_description_says_what_its_tool_does_and_takes() {
+    let (_, client) = connect_as(graph(), Access::Editable).await;
+    let said: Vec<_> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.description.unwrap().into_owned())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Read the graph; `help` explains every operation offered. Ops: search(query, \
+             limit?), page(page), journal(date?), query(query, limit?), list(offset?, limit?), \
+             blocks(page), help().",
+            "Add to the graph. Ops: journal(text, date?), append(page, text), page(page, \
+             outline?), property(page, entry), child(id, text).",
+            "Change what is in the graph. Ops: property(page, entry, new_entry), \
+             remove_property(page, entry), rename(page, new_name), block(id, text).",
+            "Delete from the graph. Ops: block(id), page(page).",
+        ]
+    );
+}
+
+/// `help` says of each operation offered what the definitions leave out.
+#[tokio::test]
+async fn help_explains_what_is_offered_and_no_more() {
+    let (_, client) = connect(graph()).await;
+    let help = ok(&client, "read", serde_json::json!({"op": "help"})).await;
+    for said in [
+        "`read` query(query, limit?)",
+        "#type(person) & ~#archived",
+        "`add` append(page, text)",
+    ] {
+        assert!(help.contains(said), "{help}");
+    }
+    assert!(!help.contains("`delete`"), "{help}");
+    assert!(!help.contains("blocks(page)"), "{help}");
 }
 
 /// A watched server over `graph`, a client of it, and what it is told.
@@ -880,26 +1165,33 @@ async fn watched(graph: Graph) -> (Peer, Client, Arc<Mutex<Vec<Call>>>) {
 #[tokio::test]
 async fn a_watched_server_tells_of_each_call_and_what_it_changed() {
     let (_, client, calls) = watched(graph()).await;
-    ok(&client, "get_page", serde_json::json!({"name": "Jane"})).await;
-    let args = serde_json::json!({"page": "Jane", "text": "Likes haggis"});
-    ok(&client, "append_to_page", args.clone()).await;
-    let (failed, said) = call(&client, "get_page", serde_json::json!({"name": "Nobody"})).await;
+    ok(
+        &client,
+        "read",
+        serde_json::json!({"op": "page", "page": "Jane"}),
+    )
+    .await;
+    let args = serde_json::json!({"op": "append", "page": "Jane", "text": "Likes haggis"});
+    ok(&client, "add", args).await;
+    let nobody = serde_json::json!({"op": "page", "page": "Nobody"});
+    let (failed, said) = call(&client, "read", nobody).await;
     assert!(failed);
-    let unknown = CallToolRequestParams::new("delete_page").with_arguments(object!({}));
+    let unknown = CallToolRequestParams::new("delete").with_arguments(object!({ "op": "page" }));
     let refused = client.call_tool(unknown).await.unwrap_err().to_string();
 
     let calls = calls.lock();
     let tools: Vec<&str> = calls.iter().map(|c| c.tool.as_str()).collect();
-    assert_eq!(
-        tools,
-        ["get_page", "append_to_page", "get_page", "delete_page"]
-    );
+    assert_eq!(tools, ["read page", "add append", "read page", "delete"]);
     assert_eq!(calls[0].client.as_deref(), Some("rmcp"));
     assert_eq!(calls[0].error, None);
     assert_eq!(calls[0].changes, Some(vec![]));
     // Only a call that changed something has pages to name.
     assert!(calls[0].index.is_none());
-    assert_eq!(serde_json::Value::Object(calls[1].arguments.clone()), args);
+    // The operation is in the tool's name, so it isn't said twice.
+    assert_eq!(
+        serde_json::Value::Object(calls[1].arguments.clone()),
+        serde_json::json!({"page": "Jane", "text": "Likes haggis"})
+    );
     let changes = calls[1].changes.as_ref().unwrap();
     assert_eq!(changes.len(), 1);
     let index = calls[1].index.as_ref().unwrap();
@@ -951,7 +1243,7 @@ async fn the_http_server_tells_its_watch() {
     post(
         addr,
         &session,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_pages","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{"op":"list"}}}"#,
     )
     .await;
     let call = tokio::time::timeout(Duration::from_secs(10), told.recv())
@@ -960,7 +1252,7 @@ async fn the_http_server_tells_its_watch() {
         .unwrap();
     assert_eq!(
         (call.tool.as_str(), call.client.as_deref()),
-        ("list_pages", Some("curl"))
+        ("read list", Some("curl"))
     );
     stop.send(()).ok();
     server.await.unwrap().unwrap();

@@ -1,6 +1,6 @@
 - How lists of titles are sorted: by the Unicode Collation Algorithm, with runs of digits compared by value, so `1 Corinthians 9` comes before `1 Corinthians 11`, and `Chapter ٩` (Arabic-Indic digits) before `Chapter ١٢`. [[Unicode collation]]
 	- What the user sees
-		- Every list of titles uses it: [[All entities]], favourites, the lists of what uses a property, search results of equal score, key and value completion, the graphs of the library and the `list_pages` tool of the [[MCP server]].
+		- Every list of titles uses it: [[All entities]], favourites, the lists of what uses a property, search results of equal score, key and value completion, the graphs of the library and the `list` operation of the [[MCP server]].
 		- Letters are ordered as the Unicode root collation orders them, not by code point: `a`, `b`, `Z`, then Cyrillic after Latin, and `é` beside `e`. Case and accents only decide between titles that are otherwise the same. Digits of any script count as digits, and `12` and `١٢` are equal in value.
 		- The reader's language is not used. A language's own order (Swedish puts `å` after `z`) would make two devices list one graph differently, and the core and the UI would disagree about the rows they hand each other. If it is ever wanted, it should be a setting of the graph, not of the browser.
 	- How it works
