@@ -15,7 +15,7 @@ import type { EntityRef } from '@/lib/model';
 import { useOffered } from '@/lib/capabilities';
 import { entrypoints } from '@/lib/nav';
 import { useRecents } from '@/lib/recents';
-import { useDeferredRead, useRead } from '@/lib/use-graph';
+import { useRead, useWatch } from '@/lib/use-graph';
 
 function Section({
   title,
@@ -60,7 +60,7 @@ const listSkeleton = (
 );
 
 function Favourites() {
-  const favourites = useDeferredRead((g) => g.favourites(), []);
+  const favourites = useWatch({ read: 'favourites' });
   return favourites ? <Items items={favourites} /> : listSkeleton;
 }
 
@@ -97,7 +97,7 @@ function Entrypoints() {
 function Recents() {
   const recents = useRecents(useRead((g) => g.graphId()));
   // Every entity's title, to look up a few: not what an edit waits for.
-  const entities = useDeferredRead((g) => g.entities(), []);
+  const entities = useWatch({ read: 'entities' });
   const names = useMemo(
     () => entities && new Map(entities.map((e) => [e.id, e.title])),
     [entities],

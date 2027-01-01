@@ -10,7 +10,7 @@ import { ErrorLine, linkClass, sectionHeading, subsectionTitle } from './ui';
 import type { Block, EntityId, Reference } from '@/lib/model';
 
 import { useDayFormat, formatDay } from '@/lib/day-format';
-import { useDeferredRead } from '@/lib/use-graph';
+import { useWatch } from '@/lib/use-graph';
 
 function Group({ source, date, blocks, links }: Readonly<Reference>) {
   const format = useDayFormat();
@@ -74,7 +74,7 @@ const count = (references: Reference[]) =>
   references.reduce((n, r) => n + found(r.blocks), 0);
 
 function Linked({ id }: Readonly<{ id: EntityId }>) {
-  const references = useDeferredRead((g) => g.references(id), [id]);
+  const references = useWatch({ read: 'references', id });
   if (!references?.length) {
     return null;
   }
@@ -90,7 +90,7 @@ function Linked({ id }: Readonly<{ id: EntityId }>) {
 
 /** On a property's page: who has it, with what, a row per entity. */
 function Uses({ id }: Readonly<{ id: EntityId }>) {
-  const uses = useDeferredRead((g) => g.uses(id), [id]);
+  const uses = useWatch({ read: 'uses', id });
   if (!uses?.length) {
     return null;
   }
@@ -117,7 +117,7 @@ function Uses({ id }: Readonly<{ id: EntityId }>) {
 }
 
 function UnlinkedList({ id }: Readonly<{ id: EntityId }>) {
-  const references = useDeferredRead((g) => g.unlinkedReferences(id), [id]);
+  const references = useWatch({ read: 'unlinkedReferences', id });
   if (!references) {
     return <Skeleton className="h-4 w-1/2" />;
   }

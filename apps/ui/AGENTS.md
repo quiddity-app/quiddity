@@ -56,10 +56,17 @@ the current entity in the middle, open secondaries on the right.
   block being edited is by `graph.nameOf(block.id)`, and every `Graph` method
   that takes a block takes that name or the ID. `mergeIntoPrevious` and `move`
   queue the same way (`lib/outline-merge.ts`, `lib/outline-move.ts`).
+- **The sidebar and references watch** (`useWatch(query)`, `Graph.watch`,
+  `lib/watch.ts`): the question is plain data, asked once, and every watched
+  question is asked again after a change, with only news passed on. It is how
+  the shell will be asked (`docs/Optimistic rendering.md`), so a new read that
+  can lag an edit is a new `Query`, not a callback. Each answer carries a
+  `Stamp`: the store's `revision`, and `edits`, the last of the page's queued
+  edits it includes. A new kind of queued step needs a number (`numbered`).
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
-  the person did has been drawn and drops for what they do next. The sidebar,
-  the references and most screens with no editor in them use it. It also takes
+  the person did has been drawn and drops for what they do next. Most screens
+  with no editor in them use it. It also takes
   an answer that comes later, showing the last one for the same `deps`
   meanwhile and undefined before the first: draw a skeleton then, never "there
   is nothing". `useRead` is for what must be right in the render that follows
@@ -923,8 +930,8 @@ if the page logs an error. Pitfalls:
   Playwright's full Chromium doesn't ask for `/favicon.ico`, whose 404 would
   fail every test. Keep the link: without it, full Chromium needs an empty
   `favicon.ico` in `out/` and `public/` for the run.
-- `e2e/debounce.spec.ts` and `e2e/share.spec.ts` test `lib/` modules in Node
-  and use no page.
+- `e2e/debounce.spec.ts`, `e2e/share.spec.ts` and `e2e/watch.spec.ts` test
+  `lib/` modules in Node and use no page.
 - Typing `\n` presses Enter, which splits the block; use Shift-Enter for a
   newline. Press `Control+Shift+Z`, not `Control+Shift+z`: Playwright otherwise
   sends a lowercase `z` that no keyboard does.

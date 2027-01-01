@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  startTransition,
   use,
   useDeferredValue,
   useEffect,
@@ -12,6 +13,7 @@ import {
 import { bootGraph, type Graph } from './graph';
 
 import type { SyncDetails } from './model';
+import type { Answer, Query, Value } from './watch';
 
 /** The graph; suspends until it has loaded. */
 export function useGraph(): Graph {
@@ -59,6 +61,42 @@ export function useDeferredRead<T>(
   const answer = useMemo(ask, [graph, deferred, ...deps]);
   return useLatest(answer, deps);
 }
+
+/**
+ * The answer to `query`, kept up to date (`Graph.watch`): undefined until there
+ * is one, and never the answer to another question. Like `useDeferredRead`, it
+ * is for what can lag behind an edit, and is drawn as a transition, which what
+ * the person does next interrupts.
+ */
+export function useWatch<Q extends Query>(query: Q): Value<Q> | undefined {
+  const graph = useGraph();
+  const key = JSON.stringify(query);
+  const [last, setLast] = useState<{ key: string; answer: Answer<Value<Q>> }>();
+  useEffect(
+    () =>
+      graph.watch(JSON.parse(key) as Q, (answer) => {
+        startTransition(() => {
+          setLast((before) =>
+            before?.key === key && sameAnswer(before.answer, answer)
+              ? before
+              : { key, answer },
+          );
+        });
+      }),
+    [graph, key],
+  );
+  if (last?.key !== key) {
+    return undefined;
+  }
+  if ('error' in last.answer) {
+    throw last.answer.error;
+  }
+  return last.answer.value;
+}
+
+/** Whether there is nothing new to draw, whatever the answers rest on. */
+const sameAnswer = <T>(a: Answer<T>, b: Answer<T>) =>
+  'value' in a && 'value' in b && Object.is(a.value, b.value);
 
 /** What was last answered, and for which `deps`. */
 type Answered<T> = { deps: readonly unknown[] } & (
