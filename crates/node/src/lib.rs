@@ -55,7 +55,7 @@ use iroh::endpoint::{
     ApplicationClose, Connection, ConnectionError, ReadError, RecvStream, SendStream, WriteError,
     presets,
 };
-use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+use iroh::protocol::{AcceptError, IncomingFilterOutcome, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
 use iroh_mdns_address_lookup::MdnsAddressLookup;
 use jiff::Timestamp;
@@ -2791,7 +2791,9 @@ pub async fn serve_at(
     local: Option<SocketAddr>,
     known: HashMap<EndpointId, SocketAddr>,
 ) -> Result<Server, NetError> {
-    let mut router = Router::builder(bind(key, local).await?).accept(ALPN, peer.clone());
+    let mut router = Router::builder(bind(key, local).await?)
+        .incoming_filter(Arc::new(ignore_unreadable))
+        .accept(ALPN, peer.clone());
     let blobs = peer.blobs();
     if let Some(blobs) = &blobs {
         let gate = peer.clone();
@@ -2827,6 +2829,26 @@ pub async fn serve_at(
         dialler,
         fetcher,
     })
+}
+
+/// Drops, quietly, a connection whose first packet can't be decrypted, which
+/// accepting it would do with a warning that it failed to authenticate.
+///
+/// Such a packet is usually left over from a connection already closed: a
+/// relay answering the endpoint's question about its own address can be heard
+/// after the endpoint has finished with it, and is taken for a new caller. No
+/// one has said who they are at this point, so nothing is being refused, and
+/// the address of a direct sender is not verified.
+fn ignore_unreadable(incoming: &iroh::endpoint::Incoming) -> IncomingFilterOutcome {
+    if incoming.decrypt().is_some() {
+        return IncomingFilterOutcome::Accept;
+    }
+    debug!(
+        from = ?incoming.remote_addr(),
+        "ignored a packet that couldn't be decrypted"
+    );
+    // No answer is sent, which is also what a failed accept does.
+    IncomingFilterOutcome::Ignore
 }
 
 /// Where a device is: the address it was told it is at, or, with none, just
