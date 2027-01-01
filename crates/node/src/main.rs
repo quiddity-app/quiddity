@@ -1281,7 +1281,7 @@ async fn mcp_node(
         println!("listening on http://{}", listener.local_addr()?);
         mcp::serve_http(
             graphs,
-            access,
+            mcp::Level::Fixed(access),
             listener,
             allow_host,
             mcp::Auth::Open,

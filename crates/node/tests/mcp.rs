@@ -8,12 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use quiddity_core::{BlockChange, Graph, Index, create_journal};
-use quiddity_node::mcp::{Access, Call, Mcp, Several, Watch};
+use quiddity_node::mcp::{Access, Call, Level, Mcp, Several, Watch};
 use quiddity_node::{Allowed, Peer};
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt, object};
-use tokio::sync::{mpsc, oneshot};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot, watch};
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -861,7 +863,7 @@ async fn status_of(addr: SocketAddr, authorization: Option<&str>) -> String {
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
     let auth =
         authorization.map_or_else(String::new, |value| format!("Authorization: {value}\r\n"));
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut stream = TcpStream::connect(addr).await.unwrap();
     let request = format!(
         "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{auth}\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
@@ -882,7 +884,7 @@ async fn the_http_server_wants_its_key() {
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(quiddity_node::mcp::serve_http(
         vec![("g".to_owned(), peer)],
-        Access::ReadOnly,
+        Level::Fixed(Access::ReadOnly),
         listener,
         vec![],
         quiddity_node::mcp::Auth::Key("sesame".to_owned()),
@@ -1218,7 +1220,7 @@ async fn the_http_server_tells_its_watch() {
     let (stop, stopped) = oneshot::channel::<()>();
     let server = tokio::spawn(quiddity_node::mcp::serve_http(
         vec![("g".to_owned(), peer)],
-        Access::ReadOnly,
+        Level::Fixed(Access::ReadOnly),
         listener,
         vec![],
         quiddity_node::mcp::Auth::Open,
@@ -1260,8 +1262,7 @@ async fn the_http_server_tells_its_watch() {
 
 /// What the server answers to `body`, posted with `headers`.
 async fn post(addr: SocketAddr, headers: &str, body: &str) -> String {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut stream = TcpStream::connect(addr).await.unwrap();
     let request = format!(
         "POST / HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n{headers}\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
@@ -1276,4 +1277,168 @@ async fn post(addr: SocketAddr, headers: &str, body: &str) -> String {
         .unwrap()
         .unwrap();
     reply
+}
+
+/// Sends a request and leaves the connection open, for the answer to be read
+/// as it comes.
+async fn open(addr: SocketAddr, request: &str, headers: &str, body: &str) -> TcpStream {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "{request} / HTTP/1.1\r\nHost: localhost:{}\r\n{headers}\
+         Accept: application/json, text/event-stream\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        addr.port(),
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    stream
+}
+
+/// Reads `stream` until it has said `wanted`.
+async fn hear(stream: &mut TcpStream, wanted: &str) {
+    let mut heard = String::new();
+    let mut some = [0; 1024];
+    let listening = async {
+        while !heard.contains(wanted) {
+            let read = stream.read(&mut some).await.unwrap();
+            assert_ne!(read, 0, "closed after {heard}");
+            heard.push_str(&String::from_utf8_lossy(&some[..read]));
+        }
+    };
+    let listened = tokio::time::timeout(Duration::from_secs(10), listening).await;
+    assert!(listened.is_ok(), "no {wanted} in {heard}");
+}
+
+const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
+
+/// Whether the tools `reply` lists include `add`.
+fn offers_add(reply: &str) -> bool {
+    reply.contains(r#""name":"add""#)
+}
+
+#[tokio::test]
+async fn a_client_is_told_when_the_level_changes() {
+    let peer = Peer::new(graph(), Allowed::Only(HashSet::new()), "me");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (level, followed) = watch::channel(Access::ReadOnly);
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(quiddity_node::mcp::serve_http(
+        vec![("g".to_owned(), peer)],
+        Level::Changing(followed),
+        listener,
+        vec![],
+        quiddity_node::mcp::Auth::Open,
+        None,
+        async move {
+            drop(stopped.await);
+        },
+    ));
+
+    // A client with a session, as most are.
+    let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}"#;
+    let reply = post(addr, "", initialise).await;
+    assert!(reply.contains(r#""listChanged":true"#), "{reply}");
+    let session = reply
+        .lines()
+        .find_map(|line| line.strip_prefix("mcp-session-id: "))
+        .unwrap();
+    let session = format!("Mcp-Session-Id: {session}\r\n");
+    let initialised = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    post(addr, &session, initialised).await;
+    let mut events = open(addr, "GET", &session, "").await;
+    hear(&mut events, "200 OK").await;
+
+    // One of the protocol that has none.
+    let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}"#;
+    let listen = format!(
+        r#"{{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{{{meta},"notifications":{{"toolsListChanged":true}}}}}}"#
+    );
+    let headers = "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: subscriptions/listen\r\n";
+    let mut subscription = open(addr, "POST", headers, &listen).await;
+    hear(
+        &mut subscription,
+        "notifications/subscriptions/acknowledged",
+    )
+    .await;
+
+    let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+    assert!(!offers_add(&post(addr, &session, list).await));
+    level.send(Access::AddOnly).unwrap();
+    hear(&mut events, TOOLS_CHANGED).await;
+    hear(&mut subscription, TOOLS_CHANGED).await;
+    assert!(offers_add(&post(addr, &session, list).await));
+
+    // Taken back, it holds for a client that pays the notice no heed.
+    level.send(Access::ReadOnly).unwrap();
+    hear(&mut events, TOOLS_CHANGED).await;
+    let add = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"add","arguments":{"op":"journal","text":"too late"}}}"#;
+    let refused = post(addr, &session, add).await;
+    assert!(refused.contains("tool not found"), "{refused}");
+
+    drop((events, subscription));
+    stop.send(()).ok();
+    server.await.unwrap().unwrap();
+}
+
+/// What waits to tell a session of a change goes when the session does, and
+/// not at the next change.
+#[tokio::test]
+async fn a_closed_session_is_not_waited_for() {
+    let peer = Peer::new(graph(), Allowed::Only(HashSet::new()), "me");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (level, followed) = watch::channel(Access::ReadOnly);
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(quiddity_node::mcp::serve_http(
+        vec![("g".to_owned(), peer)],
+        Level::Changing(followed),
+        listener,
+        vec![],
+        quiddity_node::mcp::Auth::Open,
+        None,
+        async move {
+            drop(stopped.await);
+        },
+    ));
+
+    let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}"#;
+    // Answered once the server is up, and so holds what it holds for itself.
+    let reply = post(addr, "", initialise).await;
+    let session = reply
+        .lines()
+        .find_map(|line| line.strip_prefix("mcp-session-id: "))
+        .unwrap();
+    let session = format!("Mcp-Session-Id: {session}\r\n");
+    let before = level.receiver_count();
+    let initialised = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+    post(addr, &session, initialised).await;
+    let waiting = async |wanted: usize| {
+        let reached = async {
+            while level.receiver_count() != wanted {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let reached = tokio::time::timeout(Duration::from_secs(10), reached).await;
+        assert!(reached.is_ok(), "{} of {wanted}", level.receiver_count());
+    };
+    // One more follows the level: what waits to tell this session.
+    waiting(before + 1).await;
+
+    let mut closed = open(addr, "DELETE", &session, "").await;
+    hear(&mut closed, "202 Accepted").await;
+    // Both it and the session's own service are gone.
+    waiting(before - 1).await;
+
+    stop.send(()).ok();
+    server.await.unwrap().unwrap();
+}
+
+/// A level that can't change is not advertised as one that can.
+#[tokio::test]
+async fn a_fixed_level_offers_no_notice() {
+    let client = connect(graph()).await;
+    let info = client.1.peer_info().unwrap();
+    let tools = info.capabilities.tools.as_ref().unwrap();
+    assert_ne!(tools.list_changed, Some(true));
 }

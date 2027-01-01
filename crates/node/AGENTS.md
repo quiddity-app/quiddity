@@ -381,6 +381,11 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   (a test lists each set). Keep the definitions short: a signature and no
   argument descriptions, with the rest in the row's `help`. Listing, `help` and
   calls all go through `Mcp::ops`, which is the only place access is checked.
+- **The access level can change under a running server** (`Level::Changing`,
+  which the desktop app uses). So read it from `Level::now` at each call and
+  never keep a copy, and advertise `listChanged` only where it can change.
+  Clients with a session are told from `on_initialized`, and those without
+  from `listen`.
 - **A journal's default day is UTC**: there is no time zone database here.
 
 ## Recording history

@@ -38,11 +38,11 @@ use quiddity_core::{BlockId, ChangedBlock, EntryError, Graph, Index, Version, en
 use quiddity_offload::offload;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, SubscriptionFilter,
+    Tool, ToolAnnotations,
 };
 use rmcp::serde_json::{self, Map, Value};
-use rmcp::service::RequestContext;
+use rmcp::service::{NotificationContext, RequestContext, SubscriptionContext};
 use rmcp::transport::stdio_pipes;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -50,7 +50,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinSet;
 use tracing::{debug, warn};
 
@@ -211,11 +211,35 @@ impl std::fmt::Debug for Watch {
     }
 }
 
+/// How much an assistant may do, and whether that can change while it is being
+/// served.
+#[derive(Debug, Clone)]
+pub enum Level {
+    /// The same for as long as the server runs.
+    Fixed(Access),
+    /// Whatever was last sent. Each call is held to the level as it stands,
+    /// and clients are told that the tools have changed, until the sender is
+    /// dropped.
+    Changing(watch::Receiver<Access>),
+}
+
+impl Level {
+    fn now(&self) -> Access {
+        match self {
+            Self::Fixed(access) => *access,
+            Self::Changing(access) => *access.borrow(),
+        }
+    }
+}
+
 /// The tools an assistant is given, over one peer's graph.
 #[derive(Debug, Clone)]
 pub struct Mcp {
     peer: Peer,
-    access: Access,
+    level: Level,
+    /// Held for as long as a client's session has its service, which is how
+    /// what waits on that session's behalf learns that it has gone.
+    session: watch::Sender<()>,
     watch: Option<Watch>,
     index: Kept,
 }
@@ -228,9 +252,14 @@ type Kept = Arc<parking_lot::Mutex<Option<(Version, Arc<Index>)>>>;
 impl Mcp {
     #[must_use]
     pub fn new(peer: Peer, access: Access) -> Self {
+        Self::at(peer, Level::Fixed(access))
+    }
+
+    fn at(peer: Peer, level: Level) -> Self {
         Self {
             peer,
-            access,
+            level,
+            session: watch::Sender::new(()),
             watch: None,
             index: Kept::default(),
         }
@@ -617,7 +646,7 @@ const OP_ARG: &str = "op";
 impl Mcp {
     /// The operations of `kind` that this server offers.
     fn ops(&self, kind: Kind) -> impl Iterator<Item = &'static Op> {
-        let access = self.access;
+        let access = self.level.now();
         OPS.iter()
             .filter(move |op| op.kind == kind && op.needs <= access)
     }
@@ -1037,10 +1066,69 @@ const INSTRUCTIONS: &str = "A Quiddity graph: pages (entities) made of blocks, l
 )]
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
-        let tools = ServerCapabilities::builder().enable_tools().build();
+        let tools = ServerCapabilities::builder().enable_tools();
+        let tools = match self.level {
+            Level::Fixed(_) => tools.build(),
+            Level::Changing(_) => tools.enable_tool_list_changed().build(),
+        };
         ServerConfig::new(tools)
             .with_server_info(Implementation::new("quiddity", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    /// A client with a session is told of a change over it.
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        let Level::Changing(level) = &self.level else {
+            return;
+        };
+        let (mut level, client) = (level.clone(), context.peer);
+        let mut session = self.session.subscribe();
+        tokio::spawn(async move {
+            let tell = async {
+                while level.changed().await.is_ok() {
+                    if client.notify_tool_list_changed().await.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                () = tell => {}
+                // Nothing is ever sent: this ends when the session does.
+                _ = session.changed() => {}
+            }
+        });
+    }
+
+    /// A client of the protocol without sessions asks to be told, with
+    /// `subscriptions/listen`.
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        match self.level {
+            Level::Fixed(_) => None,
+            // Cut down by the library to what the capabilities advertise.
+            Level::Changing(_) => Some(requested.clone()),
+        }
+    }
+
+    async fn listen(&self, subscription: SubscriptionContext) -> Result<(), ErrorData> {
+        let Level::Changing(level) = &self.level else {
+            return Ok(());
+        };
+        let mut level = level.clone();
+        let tell = async {
+            while level.changed().await.is_ok() {
+                // Refused if the client didn't ask about tools, which is no
+                // reason to end what it did ask for.
+                drop(subscription.sink().notify_tool_list_changed().await);
+            }
+        };
+        tokio::select! {
+            () = subscription.cancelled() => {}
+            () = tell => {}
+        }
+        Ok(())
     }
 
     async fn list_tools(
@@ -1349,7 +1437,7 @@ fn unauthorised() -> hyper::Response<http_body_util::combinators::BoxBody<Bytes,
 /// rebinding its DNS name.
 pub async fn serve_http(
     graphs: Vec<(String, Peer)>,
-    access: Access,
+    level: Level,
     listener: TcpListener,
     allowed_hosts: Vec<String>,
     auth: Auth,
@@ -1365,7 +1453,7 @@ pub async fn serve_http(
         graphs
             .into_iter()
             .map(|(name, peer)| {
-                let mcp = Mcp::new(peer, access);
+                let mcp = Mcp::at(peer, level.clone());
                 let mcp = match &watch {
                     Some(watch) => mcp.watched(watch.clone()),
                     None => mcp,
@@ -1373,7 +1461,15 @@ pub async fn serve_http(
                 // Made once, and cloned for each request, so that they share
                 // the index.
                 let service = StreamableHttpService::new(
-                    move || Ok(mcp.clone()),
+                    move || {
+                        let mut mcp = mcp.clone();
+                        mcp.session = watch::Sender::new(());
+                        // Only a change made from now on is news to this client.
+                        if let Level::Changing(level) = &mut mcp.level {
+                            level.mark_unchanged();
+                        }
+                        Ok(mcp)
+                    },
                     Arc::new(LocalSessionManager::default()),
                     config.clone(),
                 );
