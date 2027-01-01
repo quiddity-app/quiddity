@@ -330,7 +330,7 @@ export function draw(
   // What `update` was last given in full, so that a change of filter alone
   // doesn't set the layout going again.
   let lastAll: Connections | null = null;
-  let view: ZoomTransform = zoomIdentity;
+  let view = zoomIdentity;
   // The layout runs off this thread, and reports where everything is: `frame`
   // copies that into the nodes (by index, in the order `update` gave them).
   const layout = startLayout(
