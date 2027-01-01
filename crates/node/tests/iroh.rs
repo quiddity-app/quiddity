@@ -2341,3 +2341,78 @@ async fn a_link_ending_while_the_device_is_live_through_another_is_not_a_sightin
         router.shutdown().await.unwrap();
     }
 }
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A QUIC Initial packet, well formed but for being encrypted with no key the
+/// receiver would derive.
+fn unreadable_initial(n: u8) -> Vec<u8> {
+    let mut packet = vec![0xc0 | (n & 0x0f), 0, 0, 0, 1];
+    packet.push(8);
+    packet.extend([n; 8]);
+    // No source ID and no token.
+    packet.extend([0, 0]);
+    let rest = u16::try_from(1200 - packet.len() - 2).unwrap();
+    packet.extend((0x4000 | rest).to_be_bytes());
+    packet.resize(1200, n.wrapping_mul(37));
+    packet
+}
+
+#[tokio::test]
+async fn an_unreadable_connection_is_ignored_with_its_sender_at_debug() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // Reaches the server's tasks too: the test's runtime has only this thread.
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    let node = Peer::new(Graph::new(), Allowed::Any, id("node"));
+    let local = (Ipv4Addr::LOCALHOST, 0).into();
+    let server = quiddity_node::serve(&node, key("node"), Some(local))
+        .await
+        .unwrap();
+    let at = server.endpoint().bound_sockets()[0];
+
+    let sender = tokio::net::UdpSocket::bind(local).await.unwrap();
+    // QUIC itself drops about three in four, for what their headers seem to
+    // hold once the wrong key is taken off.
+    for n in 0..64 {
+        sender.send_to(&unreadable_initial(n), at).await.unwrap();
+    }
+    let text = || String::from_utf8(log.0.lock().clone()).unwrap();
+    eventually("the packet is ignored", || {
+        text().contains("couldn't be decrypted")
+    })
+    .await;
+
+    let text = text();
+    let from = sender.local_addr().unwrap().to_string();
+    let ignored: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("couldn't be decrypted"))
+        .collect();
+    assert!(
+        ignored
+            .iter()
+            .all(|line| line.contains("DEBUG") && line.contains(&from)),
+        "{text}"
+    );
+    assert!(!text.contains("WARN"), "{text}");
+    server.shutdown().await.unwrap();
+}
