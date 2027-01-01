@@ -15,7 +15,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "=1.55.1", features = ["rt"] }
 
 [lints]
 workspace = true
