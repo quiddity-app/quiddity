@@ -86,6 +86,8 @@ test('typing in a block another device has deleted shows what the graph has, and
   ).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect(await mainBlocks(page)).toEqual(['Notes on loro and other CRDTs']);
+  // The store had all that was typed, so nothing is said to be lost.
+  await expect(page.getByText('deleted on another device')).toHaveCount(0);
 });
 
 test('changes that rest on some that never arrived are asked for again', async ({

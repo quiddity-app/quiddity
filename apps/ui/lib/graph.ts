@@ -223,6 +223,14 @@ const aboutEntities = (key: string) =>
   ['entities', 'favourites', 'start', 'devices'].includes(key) ||
   key.startsWith('m:');
 
+/** What was typed in a block that was deleted elsewhere before the store had
+ * it: the whole block as the person typing saw it. */
+export interface LostTyping {
+  /** Tells the entries apart: one block can lose typing more than once. */
+  key: number;
+  text: string;
+}
+
 /** What the store hasn't taken yet, in the order it was done. */
 type Queued =
   | { kind: 'typing'; id: string; typing: Unconfirmed }
@@ -1028,6 +1036,17 @@ export class Graph {
     );
   }
 
+  private lost: readonly LostTyping[] = [];
+  private losses = 0;
+
+  /** What was typed and had nowhere to go, until it is dismissed. */
+  lostTyping = () => this.lost;
+
+  dismissLostTyping(dismissed: LostTyping) {
+    this.lost = this.lost.filter((entry) => entry !== dismissed);
+    this.notify();
+  }
+
   /** Moves what the store hasn't taken over what it has just been told. */
   private rebaseTyping() {
     for (let i = this.queue.length - 1; i >= 0; i -= 1) {
@@ -1040,6 +1059,11 @@ export class Graph {
       } catch (error) {
         console.warn('A block being typed in has gone', error);
         this.queue.splice(i, 1);
+        this.losses += 1;
+        this.lost = [
+          ...this.lost,
+          { key: this.losses, text: step.typing.text },
+        ];
       }
     }
   }

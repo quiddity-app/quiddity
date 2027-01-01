@@ -16,6 +16,7 @@ import { Joining } from '@/components/joining';
 import { JournalButton, JournalMargin } from '@/components/journal-picker';
 import { Recovery } from '@/components/recovery';
 import { LinkStatus } from '@/components/link-status';
+import { LostTypingNotice } from '@/components/lost-typing-notice';
 import { LeftSidebar } from '@/components/left-sidebar';
 import { MoreMenu } from '@/components/more-menu';
 import { RightPane } from '@/components/right-pane';
@@ -134,6 +135,11 @@ export default function RootLayout({
           {children}
         </Shell>
         <LinkStatus />
+        <ClientOnly>
+          <Suspense fallback={null}>
+            <LostTypingNotice />
+          </Suspense>
+        </ClientOnly>
       </body>
     </html>
   );

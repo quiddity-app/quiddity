@@ -47,7 +47,9 @@ the current entity in the middle, open secondaries on the right.
   hasn't taken yet (`lib/unconfirmed.ts`), which is always for a moment, even
   with the replica, and `blockText` includes it. An
   edit that isn't typing goes through `this.store`, not `this.replica`, so
-  that it follows what was typed.
+  that it follows what was typed. Typing whose block another device deletes
+  first is kept in `Graph.lostTyping` and shown until dismissed
+  (`components/lost-typing-notice.tsx`).
 - **A split is ahead of the store too.** `Graph.split` queues with the typing
   and returns a name the page keeps for the new block; until the store has made
   it, `entity` draws it (`lib/outline-split.ts`). What the page holds about a
