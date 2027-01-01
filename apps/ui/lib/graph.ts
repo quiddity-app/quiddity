@@ -12,6 +12,7 @@ import { guessMerge, mergeOutline, type Merge } from './outline-merge';
 import { moveOutline, type Level } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
+import { Watches, type Answer, type Query } from './watch';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 import { stopEditing } from './leaving';
@@ -233,10 +234,11 @@ export interface LostTyping {
 
 /** What the store hasn't taken yet, in the order it was done. */
 type Queued =
-  | { kind: 'typing'; id: string; typing: Unconfirmed }
-  | ({ kind: 'split' } & Split)
-  | ({ kind: 'merge' } & Merge)
-  | { kind: Level; id: string }
+  /** `edit` is the number of the first edit in the step: see `Stamp.edits`. */
+  | { kind: 'typing'; id: string; typing: Unconfirmed; edit: number }
+  | ({ kind: 'split'; edit: number } & Split)
+  | ({ kind: 'merge'; edit: number } & Merge)
+  | { kind: Level; id: string; edit: number }
   /** Anything else that had to wait for one of those: it may name a new block,
    * or be about the text either side of a cut or a join. */
   | { kind: 'then'; run: () => void };
@@ -315,6 +317,7 @@ export class Graph {
     for (const l of this.listeners) {
       l();
     }
+    this.watches.changed();
   }
 
   /** Tells subscribers now of typing they haven't heard about yet. Call
@@ -442,6 +445,44 @@ export class Graph {
   async answer<T>(read: () => T): Promise<T> {
     await this.backend.held?.();
     return read();
+  }
+
+  private readonly watches = new Watches((query) => this.answerTo(query));
+
+  /** Tells `listener` the answer to `query`, now and whenever there is news,
+   * until the function returned is called. */
+  watch: Watches['watch'] = (query, listener) =>
+    this.watches.watch(query, listener);
+
+  private answerTo(query: Query): Promise<Answer<unknown>> {
+    return this.answer(() => {
+      const stamp = { revision: this.revision, edits: this.editsTaken() };
+      try {
+        return { ...stamp, value: this.asked(query) };
+      } catch (error) {
+        return { ...stamp, error };
+      }
+    });
+  }
+
+  private asked(query: Query) {
+    switch (query.read) {
+      case 'entities': {
+        return this.entities();
+      }
+      case 'favourites': {
+        return this.favourites();
+      }
+      case 'references': {
+        return this.references(query.id);
+      }
+      case 'unlinkedReferences': {
+        return this.unlinkedReferences(query.id);
+      }
+      case 'uses': {
+        return this.uses(query.id);
+      }
+    }
   }
 
   /** Not cached: asked for on every keystroke in a properties block. */
@@ -933,10 +974,23 @@ export class Graph {
   private readonly ids = new Map<string, string>();
   private readonly pageNames = new Map<string, string>();
   private made = 0;
+  /** How many edits have been numbered. */
+  private numbered = 0;
+
+  /** The last numbered edit that is in the store, with all before it. */
+  private editsTaken() {
+    for (const step of this.queue) {
+      if (step.kind !== 'then') {
+        return step.edit - 1;
+      }
+    }
+    return this.numbered;
+  }
 
   /** Takes a splice typed in a block. The store gets it as it answers reads,
    * and until then it is kept here, over whatever the store says next. */
   spliceText(id: string, pos: number, len: number, insert: string) {
+    this.numbered += 1;
     this.typingIn(id).type(pos, len, insert);
     this.touched = true;
     void this.confirmLater();
@@ -962,7 +1016,7 @@ export class Graph {
       }
     }
     const typing = new Unconfirmed(this.blockText(id));
-    this.queue.push({ kind: 'typing', id, typing });
+    this.queue.push({ kind: 'typing', id, typing, edit: this.numbered });
     return typing;
   }
 
@@ -1204,8 +1258,10 @@ export class Graph {
   split(id: string, at: number) {
     this.made += 1;
     const name = `new:${this.made}`;
+    this.numbered += 1;
     this.queue.push({
       kind: 'split',
+      edit: this.numbered,
       ...guessSplit(id, this.blockText(id), at, name),
     });
     this.touched = true;
@@ -1229,7 +1285,8 @@ export class Graph {
     if (guess === 'unsure') {
       return this.edited(this.store[level](block));
     }
-    this.queue.push({ kind: level, id });
+    this.numbered += 1;
+    this.queue.push({ kind: level, id, edit: this.numbered });
     this.touched = true;
     this.notify();
     void this.confirmLater();
@@ -1314,7 +1371,8 @@ export class Graph {
         this.store.mergeIntoPrevious(block) as Merged | undefined,
       );
     }
-    this.queue.push({ kind: 'merge', ...guess });
+    this.numbered += 1;
+    this.queue.push({ kind: 'merge', edit: this.numbered, ...guess });
     this.touched = true;
     this.notify();
     void this.confirmLater();
