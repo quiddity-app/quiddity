@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(desktop)]
-use tokio::sync::oneshot;
 use tokio::sync::{Mutex, MutexGuard};
+#[cfg(desktop)]
+use tokio::sync::{oneshot, watch};
 
 /// The port a server listens on until it is told another.
 const DEFAULT_PORT: u16 = 7878;
@@ -138,6 +138,14 @@ pub enum Status {
     Failed {
         message: String,
     },
+}
+
+/// Whether a running server took a change of settings as it was.
+#[cfg(desktop)]
+#[derive(Debug, PartialEq)]
+enum Retuned {
+    Yes,
+    No,
 }
 
 /// The settings, and the file they are kept in. Cloning shares them.
@@ -310,22 +318,26 @@ struct Task {
     /// tell an assistant a write succeeded that nothing would keep.
     saver: quiddity_node::Saver,
     session: Session,
+    /// The port and key it was started with, which it keeps until stopped.
+    port: u16,
+    key: String,
+    /// What it allows, which can be changed while it runs.
+    access: watch::Sender<Access>,
 }
 
 #[cfg(desktop)]
 impl Task {
-    /// Serves `session`'s graph on `listener`, as `access` and `key` say.
-    fn serve(
-        session: &Session,
-        listener: tokio::net::TcpListener,
-        access: Access,
-        key: String,
-    ) -> Self {
-        use quiddity_node::mcp::{self, Auth};
+    /// Serves `session`'s graph on `listener`, which is on `serve`'s port.
+    fn serve(session: &Session, listener: tokio::net::TcpListener, serve: Serve) -> Self {
+        use quiddity_node::mcp::{self, Auth, Level};
+
+        let Serve { port, access, key } = serve;
+        let (access, level) = watch::channel(access);
 
         let (stop, stopped) = oneshot::channel::<()>();
         let peer = session.peer().clone();
         let saver = quiddity_node::save_on_change(peer.clone(), session.store().clone());
+        let held = key.clone();
         let watch = {
             let (peer, dir, key) = (peer.clone(), session.store().dir().to_owned(), key.clone());
             mcp::Watch::new(move |call| mcp_activity::record(&dir, peer.graph(), &key, call))
@@ -337,8 +349,9 @@ impl Task {
             // One graph, so its name is never asked for: any path reaches it.
             let graphs = vec![(String::new(), peer)];
             let auth = Auth::Key(key);
+            let level = Level::Changing(level);
             let served =
-                mcp::serve_http(graphs, access, listener, vec![], auth, Some(watch), stopped);
+                mcp::serve_http(graphs, level, listener, vec![], auth, Some(watch), stopped);
             if let Err(e) = served.await {
                 tracing::error!(error = %e, "the MCP server stopped");
             }
@@ -348,6 +361,9 @@ impl Task {
             ended,
             saver,
             session: session.clone(),
+            port,
+            key: held,
+            access,
         }
     }
 
@@ -425,8 +441,10 @@ impl Server {
         Ok(view)
     }
 
-    /// Changes the settings with `make`, and restarts the server for them,
-    /// which ends the connections it had. `open` is as for [`Server::look`].
+    /// Changes the settings with `make` and has the server follow them. A
+    /// change of what it allows is made while it runs, and connected clients
+    /// are told; any other restarts it, which ends the connections it had.
+    /// `open` is as for [`Server::look`].
     pub async fn change(
         &self,
         companions: &Companions,
@@ -435,8 +453,32 @@ impl Server {
     ) -> Result<View, Error> {
         let change = companions.change().await;
         make(&self.config).await?;
+        // A phone serves nothing, so has no running server to keep.
+        #[cfg(desktop)]
+        if self.retune().await == Retuned::Yes {
+            return self.view().await;
+        }
         change.restart(self, open().as_ref()).await;
         self.view().await
+    }
+
+    /// Gives a running server the access the settings now say, if that is all
+    /// that can differ from how it was started.
+    #[cfg(desktop)]
+    async fn retune(&self) -> Retuned {
+        let Some(serve) = self.config.get().await.ok().and_then(|s| s.decide()) else {
+            return Retuned::No;
+        };
+        match &*self.task.lock().await {
+            Some(task) if (task.port, &task.key) == (serve.port, &serve.key) => {
+                task.access.send_if_modified(|access| {
+                    let before = std::mem::replace(access, serve.access);
+                    before != serve.access
+                });
+                Retuned::Yes
+            }
+            _ => Retuned::No,
+        }
     }
 
     async fn lock_status(&self) -> MutexGuard<'_, Status> {
@@ -449,11 +491,11 @@ impl Server {
     /// node's `Host` check also turns away).
     #[cfg(desktop)]
     async fn serve(&self, session: &Session, serve: Serve) {
-        let Serve { port, access, key } = serve;
+        let port = serve.port;
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let status = match tokio::net::TcpListener::bind(address).await {
             Ok(listener) => {
-                let task = Task::serve(session, listener, access, key);
+                let task = Task::serve(session, listener, serve);
                 *self.task.lock().await = Some(task);
                 Status::Listening { port }
             }
@@ -503,6 +545,8 @@ impl Companion for Server {
 mod tests {
     #[cfg(desktop)]
     use std::net::Ipv4Addr;
+    #[cfg(desktop)]
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
 
@@ -626,7 +670,6 @@ mod tests {
     /// The status line of a POST to the server, with `authorization` if given.
     #[cfg(desktop)]
     async fn status_of(port: u16, authorization: Option<&str>) -> String {
-        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
         let auth = authorization.map_or_else(String::new, |v| format!("Authorization: {v}\r\n"));
         let mut stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -778,6 +821,67 @@ mod tests {
         assert_eq!(off.status, Status::Off);
     }
 
+    /// Reads `stream` until it says `wanted`.
+    #[cfg(desktop)]
+    async fn hear(stream: &mut tokio::net::TcpStream, wanted: &str) {
+        let (mut heard, mut some) = (String::new(), [0; 1024]);
+        let listening = async {
+            while !heard.contains(wanted) {
+                let read = stream.read(&mut some).await.unwrap();
+                assert_ne!(read, 0, "closed after {heard}");
+                heard.push_str(&String::from_utf8_lossy(&some[..read]));
+            }
+        };
+        let listened = tokio::time::timeout(std::time::Duration::from_secs(10), listening).await;
+        assert!(listened.is_ok(), "no {wanted} in {heard}");
+    }
+
+    /// A client that is connected stays so over a change of what it may do,
+    /// and is held to the new level at once.
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_change_of_mode_keeps_the_connections() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = session(tmp.path()).await;
+        let open = || Some(session.clone());
+        let server = Server::new(Config::load(tmp.path()));
+        let companions = Companions::new(vec![], vec![]);
+        let port = free_port();
+        let choose = async |mode: Mode| {
+            let make = async |config: &Config| config.choose(true, port, mode).await;
+            server.change(&companions, open, make).await.unwrap()
+        };
+
+        let key = choose(Mode::ReadOnly).await.settings.api_key.unwrap();
+        let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+        let reply = post(port, &key, "", initialise).await;
+        assert!(reply.contains(r#""listChanged":true"#), "{reply}");
+        let id = reply
+            .lines()
+            .find_map(|line| line.strip_prefix("mcp-session-id: "))
+            .unwrap();
+        let id = format!("Mcp-Session-Id: {id}\r\n");
+        let initialised = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        post(port, &key, &id, initialised).await;
+        let mut events = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let listen = format!(
+            "GET /mcp HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Bearer {key}\r\n\
+             {id}Accept: text/event-stream\r\n\r\n"
+        );
+        events.write_all(listen.as_bytes()).await.unwrap();
+
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+        for (mode, offers_add) in [(Mode::AddOnly, true), (Mode::ReadOnly, false)] {
+            assert_eq!(choose(mode).await.status, Status::Listening { port });
+            let listed = post(port, &key, &id, list).await;
+            assert_eq!(listed.contains(r#""name":"add""#), offers_add, "{listed}");
+            hear(&mut events, "notifications/tools/list_changed").await;
+        }
+        server.stop().await;
+    }
+
     /// Opening Settings starts a server that ought to be running, and leaves
     /// alone one that is, or that ought not to be.
     #[cfg(desktop)]
@@ -907,7 +1011,12 @@ mod tests {
         let session = session(dir.path()).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let task = Task::serve(&session, listener, Access::AddOnly, "sesame".to_owned());
+        let serve = Serve {
+            port,
+            access: Access::AddOnly,
+            key: "sesame".to_owned(),
+        };
+        let task = Task::serve(&session, listener, serve);
         let initialise = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
         let reply = post(port, "sesame", "", initialise).await;
         let id = reply
@@ -932,7 +1041,6 @@ mod tests {
     /// What the server answers to `body`.
     #[cfg(desktop)]
     async fn post(port: u16, key: &str, headers: &str, body: &str) -> String {
-        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let mut stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();

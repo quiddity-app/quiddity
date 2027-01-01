@@ -78,7 +78,7 @@ export function loadMcp(invoke: Invoke): Promise<McpSettings> {
   return invoke<McpSettings>('mcp_settings');
 }
 
-/** Saves the choice, restarts the server for it, and returns how it stands. */
+/** Saves the choice, has the server follow it, and returns how it stands. */
 export function chooseMcp(
   invoke: Invoke,
   { enabled, port, mode }: McpChoice,
