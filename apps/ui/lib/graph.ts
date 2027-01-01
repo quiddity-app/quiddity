@@ -9,7 +9,7 @@ import { debounce } from './debounce';
 import { Handed } from './share';
 import { trackBoot } from './boot-progress';
 import { guessMerge, mergeOutline, type Merge } from './outline-merge';
-import { moveOutline, type Level } from './outline-move';
+import { moveOutline, pruneOutline, type Move } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
 import { Watches, type Answer, type Query } from './watch';
@@ -232,13 +232,18 @@ export interface LostTyping {
   text: string;
 }
 
+/** A change to the outline that the page draws before the store has made it. */
+type Structural =
+  | ({ kind: 'split' } & Split)
+  | ({ kind: 'merge' } & Merge)
+  | { kind: 'move'; how: Move; ids: string[] }
+  | { kind: 'delete'; ids: string[] };
+
 /** What the store hasn't taken yet, in the order it was done. */
 type Queued =
   /** `edit` is the number of the first edit in the step: see `Stamp.edits`. */
   | { kind: 'typing'; id: string; typing: Unconfirmed; edit: number }
-  | ({ kind: 'split'; edit: number } & Split)
-  | ({ kind: 'merge'; edit: number } & Merge)
-  | { kind: Level; id: string; edit: number }
+  | (Structural & { edit: number })
   /** Anything else that had to wait for one of those: it may name a new block,
    * or be about the text either side of a cut or a join. */
   | { kind: 'then'; run: () => void };
@@ -813,7 +818,10 @@ export class Graph {
         text = step.tail;
       } else if (step.kind === 'merge' && this.resolve(step.into) === block) {
         text = step.text;
-      } else if (step.kind === 'merge' && this.resolve(step.id) === block) {
+      } else if (
+        (step.kind === 'merge' && this.resolve(step.id) === block) ||
+        (step.kind === 'delete' && this.resolveAll(step.ids).includes(block))
+      ) {
         return undefined;
       }
     }
@@ -863,10 +871,15 @@ export class Graph {
           into: is(step.into),
         });
       }
-      case 'indent':
-      case 'outdent': {
-        const moved = moveOutline(blocks, step.kind, is(step.id));
+      case 'move': {
+        const moved = this.guessMove(blocks, step.how, step.ids);
         return typeof moved === 'string' ? blocks : moved;
+      }
+      case 'delete': {
+        const wanted = new Set(this.resolveAll(step.ids));
+        return pruneOutline(blocks, (block) =>
+          wanted.has(this.resolve(block.id)),
+        );
       }
       case 'typing':
       case 'then': {
@@ -1039,9 +1052,13 @@ export class Graph {
 
   private take(step: Queued) {
     switch (step.kind) {
-      case 'indent':
-      case 'outdent': {
-        this.replica[step.kind](this.resolve(step.id));
+      case 'move': {
+        this.askToMove(step.how, step.ids);
+        this.edited(undefined);
+        break;
+      }
+      case 'delete': {
+        this.replica.deleteBlocks(this.resolveAll(step.ids));
         this.edited(undefined);
         break;
       }
@@ -1258,39 +1275,68 @@ export class Graph {
   split(id: string, at: number) {
     this.made += 1;
     const name = `new:${this.made}`;
-    this.numbered += 1;
-    this.queue.push({
+    this.enqueue({
       kind: 'split',
-      edit: this.numbered,
       ...guessSplit(id, this.blockText(id), at, name),
     });
-    this.touched = true;
-    this.notify();
-    void this.confirmLater();
     return name;
   }
 
-  /** Indents or outdents a block of `entity`, and says whether it moves. The
-   * page draws it moved until the store has moved it. */
-  move(level: Level, id: string, entity: EntityId): boolean {
-    const block = this.resolve(id);
-    const guess = moveOutline(
-      this.entity(entity).blocks,
-      level,
-      (other) => this.resolve(other.id) === block,
-    );
+  /** Moves blocks of `entity`, each with its children, as one undo step, and
+   * says whether any moves. The page draws them moved until the store has
+   * moved them, unless what it has drawn doesn't say what the store would do. */
+  move(how: Move, ids: string[], entity: EntityId): boolean {
+    const guess = this.guessMove(this.entity(entity).blocks, how, ids);
     if (guess === 'nothing') {
       return false;
     }
     if (guess === 'unsure') {
-      return this.edited(this.store[level](block));
+      this.confirm();
+      return this.edited(this.askToMove(how, ids));
     }
+    this.enqueue({ kind: 'move', how, ids });
+    return true;
+  }
+
+  private guessMove(blocks: Block[], how: Move, ids: string[]) {
+    const wanted = new Set(this.resolveAll(ids));
+    return moveOutline(blocks, how, {
+      is: (block) => wanted.has(this.resolve(block.id)),
+      count: wanted.size,
+    });
+  }
+
+  private askToMove(how: Move, ids: string[]): boolean {
+    const blocks = this.resolveAll(ids);
+    switch (how) {
+      case 'indent': {
+        return this.replica.indentBlocks(blocks);
+      }
+      case 'outdent': {
+        return this.replica.outdentBlocks(blocks);
+      }
+      case 'up': {
+        return this.replica.moveBlocks(blocks, -1);
+      }
+      case 'down': {
+        return this.replica.moveBlocks(blocks, 1);
+      }
+    }
+  }
+
+  /** Deletes each block with its children, as one undo step. The page draws
+   * them gone until the store has deleted them. */
+  deleteBlocks(ids: string[]) {
+    this.enqueue({ kind: 'delete', ids });
+  }
+
+  /** Queues a change to the outline, which views are told of at once. */
+  private enqueue(step: Structural) {
     this.numbered += 1;
-    this.queue.push({ kind: level, id, edit: this.numbered });
+    this.queue.push({ ...step, edit: this.numbered });
     this.touched = true;
     this.notify();
     void this.confirmLater();
-    return true;
   }
 
   /** Deletes an entity's first block if it is empty: the offer of a properties
@@ -1306,20 +1352,6 @@ export class Graph {
       return false;
     }
     return this.edited(this.store.dropEmptyFirstBlock(this.resolve(id)));
-  }
-
-  /** Indents each block with its children, as one undo step. True if any moved. */
-  indentBlocks(ids: string[]) {
-    return this.edited(this.store.indentBlocks(this.resolveAll(ids)));
-  }
-
-  outdentBlocks(ids: string[]) {
-    return this.edited(this.store.outdentBlocks(this.resolveAll(ids)));
-  }
-
-  /** Deletes each block with its children, as one undo step. */
-  deleteBlocks(ids: string[]) {
-    return this.edited(this.store.deleteBlocks(this.resolveAll(ids)));
   }
 
   /** The blocks with their children as the text to copy: a Markdown outline. */
@@ -1344,15 +1376,6 @@ export class Graph {
     return this.edited(this.store.pasteIntoBlock(this.resolve(id), text));
   }
 
-  /** Moves each block with its children among its siblings, as one undo step. */
-  moveBlocks(ids: string[], delta: number) {
-    return this.edited(this.store.moveBlocks(this.resolveAll(ids), delta));
-  }
-
-  moveSibling(id: string, delta: number) {
-    return this.edited(this.store.moveSibling(this.resolve(id), delta));
-  }
-
   /** Merges a block of `entity` into the one before it, and says where
    * editing goes on. As with a split, the page draws it until the store has
    * done it, unless what it has drawn doesn't say what the store would do. */
@@ -1371,11 +1394,7 @@ export class Graph {
         this.store.mergeIntoPrevious(block) as Merged | undefined,
       );
     }
-    this.numbered += 1;
-    this.queue.push({ kind: 'merge', edit: this.numbered, ...guess });
-    this.touched = true;
-    this.notify();
-    void this.confirmLater();
+    this.enqueue({ kind: 'merge', ...guess });
     return { into: guess.into, at: guess.at };
   }
 

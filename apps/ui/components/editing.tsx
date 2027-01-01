@@ -385,9 +385,10 @@ function moveBlocks(
     return;
   }
   e.preventDefault();
-  const moved = editing.graph.moveBlocks(
+  const moved = editing.graph.move(
+    direction < 0 ? 'up' : 'down',
     selection ? [...editing.selected] : [own!],
-    direction,
+    editing.entityId,
   );
   const way = direction < 0 ? 'up' : 'down';
   editing.announce(moved ? `Moved ${way}` : `Can't move ${way}`);
@@ -430,9 +431,12 @@ function indentSelected(e: KeyboardEvent, live: Live, scope: string) {
     return;
   }
   e.preventDefault();
-  const { graph, selected, announce } = live.current.editing;
-  const ids = [...selected];
-  const moved = e.shiftKey ? graph.outdentBlocks(ids) : graph.indentBlocks(ids);
+  const { graph, selected, announce, entityId } = live.current.editing;
+  const moved = graph.move(
+    e.shiftKey ? 'outdent' : 'indent',
+    [...selected],
+    entityId,
+  );
   const [did, cant] = e.shiftKey
     ? ['Outdented', "Can't outdent"]
     : ['Indented', "Can't indent"];
