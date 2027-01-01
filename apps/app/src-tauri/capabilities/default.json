@@ -51,6 +51,7 @@
     "allow-set-mcp-settings",
     "allow-regenerate-mcp-key",
     "allow-mcp-activity",
-    "allow-clear-mcp-activity"
+    "allow-clear-mcp-activity",
+    "allow-round-trip"
   ]
 }

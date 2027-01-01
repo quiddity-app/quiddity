@@ -47,6 +47,7 @@ const COMMANDS: &[&str] = &[
     "regenerate_mcp_key",
     "mcp_activity",
     "clear_mcp_activity",
+    "round_trip",
 ];
 
 fn main() {

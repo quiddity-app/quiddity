@@ -6,6 +6,7 @@
 - Debugging
 	- **Sync**, at `/sync/`: the Sync section below.
 	- **Missing files**, at `/files/`: the files in the graph whose contents haven't reached this device, each with the page it is on and the device it was added on, which is the likeliest to have it: whether that is connected, or when it last saved. The list is looked at again every few seconds while anything is on it. [[Add a file]]
+	- **Time the round trip**, in the app only: a button rather than a page. It calls the shell fifty times for an answer of 100 bytes and fifty for one of 100 kB, one call at a time, and gives the median and the slowest of each. Nothing is read from the graph, so it measures the crossing alone, which is what [[Optimistic rendering]] needs to know before reads move to the shell.
 	- **Consistency check**, at `/check/`: the consistency check below.
 - The graph
 	- Numbers, each with a hint when the label is hovered: blocks, entities (a merged duplicate is not one), journal pages, merged duplicates, files, links to entities, links to nowhere, blocks with an ambiguous link, orphans and virtual entities.

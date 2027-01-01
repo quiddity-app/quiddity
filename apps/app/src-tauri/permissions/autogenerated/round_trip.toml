@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-round-trip"
+description = "Enables the round_trip command without any pre-configured scope."
+commands.allow = ["round_trip"]
+
+[[permission]]
+identifier = "deny-round-trip"
+description = "Denies the round_trip command without any pre-configured scope."
+commands.deny = ["round_trip"]
