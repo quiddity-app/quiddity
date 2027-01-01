@@ -559,23 +559,30 @@ impl McpClient {
     fn create_page(&mut self, name: &str) {
         self.send(serde_json::json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "create_page", "arguments": {"name": name, "outline": "- Hello"}},
+            "params": {"name": "add", "arguments": {"op": "page", "page": name, "outline": "- Hello"}},
         }));
         let made = self.reply();
         assert_ne!(made["result"]["isError"], true, "{made}");
     }
 }
 
-/// The names of the tools it offers.
+/// What it offers, each as a tool and one of its operations.
 impl McpClient {
-    fn tools(&mut self) -> Vec<String> {
+    fn offered(&mut self) -> Vec<String> {
         self.send(serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}));
         let listed = self.reply();
         listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .flat_map(|t| {
+                let name = t["name"].as_str().unwrap();
+                let ops = t["inputSchema"]["properties"]["op"]["enum"]
+                    .as_array()
+                    .unwrap();
+                ops.iter()
+                    .map(move |op| format!("{name} {}", op.as_str().unwrap()))
+            })
             .collect()
     }
 }
@@ -649,17 +656,17 @@ fn mcp_offers_editing_only_with_editable() {
     let graph = dir.path().join("graph");
     run(node(&graph).arg("init"));
     let mut plain = McpClient::start(&graph);
-    assert!(!plain.tools().contains(&"edit_block".to_owned()));
+    assert!(!plain.offered().contains(&"change block".to_owned()));
     drop(plain.stdin.take());
     plain.process.wait().unwrap();
     let mut properties = McpClient::start_with(&graph, &["--edit-properties"]);
-    let tools = properties.tools();
-    assert!(tools.contains(&"edit_property".to_owned()));
-    assert!(!tools.contains(&"edit_block".to_owned()));
+    let offered = properties.offered();
+    assert!(offered.contains(&"change property".to_owned()));
+    assert!(!offered.contains(&"change block".to_owned()));
     drop(properties.stdin.take());
     properties.process.wait().unwrap();
     let mut editable = McpClient::start_with(&graph, &["--editable"]);
-    assert!(editable.tools().contains(&"edit_block".to_owned()));
+    assert!(editable.offered().contains(&"change block".to_owned()));
     drop(editable.stdin.take());
     editable.process.wait().unwrap();
 }

@@ -11,6 +11,12 @@
 //! [`Access::EditProperties`] it can also change a page's properties and its
 //! name, and with [`Access::Editable`] read block IDs, edit, add under, and delete
 //! blocks, and delete pages: for an agent that keeps its memory here.
+//!
+//! A client reads every tool's definition into each session, used or not, so
+//! there are only four tools, `read`, `add`, `change` and `delete`, and each
+//! takes the operation to do as `op`. The definitions give each operation's
+//! arguments and no more; the rest is said by `read`'s `help`, and by the
+//! refusal of a call that gets it wrong.
 
 use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -30,22 +36,19 @@ use quiddity_core::outline::{Indent, import_outline, outline_of, parse_outline};
 use quiddity_core::syntax::{fold, natural_cmp, parse_query};
 use quiddity_core::{BlockId, ChangedBlock, EntryError, Graph, Index, Version, ensure_journal};
 use quiddity_offload::offload;
-use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::handler::server::tool::ToolCallContext;
-use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
-    PaginatedRequestParams, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
-use rmcp::serde_json::{Map, Value};
+use rmcp::serde_json::{self, Map, Value};
 use rmcp::service::RequestContext;
 use rmcp::transport::stdio_pipes;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use rmcp::{
-    ErrorData, RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router,
-};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -70,141 +73,87 @@ fn failure(e: impl std::fmt::Display) -> Failure {
     e.to_string()
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
+struct NoArgs {}
+
+#[derive(Debug, Deserialize)]
 struct SearchArgs {
-    /// Text to look for, ignoring case and accents. Matches page names and
-    /// the text of blocks.
     query: String,
-    /// The most pages to return (default 20, at most 200).
     limit: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 struct PageArgs {
-    /// The page's name or one of its aliases, ignoring case.
-    name: String,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct JournalArgs {
-    /// The day, written `2026-10-25`. Today (UTC) if left out.
-    date: Option<String>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct QueryArgs {
-    /// A Quiddity query: `#type(person)` pages with that property value,
-    /// `#key` pages with the property at all, `Name` or `[[Name]]` pages
-    /// called that, combined with `&` (and), `|` (or), `~` (not) and
-    /// parentheses: `#type(person) & ~#archived`.
-    query: String,
-    /// The most pages to return (default 20, at most 200).
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct ListArgs {
-    /// How many pages to skip, in natural order by name (default 0). The order
-    /// changed from plain alphabetical in an upgrade, so start again from 0
-    /// rather than resuming a listing begun on an older server.
-    offset: Option<usize>,
-    /// The most pages to return (default 20, at most 200).
-    limit: Option<usize>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct AppendJournalArgs {
-    /// The text of the new block. Markdown, with `[[links]]` and `#tags`.
-    text: String,
-    /// The day, written `2026-10-25`. Today (UTC) if left out. The journal
-    /// is made if there is none for that day.
-    date: Option<String>,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct AppendPageArgs {
-    /// The page's name or one of its aliases. It must exist: use
-    /// `create_page` for a new one.
     page: String,
-    /// The text of the new block, added at the end of the page.
+}
+
+#[derive(Debug, Deserialize)]
+struct JournalArgs {
+    date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct QueryArgs {
+    query: String,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListArgs {
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppendJournalArgs {
+    text: String,
+    date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppendPageArgs {
+    page: String,
     text: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 struct CreatePageArgs {
-    /// The new page's name: one line, and not the name of a page already
-    /// there.
-    name: String,
-    /// What the page holds, as a Markdown outline: `- ` bullets, children
-    /// indented under their parent. Optional.
+    page: String,
     outline: Option<String>,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct BlocksArgs {
-    /// The page's name or one of its aliases.
-    page: String,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct EditBlockArgs {
-    /// The block's ID, as `list_blocks` shows it.
+#[derive(Debug, Deserialize)]
+struct BlockTextArgs {
     id: String,
-    /// What the block's text becomes. Replaces all of it.
     text: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 struct BlockArgs {
-    /// The block's ID, as `list_blocks` shows it.
     id: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct AppendToBlockArgs {
-    /// The block's ID, as `list_blocks` shows it.
-    id: String,
-    /// The text of the new block, added as the last child of that block.
-    text: String,
-}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 struct RenamePageArgs {
-    /// The page's present name or one of its aliases.
     page: String,
-    /// Its new name: one line, and not the name of another page. The old name
-    /// stays as an alias, so links to it still work.
     new_name: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct AddPropertyArgs {
-    /// The page's name or one of its aliases.
+#[derive(Debug, Deserialize)]
+struct EntryArgs {
     page: String,
-    /// The entry to add: one line, `key:: value`, `#tag` or a `##` line.
     entry: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize)]
 struct EditPropertyArgs {
-    /// The page's name or one of its aliases.
     page: String,
-    /// The entry to change: the whole line, as `get_page` shows it.
     entry: String,
-    /// What the line becomes, `key:: value` in full and not only the value.
     new_entry: String,
 }
 
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct RemovePropertyArgs {
-    /// The page's name or one of its aliases.
-    page: String,
-    /// The entry to remove: the whole line, as `get_page` shows it.
-    entry: String,
-}
-
 /// What the tools may do to what is already in the graph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     /// Read only: search, pages, journals, queries and listings.
     ReadOnly,
@@ -266,7 +215,7 @@ impl std::fmt::Debug for Watch {
 #[derive(Debug, Clone)]
 pub struct Mcp {
     peer: Peer,
-    tool_router: ToolRouter<Self>,
+    access: Access,
     watch: Option<Watch>,
     index: Kept,
 }
@@ -279,17 +228,9 @@ type Kept = Arc<parking_lot::Mutex<Option<(Version, Arc<Index>)>>>;
 impl Mcp {
     #[must_use]
     pub fn new(peer: Peer, access: Access) -> Self {
-        let tool_router = match access {
-            Access::ReadOnly => Self::reading(),
-            Access::AddOnly => Self::reading() + Self::adding(),
-            Access::EditProperties => Self::reading() + Self::adding() + Self::describing(),
-            Access::Editable => {
-                Self::reading() + Self::adding() + Self::describing() + Self::editing()
-            }
-        };
         Self {
             peer,
-            tool_router,
+            access,
             watch: None,
             index: Kept::default(),
         }
@@ -429,329 +370,548 @@ fn show(graph: &Graph, index: &Index, entity: BlockId) -> Result<String, Failure
     Ok(out)
 }
 
-/// The tools that read, which every [`Access`] offers. A tool belongs to the
-/// block it is written in, so there is no list to leave one out of.
-#[tool_router(router = reading)]
-impl Mcp {
-    #[tool(
-        description = "Find pages by text: the pages whose name, or whose blocks, contain it, \
-                       with the matching blocks. Pages named for it come first.",
-        annotations(read_only_hint = true)
-    )]
-    async fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.read()?;
-            let needle = fold(&args.query);
-            if needle.trim().is_empty() {
-                return Err("say what to search for".to_owned());
-            }
-            // Pages in the order they are first found, and what matched in each.
-            let mut hits: Vec<(BlockId, bool, Vec<String>, usize)> = Vec::new();
-            let mut at: HashMap<BlockId, usize> = HashMap::new();
-            for block in graph.scan().map_err(failure)? {
-                let Some(entity) = index.entity_of(block.id).map(|e| index.canonical(e)) else {
-                    continue;
-                };
-                let matched = fold(&block.text).contains(&needle);
-                let slot = *at.entry(entity).or_insert_with(|| {
-                    hits.push((entity, false, Vec::new(), 0));
-                    hits.len() - 1
-                });
-                let hit = &mut hits[slot];
-                if block.parent.is_none() {
-                    // The root block is the name (and anything under its first line).
-                    hit.1 |= matched;
-                } else if matched {
-                    hit.3 += 1;
-                    if hit.2.len() < SNIPPETS {
-                        hit.2.push(snippet(&block.text));
-                    }
-                }
-            }
-            hits.retain(|h| h.1 || h.3 > 0);
-            // Stable, so pages stay in document order within each group.
-            hits.sort_by_key(|h| !h.1);
-            let total = hits.len();
-            let mut out = format!("{total} pages match {:?}\n", args.query);
-            for (entity, _, snippets, count) in hits.into_iter().take(limit(args.limit)) {
-                let Some(info) = index.entity(entity) else {
-                    continue;
-                };
-                let _ = writeln!(out, "\n## {}", info.name);
-                for s in &snippets {
-                    let _ = writeln!(out, "- {s}");
-                }
-                if count > snippets.len() {
-                    let _ = writeln!(out, "(and {} more blocks)", count - snippets.len());
-                }
-            }
-            Ok(out)
-        })
-        .await
+/// A tool: the operations that can do the same sort of thing to the graph, so
+/// that a client can be given leave for one sort and not another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Read,
+    Add,
+    Change,
+    Delete,
+}
+
+impl Kind {
+    const ALL: [Self; 4] = [Self::Read, Self::Add, Self::Change, Self::Delete];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Add => "add",
+            Self::Change => "change",
+            Self::Delete => "delete",
+        }
     }
 
-    #[tool(
-        description = "Read a page: its properties and blocks as a Markdown outline, and the \
-                       pages that link to it.",
-        annotations(read_only_hint = true)
-    )]
-    async fn get_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.read()?;
-            show(graph, &index, page(&index, &args.name)?)
-        })
-        .await
+    /// What the tool's description says before it lists its operations.
+    fn summary(self) -> &'static str {
+        match self {
+            Self::Read => "Read the graph; `help` explains every operation offered.",
+            Self::Add => "Add to the graph.",
+            Self::Change => "Change what is in the graph.",
+            Self::Delete => "Delete from the graph.",
+        }
     }
 
-    #[tool(
-        description = "Read a day's journal, as get_page does a page. Today (UTC) if no day is given.",
-        annotations(read_only_hint = true)
-    )]
-    async fn get_journal(
-        &self,
-        Parameters(args): Parameters<JournalArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.read()?;
-            let date = day(args.date.as_deref())?;
-            match index.journal(date) {
-                Some(entity) => show(graph, &index, entity),
-                None => Ok(format!("There is no journal for {date} yet.")),
-            }
-        })
-        .await
-    }
-
-    #[tool(
-        description = "List the pages that a query finds, by name.",
-        annotations(read_only_hint = true)
-    )]
-    async fn query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (_, index) = this.read()?;
-            let query =
-                parse_query(&args.query).map_err(|e| format!("can't read the query: {e}"))?;
-            let found = index.query(&query);
-            let shown: Vec<_> = found.iter().copied().take(limit(args.limit)).collect();
-            Ok(names(&index, &shown, found.len(), "pages found"))
-        })
-        .await
-    }
-
-    #[tool(
-        description = "List the pages, in natural order by name (so 9 comes before 10), a page of them at a time.",
-        annotations(read_only_hint = true)
-    )]
-    async fn list_pages(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (_, index) = this.read()?;
-            let mut all: Vec<_> = index.entities().map(|e| (e.name.clone(), e.id)).collect();
-            all.sort_by(|(a, x), (b, y)| natural_cmp(a, b).then_with(|| x.cmp(y)));
-            let shown: Vec<_> = all
-                .iter()
-                .skip(args.offset.unwrap_or(0))
-                .take(limit(args.limit))
-                .map(|&(_, id)| id)
-                .collect();
-            Ok(names(&index, &shown, all.len(), "pages"))
-        })
-        .await
+    fn annotations(self) -> ToolAnnotations {
+        let annotations = ToolAnnotations::new().read_only(self == Self::Read);
+        match self {
+            Self::Read => annotations,
+            Self::Add => annotations.destructive(false),
+            Self::Change | Self::Delete => annotations.destructive(true),
+        }
     }
 }
 
-/// The tools that add, which [`Access::ReadOnly`] leaves out.
-#[tool_router(router = adding)]
-impl Mcp {
-    #[tool(
-        description = "Add a block at the end of a day's journal, making the journal if \
-                       there is none. The place for notes and things to remember. Today (UTC) \
-                       if no day is given.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn append_to_journal(
-        &self,
-        Parameters(args): Parameters<AppendJournalArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let text = block_text(&args.text)?;
-            let date = day(args.date.as_deref())?;
-            let journal = ensure_journal(graph, &index, date).map_err(failure)?;
-            graph
-                .create_block(Some(journal), None, text)
-                .map_err(failure)?;
-            this.wrote();
-            Ok(format!("Added to the journal for {date}."))
-        })
-        .await
-    }
+/// What came of an operation, unless its arguments couldn't be read as the
+/// ones it takes.
+type Ran = Result<Result<String, Failure>, serde_json::Error>;
 
-    #[tool(
-        description = "Add a block at the end of an existing page.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn append_to_page(
-        &self,
-        Parameters(args): Parameters<AppendPageArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let text = block_text(&args.text)?;
-            let entity = page(&index, &args.page)?;
-            graph
-                .create_block(Some(entity), None, text)
-                .map_err(failure)?;
-            this.wrote();
-            Ok(format!("Added to {}.", args.page.trim()))
-        })
-        .await
-    }
+/// One thing a tool can be asked to do.
+struct Op {
+    kind: Kind,
+    /// What `op` says to ask for it.
+    name: &'static str,
+    /// Its arguments, those that may be left out ending in `?`.
+    params: &'static [&'static str],
+    /// The least [`Access`] that offers it.
+    needs: Access,
+    /// What `help` says of it.
+    help: &'static str,
+    run: fn(&Mcp, Value) -> Ran,
+}
 
-    #[tool(
-        description = "Make a new page. It is refused if a page or an alias already has the \
-                       name, so nothing is overwritten.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn create_page(
-        &self,
-        Parameters(args): Parameters<CreatePageArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let name = args.name.trim();
-            if name.is_empty() || name.contains('\n') {
-                return Err("a page's name is one line, and not empty".to_owned());
-            }
-            if !index.named(name).is_empty() {
-                return Err(format!(
-                    "{name:?} is already the name of a page: use append_to_page to add to it"
-                ));
-            }
-            let mut outline = parse_outline(args.outline.as_deref().unwrap_or(""), Indent::Auto);
-            outline.title = Some(name.to_owned());
-            import_outline(graph, &outline, name).map_err(failure)?;
-            this.wrote();
-            Ok(format!("Made the page {name}."))
-        })
-        .await
+impl Op {
+    fn signature(&self) -> String {
+        format!("{}({})", self.name, self.params.join(", "))
     }
 }
 
-/// The tools that change what a page says about itself, its properties and its
-/// name, and nothing else on it: [`Access::EditProperties`] and up.
-#[tool_router(router = describing)]
+/// Runs `op` with the arguments read as it takes them.
+fn taking<T: DeserializeOwned>(
+    mcp: &Mcp,
+    args: Value,
+    op: fn(&Mcp, T) -> Result<String, Failure>,
+) -> Ran {
+    Ok(op(mcp, serde_json::from_value(args)?))
+}
+
+/// Every operation there is. The tools listed, what `help` says and what a
+/// call may do are all read from here, so that they can't disagree.
+const OPS: &[Op] = &[
+    Op {
+        kind: Kind::Read,
+        name: "search",
+        params: &["query", "limit?"],
+        needs: Access::ReadOnly,
+        help: "Find pages whose name or blocks contain the text `query`, ignoring case and \
+               accents, with the matching blocks. Pages named for it come first. `limit` is \
+               the most pages (default 20, at most 200).",
+        run: |mcp, args| taking(mcp, args, Mcp::search),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "page",
+        params: &["page"],
+        needs: Access::ReadOnly,
+        help: "Read a page, by its name or an alias: its properties and blocks as a Markdown \
+               outline, and the pages that link to it.",
+        run: |mcp, args| taking(mcp, args, Mcp::get_page),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "journal",
+        params: &["date?"],
+        needs: Access::ReadOnly,
+        help: "Read a day's journal as `page` does a page. `date` is written 2026-10-25, and \
+               is today (UTC) if left out.",
+        run: |mcp, args| taking(mcp, args, Mcp::get_journal),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "query",
+        params: &["query", "limit?"],
+        needs: Access::ReadOnly,
+        help: "Name the pages a Quiddity query finds: `#type(person)` pages with that \
+               property value, `#key` pages with the property at all, `Name` or `[[Name]]` \
+               pages called that, combined with `&` (and), `|` (or), `~` (not) and \
+               parentheses, as in `#type(person) & ~#archived`.",
+        run: |mcp, args| taking(mcp, args, Mcp::query),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "list",
+        params: &["offset?", "limit?"],
+        needs: Access::ReadOnly,
+        help: "Name all the pages in natural order (9 before 10), `limit` at a time \
+               (default 20, at most 200), skipping the first `offset`.",
+        run: |mcp, args| taking(mcp, args, Mcp::list_pages),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "blocks",
+        params: &["page"],
+        needs: Access::Editable,
+        help: "A page's blocks as an outline, each with the `id` that other operations on \
+               blocks take.",
+        run: |mcp, args| taking(mcp, args, Mcp::list_blocks),
+    },
+    Op {
+        kind: Kind::Read,
+        name: "help",
+        params: &[],
+        needs: Access::ReadOnly,
+        help: "This.",
+        run: |mcp, args| taking(mcp, args, Mcp::help),
+    },
+    Op {
+        kind: Kind::Add,
+        name: "journal",
+        params: &["text", "date?"],
+        needs: Access::AddOnly,
+        help: "Add `text` as a block at the end of a day's journal, making the journal if \
+               there is none: the place for notes and things to remember. Text is Markdown, \
+               with `[[links]]` and `#tags`. `date` as for reading a journal.",
+        run: |mcp, args| taking(mcp, args, Mcp::append_to_journal),
+    },
+    Op {
+        kind: Kind::Add,
+        name: "append",
+        params: &["page", "text"],
+        needs: Access::AddOnly,
+        help: "Add `text` as a block at the end of an existing page.",
+        run: |mcp, args| taking(mcp, args, Mcp::append_to_page),
+    },
+    Op {
+        kind: Kind::Add,
+        name: "page",
+        params: &["page", "outline?"],
+        needs: Access::AddOnly,
+        help: "Make a new page called `page`, holding `outline` if given: `- ` bullets, \
+               children indented under their parent. Refused if a page or alias already has \
+               the name.",
+        run: |mcp, args| taking(mcp, args, Mcp::create_page),
+    },
+    Op {
+        kind: Kind::Add,
+        name: "property",
+        params: &["page", "entry"],
+        needs: Access::EditProperties,
+        help: "Add an entry to a page's properties, the lines at the top of its outline. \
+               `entry` is one line: `key:: value`, `#tag` or a `##` line.",
+        run: |mcp, args| taking(mcp, args, Mcp::add_property),
+    },
+    Op {
+        kind: Kind::Add,
+        name: "child",
+        params: &["id", "text"],
+        needs: Access::Editable,
+        help: "Add `text` as the last child of the block `id`.",
+        run: |mcp, args| taking(mcp, args, Mcp::append_to_block),
+    },
+    Op {
+        kind: Kind::Change,
+        name: "property",
+        params: &["page", "entry", "new_entry"],
+        needs: Access::EditProperties,
+        help: "Change one of a page's property entries, in its place. `entry` is the whole \
+               line as reading the page shows it, and `new_entry` the whole line it becomes.",
+        run: |mcp, args| taking(mcp, args, Mcp::edit_property),
+    },
+    Op {
+        kind: Kind::Change,
+        name: "remove_property",
+        params: &["page", "entry"],
+        needs: Access::EditProperties,
+        help: "Remove one of a page's property entries, named by its whole line.",
+        run: |mcp, args| taking(mcp, args, Mcp::remove_property),
+    },
+    Op {
+        kind: Kind::Change,
+        name: "rename",
+        params: &["page", "new_name"],
+        needs: Access::EditProperties,
+        help: "Rename a page, which changes its title. The old name stays as an alias, so \
+               links to it still work. A day's journal can't be renamed.",
+        run: |mcp, args| taking(mcp, args, Mcp::rename_page),
+    },
+    Op {
+        kind: Kind::Change,
+        name: "block",
+        params: &["id", "text"],
+        needs: Access::Editable,
+        help: "Replace the text of the block `id`, which keeps its place, children and ID.",
+        run: |mcp, args| taking(mcp, args, Mcp::edit_block),
+    },
+    Op {
+        kind: Kind::Delete,
+        name: "block",
+        params: &["id"],
+        needs: Access::Editable,
+        help: "Delete the block `id` and everything under it.",
+        run: |mcp, args| taking(mcp, args, Mcp::delete_block),
+    },
+    Op {
+        kind: Kind::Delete,
+        name: "page",
+        params: &["page"],
+        needs: Access::Editable,
+        help: "Delete a page and all its blocks, by putting it in the trash, where the user \
+               can put it back. Links to it are left as they are and point at nothing.",
+        run: |mcp, args| taking(mcp, args, Mcp::delete_page),
+    },
+];
+
+/// What the argument naming the operation is called.
+const OP_ARG: &str = "op";
+
 impl Mcp {
-    #[tool(
-        description = "Add an entry to a page's properties, which are the lines at the top of \
-                       get_page's outline.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn add_property(
-        &self,
-        Parameters(args): Parameters<AddPropertyArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let entity = page(&index, &args.page)?;
-            let added = graph
-                .add_entry(entity, &args.entry)
-                .map_err(entry_failure)?;
-            this.wrote();
-            let (entry, page) = (args.entry.trim(), args.page.trim());
-            Ok(if added {
-                format!("Added {entry:?} to the properties of {page}.")
-            } else {
-                format!("{entry:?} is already in the properties of {page}.")
+    /// The operations of `kind` that this server offers.
+    fn ops(&self, kind: Kind) -> impl Iterator<Item = &'static Op> {
+        let access = self.access;
+        OPS.iter()
+            .filter(move |op| op.kind == kind && op.needs <= access)
+    }
+
+    /// The tool that does `kind`, unless none of its operations is offered.
+    fn tool(&self, kind: Kind) -> Option<Tool> {
+        let ops: Vec<_> = self.ops(kind).collect();
+        if ops.is_empty() {
+            return None;
+        }
+        let mut properties = Map::new();
+        properties.insert(
+            OP_ARG.into(),
+            serde_json::json!({
+                "type": "string",
+                "enum": ops.iter().map(|op| op.name).collect::<Vec<_>>(),
+            }),
+        );
+        for param in ops.iter().flat_map(|op| op.params) {
+            let param = param.trim_end_matches('?');
+            let of = match param {
+                "limit" | "offset" => "integer",
+                _ => "string",
+            };
+            properties.insert(param.into(), serde_json::json!({ "type": of }));
+        }
+        let signatures: Vec<_> = ops.iter().map(|op| op.signature()).collect();
+        let description = format!("{} Ops: {}.", kind.summary(), signatures.join(", "));
+        let mut schema = Map::new();
+        schema.insert("type".into(), "object".into());
+        schema.insert("properties".into(), properties.into());
+        schema.insert("required".into(), vec![Value::from(OP_ARG)].into());
+        Some(Tool::new(kind.name(), description, schema).annotate(kind.annotations()))
+    }
+
+    /// The operation of `kind` that a call asks for.
+    fn asked(&self, kind: Kind, args: &Map<String, Value>) -> Result<&'static Op, Failure> {
+        let asked = args.get(OP_ARG).and_then(Value::as_str);
+        self.ops(kind)
+            .find(|op| asked == Some(op.name))
+            .ok_or_else(|| {
+                let offered: Vec<_> = self.ops(kind).map(Op::signature).collect();
+                format!(
+                    "say what to {} with `op`, one of: {}",
+                    kind.name(),
+                    offered.join(", ")
+                )
             })
+    }
+
+    /// Does what `op` does with `args`, as the client sent them. A refusal
+    /// over the arguments says which it takes.
+    async fn perform(
+        &self,
+        op: &'static Op,
+        mut args: Map<String, Value>,
+    ) -> Result<String, Failure> {
+        args.remove(OP_ARG);
+        // Some clients send every argument there is, null where it isn't meant.
+        args.retain(|_, value| !value.is_null());
+        let usage = format!("`{}` takes {}", op.kind.name(), op.signature());
+        if let Some(extra) = args
+            .keys()
+            .find(|key| !op.params.iter().any(|p| p.trim_end_matches('?') == *key))
+        {
+            return Err(format!("{usage}, and has no use for `{extra}`"));
+        }
+        self.on_rayon(move |this| {
+            (op.run)(this, args.into()).unwrap_or_else(|e| Err(format!("{usage}: {e}")))
         })
         .await
     }
 
-    #[tool(
-        description = "Change an entry in a page's properties, in its place. The title is \
-                       changed with rename_page.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn edit_property(
-        &self,
-        Parameters(args): Parameters<EditPropertyArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let entity = page(&index, &args.page)?;
-            graph
-                .replace_entry(entity, &args.entry, &args.new_entry)
-                .map_err(entry_failure)?;
-            this.wrote();
-            Ok(format!(
-                "Changed {:?} to {:?} on {}.",
-                args.entry.trim(),
-                args.new_entry.trim(),
-                args.page.trim()
-            ))
-        })
-        .await
+    /// Answers a call to the tool of `kind`.
+    async fn answer(&self, kind: Kind, args: Map<String, Value>) -> CallToolResult {
+        let said = match self.asked(kind, &args) {
+            Ok(op) => self.perform(op, args).await,
+            Err(e) => Err(e),
+        };
+        match said {
+            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
+        }
     }
 
-    #[tool(
-        description = "Remove an entry from a page's properties.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn remove_property(
-        &self,
-        Parameters(args): Parameters<RemovePropertyArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let entity = page(&index, &args.page)?;
-            graph
-                .remove_entry(entity, &args.entry)
-                .map_err(entry_failure)?;
-            this.wrote();
-            Ok(format!(
-                "Removed {:?} from {}.",
-                args.entry.trim(),
-                args.page.trim()
-            ))
-        })
-        .await
+    fn help(&self, _: NoArgs) -> Result<String, Failure> {
+        let mut out = String::from("Each tool takes `op` and that operation's arguments.\n");
+        for kind in Kind::ALL {
+            for op in self.ops(kind) {
+                let _ = writeln!(out, "- `{}` {}: {}", kind.name(), op.signature(), op.help);
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Mcp {
+    fn search(&self, args: SearchArgs) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let needle = fold(&args.query);
+        if needle.trim().is_empty() {
+            return Err("say what to search for".to_owned());
+        }
+        // Pages in the order they are first found, and what matched in each.
+        let mut hits: Vec<(BlockId, bool, Vec<String>, usize)> = Vec::new();
+        let mut at: HashMap<BlockId, usize> = HashMap::new();
+        for block in graph.scan().map_err(failure)? {
+            let Some(entity) = index.entity_of(block.id).map(|e| index.canonical(e)) else {
+                continue;
+            };
+            let matched = fold(&block.text).contains(&needle);
+            let slot = *at.entry(entity).or_insert_with(|| {
+                hits.push((entity, false, Vec::new(), 0));
+                hits.len() - 1
+            });
+            let hit = &mut hits[slot];
+            if block.parent.is_none() {
+                // The root block is the name (and anything under its first line).
+                hit.1 |= matched;
+            } else if matched {
+                hit.3 += 1;
+                if hit.2.len() < SNIPPETS {
+                    hit.2.push(snippet(&block.text));
+                }
+            }
+        }
+        hits.retain(|h| h.1 || h.3 > 0);
+        // Stable, so pages stay in document order within each group.
+        hits.sort_by_key(|h| !h.1);
+        let total = hits.len();
+        let mut out = format!("{total} pages match {:?}\n", args.query);
+        for (entity, _, snippets, count) in hits.into_iter().take(limit(args.limit)) {
+            let Some(info) = index.entity(entity) else {
+                continue;
+            };
+            let _ = writeln!(out, "\n## {}", info.name);
+            for s in &snippets {
+                let _ = writeln!(out, "- {s}");
+            }
+            if count > snippets.len() {
+                let _ = writeln!(out, "(and {} more blocks)", count - snippets.len());
+            }
+        }
+        Ok(out)
     }
 
-    #[tool(
-        description = "Rename a page, which changes its title. The old name stays as an alias, \
-                       so links to it still work. A day's journal can't be renamed.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn rename_page(
-        &self,
-        Parameters(args): Parameters<RenamePageArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let entity = page(&index, &args.page)?;
-            let name = args.new_name.trim();
-            if name.is_empty() || name.contains('\n') {
-                return Err("a page's name is one line, and not empty".to_owned());
-            }
-            if index
-                .named(name)
-                .into_iter()
-                .any(|id| index.canonical(id) != entity)
-            {
-                return Err(format!("{name:?} is already the name of another page"));
-            }
-            if index.entity(entity).is_some_and(|e| e.identity().is_some()) {
-                return Err("a journal is known by its date, so it can't be renamed".to_owned());
-            }
-            let changed = graph.rename_entity(entity, name).map_err(failure)?;
-            this.wrote();
-            Ok(if changed {
-                format!("Renamed {} to {name}.", args.page.trim())
-            } else {
-                format!("{name} is already its name.")
-            })
+    fn get_page(&self, args: PageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        show(graph, &index, page(&index, &args.page)?)
+    }
+
+    fn get_journal(&self, args: JournalArgs) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let date = day(args.date.as_deref())?;
+        match index.journal(date) {
+            Some(entity) => show(graph, &index, entity),
+            None => Ok(format!("There is no journal for {date} yet.")),
+        }
+    }
+
+    fn query(&self, args: QueryArgs) -> Result<String, Failure> {
+        let (_, index) = self.read()?;
+        let query = parse_query(&args.query).map_err(|e| format!("can't read the query: {e}"))?;
+        let found = index.query(&query);
+        let shown: Vec<_> = found.iter().copied().take(limit(args.limit)).collect();
+        Ok(names(&index, &shown, found.len(), "pages found"))
+    }
+
+    fn list_pages(&self, args: ListArgs) -> Result<String, Failure> {
+        let (_, index) = self.read()?;
+        let mut all: Vec<_> = index.entities().map(|e| (e.name.clone(), e.id)).collect();
+        all.sort_by(|(a, x), (b, y)| natural_cmp(a, b).then_with(|| x.cmp(y)));
+        let shown: Vec<_> = all
+            .iter()
+            .skip(args.offset.unwrap_or(0))
+            .take(limit(args.limit))
+            .map(|&(_, id)| id)
+            .collect();
+        Ok(names(&index, &shown, all.len(), "pages"))
+    }
+}
+
+impl Mcp {
+    fn append_to_journal(&self, args: AppendJournalArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let text = block_text(&args.text)?;
+        let date = day(args.date.as_deref())?;
+        let journal = ensure_journal(graph, &index, date).map_err(failure)?;
+        graph
+            .create_block(Some(journal), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added to the journal for {date}."))
+    }
+
+    fn append_to_page(&self, args: AppendPageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let text = block_text(&args.text)?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .create_block(Some(entity), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added to {}.", args.page.trim()))
+    }
+
+    fn create_page(&self, args: CreatePageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let name = args.page.trim();
+        if name.is_empty() || name.contains('\n') {
+            return Err("a page's name is one line, and not empty".to_owned());
+        }
+        if !index.named(name).is_empty() {
+            return Err(format!(
+                "{name:?} is already the name of a page: use `add` with op `append` to add to it"
+            ));
+        }
+        let mut outline = parse_outline(args.outline.as_deref().unwrap_or(""), Indent::Auto);
+        outline.title = Some(name.to_owned());
+        import_outline(graph, &outline, name).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Made the page {name}."))
+    }
+}
+
+impl Mcp {
+    fn add_property(&self, args: EntryArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        let added = graph
+            .add_entry(entity, &args.entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        let (entry, page) = (args.entry.trim(), args.page.trim());
+        Ok(if added {
+            format!("Added {entry:?} to the properties of {page}.")
+        } else {
+            format!("{entry:?} is already in the properties of {page}.")
         })
-        .await
+    }
+
+    fn edit_property(&self, args: EditPropertyArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .replace_entry(entity, &args.entry, &args.new_entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        Ok(format!(
+            "Changed {:?} to {:?} on {}.",
+            args.entry.trim(),
+            args.new_entry.trim(),
+            args.page.trim()
+        ))
+    }
+
+    fn remove_property(&self, args: EntryArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .remove_entry(entity, &args.entry)
+            .map_err(entry_failure)?;
+        self.wrote();
+        Ok(format!(
+            "Removed {:?} from {}.",
+            args.entry.trim(),
+            args.page.trim()
+        ))
+    }
+
+    fn rename_page(&self, args: RenamePageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        let name = args.new_name.trim();
+        if name.is_empty() || name.contains('\n') {
+            return Err("a page's name is one line, and not empty".to_owned());
+        }
+        if index
+            .named(name)
+            .into_iter()
+            .any(|id| index.canonical(id) != entity)
+        {
+            return Err(format!("{name:?} is already the name of another page"));
+        }
+        if index.entity(entity).is_some_and(|e| e.identity().is_some()) {
+            return Err("a journal is known by its date, so it can't be renamed".to_owned());
+        }
+        let changed = graph.rename_entity(entity, name).map_err(failure)?;
+        self.wrote();
+        Ok(if changed {
+            format!("Renamed {} to {name}.", args.page.trim())
+        } else {
+            format!("{name} is already its name.")
+        })
     }
 }
 
@@ -759,113 +919,60 @@ impl Mcp {
 fn entry_failure(e: EntryError) -> Failure {
     match e {
         EntryError::Title => {
-            "the title is the page's name, not one of its properties: use rename_page".to_owned()
+            "the title is the page's name, not one of its properties: use `change` with op `rename`"
+                .to_owned()
         }
         e => failure(e),
     }
 }
 
-/// The tools only [`Access::Editable`] offers: those that change or delete,
-/// and those that are only of use with them.
-#[tool_router(router = editing)]
 impl Mcp {
-    #[tool(
-        description = "Editable only. A page's blocks as an outline, each with the ID that \
-                       edit_block, append_to_block and delete_block take.",
-        annotations(read_only_hint = true)
-    )]
-    async fn list_blocks(
-        &self,
-        Parameters(args): Parameters<BlocksArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.read()?;
-            let entity = page(&index, &args.page)?;
-            let mut out = String::new();
-            for block in graph.children(entity) {
-                list(graph, block, 0, &mut out)?;
-            }
-            Ok(out)
-        })
-        .await
+    fn list_blocks(&self, args: PageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.read()?;
+        let entity = page(&index, &args.page)?;
+        let mut out = String::new();
+        for block in graph.children(entity) {
+            list(graph, block, 0, &mut out)?;
+        }
+        Ok(out)
     }
 
-    #[tool(
-        description = "Editable only. Replace the text of a block, which keeps its place, \
-                       children and ID.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn edit_block(
-        &self,
-        Parameters(args): Parameters<EditBlockArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, _) = this.write()?;
-            let block = inner_block(graph, &args.id)?;
-            let text = block_text(&args.text)?;
-            graph.set_text(block, text).map_err(failure)?;
-            this.wrote();
-            Ok(format!("Changed block {}.", args.id.trim()))
-        })
-        .await
+    fn edit_block(&self, args: BlockTextArgs) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let block = inner_block(graph, &args.id)?;
+        let text = block_text(&args.text)?;
+        graph.set_text(block, text).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Changed block {}.", args.id.trim()))
     }
 
-    #[tool(
-        description = "Editable only. Add a block as the last child of another block.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn append_to_block(
-        &self,
-        Parameters(args): Parameters<AppendToBlockArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, _) = this.write()?;
-            let parent = inner_block(graph, &args.id)?;
-            let text = block_text(&args.text)?;
-            graph
-                .create_block(Some(parent), None, text)
-                .map_err(failure)?;
-            this.wrote();
-            Ok(format!("Added under block {}.", args.id.trim()))
-        })
-        .await
+    fn append_to_block(&self, args: BlockTextArgs) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let parent = inner_block(graph, &args.id)?;
+        let text = block_text(&args.text)?;
+        graph
+            .create_block(Some(parent), None, text)
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Added under block {}.", args.id.trim()))
     }
 
-    #[tool(
-        description = "Editable only. Delete a block and everything under it.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn delete_block(
-        &self,
-        Parameters(args): Parameters<BlockArgs>,
-    ) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, _) = this.write()?;
-            let block = inner_block(graph, &args.id)?;
-            graph.delete_block(block).map_err(failure)?;
-            this.wrote();
-            Ok(format!("Deleted block {}.", args.id.trim()))
-        })
-        .await
+    fn delete_block(&self, args: BlockArgs) -> Result<String, Failure> {
+        let (graph, _) = self.write()?;
+        let block = inner_block(graph, &args.id)?;
+        graph.delete_block(block).map_err(failure)?;
+        self.wrote();
+        Ok(format!("Deleted block {}.", args.id.trim()))
     }
 
-    #[tool(
-        description = "Editable only. Delete a page and all its blocks, by putting it in the \
-                       trash, where the user can put it back. Links to it are left as they \
-                       are and point at nothing.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn delete_page(&self, Parameters(args): Parameters<PageArgs>) -> Result<String, Failure> {
-        self.on_rayon(move |this| {
-            let (graph, index) = this.write()?;
-            let entity = page(&index, &args.name)?;
-            graph
-                .trash(&index, &BTreeSet::from([entity]), Some(Timestamp::now()))
-                .map_err(failure)?;
-            this.wrote();
-            Ok(format!("Put the page {} in the trash.", args.name.trim()))
-        })
-        .await
+    fn delete_page(&self, args: PageArgs) -> Result<String, Failure> {
+        let (graph, index) = self.write()?;
+        let entity = page(&index, &args.page)?;
+        graph
+            .trash(&index, &BTreeSet::from([entity]), Some(Timestamp::now()))
+            .map_err(failure)?;
+        self.wrote();
+        Ok(format!("Put the page {} in the trash.", args.page.trim()))
     }
 }
 
@@ -879,19 +986,21 @@ fn block_text(text: &str) -> Result<&str, Failure> {
 }
 
 /// The block an ID names, which must be in the graph and not a page's own
-/// block: that is the page, whose name is changed by `rename_page` and which
-/// `delete_page` deletes.
+/// block: that is the page, whose name is changed by `rename` and which
+/// `delete`'s `page` deletes.
 fn inner_block(graph: &Graph, id: &str) -> Result<BlockId, Failure> {
     let block: BlockId = id
         .trim()
         .parse()
-        .map_err(|_| format!("{id:?} is not a block ID: `list_blocks` shows them"))?;
+        .map_err(|_| format!("{id:?} is not a block ID: `read` with op `blocks` shows them"))?;
     if !graph.contains(block) || graph.is_trashed(block) {
-        return Err(format!("there is no block {id}: `list_blocks` shows them"));
+        return Err(format!(
+            "there is no block {id}: `read` with op `blocks` shows them"
+        ));
     }
     if graph.parent(block).is_none() {
         return Err(format!(
-            "{id} is a page, not a block of one: use rename_page or delete_page"
+            "{id} is a page, not a block of one: use `change` with op `rename`, or `delete` with op `page`"
         ));
     }
     Ok(block)
@@ -912,51 +1021,72 @@ fn list(graph: &Graph, block: BlockId, depth: usize, out: &mut String) -> Result
     Ok(())
 }
 
-#[tool_handler(
-    router = self.tool_router,
-    name = "quiddity",
-    instructions = "A Quiddity graph: pages (entities) made of blocks, linked with [[double \
-                    brackets]]. Read with search, get_page, get_journal, query and list_pages. \
-                    Add with append_to_journal, append_to_page and create_page. If they are \
-                    offered, add_property, edit_property, remove_property and rename_page \
-                    change a page's properties and title, and list_blocks, edit_block, \
-                    append_to_block, delete_block and delete_page change the rest. Unless a \
-                    tool for it is offered, nothing can be changed or deleted from here. \
-                    Changes sync to the user's other devices."
-)]
+/// What a client is told about the server as a whole.
+const INSTRUCTIONS: &str = "A Quiddity graph: pages (entities) made of blocks, linked with \
+    [[double brackets]]. Each tool takes `op`, and its description gives the arguments of each; \
+    `read` with op `help` explains them. Only what is listed can be done. Changes sync to the \
+    user's other devices.";
+
 #[allow(
     unknown_lints,
     reason = "unused_async_trait_impl is newer than the toolchain some environments carry"
 )]
 #[allow(
     clippy::unused_async_trait_impl,
-    reason = "the macro writes `async fn` for handlers that, here, never await"
+    reason = "the trait's handlers are async, and listing the tools never awaits"
 )]
 impl ServerHandler for Mcp {
+    fn get_info(&self) -> ServerConfig {
+        let tools = ServerCapabilities::builder().enable_tools().build();
+        ServerConfig::new(tools)
+            .with_server_info(Implementation::new("quiddity", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tools = Kind::ALL.into_iter().filter_map(|kind| self.tool(kind));
+        Ok(ListToolsResult::with_all_items(tools.collect()))
+    }
+
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // A tool with nothing to offer is as unknown as one that never was.
+        let kind = Kind::ALL
+            .into_iter()
+            .find(|&kind| kind.name() == request.name && self.ops(kind).next().is_some());
+        let mut arguments = request.arguments.unwrap_or_default();
         let Some(watch) = &self.watch else {
-            let call = ToolCallContext::new(self, request, context);
-            return self.tool_router.call(call).await;
+            let kind = kind.ok_or_else(unknown_tool)?;
+            return Ok(self.answer(kind, arguments).await.into());
         };
         let client = context
             .peer
             .peer_info()
             .map(|info| info.client_info.name.clone());
-        let tool = request.name.to_string();
-        let arguments = request.arguments.clone().unwrap_or_default();
+        // Logged as `read page`, with the other arguments, where that is clear.
+        let mut tool = request.name.to_string();
+        if let Some(op) = kind.and_then(|kind| self.asked(kind, &arguments).ok()) {
+            let _ = write!(tool, " {}", op.name);
+        }
         let turn = watch.turn.lock().await;
         let graph = self.graph();
         graph.commit();
         let node = graph.node_id();
         let before = graph.version().count_of(node);
-        let answer = self
-            .tool_router
-            .call(ToolCallContext::new(self, request, context))
-            .await;
+        let answer = match kind {
+            Some(kind) => Ok(self.answer(kind, arguments.clone()).await.into()),
+            None => Err(unknown_tool()),
+        };
+        if tool.contains(' ') {
+            arguments.remove(OP_ARG);
+        }
         let changes = graph
             .contents_by(node, before)
             .inspect_err(|e| warn!(%tool, "couldn't read what a tool call changed: {e}"))
@@ -989,6 +1119,10 @@ impl ServerHandler for Mcp {
         offload(move || told(call)).await;
         answer
     }
+}
+
+fn unknown_tool() -> ErrorData {
+    ErrorData::invalid_params("tool not found", None)
 }
 
 /// Why a call didn't do what it was asked, if it didn't.

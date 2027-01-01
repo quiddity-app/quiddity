@@ -236,7 +236,7 @@ mod tests {
             "sesame",
             Call {
                 index: Some(Arc::new(Index::build(&graph).unwrap())),
-                ..call("append_to_page", Some(vec![added]))
+                ..call("add append", Some(vec![added]))
             },
         );
         let kept = read(dir.path());

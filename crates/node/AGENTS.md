@@ -369,14 +369,18 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
 - **It adds, and never changes or deletes, unless `--edit-properties` or `--editable`.** That is a decision, not a gap: an
   assistant's mistake in a synced graph is on every device. Reading tools carry
   `read_only_hint`, and a test pins which. Writes refuse a blank replica (as
-  `import` does) and a name more than one entity has. `Mcp::new` takes an
-  `Access` and builds the router from the blocks of tools it allows (`reading`,
-  `adding`, `describing`, `editing`), so the others are not listed and cannot be called. **A
-  tool's access is the `impl` block it is written in**: a new one goes in
-  `editing` unless it is safe to offer more widely (a test lists each set).
-  Edits address blocks by ID, never a page's root. `describing` is a page's
-  properties and name and must reach nothing else on it: its tools go through
-  core's `entries.rs`, which takes an entry by its whole line.
+  `import` does) and a name more than one entity has.
+  Edits address blocks by ID, never a page's root. `EditProperties` is a page's
+  properties and name and must reach nothing else on it: those operations go
+  through core's `entries.rs`, which takes an entry by its whole line.
+- **A few tools, many operations.** Every tool's definition is read into every
+  session of every client that loads them up front, so there are four (`Kind`:
+  what an operation can do to the graph, which is what a client's approvals are
+  given by) and each thing to do is a row of `OPS`. **A new one is a row, not a
+  tool**, with `needs: Access::Editable` unless it is safe to offer more widely
+  (a test lists each set). Keep the definitions short: a signature and no
+  argument descriptions, with the rest in the row's `help`. Listing, `help` and
+  calls all go through `Mcp::ops`, which is the only place access is checked.
 - **A journal's default day is UTC**: there is no time zone database here.
 
 ## Recording history
