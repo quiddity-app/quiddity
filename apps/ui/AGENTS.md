@@ -54,8 +54,8 @@ the current entity in the middle, open secondaries on the right.
   and returns a name the page keeps for the new block; until the store has made
   it, `entity` draws it (`lib/outline-split.ts`). What the page holds about a
   block being edited is by `graph.nameOf(block.id)`, and every `Graph` method
-  that takes a block takes that name or the ID. `mergeIntoPrevious` and `move`
-  queue the same way (`lib/outline-merge.ts`, `lib/outline-move.ts`).
+  that takes a block takes that name or the ID. `mergeIntoPrevious`, `move`
+  and `deleteBlocks` queue the same way (`lib/outline-merge.ts`, `lib/outline-move.ts`).
 - **The sidebar and references watch** (`useWatch(query)`, `Graph.watch`,
   `lib/watch.ts`): the question is plain data, asked once, and every watched
   question is asked again after a change, with only news passed on. It is how

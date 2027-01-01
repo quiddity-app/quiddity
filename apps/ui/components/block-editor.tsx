@@ -66,22 +66,22 @@ export function blockCommands(id: string, editing: () => Editing) {
     };
   return {
     indent: restructure(
-      (g, entity) => g.move('indent', id, entity),
+      (g, entity) => g.move('indent', [id], entity),
       'Indented',
       "Can't indent",
     ),
     outdent: restructure(
-      (g, entity) => g.move('outdent', id, entity),
+      (g, entity) => g.move('outdent', [id], entity),
       'Outdented',
       "Can't outdent",
     ),
     moveUp: restructure(
-      (g) => g.moveSibling(id, -1),
+      (g, entity) => g.move('up', [id], entity),
       'Moved up',
       "Can't move up",
     ),
     moveDown: restructure(
-      (g) => g.moveSibling(id, 1),
+      (g, entity) => g.move('down', [id], entity),
       'Moved down',
       "Can't move down",
     ),
@@ -144,7 +144,7 @@ function outlinerKeys(
         // at the top level there is nowhere to go, so it splits as usual.
         if (view.state.doc.length === 0) {
           edit(id, 0);
-          if (graph.move('outdent', id, entityId)) {
+          if (graph.move('outdent', [id], entityId)) {
             return true;
           }
         }
