@@ -5267,6 +5267,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "irpc",
  "jiff",
+ "n0-future",
  "parking_lot 0.13.0",
  "proptest",
  "quiddity-core",

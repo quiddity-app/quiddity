@@ -4,6 +4,15 @@
 	- A device's tier is the one the program it runs says, and doesn't follow the power. The headless node is always on, the desktop app is on mains even when it is on its battery, and the Android app is a phone, charging or not: a phone on a charger is asleep and can't be dialled all the same. Battery is in the enum for when a build can tell; nothing sets it yet.
 	- `quiddity-node mcp` is awake only while the assistant that started it is, so others don't count on it as they do an always-on node. Desktops and always-on nodes never dial it: it dials them. A phone dials it only when it can reach none of those. With `--http` it runs until it is stopped, so it counts as always on, and the MCP server in the desktop app is part of the app, which is on mains.
 	- It is `AvailabilityTier` in `quiddity-core`, ordered, so a more available tier compares greater. It is stored as a name (`always`, `mains`, `battery`, `mcp`, `phone`), so that adding a tier is not a migration, and a name this build doesn't know reads as no tier. A version from before the `mcp` tier therefore dials an MCP server as if it were always on, as it did when such a server said that it was.
+- Devices on the local network
+	- mDNS says which devices are on the same network ([[iroh-mdns-address-lookup]]). One that this device would connect to anyway (listed or trusted) is dialled at once, whatever its tier, in addition to any connection there already is. Anyone else's is ignored, so hearing a device never widens who may connect.
+	- One in a higher tier than ours goes before the hierarchy: devices that aren't nearby wait until it couldn't be reached. A phone that finds a laptop at home syncs through it and doesn't go looking for the node; a laptop that finds the node on its own network starts there.
+	- A nearby device in our tier, or below, is dialled as well, and the hierarchy is dialled as usual. Two phones that stopped at each other could be cut off from everything, where a higher device dials what is above it and passes edits on.
+	- Every device below always on waits up to 2 s after starting, or after the network changes, to hear who is nearby before it dials anyone else. mDNS asks again every 700 ms, so that is a few chances.
+	- A connection is never closed because its device wouldn't be dialled now, such as one below our tier that is no longer heard.
+	- mDNS forgets a device after a couple of seconds of silence, so it is still taken to be nearby for 30 s, and a dozing phone isn't dialled afresh each time it wakes.
+	- Nothing new is said on the network: the endpoint was already announcing itself for address lookup, and only listens more closely.
+	- Not tried on real devices or a real network.
 - Where it is kept
 	- Beside the device's record in the graph's device list, as `tier`, so every device learns every other's. Each device writes only its own, so entries never conflict. [[Device list]] [[Compaction]]
 	- `Peer::set_tier` says what it is, and `save_on_change` records it after each save, since a device is listed by saving. It writes only when what is there differs, so it adds nothing to the history on later saves.
@@ -11,7 +20,7 @@
 - What else it decides
 	- A phone doesn't download the contents of old [[History]] until someone opens them, and leaves the keeping of them to desktops and always-on nodes. An MCP server over standard input and output does the same: it isn't up for long enough to fetch them all, or for others to rely on it to have them. [[Blob transfer]]
 - Who is dialled
-	- A device dials every device in the highest tier it knows of, and only moves down to the next tier once none in a tier could be reached, until it has tried its own. It never dials a tier below its own, since those devices dial it.
+	- A device dials every device in the highest tier it knows of, and only moves down to the next tier once none in a tier could be reached, until it has tried its own. It never dials a tier below its own, since those devices dial it, except one heard on the local network (below).
 	- So most of the time everyone only dials the always-on nodes, which, their own tier being the first they try, dial each other. With none online, the desktops meet each other and the phones dial them. With only one tier online, that tier dials itself, so it still syncs.
 	- A device whose tier isn't known is taken to be in the highest: a replica that has only just been told of the device it will join through knows nothing of it, and must dial it at once. It costs one failed attempt at worst.
 	- Unreachable means a dial that failed, so a device that is off holds back the tiers below it only for as long as one attempt takes (10 s). A connection that is up, or an attempt that is still going, holds them back.
