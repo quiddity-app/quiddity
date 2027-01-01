@@ -39,6 +39,7 @@ mod phone;
 mod private_file;
 mod process;
 mod rejoining;
+mod round_trip;
 mod running;
 mod session;
 mod updates;
@@ -1078,7 +1079,8 @@ pub fn run() {
             set_mcp_settings,
             regenerate_mcp_key,
             mcp_activity,
-            clear_mcp_activity
+            clear_mcp_activity,
+            round_trip::round_trip
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Quiddity app")

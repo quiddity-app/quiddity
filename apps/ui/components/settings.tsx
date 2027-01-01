@@ -4,6 +4,7 @@ import Link from 'next/link';
 
 import { DayFormat } from './day-format';
 import { McpServer } from './mcp-server';
+import { RoundTrip } from './round-trip';
 import { Button, linkClass, Page, pageTitle, sectionTitle } from './ui';
 import { UpdateChannel } from './update-channel';
 
@@ -48,6 +49,7 @@ export function Settings() {
               ) : null,
             )}
             {id === 'settings-app' ? <CheckForUpdates /> : null}
+            {id === 'settings-debugging' ? <RoundTrip /> : null}
           </ul>
         </section>
       ))}

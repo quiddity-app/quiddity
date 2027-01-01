@@ -31,7 +31,7 @@
 		- Done for indenting, outdenting, moving and deleting blocks (`lib/outline-move.ts`). A move is drawn where it is a run of siblings among others that are shown. Passing on into the next parent, or next to an entity's first block, which may be its properties block, asks the store and waits.
 		- Still to come: pasting blocks, which sends the queue through and waits for the answer. The page would have to read the outline in what was pasted to draw it first.
 	- In the shell
-		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke.
+		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke. The app has a button that does it, under Settings → Debugging ([[Stats and debug]]); it hasn't been run on a phone yet.
 		- The shell holds a `View` over the graph it syncs, and answers the same questions and takes the same edits. Undo, and settling a block's links when it is left, go with them.
 	- Then the app's page stops loading a replica, in one change.
 - What still needs WebAssembly
