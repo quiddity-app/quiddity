@@ -82,12 +82,24 @@ test('a merge, a move and a delete stay drawn', async () => {
   page.stop();
 });
 
-test('typing in a block stays drawn', async () => {
+test('an edit made straight to the store is drawn at once', async () => {
+  const page = await watched('a');
+  const before = page.told.length;
+  page.graph.pasteBlocks(page.ids[0]!, '- b');
+  // Told before the store has been asked again.
+  expect(page.told.length).toBe(before + 1);
+  expect(page.told.at(-1)).toBe('a|b');
+  expect(page.stored()).toBe('a|b');
+  page.stop();
+});
+
+test('typing is drawn when it pauses, not at each keystroke', async () => {
   const page = await watched('a', 'b');
-  await stays(
-    page,
-    () => page.graph.spliceText(page.ids[0]!, 1, 0, 'bc'),
-    'abc|b',
-  );
+  const before = page.told.length;
+  page.graph.spliceText(page.ids[0]!, 1, 0, 'bc');
+  await expect.poll(page.stored).toBe('abc|b');
+  expect(page.told.length).toBe(before);
+  await expect.poll(() => page.told.at(-1)).toBe('abc|b');
+  expect([...new Set(page.told.slice(before))]).toEqual(['abc|b']);
   page.stop();
 });
