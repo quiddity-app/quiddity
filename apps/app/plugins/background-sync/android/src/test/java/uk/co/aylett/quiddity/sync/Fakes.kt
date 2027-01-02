@@ -12,14 +12,26 @@ class FakeBackend(
     var failure: Throwable? = null,
     var during: () -> Unit = {},
 ) : SyncBackend {
-    data class Call(val dataDir: String, val identifier: String, val timeoutSecs: Int, val blobs: Boolean)
+    data class Call(
+        val dataDir: String,
+        val identifier: String,
+        val timeoutSecs: Int,
+        val blobs: Boolean,
+        val localNetwork: Boolean,
+    )
 
     val calls = mutableListOf<Call>()
 
-    override fun syncOnce(dataDir: String, identifier: String, timeoutSecs: Int, blobs: Boolean): Int {
+    override fun syncOnce(
+        dataDir: String,
+        identifier: String,
+        timeoutSecs: Int,
+        blobs: Boolean,
+        localNetwork: Boolean,
+    ): Int {
         failure?.let { throw it }
         during()
-        calls += Call(dataDir, identifier, timeoutSecs, blobs)
+        calls += Call(dataDir, identifier, timeoutSecs, blobs, localNetwork)
         return outcome
     }
 

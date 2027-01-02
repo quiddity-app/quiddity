@@ -2934,13 +2934,40 @@ pub type NetError = Box<dyn std::error::Error + Send + Sync>;
 /// Otherwise it looks devices up through n0's servers and by mDNS on the local
 /// network.
 pub async fn bind(key: SecretKey, local: Option<SocketAddr>) -> Result<Endpoint, NetError> {
-    bind_for(key, local, None).await
+    bind_with(key, local, LocalLookup::Used).await
 }
 
-/// [`bind`], telling `peer` which devices mDNS hears.
+/// Whether devices are looked for on the local network as soon as an endpoint
+/// is bound.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LocalLookup {
+    /// By mDNS, beside the n0 servers.
+    Used,
+    /// Not yet, for a system that doesn't let the app use the local network:
+    /// [`look_on_local_network`] starts it once it does.
+    Left,
+}
+
+/// Whether an endpoint bound this way looks on the local network from the
+/// start: a local one has no lookup at all.
+fn looks_at_once(local: Option<SocketAddr>, lookup: LocalLookup) -> bool {
+    local.is_none() && lookup == LocalLookup::Used
+}
+
+/// [`bind`], with the local network left alone for now if `lookup` says so.
+pub async fn bind_with(
+    key: SecretKey,
+    local: Option<SocketAddr>,
+    lookup: LocalLookup,
+) -> Result<Endpoint, NetError> {
+    bind_for(key, local, lookup, None).await
+}
+
+/// [`bind_with`], telling `peer` which devices mDNS hears.
 async fn bind_for(
     key: SecretKey,
     local: Option<SocketAddr>,
+    lookup: LocalLookup,
     peer: Option<&Peer>,
 ) -> Result<Endpoint, NetError> {
     debug!(?local, "binding an endpoint");
@@ -2955,10 +2982,19 @@ async fn bind_for(
         .alpns(vec![ALPN.to_vec(), blobs::ALPN.to_vec()])
         .bind()
         .await?;
-    if local.is_none() {
+    if looks_at_once(local, lookup) {
         nearby::add_mdns(&endpoint, peer).await;
     }
     Ok(endpoint)
+}
+
+/// Starts the local network lookup for an endpoint bound with
+/// [`LocalLookup::Left`], telling `peer`, which it serves, which devices are
+/// heard. Call it once: each call adds another lookup. It returns before the
+/// lookup has started, and must be called on a Tokio runtime.
+pub fn look_on_local_network(endpoint: &Endpoint, peer: &Peer) {
+    let (endpoint, peer) = (endpoint.clone(), peer.clone());
+    tokio::spawn(async move { nearby::add_mdns(&endpoint, Some(&peer)).await });
 }
 
 /// A peer on the network: an endpoint that serves it and, unless it is
@@ -2999,14 +3035,14 @@ pub async fn serve(
     key: SecretKey,
     local: Option<SocketAddr>,
 ) -> Result<Server, NetError> {
-    serve_at(peer, key, local, HashMap::new()).await
+    serve_at(peer, key, local, HashMap::new(), LocalLookup::Used).await
 }
 
 /// [`serve`], told where some devices are. Where there is no address lookup
 /// (`local`) that is the only way to dial one, so with any `known` the
 /// listed devices are dialled even then; the rest, if there is a lookup,
 /// are found from their IDs as usual. Blobs are fetched from them the same
-/// way.
+/// way. `lookup` is whether to look on the local network from the start.
 #[expect(
     clippy::implicit_hasher,
     reason = "callers build the map with the default hasher"
@@ -3016,8 +3052,9 @@ pub async fn serve_at(
     key: SecretKey,
     local: Option<SocketAddr>,
     known: HashMap<EndpointId, SocketAddr>,
+    lookup: LocalLookup,
 ) -> Result<Server, NetError> {
-    let mut router = Router::builder(bind_for(key, local, Some(peer)).await?)
+    let mut router = Router::builder(bind_for(key, local, lookup, Some(peer)).await?)
         .incoming_filter(Arc::new(ignore_unreadable))
         .accept(ALPN, peer.clone());
     let blobs = peer.blobs();
@@ -3386,6 +3423,15 @@ mod tests {
     use std::task::{Context, Waker};
 
     use super::*;
+
+    #[test]
+    fn only_an_endpoint_with_lookup_that_may_looks_on_the_local_network() {
+        let local = Some(SocketAddr::from(([127, 0, 0, 1], 0)));
+        assert!(looks_at_once(None, LocalLookup::Used));
+        assert!(!looks_at_once(None, LocalLookup::Left));
+        assert!(!looks_at_once(local, LocalLookup::Used));
+        assert!(!looks_at_once(local, LocalLookup::Left));
+    }
 
     /// A device that is asked for files and never answers, and passes on the
     /// connections it was asked on.

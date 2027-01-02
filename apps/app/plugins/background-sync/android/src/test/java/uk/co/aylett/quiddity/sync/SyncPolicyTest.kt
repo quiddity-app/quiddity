@@ -1,6 +1,8 @@
 package uk.co.aylett.quiddity.sync
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class SyncPolicyTest {
@@ -18,5 +20,12 @@ class SyncPolicyTest {
         for (outcome in others) {
             assertEquals("outcome $outcome", Verdict.DONE, SyncPolicy.verdict(outcome, 0))
         }
+    }
+
+    @Test
+    fun theLocalNetworkNeedsLeaveFromAndroid17() {
+        assertTrue(SyncPolicy.localNetwork(36) { throw AssertionError("there is nothing to ask") })
+        assertFalse(SyncPolicy.localNetwork(37) { false })
+        assertTrue(SyncPolicy.localNetwork(37) { true })
     }
 }

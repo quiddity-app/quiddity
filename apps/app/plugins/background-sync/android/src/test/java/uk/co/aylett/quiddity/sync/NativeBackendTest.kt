@@ -15,7 +15,7 @@ class NativeBackendTest {
         val backend = NativeBackend()
 
         assertThrows(UnsatisfiedLinkError::class.java) {
-            backend.syncOnce("/data/user/0/app", "app", 1, false)
+            backend.syncOnce("/data/user/0/app", "app", 1, false, false)
         }
         // The class that failed to load stays failed: an error, not an answer.
         assertThrows(Error::class.java) { backend.outstanding() }

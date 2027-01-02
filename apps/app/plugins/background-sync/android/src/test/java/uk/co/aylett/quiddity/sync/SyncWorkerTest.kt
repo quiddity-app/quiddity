@@ -41,6 +41,7 @@ class SyncWorkerTest {
             identifier = context.packageName,
             timeoutSecs = SyncPolicy.TIMEOUT_SECS,
             blobs = true,
+            localNetwork = true,
         )
         assertEquals(listOf(expected), backend.calls)
     }

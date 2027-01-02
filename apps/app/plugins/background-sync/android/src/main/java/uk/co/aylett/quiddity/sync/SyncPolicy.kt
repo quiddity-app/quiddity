@@ -21,6 +21,13 @@ object SyncPolicy {
     const val HOLD_POLL_MS = 1_000L
 
     /**
+     * Whether the local network may be used on release [sdk]: always before
+     * Android 17, which has no permission to ask after, and then only if
+     * [granted].
+     */
+    fun localNetwork(sdk: Int, granted: () -> Boolean): Boolean = sdk < 37 || granted()
+
+    /**
      * Reaching nobody is not a failure (the other devices are mostly asleep, and
      * the next run is a few hours away), so only a run that broke is tried
      * again, and not for ever. [attempt] counts from zero.

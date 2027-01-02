@@ -39,6 +39,13 @@ object Native {
     external fun attach()
 
     /**
+     * Tells the library whether the system lets the app use the local network,
+     * so that it looks for devices there only once it may.
+     */
+    @JvmStatic
+    external fun localNetwork(allowed: Boolean)
+
+    /**
      * Called by the library when its endpoint starts listening (`held`) and when
      * it stops: the multicast lock is held for exactly that long. On a thread
      * of the library's, not the system's.
@@ -52,6 +59,8 @@ interface ConnectivityBackend {
     fun networkChanged()
 
     fun attach()
+
+    fun localNetwork(allowed: Boolean)
 }
 
 /** The library itself, through JNI. */
@@ -59,6 +68,8 @@ class NativeBackend : ConnectivityBackend {
     override fun networkChanged() = Native.networkChanged()
 
     override fun attach() = Native.attach()
+
+    override fun localNetwork(allowed: Boolean) = Native.localNetwork(allowed)
 }
 
 /**

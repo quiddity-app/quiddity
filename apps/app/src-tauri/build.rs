@@ -24,6 +24,8 @@ const COMMANDS: &[&str] = &[
     "subscribe_picked",
     "pick",
     "network_changed",
+    "local_network",
+    "allow_local_network",
     "device_id",
     "allow_device",
     "accept_graph",

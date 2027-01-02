@@ -4,6 +4,11 @@ import android.app.Activity
 import android.net.ConnectivityManager
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.PluginHandle
+import app.tauri.plugin.PluginManager
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +27,34 @@ class ConnectivityPluginTest {
 
     private val manager = ApplicationProvider.getApplicationContext<android.app.Application>()
         .getSystemService(ConnectivityManager::class.java)
+
+    /** What the plugin answers a call with, which it must do once. */
+    private fun answer(make: ConnectivityPlugin.(Invoke) -> Unit): String {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val plugin = ConnectivityPlugin(activity)
+        val mapper = ObjectMapper()
+        // It gives itself to the plugin, which asks it about permissions.
+        PluginHandle(PluginManager, "connectivity", plugin, "{}", mapper)
+        val answers = mutableListOf<String>()
+        val respond = { _: Long, data: String ->
+            answers.add(JSONObject(data).getString("state"))
+            Unit
+        }
+        plugin.make(Invoke(1, "localNetwork", 0, 1, respond, "{}", mapper))
+        return answers.single()
+    }
+
+    @Test
+    fun aSystemThatDoesNotAskSaysSoAndTellsTheLibraryItMayLook() {
+        val backend = Connectivity.backend as FakeBackend
+        val calls: List<ConnectivityPlugin.(Invoke) -> Unit> =
+            listOf({ localNetwork(it) }, { allowLocalNetwork(it) }, { afterAsking(it) })
+        for (call in calls) {
+            backend.local = null
+            assertEquals("unneeded", answer(call))
+            assertEquals(true, backend.local)
+        }
+    }
 
     private fun load(): Activity {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()

@@ -30,6 +30,7 @@ mod instance;
 )]
 mod leaving;
 mod library;
+mod local_network;
 mod mcp_activity;
 mod mcp_server;
 mod menu;
@@ -66,6 +67,7 @@ use session::{Error, Recovery, Session, Start};
 use tauri::Emitter as _;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{Manager, State};
+use tauri_plugin_connectivity::{ConnectivityExt as _, LocalNetwork};
 use tauri_plugin_store::Builder as StorePlugin;
 use tokio::sync::oneshot;
 use tracing::{error, warn};
@@ -299,9 +301,32 @@ async fn subscribe_updates(
 /// the native connectivity callback (`plugins/connectivity`) says the same
 /// without the page, which a backgrounded app's may not run.
 #[tauri::command]
-async fn network_changed() -> Result<(), Error> {
+async fn network_changed(app: tauri::AppHandle) -> Result<(), Error> {
+    // The user may have allowed the local network in the system's settings
+    // while the app was away, and asking after it tells the library.
+    if let Err(e) = app.connectivity().local_network().await {
+        warn!(error = %e, "couldn't ask after the local network");
+    }
     process::network_changed().await;
     Ok(())
+}
+
+/// Whether the system lets the app find devices on the local network.
+#[tauri::command]
+async fn local_network(app: tauri::AppHandle) -> Result<LocalNetwork, Error> {
+    app.connectivity()
+        .local_network()
+        .await
+        .map_err(|e| Error::Network(e.to_string()))
+}
+
+/// Asks the user to allow that, and says how it stands once they have answered.
+#[tauri::command]
+async fn allow_local_network(app: tauri::AppHandle) -> Result<LocalNetwork, Error> {
+    app.connectivity()
+        .allow_local_network()
+        .await
+        .map_err(|e| Error::Network(e.to_string()))
 }
 
 /// Tells the UI how this device stands with the others, now and each time it
@@ -765,8 +790,9 @@ fn start_network(session: &Session, running: &Running) {
     let (stop, stopped) = oneshot::channel();
     let slot = Arc::clone(&running.tasks().endpoint);
     let task = tauri::async_runtime::spawn(async move {
+        let lookup = local_network::lookup();
         let started = match store.key() {
-            Ok(key) => quiddity_node::serve_at(&peer, key, local, known)
+            Ok(key) => quiddity_node::serve_at(&peer, key, local, known, lookup)
                 .await
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -782,18 +808,19 @@ fn start_network(session: &Session, running: &Running) {
                         if local.is_some() { " (local only)" } else { "" }
                     ),
                 );
+                let served = peer.clone();
                 let saver = quiddity_node::save_on_change(peer, store);
                 *slot.lock() = Some(server.endpoint().clone());
                 // Local only has no lookup to hear: nothing to hold the lock for.
-                if local.is_none() {
-                    multicast::up();
-                }
+                let listening = local
+                    .is_none()
+                    .then(|| local_network::up(server.endpoint().clone(), served, lookup));
                 // The endpoint lives until the graph is switched away from
                 // (or the app ends, which drops the sender).
                 let _ = stopped.await;
                 slot.lock().take();
-                if local.is_none() {
-                    multicast::down();
+                if let Some(listening) = listening {
+                    local_network::down(listening);
                 }
                 saver.stop().await;
                 if let Err(e) = server.shutdown().await {
@@ -952,7 +979,9 @@ pub fn run() {
         // This device's settings (`device_settings.rs`). Only the shell uses
         // it: the page isn't granted the plugin's own commands.
         .plugin(StorePlugin::new().build())
-        .plugin(tauri_plugin_quiddity_contacts::init());
+        .plugin(tauri_plugin_quiddity_contacts::init())
+        // Watches Android's network, and asks it about the local one.
+        .plugin(tauri_plugin_connectivity::init());
     // Updates replace the running binary, which a phone doesn't allow.
     #[cfg(desktop)]
     let builder = builder
@@ -961,8 +990,6 @@ pub fn run() {
     // Syncs in the background, and holds the process while a sync is unfinished.
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_background_sync::init());
-    #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_connectivity::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_back::init());
     // The menu bar only tells the page what was chosen.
@@ -1057,6 +1084,8 @@ pub fn run() {
             subscribe_picked,
             pick,
             network_changed,
+            local_network,
+            allow_local_network,
             device_id,
             allow_device,
             accept_graph,

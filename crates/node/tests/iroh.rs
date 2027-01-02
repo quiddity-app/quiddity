@@ -1902,9 +1902,15 @@ async fn serve_at_dials_listed_devices_where_they_are_known() {
         guest_key.public(),
         guest_addr.ip_addrs().next().copied().unwrap(),
     )]);
-    let served = quiddity_node::serve_at(&home, home_key, local, known)
-        .await
-        .unwrap();
+    let served = quiddity_node::serve_at(
+        &home,
+        home_key,
+        local,
+        known,
+        quiddity_node::LocalLookup::Used,
+    )
+    .await
+    .unwrap();
     converged(&[&home, &guest]).await;
 
     served.shutdown().await.unwrap();

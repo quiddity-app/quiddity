@@ -1,5 +1,5 @@
-//! Whether the endpoint is listening, which on Android is when the multicast
-//! lock is held (`plugins/connectivity`): the wifi chip drops the multicast
+//! Whether an endpoint is looking on the local network (`local_network.rs`),
+//! which on Android is when the multicast lock is held (`plugins/connectivity`): the wifi chip drops the multicast
 //! packets mDNS lookup needs unless an app holds it, and holding it costs
 //! battery, so it is held for as long as the endpoint is up and no longer.
 //!
@@ -68,13 +68,18 @@ fn tell(state: Multicast) {
 #[cfg(not(target_os = "android"))]
 const fn tell(_state: Multicast) {}
 
+/// Held by a test that counts endpoints, since the count is the process's.
+#[cfg(test)]
+pub static TESTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// One test, since the count is the process's and tests run together.
+    /// The count is the process's and tests run together.
     #[test]
     fn is_held_until_the_last_endpoint_goes() {
+        let _alone = TESTING.blocking_lock();
         up();
         up();
         assert_eq!(current(), Multicast::Held);
