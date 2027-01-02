@@ -79,11 +79,21 @@ impl fmt::Display for QueryError {
 
 impl std::error::Error for QueryError {}
 
+/// How deeply `(…)`, `#key(…)` and `~` can be nested, and how many `&`, `|`
+/// and infix `~` a query can have. Both are far more than anyone writes. A
+/// query arrives by sync and import like any text, and is read, written and
+/// matched by recursion, so without limits enough of either would overflow the
+/// stack and take the process with them.
+const MAX_NESTING: usize = 128;
+const MAX_OPERATORS: usize = 256;
+
 /// Parses a query. Unlike block text, a query can be malformed: whatever
 /// holds it flags that rather than guessing.
 pub fn parse_query(src: &str) -> Result<Query, QueryError> {
     let mut p = Parser {
         sc: Scanner::new(src),
+        nesting: 0,
+        operators: 0,
     };
     let query = p.union()?;
     p.sc.skip_ws();
@@ -160,6 +170,10 @@ pub(crate) fn query_escapable(c: char) -> bool {
 
 struct Parser<'a> {
     sc: Scanner<'a>,
+    /// How many terms the one being read is inside.
+    nesting: usize,
+    /// How many binary operators have been read.
+    operators: usize,
 }
 
 impl Parser<'_> {
@@ -178,6 +192,7 @@ impl Parser<'_> {
     fn union(&mut self) -> Result<Query, QueryError> {
         let mut q = self.intersection()?;
         while self.eat_op("|") {
+            self.count_operator()?;
             q = Query::Or(Box::new(q), Box::new(self.intersection()?));
         }
         Ok(q)
@@ -187,8 +202,10 @@ impl Parser<'_> {
         let mut q = self.unary()?;
         loop {
             if self.eat_op("&") {
+                self.count_operator()?;
                 q = Query::And(Box::new(q), Box::new(self.unary()?));
             } else if self.eat_op("~") {
+                self.count_operator()?;
                 q = Query::Diff(Box::new(q), Box::new(self.unary()?));
             } else {
                 return Ok(q);
@@ -198,7 +215,8 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Result<Query, QueryError> {
         if self.eat_op("~") {
-            Ok(Query::Not(Box::new(self.unary()?)))
+            let operand = self.nested(Self::unary)?;
+            Ok(Query::Not(Box::new(operand)))
         } else {
             self.atom()
         }
@@ -209,7 +227,7 @@ impl Parser<'_> {
         match self.sc.peek() {
             Some('(') => {
                 self.sc.bump();
-                let q = self.union()?;
+                let q = self.nested(Self::union)?;
                 self.close()?;
                 Ok(q)
             }
@@ -219,7 +237,7 @@ impl Parser<'_> {
                 if !self.sc.eat("(") {
                     return Ok(Query::Has { key, value: None });
                 }
-                let value = self.union()?;
+                let value = self.nested(Self::union)?;
                 self.close()?;
                 Ok(Query::Has {
                     key,
@@ -234,6 +252,28 @@ impl Parser<'_> {
                 .ok_or_else(|| self.error("expected a link")),
             _ => self.name(),
         }
+    }
+
+    /// Reads a term inside another with `read`.
+    fn nested(
+        &mut self,
+        read: fn(&mut Self) -> Result<Query, QueryError>,
+    ) -> Result<Query, QueryError> {
+        if self.nesting == MAX_NESTING {
+            return Err(self.error("nested too deeply"));
+        }
+        self.nesting += 1;
+        let query = read(self);
+        self.nesting -= 1;
+        query
+    }
+
+    fn count_operator(&mut self) -> Result<(), QueryError> {
+        if self.operators == MAX_OPERATORS {
+            return Err(self.error("too many operators"));
+        }
+        self.operators += 1;
+        Ok(())
     }
 
     fn close(&mut self) -> Result<(), QueryError> {
@@ -369,6 +409,43 @@ mod tests {
             parse_query("a)").unwrap_err().to_string(),
             "expected an operator at 1"
         );
+    }
+
+    #[test]
+    fn limits() {
+        // Each way of nesting, and of chaining, as many times as `n`.
+        let nested = |n: usize| {
+            [
+                "~".repeat(n) + "a",
+                "(".repeat(n) + "a" + &")".repeat(n),
+                "#k(".repeat(n) + "a" + &")".repeat(n),
+            ]
+        };
+        let chained =
+            |n: usize| ["|", "&", "~"].map(|op| "a".to_owned() + &format!("{op}a").repeat(n));
+        for (reads, refused, message) in [
+            (
+                nested(MAX_NESTING),
+                nested(MAX_NESTING + 1),
+                "nested too deeply",
+            ),
+            (
+                chained(MAX_OPERATORS),
+                chained(MAX_OPERATORS + 1),
+                "too many operators",
+            ),
+        ] {
+            for src in reads {
+                let query = parse_query(&src).unwrap();
+                assert_eq!(parse_query(&format_query(&query)), Ok(query), "{src}");
+            }
+            // Terms side by side are not inside one another.
+            let beside = "~a&".repeat(MAX_NESTING + 1) + "(a)";
+            assert!(parse_query(&beside).is_ok());
+            for src in refused {
+                assert_eq!(parse_query(&src).unwrap_err().message, message, "{src}");
+            }
+        }
     }
 
     #[test]

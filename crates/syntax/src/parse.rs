@@ -878,12 +878,26 @@ fn parse_block_ref(sc: &mut Scanner<'_>) -> Option<String> {
     Some(id.to_owned())
 }
 
+/// How many links can be inside one another, which is far more than anyone
+/// writes. A `[[` any deeper is text. Text arrives by sync and import, and
+/// reading it recurses, so without a limit enough brackets would overflow the
+/// stack and take the process with them.
+///
+/// A link is read once and remembered, so one first met inside others that
+/// came to nothing keeps the room it had there. That only tells past the
+/// limit, and reading it afresh at each depth would make unclosed brackets
+/// quadratic.
+const MAX_LINK_NESTING: usize = 32;
+
 /// Parses `[[…]]`. If what follows the name isn't qualifiers, as in
 /// `[[Learning #rust and more]]`, everything up to the first `]]` is taken as
 /// the name. That is not so if it holds another `[[`, which is then a link of
 /// its own, or a qualifier's value that isn't well-formed: those are mistakes,
 /// or another app's nested links, and nobody means them as a name.
 pub(crate) fn parse_link(sc: &mut Scanner<'_>) -> Option<Link> {
+    if sc.links_open == MAX_LINK_NESTING {
+        return None;
+    }
     let key = (sc.pos, sc.src.len());
     // Nearly every link is on its own, with nothing to look up.
     if let Some(known) = sc.memo.as_ref().and_then(|memo| memo.links.get(&key)) {
@@ -899,9 +913,10 @@ pub(crate) fn parse_link(sc: &mut Scanner<'_>) -> Option<Link> {
     }
     let quoted_before = std::mem::take(&mut sc.watched_in_quote);
     let strayed_before = std::mem::take(&mut sc.strayed);
-    let inside_link = std::mem::replace(&mut sc.inside_link, true);
+    let inside_link = sc.links_open != 0;
+    sc.links_open += 1;
     let (link, reading) = read_link(sc);
-    sc.inside_link = inside_link;
+    sc.links_open -= 1;
     sc.strayed |= reading == Reading::Other;
     // Only a link inside another is asked for again: by each link around it
     // that fails, and by the value that it is the whole of. Not remembering
@@ -1019,8 +1034,8 @@ pub(crate) struct Scanner<'a> {
     watch: usize,
     /// Whether a quoted value read so far holds the watched byte.
     watched_in_quote: bool,
-    /// Whether a link is being read, so that any read now is inside it.
-    inside_link: bool,
+    /// How many links are being read, each inside the last.
+    links_open: usize,
     /// Whether a link has failed, or wasn't structured, since this was last
     /// cleared.
     strayed: bool,
@@ -1052,7 +1067,7 @@ impl<'a> Scanner<'a> {
             pos: 0,
             watch: usize::MAX,
             watched_in_quote: false,
-            inside_link: false,
+            links_open: 0,
             strayed: false,
             memo: None,
         }
@@ -1196,6 +1211,88 @@ mod tests {
             }
         }
         STEPS_LEFT.set(usize::MAX);
+    }
+
+    #[test]
+    fn links_nest_only_so_far() {
+        let nested = |n: usize| "[[a#k(".repeat(n) + "x" + &")]]".repeat(n);
+        // How many links are read as links, following each one's value in.
+        let depth = |n: usize| {
+            let mut found = parse_block(&nested(n)).links.remove(0);
+            let mut depth = 1;
+            while let Some(Value::Link(inner)) = found.qualifiers[0].value.take() {
+                found = inner;
+                depth += 1;
+            }
+            let innermost = (n - depth > 0).then(|| {
+                let inside = n - depth;
+                "[[a#k(".repeat(inside) + "x" + &")]]".repeat(inside)
+            });
+            assert_eq!(
+                found_text(&parse_block(&nested(n)).links[0]),
+                innermost.unwrap_or_else(|| "x".to_owned())
+            );
+            depth
+        };
+        fn found_text(link: &Link) -> String {
+            match link.qualifiers[0].value.as_ref() {
+                Some(Value::Link(inner)) => found_text(inner),
+                Some(Value::Text(text)) => text.clone(),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(depth(MAX_LINK_NESTING), MAX_LINK_NESTING);
+        assert_eq!(depth(MAX_LINK_NESTING + 1), MAX_LINK_NESTING);
+        assert_eq!(depth(MAX_LINK_NESTING * 3), MAX_LINK_NESTING);
+    }
+
+    #[test]
+    fn links_side_by_side_are_not_nested() {
+        let n = MAX_LINK_NESTING * 3;
+        assert_eq!(parse_block(&"[[a]] ".repeat(n)).links.len(), n);
+    }
+
+    // What is past the limit is text, and a link written out again keeps it
+    // that way, quoting it where it would otherwise read as a link.
+    #[test]
+    fn a_link_past_the_limit_is_written_back_as_it_was_read() {
+        for n in [MAX_LINK_NESTING, MAX_LINK_NESTING + 1, MAX_LINK_NESTING * 2] {
+            let text = "[[a#k(".repeat(n) + "x" + &")]]".repeat(n);
+            let link = parse_block(&text).links.remove(0);
+            let written = crate::format_link(&link);
+            assert_eq!(parse_block(&written).links, [link]);
+        }
+    }
+
+    // As much as anything sends, on a stack no bigger than any that parses:
+    // WASM's is 1 MiB, and Rayon's and Android's threads have more.
+    #[test]
+    fn no_depth_of_brackets_overflows_the_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                // Many times what the stack would take without the limits.
+                let n = 2_000;
+                let links = "[[a#k(".repeat(n) + &")]]".repeat(n);
+                // The most a query can take of both at once.
+                let both = "#k(".repeat(128) + &"[[a#k(".repeat(n);
+                for text in [
+                    links,
+                    "[[a#k([".repeat(n),
+                    both,
+                    "~".repeat(n * 10),
+                    "(".repeat(n * 10),
+                    "a|".repeat(n * 10),
+                ] {
+                    drop(crate::parse_query(&text));
+                    drop(parse_block(&text));
+                    drop(parse_block(&format!("k:: {text}")));
+                    drop(parse_block(&format!("##query({text})")));
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     // A link that failed somewhere inside may read differently from less text,
