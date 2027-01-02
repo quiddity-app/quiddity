@@ -86,6 +86,10 @@ runs:
     with:
       working-directory: ${{ inputs.cargo-workspace }}
       cache-generation: v1-${{ inputs.cache }}
+      # Off because rustc's incremental state is saved afresh on every push to
+      # main, gigabytes at a time, which pushes the other caches out of the
+      # 10 GB that GitHub keeps for the repository.
+      incremental: false
   # mbx reads MBX_REMOTE_* from the environment. This comes after the
   # mr-boxington action, whose default mode exports an empty MBX_REMOTE_URL.
   # The cache allows anonymous reads and wants a token to write, which only a
