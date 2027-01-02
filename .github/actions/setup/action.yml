@@ -5,9 +5,6 @@ inputs:
   node:
     description: Whether the job needs Node and pnpm ("true" or "false").
     default: "false"
-  cargo-workspace:
-    description: The Cargo workspace whose target directory the cache keeps.
-    default: .
   mbx:
     description: Whether to cache cargo's builds with mbx ("true" or "false"). A job that compiles nothing has no use for it.
     default: "true"
@@ -91,7 +88,6 @@ runs:
   - if: inputs.mbx == 'true' && inputs.mbx-oci == ''
     uses: jdx/mr-boxington-action@0ff597cb7a26a917e133084777f9eac911932457 # v1.10.3
     with:
-      working-directory: ${{ inputs.cargo-workspace }}
       cache-generation: v1-${{ inputs.cache }}
       toolchain: ${{ inputs.toolchain }}
       # Off because rustc's incremental state is saved afresh on every push to

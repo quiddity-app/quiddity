@@ -3,13 +3,14 @@ name = "quiddity-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
+rust-version.workspace = true
 
 [package.metadata]
 cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-jiff = "1.0"
+jiff.workspace = true
 quiddity-core = { path = "../crates/core" }
 quiddity-identity = { path = "../crates/identity" }
 quiddity-sync = { path = "../crates/sync" }

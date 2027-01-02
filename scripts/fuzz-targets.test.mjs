@@ -84,7 +84,7 @@ test("a target's own source and seeds affect only that target", () => {
 });
 
 test("what the targets share affects them all", () => {
-  for (const file of ["fuzz/Cargo.lock", "Cargo.toml", "mise.toml", ".github/workflows/ci.yml", ".github/actions/setup/action.yml"]) {
+  for (const file of ["fuzz/Cargo.toml", "Cargo.lock", "Cargo.toml", "mise.toml", ".github/workflows/ci.yml", ".github/actions/setup/action.yml"]) {
     assert.deepEqual(affected(file), ["block", "outline", "peer"], file);
   }
 });

@@ -1,8 +1,8 @@
 # cargo mutants: https://mutants.rs/
 test_tool = "nextest"
 additional_cargo_test_args = ["--profile", "mutants"]
-# Build trees are copies of the source: leave out ignored files, such as the
-# fuzz crate's own target directory, which would fill the disk.
+# Build trees are copies of the source: leave out ignored files, such as build
+# output and fuzzing corpora, which would fill the disk.
 gitignore = true
 
 # The WASM glue returns JavaScript values, so it only runs in a browser. What

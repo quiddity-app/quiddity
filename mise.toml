@@ -109,14 +109,11 @@ run = "cargo fmt --all --check"
 
 [tasks.lint]
 description = "Run clippy over the workspace and the shell"
-run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+run = "cargo clippy --workspace --exclude quiddity-fuzz --all-targets --locked -- -D warnings"
 
 [tasks."lock:check"]
-description = "Check that Cargo.lock and fuzz/Cargo.lock match the manifests"
-run = [
-  "cargo metadata --locked --format-version 1 > /dev/null",
-  "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null",
-]
+description = "Check that Cargo.lock matches the manifests"
+run = "cargo metadata --locked --format-version 1 > /dev/null"
 
 [tasks.typecheck]
 description = "Typecheck the UI"
@@ -135,7 +132,7 @@ run = "pnpm ui format"
 
 [tasks.test]
 description = "Run the Rust tests (the workspace, shell included)"
-run = ["cargo nextest run --workspace --exclude quiddity-app --locked", "cargo test -p quiddity-app --locked"]
+run = ["cargo nextest run --workspace --exclude quiddity-app --exclude quiddity-fuzz --locked", "cargo test -p quiddity-app --locked"]
 
 [tasks.e2e]
 description = "Run the browser tests (installs Chromium for Playwright the first time)"

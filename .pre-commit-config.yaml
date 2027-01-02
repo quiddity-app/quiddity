@@ -44,14 +44,6 @@ repos:
     entry: cargo fmt --
     language: system
     types: [rust]
-  # The fuzz crate has a lockfile of its own, which cargo leaves behind when a
-  # crate it reaches changes its dependencies.
-  - id: fuzz-lockfile
-    name: fuzz lockfile
-    entry: cargo update --manifest-path fuzz/Cargo.toml --workspace
-    language: system
-    files: (^|/)Cargo\.(toml|lock)$
-    pass_filenames: false
   - id: eslint
     name: eslint
     entry: pnpm ui format
