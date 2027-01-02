@@ -14,7 +14,7 @@ alias:: [Claude Code, proptest]
 - Fuzzing covers arbitrary input: nothing panics, and formatting reaches a fixed point.
 	- Targets are `block`, `outline`, `peer` and `query`. A crash becomes a seed and a regression test in the crate it is about.
 	- CI fuzzes a target for a minute on pull requests and on `main`, but only when something it depends on changed: its own source or seeds, a crate it reaches (found from its `use` lines and `fuzz/Cargo.lock` by `scripts/fuzz-targets.mjs`), or what all targets share, such as the lockfile, the toolchain and the CI configuration. Each run starts from the committed seeds, so fuzzing unchanged code again would find nothing new.
-	- [[mbx]] can't cache [[cargo-fuzz]]'s builds, so they use rust-cache. One job builds every changed target and the matrix runs the binaries.
+	- [[mbx]] caches [[cargo-fuzz]]'s builds. One job builds every changed target and the matrix runs the binaries.
 - Coverage and static analysis are reported, not required.
 	- [[cargo-llvm-cov]] measures Rust coverage under nextest, and [[SonarCloud]] shows it with its own analysis. Neither can fail a pull request on its own: mutation testing is the measure of whether tests are any good.
 - [[The UI]] is tested in a browser.
