@@ -6,8 +6,8 @@
 //
 // A target is affected by a change to its own source or seeds, to any crate it
 // reaches (found from the `use` lines in the target and the dependencies in
-// fuzz/Cargo.lock, so nothing is listed by hand), or to what every target
-// shares: the fuzz crate's manifest and lockfile, the workspace manifest, and
+// Cargo.lock, so nothing is listed by hand), or to what every target
+// shares: the fuzz crate's manifest, the workspace's manifest and lockfile, and
 // the toolchain and CI that build and run them. With no range, or one git
 // can't resolve (a forced push, a new branch), every target is affected.
 import { execFileSync } from "node:child_process";
@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 
 /** Changes to these files affect every target. */
 const SHARED = [
-  /^fuzz\/Cargo\.(toml|lock)$/,
-  /^Cargo\.toml$/,
+  /^fuzz\/Cargo\.toml$/,
+  /^Cargo\.(toml|lock)$/,
   /^\.cargo\//,
   /^mise\.toml$/,
   /^\.github\/workflows\/ci\.yml$/,
@@ -81,7 +81,7 @@ function main(range) {
       .sort()
       .map((name) => [name.slice(0, -3), readFileSync(new URL(name, dir), "utf8")]),
   );
-  const lock = readFileSync(fileURLToPath(new URL("../fuzz/Cargo.lock", import.meta.url)), "utf8");
+  const lock = readFileSync(fileURLToPath(new URL("../Cargo.lock", import.meta.url)), "utf8");
 
   let files = null;
   if (range) {

@@ -13,7 +13,7 @@ alias:: [Claude Code, proptest]
 	- Each simulation caught a real design flaw before it shipped: compacting before catching up, a creator missing from the device list, gossip that forgot records.
 - Fuzzing covers arbitrary input: nothing panics, and formatting reaches a fixed point.
 	- Targets are `block`, `outline`, `peer` and `query`. A crash becomes a seed and a regression test in the crate it is about.
-	- CI fuzzes a target for a minute on pull requests and on `main`, but only when something it depends on changed: its own source or seeds, a crate it reaches (found from its `use` lines and `fuzz/Cargo.lock` by `scripts/fuzz-targets.mjs`), or what all targets share, such as the lockfile, the toolchain and the CI configuration. Each run starts from the committed seeds, so fuzzing unchanged code again would find nothing new.
+	- CI fuzzes a target for a minute on pull requests and on `main`, but only when something it depends on changed: its own source or seeds, a crate it reaches (found from its `use` lines and `Cargo.lock` by `scripts/fuzz-targets.mjs`), or what all targets share, such as the lockfile, the toolchain and the CI configuration. Each run starts from the committed seeds, so fuzzing unchanged code again would find nothing new.
 	- [[mbx]] caches [[cargo-fuzz]]'s builds. One job builds every changed target and the matrix runs the binaries.
 - Coverage and static analysis are reported, not required.
 	- [[cargo-llvm-cov]] measures Rust coverage under nextest, and [[SonarCloud]] shows it with its own analysis. Neither can fail a pull request on its own: mutation testing is the measure of whether tests are any good.
@@ -44,9 +44,8 @@ alias:: [Claude Code, proptest]
 - The jobs that install system packages cache apt's downloads with [[actions-cache]].
 - CI compiles each target once and passes the builds to the jobs that run them, on AArch64 where it can.
 - `cargo nextest run` is the suite. It has profiles for CI and for mutants, where the first failing test ends the run.
-- CI fails if `Cargo.lock` or `fuzz/Cargo.lock` is behind its manifests, which cargo would otherwise put right without saying. Cargo has no setting that applies `--locked` everywhere, and [[cargo-fuzz]] takes no such flag, so the `lint` job asks for both lockfiles with `cargo metadata --locked` instead (`mise run lock:check`).
-	- The fuzz crate is outside the workspace, so adding a dependency to a crate it reaches leaves its lockfile behind. A pre-commit hook updates it when a `Cargo.toml` or `Cargo.lock` changes.
-	- Renovate only updates the lockfile of the manifest it edits, so a PR that raises a requirement past what `fuzz/Cargo.lock` holds fails here: run `cargo update --manifest-path fuzz/Cargo.toml --workspace` on its branch.
+- CI fails if `Cargo.lock` is behind the manifests, which cargo would otherwise put right without saying. Cargo has no setting that applies `--locked` everywhere, and `cargo fuzz` takes no such flag, so the `lint` job asks with `cargo metadata --locked` first (`mise run lock:check`).
+	- The fuzz crate is a member of the workspace so that there is only the one lockfile: with its own, adding a dependency to a crate it reaches left it behind. It is not a default member, and what runs over `--workspace` excludes it.
 - CI has one check to require, `lint, build, test`, which passes when every other job succeeded or was skipped on purpose. Branch protection names only that, so adding, splitting or renaming a job means adding it to the gate's `needs` in `.github/workflows/ci.yml` and nothing else.
 - The merge queue doesn't repeat work the pull request has already done on the same files.
 	- When a PR passes, its `gate` job leaves an empty artifact named `ci-passed-<tree>`, where the tree is the git tree hash of the commit it tested (the merge of the PR into its base). In the queue, the `reuse` job looks for an artifact of that name, made by a run of this repository, for the tree of the commit the queue built. If it finds one, the jobs that build and test are skipped and count as a pass, as the gate treats any skip.

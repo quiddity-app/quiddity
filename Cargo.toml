@@ -1,12 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/app/src-tauri", "apps/app/plugins/*"]
+members = ["crates/*", "apps/app/src-tauri", "apps/app/plugins/*", "fuzz"]
 # Plain `cargo` from the root leaves the shell and its plugins out, so the
 # core's CI doesn't need Tauri's system libraries. `--workspace`, or running
-# from `src-tauri`, includes them.
+# from `src-tauri`, includes them. The fuzz targets are left out too: they are
+# built with `cargo fuzz`, on nightly, so what says `--workspace` excludes them.
 default-members = ["crates/*"]
-# Nightly-only, and with its own lockfile.
-exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

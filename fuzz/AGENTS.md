@@ -3,8 +3,9 @@
 `block` (the syntax parser), `outline` (the outline format, to a fixed
 point), `peer` (a session fed arbitrary messages) and `query` (the query
 parser, to a fixed point, and agreeing with meta-property lines on where a
-query ends). The crate is outside
-the workspace and needs nightly.
+query ends). The crate needs nightly.
+It is in the workspace, sharing its lockfile and `target`, but is not a
+default member: pass `--exclude quiddity-fuzz` with `--workspace`.
 
 ```sh
 cargo +nightly fuzz run --target x86_64-unknown-linux-gnu outline \
