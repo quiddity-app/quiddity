@@ -13,6 +13,7 @@
 	- An orphan is an entity that nothing links to and that links to nothing, apart from journal pages, which would swamp the count. A link to nowhere counts as a link out, so a page whose only link is to a name nobody has made is not an orphan.
 	- A link is counted once each, so a block that links to the same page twice counts twice. An ambiguous link, one that matches several entities, is counted once for its block. [[Disambiguation]]
 - Sync
+	- It can be opened while the graph is still loading, which is when it may be wanted: the state and the network log come from the app's shell. The list of devices expected follows once the graph is there.
 	- How this device stands with the others, in words: the state ([[Sync status]]), what it means, and what it rests on: the devices connected, how many the graph lists, typing held back, and devices with a block open. The published site can't sync, so it says so instead.
 	- This device's own ID, and the network log: the latest two hundred things the network did, newest first, each with its time and the device it was about (shortened, the whole ID as its tooltip). A **Copy log** button puts it on the clipboard as text for a bug report. [[Network log]]
 - Virtual entities

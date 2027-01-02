@@ -1,5 +1,6 @@
 - The graph's name at the top of the left pane opens a menu to choose another graph or make one. [[Several graphs]]
 - The More menu is three dots to the right of the search button. [[The UI]]
+	- It is there from the first paint, while the graph is still loading, so Settings and Trash can be reached however long that takes. What acts on an entity is greyed out until it has.
 	- **Settings** opens the [[Settings page]], which leads to the rest of what is about the app rather than the graph: **Devices**, where another device is added ([[Add a device]]); **Graph counts**, **Virtual entities**, **Audit log**, **Sync**, **Missing files** and **Consistency check** under Stats and Debugging ([[Stats and debug]]); **Check for Updates**; and **About**.
 	- **Trash** lists what has been deleted, to put back or delete for good. [[Trash]]
 	- **Show Page Graph** opens a [[Page graph]] in the right pane, and becomes **Hide Page Graph** while it is open. It is greyed out where there is no entity in the main pane.

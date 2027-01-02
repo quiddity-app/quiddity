@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 
 import { Button, subsectionTitle } from './ui';
 
 import type { SyncDetails } from '@/lib/model';
 
 import { shortId, writtenId } from '@/lib/device-id';
+import { isWasmReady, subscribeWasm } from '@/lib/wasm-ready';
 
 /** A log line as plain text, for copying into a bug report. */
 function logLine({ at, level, device, message }: SyncDetails['log'][number]) {
@@ -25,6 +26,11 @@ export function NetworkLog({
   showDevice = true,
 }: Readonly<{ details: SyncDetails; showDevice?: boolean }>) {
   const [copied, setCopied] = useState(false);
+  // The log can be read before the engine is loaded, which is what writes an
+  // ID as a person reads it: until then they are shown bare.
+  const ready = useSyncExternalStore(subscribeWasm, isWasmReady, () => false);
+  const written = ready ? writtenId : (id: string) => id;
+  const short = ready ? shortId : (id: string) => `${id.slice(0, 12)}…`;
   const { device, log } = details;
   const newest = [...log].reverse();
   return (
@@ -33,7 +39,7 @@ export function NetworkLog({
         <>
           <h3 className={subsectionTitle}>This device</h3>
           <p className="mb-4 break-all">
-            <code className="font-mono text-sm">{writtenId(device)}</code>
+            <code className="font-mono text-sm">{written(device)}</code>
           </p>
         </>
       ) : null}
@@ -77,8 +83,8 @@ export function NetworkLog({
                 >
                   {event.level === 'problem' ? 'Problem: ' : ''}
                   {event.device === null ? null : (
-                    <code title={writtenId(event.device)} className="font-mono">
-                      {shortId(event.device)}
+                    <code title={written(event.device)} className="font-mono">
+                      {short(event.device)}
                     </code>
                   )}{' '}
                   {event.message}

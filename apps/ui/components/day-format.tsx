@@ -57,7 +57,7 @@ export function DayFormat() {
         back to {DEFAULT_DAY_FORMAT}.
       </p>
       {inBrowser && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<Aliases />}>
           <JournalAliases />
         </Suspense>
       )}
@@ -77,7 +77,8 @@ function AliasFormats({
 }: {
   id: string;
   formats: readonly string[];
-  onChange: (formats: string[]) => void;
+  /** Absent while there is no graph to keep them in. */
+  onChange?: (formats: string[]) => void;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   return (
@@ -86,13 +87,14 @@ function AliasFormats({
       value={typed ?? formats.join('\n')}
       rows={3}
       spellCheck={false}
+      disabled={!onChange}
       className="w-full rounded border border-border bg-transparent px-2 py-1"
       onChange={(e) => {
         setTyped(e.target.value);
       }}
       onBlur={() => {
         if (typed !== null) {
-          onChange(typed.split('\n'));
+          onChange?.(typed.split('\n'));
           setTyped(null);
         }
       }}
@@ -106,21 +108,34 @@ function AliasFormats({
  * which has no graph: the rest of the page doesn't wait.
  */
 function JournalAliases() {
-  const id = useId();
   const graph = useGraph();
   const aliases = useRead((g) => g.journalAliases());
+  return (
+    <Aliases
+      formats={aliases}
+      onChange={(formats) => {
+        graph.setJournalAliases(formats);
+      }}
+    />
+  );
+}
+
+/** The box and what it is for, drawn disabled until the graph is there, so that
+ * what is below it doesn't move when it arrives. */
+function Aliases({
+  formats = [],
+  onChange,
+}: Readonly<{
+  formats?: readonly string[];
+  onChange?: (formats: string[]) => void;
+}>) {
+  const id = useId();
   return (
     <>
       <label htmlFor={id} className="mt-4 mb-1 block text-ink-secondary">
         Other formats links may use
       </label>
-      <AliasFormats
-        id={id}
-        formats={aliases}
-        onChange={(formats) => {
-          graph.setJournalAliases(formats);
-        }}
-      />
+      <AliasFormats id={id} formats={formats} onChange={onChange} />
       <p className="mt-1 text-sm text-ink-secondary">
         One format to a line, kept in the graph so every device has them. Every
         journal answers to a link written in any of them, as if each were an

@@ -18,6 +18,7 @@ import {
 
 import type { Check, Outcome } from '@/lib/model';
 
+import { subscribeSyncStatus, syncStatus } from '@/lib/sync-status';
 import { useGraph, useRead } from '@/lib/use-graph';
 
 /** What a check's problem count reads as: none, one, or several. */
@@ -86,7 +87,7 @@ function Outcomes({
  * The check reads the whole graph again, so it is run when asked and not on
  * every edit, and says when what it found is out of date.
  */
-function Consistency() {
+function RunCheck() {
   const graph = useGraph();
   const revision = useRead((g) => g.getRevision());
   const [ran, setRan] = useState<{ check: Check; revision: number } | null>(
@@ -96,16 +97,7 @@ function Consistency() {
   const faults =
     ran?.check.integrity.reduce((n, o) => n + o.problems.length, 0) ?? 0;
   return (
-    <section aria-labelledby="consistency" className="mb-8">
-      <h2 id="consistency" className={sectionTitle}>
-        Consistency check
-      </h2>
-      <p className="mb-2 text-ink-secondary">
-        Compares what Quiddity keeps in step with the graph (its list of blocks,
-        its index of names and links) against a fresh reading of it, and looks
-        for what the text says that doesn’t add up. It reads the whole graph, so
-        it runs when asked.
-      </p>
+    <>
       <p className="mb-3 flex flex-wrap items-center gap-3">
         <Button
           onClick={() => {
@@ -137,6 +129,34 @@ function Consistency() {
           <Outcomes title="Content" outcomes={ran.check.content} />
         </div>
       ) : null}
+    </>
+  );
+}
+
+/** What the check is, which can be read before there is a graph to run it on. */
+function Consistency() {
+  const notYet = (
+    <p className="mb-3">
+      <Button disabled>Run check</Button>
+    </p>
+  );
+  return (
+    <section aria-labelledby="consistency" className="mb-8">
+      <h2 id="consistency" className={sectionTitle}>
+        Consistency check
+      </h2>
+      <p className="mb-2 text-ink-secondary">
+        Compares what Quiddity keeps in step with the graph (its list of blocks,
+        its index of names and links) against a fresh reading of it, and looks
+        for what the text says that doesn’t add up. It reads the whole graph, so
+        it runs when asked.
+      </p>
+      <Region
+        pending={notYet}
+        failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
+      >
+        <RunCheck />
+      </Region>
     </section>
   );
 }
@@ -147,11 +167,10 @@ function Consistency() {
  * backend can't say, and the page says so.
  */
 function Sync() {
-  const graph = useGraph();
   const details = useSyncExternalStore(
-    graph.subscribeToStatus,
-    graph.getStatus,
-    graph.getStatus,
+    subscribeSyncStatus,
+    syncStatus,
+    () => undefined,
   );
   return (
     <section aria-labelledby="sync" className="mb-8">
@@ -160,9 +179,15 @@ function Sync() {
       </h2>
       {details === undefined ? (
         <p className="text-ink-secondary">
+          Waiting to hear how this device stands.
+        </p>
+      ) : null}
+      {details === null ? (
+        <p className="text-ink-secondary">
           This build can’t sync, so it has no state to show.
         </p>
-      ) : (
+      ) : null}
+      {details ? (
         <>
           <p className="mb-2 flex items-center gap-2">
             <span
@@ -177,10 +202,17 @@ function Sync() {
           <p className="mb-3 text-ink-secondary">
             {states[details.state].about}
           </p>
-          <SyncFacts details={details} />
+          {/* It names the graph's devices, so it waits for the graph; the
+              log below doesn't. */}
+          <Region
+            pending={<Skeleton className="h-4 w-1/2" />}
+            failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
+          >
+            <SyncFacts details={details} />
+          </Region>
           <NetworkLog details={details} />
         </>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -190,12 +222,7 @@ export function SyncDebugging() {
   return (
     <Page width="table">
       <h1 className={pageTitle}>Sync</h1>
-      <Region
-        pending={<Skeleton className="h-4 w-1/2" />}
-        failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
-      >
-        <Sync />
-      </Region>
+      <Sync />
     </Page>
   );
 }
@@ -205,12 +232,7 @@ export function ConsistencyCheck() {
   return (
     <Page width="table">
       <h1 className={pageTitle}>Consistency check</h1>
-      <Region
-        pending={<Skeleton className="h-4 w-1/2" />}
-        failed={(error) => <ErrorLine>{error.message}</ErrorLine>}
-      >
-        <Consistency />
-      </Region>
+      <Consistency />
     </Page>
   );
 }

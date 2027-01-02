@@ -15,6 +15,7 @@ import { Unconfirmed } from './unconfirmed';
 import { Watches, type Answer, type Query } from './watch';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
+import { subscribeSyncStatus, syncStatus } from './sync-status';
 import { stopEditing } from './leaving';
 import { chooseBackend } from './backend';
 import {
@@ -1611,11 +1612,15 @@ export function bootGraph(): Promise<Graph> {
     const graph = new Graph(new Replica(snapshot), backend, capabilities);
     // Before today's page is made, so nothing that arrives is missed.
     graph.listen();
-    backend
-      .subscribeStatus?.((status) => graph.setStatus(status))
-      .catch((error) =>
-        console.error("Couldn't listen for the sync status", error),
-      );
+    const passStatus = () => {
+      const status = syncStatus();
+      if (status) {
+        graph.setStatus(status);
+      }
+    };
+    subscribeSyncStatus(passStatus);
+    // The Sync page may have heard already.
+    passStatus();
     backend
       .subscribePicked?.((picked) => graph.setPicked(picked))
       .catch((error) =>

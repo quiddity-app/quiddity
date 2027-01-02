@@ -88,26 +88,28 @@ export default function RootLayout({
             </ClientOnly>
           }
           actions={
-            <ClientOnly>
-              {/* Each waits alone: search takes Ctrl-K before the graph has loaded. */}
-              <Suspense fallback={null}>
-                <StepNotice />
-              </Suspense>
-              <UpdateNotice />
-              <Suspense fallback={null}>
-                <UnsavedNotice />
-              </Suspense>
-              <JournalButton />
-              <Suspense fallback={null}>
-                <SyncIndicator />
-              </Suspense>
-              <Suspense fallback={null}>
-                <Search />
-              </Suspense>
-              <Suspense fallback={null}>
-                <MoreMenu />
-              </Suspense>
-            </ClientOnly>
+            <>
+              <ClientOnly>
+                {/* Each waits alone: search takes Ctrl-K before the graph has loaded. */}
+                <Suspense fallback={null}>
+                  <StepNotice />
+                </Suspense>
+                <UpdateNotice />
+                <Suspense fallback={null}>
+                  <UnsavedNotice />
+                </Suspense>
+                <JournalButton />
+                <Suspense fallback={null}>
+                  <SyncIndicator />
+                </Suspense>
+                <Suspense fallback={null}>
+                  <Search />
+                </Suspense>
+              </ClientOnly>
+              {/* Last, so what arrives later doesn't move it, and in the
+                  exported page, so the strip has its height from the start. */}
+              <MoreMenu />
+            </>
           }
           margin={
             <ClientOnly>
