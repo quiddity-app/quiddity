@@ -18,6 +18,10 @@ inputs:
     description: The Rust toolchain the job names on cargo's command line, if not mise's, so that the cache key follows it. It must be installed before this action runs.
     default: ""
 
+  mbx-oci:
+    description: An OCI repository, as `oci://ghcr.io/owner/name`, for mbx to keep its cache in, one tag to an object, instead of in GitHub's cache. Empty for GitHub's. The job says what it may do there (`packages` in its permissions) and passes this action its token as GITHUB_TOKEN, as it must each step that runs cargo.
+    default: ""
+
   mbx-remote:
     description: Whether to use the shared remote cache on the tailnet ("true" or "false"). Off by default, since it was slower than building (see docs/mbx.md). The workflows pass the MBX_REMOTE_CACHE repository variable.
     default: "false"
@@ -72,7 +76,7 @@ runs:
   # (continue-on-error) rather than failing the job. The ping makes "joined but
   # can't reach the cache" a failure here too, not a slow build later.
   - id: tailnet
-    if: inputs.mbx == 'true' && inputs.mbx-remote == 'true' && inputs.tailscale-client-id != '' && inputs.tailscale-secret != ''
+    if: inputs.mbx == 'true' && inputs.mbx-oci == '' && inputs.mbx-remote == 'true' && inputs.tailscale-client-id != '' && inputs.tailscale-secret != ''
     continue-on-error: true
     uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
     with:
@@ -84,7 +88,7 @@ runs:
   # The generation is in both the cache key and the prefix a miss restores
   # from, so naming the cache there keeps each job to its own; a suffix
   # would only reach the key.
-  - if: inputs.mbx == 'true'
+  - if: inputs.mbx == 'true' && inputs.mbx-oci == ''
     uses: jdx/mr-boxington-action@0ff597cb7a26a917e133084777f9eac911932457 # v1.10.3
     with:
       working-directory: ${{ inputs.cargo-workspace }}
@@ -93,6 +97,16 @@ runs:
       # Off because rustc's incremental state is saved afresh on every push to
       # main, gigabytes at a time, which pushes the other caches out of the
       # 10 GB that GitHub keeps for the repository.
+      incremental: false
+  # The registry in place of GitHub's cache, which this neither reads nor
+  # writes. mbx only publishes on a push to a protected branch, whatever the
+  # token would allow.
+  - if: inputs.mbx == 'true' && inputs.mbx-oci != ''
+    uses: jdx/mr-boxington-action@0ff597cb7a26a917e133084777f9eac911932457 # v1.10.3
+    with:
+      backend: remote
+      remote-url: ${{ inputs.mbx-oci }}
+      namespace: ${{ github.repository }}
       incremental: false
   # mbx reads MBX_REMOTE_* from the environment. This comes after the
   # mr-boxington action, whose default mode exports an empty MBX_REMOTE_URL.
