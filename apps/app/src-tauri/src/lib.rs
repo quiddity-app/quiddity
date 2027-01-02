@@ -804,7 +804,7 @@ fn start_network(session: &Session, running: &Running) {
                     None,
                     format!(
                         "on the network as {}{}",
-                        server.endpoint().id(),
+                        quiddity_node::written_device(&server.endpoint().id()),
                         if local.is_some() { " (local only)" } else { "" }
                     ),
                 );

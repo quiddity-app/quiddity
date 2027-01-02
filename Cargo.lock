@@ -5302,6 +5302,7 @@ dependencies = [
  "jiff",
  "proptest",
  "quiddity-core",
+ "quiddity-identity",
  "thiserror 2.0.32",
  "tracing",
 ]

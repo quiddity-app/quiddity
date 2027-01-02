@@ -57,7 +57,7 @@ use iroh::endpoint::{
     presets,
 };
 use iroh::protocol::{AcceptError, IncomingFilterOutcome, ProtocolHandler, Router};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, Watcher};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher};
 use jiff::Timestamp;
 pub use offers::Offer;
 use offers::{Answer, Offers};
@@ -163,7 +163,10 @@ pub enum Error {
         "the peer says that it and this device are copies of one replica, and have both been edited since"
     )]
     Twin,
-    #[error("the peer says it is {0}, which isn't the device at the other end")]
+    #[error(
+        "the peer says it is {id}, which isn't the device at the other end",
+        id = DeviceId::written(.0)
+    )]
     OtherDevice(String),
     #[error("this device is behind the peer's history: it needs to start again from a snapshot")]
     Behind,
@@ -624,7 +627,7 @@ impl Peer {
         if let Err(e) = result
             && let Some(refusal) = Refusal::of(e)
         {
-            warn!(device, error = %e, "sync refused: {}", refusal.as_str());
+            warn!(device = %DeviceId::written(device), error = %e, "sync refused: {}", refusal.as_str());
             self.inner.refused.lock().insert(device.to_owned(), refusal);
             bump(&self.inner.status_changes);
         }
@@ -1220,7 +1223,7 @@ impl Peer {
                 .await;
             }
             if !self.presence().links.contains_key(device) {
-                debug!(device, "dialling");
+                debug!(device = %DeviceId::written(device), "dialling");
                 let how = if self.is_nearby(device) {
                     "dialling, heard on the local network"
                 } else {
@@ -1240,7 +1243,7 @@ impl Peer {
                 // Failing to reach a device is routine, such as when it is
                 // off: say so for someone looking, and try again.
                 if let Err(e) = result {
-                    debug!(device, error = %e, "connection ended");
+                    debug!(device = %DeviceId::written(device), error = %e, "connection ended");
                     // Unless it was a connection that came and went: that
                     // device was there, and is tried again in its turn.
                     if epoch() == before {
@@ -1627,7 +1630,7 @@ impl Peer {
                     {
                         Ok(()) => break,
                         Err(e) if reported.insert((device, *hash)) => {
-                            warn!(%hash, %device, error = %e, "fetching a blob failed");
+                            warn!(%hash, device = %written_device(&device), error = %e, "fetching a blob failed");
                         }
                         Err(_) => {}
                     }
@@ -2019,7 +2022,7 @@ impl Peer {
     }
 
     fn connected(&self, device: &str) {
-        info!(device, "connected");
+        info!(device = %DeviceId::written(device), "connected");
         self.record(Level::Info, Some(device), "syncing".to_owned());
         let mut state = self.presence();
         *state.links.entry(device.to_owned()).or_default() += 1;
@@ -2038,7 +2041,7 @@ impl Peer {
     }
 
     fn disconnected(&self, device: &str) {
-        info!(device, "disconnected");
+        info!(device = %DeviceId::written(device), "disconnected");
         self.record(Level::Info, Some(device), "no longer syncing".to_owned());
         let mut state = self.presence();
         *state.link_epochs.entry(device.to_owned()).or_default() += 1;
@@ -3302,7 +3305,7 @@ async fn write_on_change(peer: Peer) {
 }
 
 impl ProtocolHandler for Peer {
-    #[instrument(level = "debug", skip_all, fields(remote = %connection.remote_id().fmt_short()))]
+    #[instrument(level = "debug", skip_all, fields(remote = %written_device(&connection.remote_id())))]
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let device = connection.remote_id().to_string();
         if let Err(e) = self.check_not_removed(&device) {
@@ -3316,11 +3319,16 @@ impl ProtocolHandler for Peer {
             return Ok(());
         }
         if !self.permits(&connection.remote_id()) {
-            warn!("refusing a device that isn't allowed: see `allow`");
+            let paths = connection.paths();
+            let path = paths.iter().find(iroh::endpoint::Path::is_selected);
+            let from = whence(path.as_ref().map(iroh::endpoint::Path::remote_addr));
+            warn!(%from, "refusing a device that isn't allowed: see `allow`");
             self.record(
                 Level::Problem,
                 Some(&device),
-                "refused a connection: the device isn't listed in the graph or let in".to_owned(),
+                format!(
+                    "refused a connection{from}: the device isn't listed in the graph or let in"
+                ),
             );
             connection.close(1u32.into(), b"not allowed");
             return Ok(());
@@ -3339,6 +3347,16 @@ impl ProtocolHandler for Peer {
         close(&connection, &result);
         self.record_end(&device, "accepted connection", &result);
         accept_ended(result)
+    }
+}
+
+/// Where a caller came from, to follow "a connection" in a sentence: which
+/// machine it was, when its ID says nothing to the person reading.
+fn whence(addr: Option<&TransportAddr>) -> String {
+    match addr {
+        Some(TransportAddr::Ip(at)) => format!(" from {at}"),
+        Some(TransportAddr::Relay(relay)) => format!(" through the relay {relay}"),
+        _ => String::new(),
     }
 }
 
@@ -3423,6 +3441,18 @@ mod tests {
     use std::task::{Context, Waker};
 
     use super::*;
+
+    #[test]
+    fn a_caller_is_placed_by_its_address_or_its_relay() {
+        let at = TransportAddr::Ip(SocketAddr::from(([192, 168, 1, 5], 4000)));
+        assert_eq!(whence(Some(&at)), " from 192.168.1.5:4000");
+        let relay = TransportAddr::Relay("https://relay.example/".parse().unwrap());
+        assert_eq!(
+            whence(Some(&relay)),
+            " through the relay https://relay.example/"
+        );
+        assert_eq!(whence(None), "");
+    }
 
     #[test]
     fn only_an_endpoint_with_lookup_that_may_looks_on_the_local_network() {

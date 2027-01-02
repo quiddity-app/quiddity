@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use quiddity_core::{Graph, GraphId, SCHEMA_VERSION, Version};
+use quiddity_identity::DeviceId;
 use tracing::debug;
 
 use crate::Message;
@@ -121,7 +122,7 @@ impl Session {
                 self.graph = theirs;
                 let readable = |s: Option<i64>| s.is_none_or(|s| s == SCHEMA_VERSION);
                 if !readable(schema) || !readable(graph.schema_version()) {
-                    debug!(%device, ?schema, "refusing a peer with another schema");
+                    debug!(device = %DeviceId::written(&device), ?schema, "refusing a peer with another schema");
                     self.state = State::Incompatible { theirs: schema };
                     return Ok(Vec::new());
                 }
@@ -133,19 +134,19 @@ impl Session {
                 // A blank replica is behind everyone, but can start from a
                 // snapshot; any other is stranded.
                 if !blank(&ours) && !ours.includes(&start) {
-                    debug!(%device, "this replica is behind the peer's history");
+                    debug!(device = %DeviceId::written(&device), "this replica is behind the peer's history");
                     self.state = State::Behind;
                     return Ok(Vec::new());
                 }
                 if !blank(&version) && !graph.can_update(&version) {
-                    debug!(%device, "the peer is behind this replica's history");
+                    debug!(device = %DeviceId::written(&device), "the peer is behind this replica's history");
                     self.state = State::PeerBehind;
                     return Ok(Vec::new());
                 }
                 if !blank(&ours) {
                     graph.vouch_for(&device, &version, now)?;
                 }
-                debug!(%device, "syncing");
+                debug!(device = %DeviceId::written(&device), "syncing");
                 self.state = State::Syncing;
                 self.theirs = version;
                 Ok(self.flush(graph, now)?.into_iter().collect())
@@ -201,7 +202,7 @@ impl Session {
     fn is_of_another_graph(&mut self, graph: &Graph) -> bool {
         match (graph.graph_id(), self.graph) {
             (Some(ours), Some(theirs)) if ours != theirs => {
-                debug!(peer = self.peer, %theirs, "refusing a peer with another graph");
+                debug!(peer = self.peer.as_deref().map(DeviceId::written), %theirs, "refusing a peer with another graph");
                 self.state = State::OtherGraph { theirs };
                 true
             }
