@@ -1,17 +1,17 @@
 - Where a deleted [[Entity]] goes, so that it can be put back.
 - What it does
-	- Deleting an entity takes it out of everything: its page, [[Search]], [[All entities]], the [[Graph view]], exports and the published site. Links to it stay in the text and go nowhere. [[Links to nowhere]]
+	- Deleting an entity takes it out of everything: its page, [[Search]], [[All entities]], the [[Graph view]], exports and the published site. Links to it stay in the text and [go nowhere]([[Links to nowhere]]).
 	- Putting it back makes all of that as it was, on every device. The links find it again by its name.
-	- The Trash page, at `/trash/`, lists what is there, the latest deleted first. It is in the More menu, and the Mac's Go menu. [[Menus]]
+	- The Trash page, at `/trash/`, lists what is there, the latest deleted first. It is in the [More menu]([[Menus]]), and the Mac's Go menu.
 		- **Put back** takes an entity out, and says so with a link to it.
 		- **Delete for good…** and **Empty the trash…** ask first.
 		- An entity that another device has changed since it was deleted says so. Put it back to see what was written.
 	- Deleting it for good, from the trash, removes its blocks. [[Undo]] can still bring those back while the app is open, and nothing can after that.
 	- Nothing leaves the trash by itself, however old it is.
-	- A [[Journal]] goes and comes back with the copies merged into it. [[Duplicates]]
+	- A [[Journal]] goes and comes back with the copies merged into it.
 - What a deletion says first
 	- How many blocks in other entities link to what is being deleted, or are tagged with it: those links will go nowhere. A block that links to several is one. Links between the entities being deleted don't count, and nor does a link that another entity of the same name will still answer.
-	- How many other entities have a property that it defines, whose type and the rest of its schema go with it. [[Properties]]
+	- How many other entities have a [[property]] that it defines, whose type and the rest of its schema go with it.
 	- `View::dependents` in [[quiddity-view]] counts both.
 - Why it isn't simply removed
 	- What another device adds under a deleted block goes nowhere, and can only be found again piece by piece (below). A phone that was offline when a page was deleted on the laptop may have been writing in that page all day.
@@ -21,13 +21,13 @@
 	- Putting one back makes a page of it, since the block it was under has gone.
 	- A block that was typed in comes back as it is after the typing, with the text it had when it was deleted and whatever was deleted along with it from under it. Taking text out of a deleted block isn't a reason to bring it back.
 - How it works
-	- A map in the graph's document, `trash`, has an entry for each entity in it: when it was deleted, a hash of its blocks as they were, and which entity it went with if it was a merged copy. The entity's own blocks aren't touched. An entry that can't be read still counts. [[Loro]]
+	- A map in the graph's document, `trash`, has an entry for each entity in it: when it was deleted, a hash of its blocks as they were, and which entity it went with if it was a merged copy. The entity's own blocks aren't touched. An entry that can't be read still counts.
 	- `Graph::scan` and `Graph::roots` in [[quiddity-core]] leave out what has an entry, and everything else is built on those.
 	- If one device deletes an entity again while another puts it back, the later of the two wins.
-	- Files that a page in the trash shows are kept, since the page is no use without them. [[Binaries]]
-	- Nothing in the trash is published: it is emptied, not only hidden, in the copy a site is built from. [[Publishing]]
+	- [Files]([[Binaries]]) that a page in the trash shows are kept, since the page is no use without them.
+	- Nothing in the trash is published: it is emptied, not only hidden, in the copy [a site is built]([[Publishing]]) from.
 	- `Graph::rescue` finds a block whose last move the deletion hadn't seen, or that has a character it hadn't: [[Loro]] keeps deleted blocks, and says which change deleted each and which wrote each character. It runs in `Peer::tidy`, where [[Duplicates]] are merged. Two devices that both do it make the same change. A deletion that [[Compaction]] has dropped is skipped: every device it waits for had seen it. One too far behind to be waited for can't have its changes applied here at all, so there is nothing to find. Blocks with no text are left.
 	- A device still on 0.1.0 doesn't know of the trash. It goes on showing a page that is in it.
 - Not built
 	- Reading a page that is in the trash, or seeing what has changed in it, without putting it back.
-	- Putting a single deleted block back, other than by [[Undo]].
+	- Putting a single deleted block back, other than by Undo.

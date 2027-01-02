@@ -1,4 +1,4 @@
-- The plan for the app to keep one copy of the graph, the shell's, and to stop holding a second in WebAssembly in the page. Only the first step is built: the page still holds a replica, as [[The UI]] says. [[quiddity-wasm]] [[App sync]]
+- The plan for the app to keep one copy of the graph, the shell's, and to stop holding a second in WebAssembly in the page. Only the first step is built: the page still holds a replica, as [[The UI]] says.
 - The rule
 	- **A character typed appears on screen without waiting on IPC.** Other parts of the screen may update later.
 	- It used to be that nothing typed waited on IPC at all, which only a replica in the page can give. The narrower rule lets the page ask the shell, and draw the answer when it comes.
@@ -12,7 +12,7 @@
 	- **Input methods.** Nothing is written into the editor while a composition is open.
 	- **An edit refused**, because the block has gone, keeps the text on screen and says so. It isn't dropped silently.
 	- **Enter, Tab and merging blocks** are the hard part. The new block has to take the next keystroke before the store has named it, so the page draws it at once under a name of its own, queues typing against that, and swaps in the real ID without remounting the editor.
-	- **Undo** moves to the shell, whose undo manager must then leave out what the shell writes for itself (the [[MCP server]], [[Contacts]], merging [[Duplicates]]). [[Undo]]
+	- **[[Undo]]** moves to the shell, whose undo manager must then leave out what the shell writes for itself (the [[MCP server]], [[Contacts]], merging [[Duplicates]]).
 	- **Closing** waits for the queue to empty, as it now waits for the last push: for a few seconds and no more, since a page that has hung mustn't keep the app open.
 - Steps, each leaving the app working
 	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.

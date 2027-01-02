@@ -1,10 +1,10 @@
 - How the UI is built around a graph on disk, rather than for the desktop app.
 - The gate is `QUIDDITY_STATIC_GRAPH`, read by `apps/ui/next.config.ts` at build time.
 	- It names a snapshot file, as written by `quiddity-node snapshot`. That is the graph's content without its sync metadata (the records of [[History]], what each device has seen, which device owns which node, the blocks a rebase made again, and the devices themselves), so a published site says nothing of who edited it or when. `Graph::publishable_snapshot` in [[quiddity-core]] makes it, by clearing everything from a copy that isn't named as content and compacting the copy to its present, so that the history of the clearing doesn't hold it either. It refuses a graph that holds something it can't clear, such as a list, even one that shares its name with something that is published. What is published can be read as a replica but not brought up to date with anything.
-	- It is copied into `public/` as `graph.loro`, so it is published beside the pages. It is never the graph's own file, which may hold the device's endpoint key. [[Storage]]
+	- It is copied into `public/` as `graph.loro`, so it is published beside the pages. It is never the [graph's own file]([[Storage]]), which may hold the device's endpoint key.
 	- `NEXT_PUBLIC_QUIDDITY_STATIC_GRAPH` is set to match, so the choice is made when the bundle is built and not when it runs.
 - A site also needs `names.txt` beside the snapshot (`QUIDDITY_STATIC_NAMES` says where else), as written by `quiddity-node names`, which fails if two entities share a name. The build fails without it.
-	- Each name becomes a page at `/page/<name>/`, and the UI addresses pages by name where it can. [[Page names]]
+	- Each name becomes a page at [`/page/<name>/`]([[Page names]]), and the UI addresses pages by name where it can.
 	- `NEXT_PUBLIC_QUIDDITY_PAGE_NAMES` carries the list to the browser, so that a page with no static page of its own is still addressed by its ID.
 - With it set, the UI loads its replica from that file (`backend-static.ts`) instead of asking the Tauri shell (`backend-tauri.ts`) or building a made-up graph (`backend-memory.ts`).
 - Without it nothing changes: the desktop app's build has no snapshot and the static backend is not in the bundle.

@@ -1,11 +1,11 @@
-- Every entity, as a table. It is one of the fixed entrypoints on the left. [[The UI]]
+- Every entity, as a table. It is one of the fixed entrypoints [on the left]([[The UI]]).
 - Columns
 	- Title: a link to the entity.
 	- Tags: only enough to tell apart entities that share a title. See below.
 	- Words: whitespace-separated words in the entity's blocks, at any depth. The title does not count, and nor does a block of nothing but property lines.
 	- Incoming links: the blocks of *other* entities that link to it. A duplicate merged into the entity counts as the entity, so a journal's twin does not link to it.
 - Filtering
-	- The box above the table keeps the entities whose title contains what is typed, ignoring case. It does not make an entity: a new one is made by linking to it, or from the journal. [[Links to nowhere]] [[Journal]]
+	- The box above the table keeps the entities whose title contains what is typed, ignoring case. It does not make an entity: a new one is made by linking to it, or from the [[journal]].
 	- **Hide journals** is ticked to begin with, since a day each swamps the list. Unticking it shows them. The view crate marks each row as a journal or not (`Summary::journal`), so the UI never works it out.
 	- The table follows what is typed a moment behind it (`useDeferredValue`), so typing is never held up by filtering thousands of rows. The filtered rows, and the sorted ones, are kept until the filter, the sort or the graph changes.
 	- Selecting and deleting only count the rows shown, so nothing goes that you can't see.
@@ -15,20 +15,20 @@
 	- Titles are in [[Natural order]], so `Note 2` comes before `Note 10`: sorting by title keeps the order the core lists them in, or reverses it. Tags are compared as the text shown, numbers by value, in the reader's language.
 - Selecting and deleting
 	- Each row has a checkbox, and the one in the header selects every row, or clears them.
-	- Deleting asks first, in the page. It does not use `window.confirm`, which the desktop app's webview can't be relied on to show. Changing the selection withdraws the question, so what you confirm is what you were asked about. The question says what else in the graph depends on what is going. [[Trash]]
-	- Deletion is one step of undo, however many entities go. [[Undo]]
-	- An entity goes to the [[Trash]] with everything in it. Links to it stay in the text of other blocks, and become links to nowhere, as if it had never been made. [[Links to nowhere]]
+	- Deleting asks first, in the page. It does not use `window.confirm`, which the desktop app's webview can't be relied on to show. Changing the selection withdraws the question, so what you confirm is what you were asked about. The question says what else in the graph depends on what is going.
+	- Deletion is one step of [[undo]], however many entities go.
+	- An entity goes to the [[Trash]] with everything in it. Links to it stay in the text of other blocks, and become [[links to nowhere]], as if it had never been made.
 	- A journal goes with any duplicates merged into it, since otherwise the twin would appear in its place.
 	- Nothing is deleted if any of the IDs is not an entity.
 	- The selection is the set of IDs ticked, filtered by the rows still there, so an entity that an undo or a sync removes stops counting.
 - Created and last modified
 	- Loro records a commit time on every replica, so the table can say when an entity was made and when any of its blocks was last added, moved or edited. They are in your local time, to the minute.
-	- A time that was never recorded, or whose history has been compacted away, is unknown. It shows blank and sorts last, whichever way the column is sorted. [[Compaction]]
+	- A time that was never recorded, or whose history has been compacted away, is unknown. It shows blank and sorts last, whichever way the column is sorted.
 	- Times are to the second, and a change keeps the time of its first edit. So that Last modified is not left behind by a long run of typing, the replica never joins one commit to the next.
 	- Deleting a block does not count as modifying the entity: it leaves nothing to ask.
 	- Merged duplicates of a journal move their blocks into one entity, and a move counts.
 	- A save appends to the log until the log grows to half the size of the snapshot, then folds it into a new snapshot. A device on its own compacts that to everything it has stored, and [[Loro]]'s record of changes goes with the log. So that the dates survive, they are also read from the commit records ([[History]]), which are data in the graph and outlast a fold, even for a commit tidied away: Created is the earlier of what Loro still has and the first commit that names the entity, and Last modified the later of the two. A commit names an entity only when it edited the text of one block, so creating or moving blocks doesn't count, and a graph that has not recorded commits has only what Loro remembers.
-	- A page can instead be given its dates, which are data in the graph (`Graph::set_dates`) and so survive compaction and publishing. They win over the recorded times: Created is the first date and Last modified the second. Nothing in the app sets them; `quiddity-node import --times` does, for the pages of the documentation site ([[Publishing]]), from the git history of each file.
+	- A page can instead be given its dates, which are data in the graph (`Graph::set_dates`) and so survive [[compaction]] and publishing. They win over the recorded times: Created is the first date and Last modified the second. Nothing in the app sets them; `quiddity-node import --times` does, for the pages of the documentation site ([[Publishing]]), from the git history of each file.
 - Tags
 	- What a tag is is on [[tags]]. An entity's tags are those of its properties block, in either form, and any `#tag` written in its other blocks.
 	- They are shown only where two entities have the same title, ignoring case. For each such entity the fewest tags are picked, greedily, that every other entity with the title lacks at least one of. Entities that cannot be told apart show none.

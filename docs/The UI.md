@@ -1,11 +1,11 @@
-- The UI is a Next.js static export that runs in the Tauri webview, or in any browser for development and tests. It has three panes. [[Architecture]]
-	- Every page's text size and width adapt, whether an entity, the journals, [[All entities]] or Devices: the size is `calc(1.25rem + max(0.325cqw, 0.325lvh))` and the column is at most 50rem wide for reading (more for forms and tables). Titles and headings scale with it, a title at one and a half times the text and a section's heading at one and an eighth.
-	- Above the main pane is an action strip, with the Search button (Cmd/Ctrl-K) and, to its right, the More menu. On the journals and on a journal it also has a calendar button, unless the calendar is already in the margin. [[Search]] [[Menus]] [[Journal]]
+- The UI is a Next.js static export that runs in the Tauri webview, or in any browser for development and tests. It has three panes.
+	- Every page's text size and width adapt, whether an entity, the [[journals]], [[All entities]] or Devices: the size is `calc(1.25rem + max(0.325cqw, 0.325lvh))` and the column is at most 50rem wide for reading (more for forms and tables). Titles and headings scale with it, a title at one and a half times the text and a section's heading at one and an eighth.
+	- Above the main pane is an action strip, with the [[Search]] button (Cmd/Ctrl-K) and, to its right, the More menu. On the journals and on a journal it also has a calendar button, unless the calendar is already in the margin.
 - What shows where
-	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, [[All entities]], and the [[Graph view]]. The More menu's Settings page leads to the rest, such as Devices, where another device is added. [[Settings page]] [[Add a device]] [[Menus]] The action strip also holds a cloud with a coloured dot, which says how this device stands with the others. [[Sync status]]
-	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side. A search can be kept at the side too. [[Search]]
+	- Entrypoints, favourites and recents on the left. Entrypoints are fixed: the journals, All entities, and the [[Graph view]]. The More menu's [[Settings page]] leads to the rest, such as Devices, where [another device is added]([[Add a device]]). The action strip also holds a cloud with a coloured dot, which says [how this device stands]([[Sync status]]) with the others.
+	- The current entity in the middle. Opening another entity with a click replaces it; shift-click opens it at the side. A search can be kept at the side too.
 	- Open secondaries on the right, each its own card.
-	- The app's own pages, and what the right pane can show about the current entity, are two lists in `lib/nav.ts` (`pages` and `panes`), which the sidebar, the More menu, Settings and the right pane are drawn from. A page or pane can name a capability it needs, and isn't listed where there is none, though its address still works. None does yet. [[The shell]]
+	- The app's own pages, and what the right pane can show about the current entity, are two lists in `lib/nav.ts` (`pages` and `panes`), which the sidebar, the More menu, Settings and the right pane are drawn from. A page or pane can name a capability it needs, and isn't listed where there is none, though its address still works. None does yet.
 - Back and forward
 	- Alt-Left and Alt-Right, or Cmd/Ctrl-`[` and Cmd/Ctrl-`]`, step back and forward through what the main pane has shown. They work wherever the focus is except in an editor or text field, where Alt-Left and Alt-Right move by word and Cmd/Ctrl-`[` and `]` indent.
 	- Only the main pane moves. The side panel stays as it is, and opening, closing or reordering its cards is never a step.
@@ -19,26 +19,26 @@
 		- What the page does is tested in a browser with a made-up shell, and the plugin on its own. The whole was tried by hand with the real gesture on an emulator running Android 17, and isn't in CI.
 	- Going back, by key or by the browser's button, finds each page scrolled to where it was left; a page not seen before starts at the top. Where each was left is kept in memory for the most recent 200 places, so a reload forgets it. A feed that loads more as you scroll (journals) comes back only as far as it has loaded by then. The scrolling pane is `main`, not the window, which is why the browser can't do this itself (`lib/scroll-memory.ts`, `components/scroll-restore.tsx`).
 - The UI holds its own replica of the graph.
-	- The core is compiled to WASM (`crates/wasm`, over `crates/view`) and loaded from a snapshot at startup. Every query is answered locally and every edit applies locally, so a character typed appears without waiting on IPC. That is all the rule asks: other parts of the screen may update later, and [[Optimistic rendering]] plans to use that to give up the replica. [[Editing]]
-	- The shell is sent the updates a moment later, 300 ms after the last edit and no later than a second after the first one it hasn't been sent, so typing that never pauses is still saved as it goes. [[Publish gate]]
-	- Changes from other devices come the other way, from the shell, and are imported at once. [[App sync]]
+	- The core is compiled to WASM (`crates/wasm`, over `crates/view`) and loaded from a snapshot at startup. Every query is answered locally and every edit applies locally, so a character typed appears without waiting on IPC. That is all the rule asks: other parts of the screen may update later, and [[Optimistic rendering]] plans to use that to give up the replica.
+	- [[The shell]] is sent the updates a moment later, 300 ms after the last edit and no later than a second after the first one it hasn't been sent, so typing that never pauses is still [saved as it goes]([[Publish gate]]).
+	- [Changes from other devices]([[App sync]]) come the other way, from the shell, and are imported at once.
 	- `lib/graph.ts` is the one place that touches the replica. Reads are kept until the next edit, so what a component reads is stable between edits. A read made again after an edit gives back, for whatever the edit didn't change, the very objects it gave before, so a block that hasn't changed isn't drawn again.
 	- Typing notifies the views after a pause, and no later than a second after the first of a run of typing that doesn't stop; structure changes notify at once. So a block is not rebuilt per keystroke, and the views aren't left behind for as long as someone types.
 	- What can wait for the keystroke to be drawn does: the sidebar, the references under a page and most screens with no editor (such as the trash, the audit log and the graph) are read in a deferred render (`useDeferredRead`), the table in All entities and the search panel follow what is typed a moment behind it, and link completion searches after the character is on screen. What can't, and what is planned, is in [[Performance]].
 - View state is the URL: `/entity/?id=<main>&open=<a>,<b>`.
-	- `/` is home: it goes on to wherever the graph's `home` setting says, `/journals/` by default. [[Graph settings]]
+	- `/` is home: it goes on to wherever the graph's `home` setting says, `/journals/` by default.
 		- A link followed before it has gone on (the sidebar works as soon as the graph loads) is where the person is going, so the redirect leaves it alone.
-		- In the app, the first arrival goes to where the page was left, if that was lately, instead of home. Android loads the page afresh when the app comes back from the background. [[Background]]
+		- In the app, the first arrival goes to where the page was left, if that was lately, instead of home. Android loads the page afresh when the app comes back from the [[background]].
 	- A static export cannot enumerate entities for path segments, and the right pane is a list, not a route.
 - Nothing blocks anything else.
 	- Reading the URL suspends, so each pane, and each secondary within the right pane, has its own `Suspense` and error boundary. A card's header sits outside its content's boundary so it can always be closed.
 - The graph only exists in the browser, so everything that reads it renders inside `ClientOnly`, the pages through `ClientPage`.
-	- The exception is a published site's named pages, which are drawn at export time from the graph being published. [[Page names]]
-	- A static export never renders those panes on a server, but `next dev` does, on every request. A pane left outside `ClientOnly` works in the export and fails in development with a server error, so there are tests that run against `next dev` too. [[Testing]]
+	- The exception is a published site's [named pages]([[Page names]]), which are drawn at export time from the graph being published.
+	- A static export never renders those panes on a server, but `next dev` does, on every request. A pane left outside `ClientOnly` works in the export and fails in development with a server error, so there are [tests]([[Testing]]) that run against `next dev` too.
 - Three backends, chosen when the app starts.
 	- Tauri: the shell holds the graph and the UI asks it for a snapshot. `QUIDDITY_GRAPH` names the graph the shell opens.
-	- Static: the snapshot is published beside the pages. [[Static build]]
+	- Static: the snapshot is [published beside]([[Static build]]) the pages.
 	- Memory: a made-up graph, built through the same replica, for development and tests. Its ids differ on every load, so anything remembered by id has to cope with the entity no longer existing. Recents do.
-- Looks: named colours over Tailwind's slate palette (light and dark, following the system), IBM Plex Sans for text and JetBrains Mono for code. [[Design language]]
+- Looks: [named colours]([[Design language]]) over Tailwind's slate palette (light and dark, following the system), IBM Plex Sans for text and JetBrains Mono for code.
 - Running it: [[Running the app]].
-- Files: dropping or pasting one on the main pane keeps it, through the shell, and adds a block that shows the file from an object URL. The memory backend keeps them for the life of the page. [[Add a file]] [[Binaries]]
+- Files: [dropping or pasting]([[Add a file]]) one on the main pane keeps it, through the shell, and adds a block that shows the file from an object URL. The memory backend keeps them for the life of the page.

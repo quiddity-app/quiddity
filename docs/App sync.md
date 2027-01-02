@@ -1,4 +1,4 @@
-- The desktop app shares its graph with the user's other devices. [[The shell]] holds a `Peer` from [[quiddity-node]], and puts it on the network when the app starts. [[Device list]]
+- The desktop app shares its graph with the user's other devices. [[The shell]] holds a `Peer` from [[quiddity-node]], and puts it on the network when the app starts.
 - There are two replicas on one device, and only one is on the network.
 	- [[The UI]] holds its own, in WASM, so a typed character never waits on IPC. The shell holds the other, which is the device as the network sees it.
 	- The UI pushes its edits to the shell a few hundred milliseconds after typing stops. The shell imports them, saves, and sends them on to connected devices.
@@ -8,20 +8,20 @@
 	- The UI imports it and tells its views at once, as for any change that is not typing. It does not push it back, since the shell has it.
 	- Saving records the device in the graph, so a push is followed by a small update that is only that record. It does no harm, but it is wasteful, and a record that is only made when something changed would stop it.
 - The UI tells the shell which block is open, and which blocks a push was typed in.
-	- That is what drives the publish gate: typing in a block nobody else has open is held back, and goes when the user moves on. [[Publish gate]]
-	- It also makes this device visible to the others, who can know it is in a block. [[Presence]]
+	- That is what drives the [[publish gate]]: typing in a block nobody else has open is held back, and goes when the user moves on.
+	- It also makes this device [visible to the others]([[Presence]]), who can know it is in a block.
 - A phone that was asleep reconnects when it is woken.
-	- The screen going off suspends the app, and its sockets and relay connection with it. iroh can detect a network change by itself on many systems, but not on Android, so the UI says so when the page is shown again, and when the browser fires `online` (`network_changed`) and the shell tells the endpoint, which rebinds and finds its relay again. It also starts the dialler's waits again (`Peer::retry_now`), so a device that was out of reach is dialled now and not when its delay, which grows to a day, is over. Calling it when nothing changed does no harm. [[Device list]] [[Background]]
-	- What the page does as it hides is the other half: it lets go of its block so held typing is sent first. [[Publish gate]]
+	- The screen going off [suspends the app]([[Background]]), and its sockets and relay connection with it. iroh can detect a network change by itself on many systems, but not on Android, so the UI says so when the page is shown again, and when the browser fires `online` (`network_changed`) and the shell tells the endpoint, which rebinds and finds its relay again. It also starts the dialler's waits again (`Peer::retry_now`), so a device that was out of reach is dialled now and not when its delay, which grows to a day, is over. Calling it when nothing changed does no harm.
+	- What the page does as it hides is the other half: it lets go of its block so held typing is sent first.
 - Not yet
-	- Which block another device has open is not drawn. The shell knows it, and the UI shows only that someone is here. [[Presence]] [[Sync status]]
-- The cloud beside the search button shows how this device stands with the others. [[Sync status]]
+	- Which block another device has open is not drawn. The shell knows it, and the UI shows only that someone is here.
+- The cloud beside the search button shows how this device stands with the others.
     - The shell works out the state and sends it on a channel (`subscribe_status`) each time it changes. The UI keeps the latest and draws it. A build with nothing to sync with, such as the published site, draws nothing.
 - Letting two devices meet is done from the Devices page, which calls these.
-	- The page shows this device's ID with a copy button, lists the devices the graph records, and takes another device's ID to add. It lists them from the UI's own replica, so a device appears as soon as the shell's graph has it. [[Add a device]]
-	- Each device has an ID, which is its endpoint ID. The app gives it with `device_id`, and `quiddity-node id` prints a node's. It is shown to a person as a `qdi_` token, and kept in the graph's list bare. [[Identity]]
-	- A device that has the graph lists the other with `allow_device` (`quiddity-node allow` on a node). A blank app has no graph to list anyone in, so `allow_device` trusts the ID until the app closes, and the device it joins through lists it when it connects. A blank app also dials a device it trusts, so either side can start the connection. A device gets to be blank by choosing Join the first time it starts. [[First run]]
-	- A node that lists the app dials it, so only the node needs to be reachable by name. [[Device list]]
+	- The page shows this device's ID with a copy button, lists the devices the graph records, and takes [another device's ID to add]([[Add a device]]). It lists them from the UI's own replica, so a device appears as soon as the shell's graph has it.
+	- Each device has an ID, which is its endpoint ID. The app gives it with `device_id`, and `quiddity-node id` prints a node's. It is shown to a person as a `qdi_` token, and kept in the graph's list bare.
+	- A device that has the graph lists the other with `allow_device` (`quiddity-node allow` on a node). A blank app has no graph to list anyone in, so `allow_device` trusts the ID until the app closes, and the device it joins through lists it when it connects. A blank app also dials a device it trusts, so either side can start the connection. A device gets to be blank by [choosing Join the first time it starts]([[First run]]).
+	- A node that lists the app dials it, so only the node needs to be reachable by name.
 - Settings, as environment variables
 	- `QUIDDITY_NO_SYNC` leaves the network off.
 	- `QUIDDITY_LOG` sets how much the app logs to stderr: a level such as `debug`, warnings by default.
@@ -29,4 +29,4 @@
 	- `QUIDDITY_PEERS` says where devices are, as `ID=ADDRESS` separated by commas. With no lookup a device can only be dialled where it is told to be, so this is what lets two instances on one machine find each other.
 - Things worth knowing
 	- Saving and sync do not wait for each other. The shell saves when the UI pushes and again a moment after any change, whoever made it.
-	- The shell's replica edits as a node ID that is kept, so opening the graph again adds nothing to the graph's version. The UI replica still starts a new Loro peer ID each session, so each launch adds an entry to it. A stable ID for the UI, which must differ from the shell's own, would avoid that. [[Identity]]
+	- The shell's replica edits as a [[node ID]] that is kept, so opening the graph again adds nothing to the graph's version. The UI replica still starts a new Loro peer ID each session, so each launch adds an entry to it. A stable ID for the UI, which must differ from the shell's own, would avoid that.

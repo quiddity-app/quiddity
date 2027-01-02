@@ -5,7 +5,7 @@ favourite:: true
 	- Your [[Graph]] is everything you keep, and every device has all of it.
 	- An [[Entity]] is a page. Its body is an outline, and each bullet is a [[Block]].
 	- Each day has a [[Journal]] page, and the journals are where the app opens, unless the graph's [[Graph settings]] say otherwise.
-	- A birthday or an anniversary can recur on that day's journal every year. [[Recurring days]]
+	- A birthday or an [[anniversary]] can recur on that day's journal every year.
 - Writing
 	- [[Editing]]: the outliner, and its keys.
 	- [[Rendering]]: how a block looks when you aren't editing it.
@@ -39,11 +39,11 @@ favourite:: true
 	- [[Several graphs]]: keeping more than one graph on a device, and choosing between them.
 	- [[Export and import]]: the graph as Markdown, and importing from [[Logseq]].
 	- [[Restoring a backup]]: getting a graph, or a page, back from an export.
-	- [[Graph settings]]: where the app opens, set by a `quiddity.toml`.
+	- Graph settings: where the app opens, set by a `quiddity.toml`.
 	- [[Add a device]]: share the graph with another computer, or with a node that keeps a copy.
 	- [[MCP server]]: let an AI assistant read your graph and add to it, through the node, or from the desktop app's Settings.
 	- [[Rejoin]]: how a device that was away too long starts again from another and keeps its edits.
 	- [[Recovery]]: what to do if the app can't open the graph on a device.
 	- How syncing works is described for developers under [[Sync]].
 - [[Updates]]: the desktop app offers a new release when it opens, and [[Release channels]] say whether that includes pre-releases.
-- Running it: install a release, which [[Releases]] describes how to make, or build it from source. [[Running the app]]
+- Running it: install a release, which [[Releases]] describes how to make, or [build it from source]([[Running the app]]).

@@ -1,12 +1,12 @@
-- Share your graph with another device: a second computer running the app, or a [[quiddity-node]] that keeps a copy always on. Each device ends up with all of it. [[Graph]]
-- On a second device, choose **Join a graph** the first time it starts, so that it waits for your graph instead of starting one of its own. A graph started on each device never merges. [[First run]]
+- Share your [[graph]] with another device: a second computer running the app, or a [[quiddity-node]] that keeps a copy always on. Each device ends up with all of it.
+- On a second device, choose **Join a graph** [the first time it starts]([[First run]]), so that it waits for your graph instead of starting one of its own. A graph started on each device never merges.
 - Do it from the Devices page, which the [[Settings page]] links to (the More menu, three dots to the right of search, opens it), or the cloud beside search.
 	- **This device** shows an ID, `qdi_` and then a long string of letters and digits. It is what another device needs to let this one in. Copy puts it on the clipboard.
 	- **Add a device** takes the other device's ID. Paste it and press Add device. An ID with a letter wrong is refused then, and says so, since the end of it checks the rest.
-		- Version 0.1.0 shows its ID without the `qdi_`, which is taken too, but it doesn't take one that has it: update both devices before adding one to the other. [[Identity]]
-	- **This graph** shows the graph's ID, for checking that a device that is joining is about to get this one. [[First run]]
+		- Version 0.1.0 shows [its ID]([[Identity]]) without the `qdi_`, which is taken too, but it doesn't take one that has it: update both devices before adding one to the other.
+	- **This graph** shows the graph's ID, for checking that a device that is joining is about to get this one.
 	- Do both on both devices: each lets the other in. The order does not matter.
-- Then they connect by themselves whenever both are online, and what you write on one appears on the other as you write it. [[App sync]]
+- Then they connect by themselves whenever both are online, and what you write on one appears on the other as you write it.
 	- They reach each other over the internet, so they need not be on the same network.
 	- **Devices in this graph** lists each device and when it last saved. A device shows up once it has saved, or been let in.
 - The cloud beside the search button says how you are doing.
@@ -14,13 +14,13 @@
     - Yellow: connected but out of date, so either this device is catching up or what you have just typed has not gone yet. Green: connected and up to date.
     - Blue: connected and up to date, and another device has a block open. Pressing it opens the Devices page.
 - Adding a node instead
-	- On the node, run `quiddity-node allow <the app's ID>`, then start `quiddity-node serve`. `allow` refuses a graph that `serve` has open (only one process edits a graph at a time), so stop `serve` first if it is running. [[Storage]]
+	- On the node, run `quiddity-node allow <the app's ID>`, then start `quiddity-node serve`. `allow` refuses a graph that `serve` has open (only one process edits a graph at a time), so stop `serve` first if it is running.
 	- In the app, add the node's ID, which `quiddity-node id` prints.
 - Things to know
 	- Only a device whose ID you have added can connect. An ID reveals nothing else about the device.
 	- A device you add can add others: letting one in lets it in everywhere the graph is. Take care whose ID you add.
-	- A device that is gone can be removed from the Devices page: it stops being let in once the edit reaches the others. It stays out until its ID is added again, and keeps the copy it has. [[Device list]]
-	- Typing is held back from other devices until you move on from the block, unless one of them has the same block open. [[Publish gate]]
+	- A device that is gone can be removed from the Devices page: it stops being let in once the edit reaches the others. It stays out until its ID is added again, and keeps the copy it has.
+	- [Typing is held back]([[Publish gate]]) from other devices until you move on from the block, unless one of them has the same block open.
 	- The app starts the connection when it opens. Setting `QUIDDITY_NO_SYNC` before starting it keeps it off.
 - How it works is under [[Device list]] and [[App sync]].
-- On Android the page has a Contacts section too, which turns on showing the graph's [[Contacts]] in the phone's, and says which graph's they are when it is another's. [[Android contacts]]
+- On Android the page has a [Contacts section]([[Android contacts]]) too, which turns on showing the graph's [[Contacts]] in the phone's, and says which graph's they are when it is another's.

@@ -1,4 +1,4 @@
-- Finding a page by a few letters of its title or an [[alias]], as the "go to" search of a JetBrains IDE does. [[Search]]
+- Finding a page by a few letters of its title or an [[alias]], as the "go to" [[search]] of a JetBrains IDE does.
 - The rules
 	- The query's characters must appear in the title in order, ignoring case and [[Unicode normalisation]]. `rdng` finds `Reading list`, and `cafe` typed with a separate accent finds `Café`. A letter that folds to two, such as `ß` (`ss`), is matched as both and highlighted whole.
 	- A capital must be the first letter of a word, or that same capital. `QD` finds `Quiddity Design` and not `Quiddity`; `qd` finds both.
@@ -6,18 +6,18 @@
 	- A word starts after anything that isn't a letter or digit, at a capital after a lower-case letter (`camelCase`), and at the last capital of a run that a lower-case letter follows (`HTTPServer`).
 - Aliases are matched as well as the title, so a page is found by the name it used to have.
 	- Each name that matches is a hit of its own, so a page with an alias is listed under the title and under the alias, and choosing the alias writes the alias, with whatever qualifiers tell it from other pages of that name. An alias that is the title, or is repeated, is left out. The hit says which it is, and the highlight is in that name. The search panel and link completion show an alias, then `→` and the title.
-	- A name that other pages share is a hit for each way of telling the page apart, up to three, so that the list offers `Jane#born(1970)` and `Jane#colour(red)` side by side. Each is one key that rules out the other pages, finished with more qualifiers if one key can't. Fewest qualifiers first; then the keys that have been picked most before ([[Habits]]), so that someone who always chooses `#class` over `#alias` sees it first; then the keys that most of the pages have, with the most different values; then the keys links have most often been qualified by, counting a link to this page far above a link to any. Only links that resolve are counted, and the counts are kept up to date as blocks are edited. The Alt-Enter menu on a link offers the same choices. [[Actions menu]] [[Disambiguation]]
+	- A name that other pages share is a hit for each way of telling the page apart, up to three, so that the list offers `Jane#born(1970)` and `Jane#colour(red)` side by side. Each is one key that rules out the other pages, finished with more qualifiers if one key can't. Fewest qualifiers first; then the keys that have been picked most before ([[Habits]]), so that someone who always chooses `#class` over `#alias` sees it first; then the keys that most of the pages have, with the most different values; then the keys links have most often been qualified by, counting a link to this page far above a link to any. Only links that resolve are counted, and the counts are kept up to date as blocks are edited. The [Alt-Enter menu]([[Actions menu]]) on a link offers the same choices.
 - Of the ways to line the query up, the best scoring wins.
 	- Letters typed together beat the same letters spread out, a word start beats the middle of a word, and the start of the title beats the middle.
 	- Shorter titles beat longer ones that match the same way, so an exact match comes first unless picks lift another name above it.
-	- An entity that has been picked before scores a little more, which can put a longer name above a shorter one. [[Ranking]] [[Habits]]
+	- An entity that has been picked before [scores a little more]([[Ranking]]), which can put a longer name above a shorter one.
 	- `QD` against `Quiddity Design` picks the `D` that begins a word, not the one inside `Quiddity`.
 	- It is a small dynamic programme over query and title, so a query costs in proportion to the number of titles.
-- The answer says where it matched, as runs in UTF-16 units of the name as written, because that is what JavaScript counts in, for highlighting. A name that isn't NFC (from before text was stored composed) is composed a letter and its marks at a time, so a highlight covers whatever was written. [[quiddity-view]]
-- Each hit also carries what is needed to link to it. [[Editing]]
+- The answer says where it matched, as runs in UTF-16 units of the name as written, because that is what JavaScript counts in, for highlighting. A name that isn't NFC (from before text was stored composed) is composed a letter and its marks at a time, so a highlight covers whatever was written.
+- Each hit also carries what is needed to link to it.
 	- Its properties, each once, to show beside it.
 	- The link to write between the brackets: the name (title or alias), escaped, and if other entities share it (as title or alias) the fewest qualifiers that rule every one of them out. Each step takes the qualifier that rules out most of those left, preferring `#key(value)` to a bare `#key`, which a rival may later gain. A value that is a link is written as its name, `#class(foo)` rather than `#class([[foo]])`, which matches the same entities. If some entity cannot be told apart, no qualifiers are written.
 - Code: `fuzzy_match` and `View::search_titles` in `crates/view/src/search.rs`.
-- Testing [[Testing]]
+- [Testing]([[Testing]])
 	- Properties: a title matches itself; a lower-case query without spaces matches exactly when it is a subsequence; the ranges spell the query; the capitals of a title's words find those word starts and nothing else.
 	- The scores are tested as sums of the weights, by name, so retuning a weight doesn't break the tests but a weight that does nothing does.

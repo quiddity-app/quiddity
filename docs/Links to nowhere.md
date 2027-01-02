@@ -1,14 +1,14 @@
-- A `[[link]]` or `#tag` to a name no entity has, or a property key no entity is named for, goes to a virtual entity, which looks in every way like an empty one. [[Rendering]]
+- A `[[link]]` or `#tag` to a name no entity has, or a property key no entity is named for, goes to a virtual entity, which looks in every way like an empty one.
 	- It is listed in [[All entities]], is a node in the graph, turns up in search, has a page and has references.
 	- Nothing is stored for it. It exists while something links to it, and goes when the last link does.
 	- Following the link opens its page and makes nothing. `follow_link(key)` returns an ID made of `~` and the name as names are compared.
 - Writing to it makes it real.
-	- Typing the first block, or renaming it, makes the entity in the same edit, named as the first link wrote it. One step of undo. [[Undo]]
-	- Renaming keeps the old name as an alias, so links to it still work. [[Renaming]]
+	- Typing the first block, or [[renaming]] it, makes the entity in the same edit, named as the first link wrote it. One step of [[undo]].
+	- Renaming keeps the old name as an alias, so links to it still work.
 - [[Stats and debug]] lists every virtual entity with its ID and its incoming links, so a misspelt link, or a name linked to everywhere that has no page yet, is easy to find.
-- Deleting a virtual entity does nothing while anything links to it. Deleting a real entity, which puts it in the [[Trash]], leaves the links to it in the text, and they go to a virtual entity again. [[All entities]]
-- A link with qualifiers, such as `[[Jane #type(person)]]`, makes an entity, since the properties have to be written somewhere.
-	- Following it makes the entity if none matches. So does saving a block that gained the link: `commit_block(id, before)` compares the links before and after, and one that was already there, which may have come from another device, makes nothing. [[Editing]]
+- Deleting a virtual entity does nothing while anything links to it. Deleting a real entity, which puts it in the [[Trash]], leaves the links to it in the text, and they go to a virtual entity again.
+- A link with qualifiers, such as `[[Jane #type(person)]]`, makes an entity, since the [[properties]] have to be written somewhere.
+	- Following it makes the entity if none matches. So does [saving a block]([[Editing]]) that gained the link: `commit_block(id, before)` compares the links before and after, and one that was already there, which may have come from another device, makes nothing.
 	- The entity has an empty block to type into and the properties the qualifiers ask for, so the link finds it.
 	- Saving is one step of undo, apart from the typing before it.
-	- A property key is not a link, so its virtual entity has no references: its page lists its uses instead, and the graph joins it weakly to each entity that uses the key. [[Properties]]
+	- A property key is not a link, so its virtual entity has no references: its page lists its uses instead, and the graph joins it weakly to each entity that uses the key.

@@ -1,9 +1,9 @@
 alias:: [node map, places]
 
-- How a device notices that a graph has been copied, so that two replicas never edit under one node ID. [[Identity]]
+- How a device notices that a graph has been copied, so that two replicas never edit under one node ID.
 - Built: the table of places and forking a copy, and refusing a twin's changes when they arrive. What neither can do is said under *Noticing afterwards*.
 - Why it matters
-	- A graph is a directory. A person can copy it, back it up, restore a backup over it, or have a file-sync service duplicate it, and nothing stops them. Each copy is a full replica, which is fine, but two replicas that both go on making edits as the same node have two histories under one [[Loro]] peer ID, and Loro cannot hold both. [[Identity]]
+	- A graph is a directory. A person can copy it, back it up, restore a backup over it, or have a file-sync service duplicate it, and nothing stops them. Each copy is a full replica, which is fine, but two replicas that both go on making edits as the same node have two histories under one [[Loro]] peer ID, and Loro cannot hold both.
 	- The graph can't say this about itself: a copy has all of the original's records, and is the original until the first edit that differs.
 	- The graph's file does half of it. The node ID in it is sealed with a mask derived from the device's key, so a file taken to another device doesn't open there and that replica makes a node ID of its own. A copy beside the original, on one device, has the same key and so the same mask, and opens as the same node. That is what the table is for.
 - The table
@@ -23,9 +23,9 @@ alias:: [node map, places]
 	- So a replica remembers which node IDs it has edited as, and how much of each it held when it took it. Changes that carry more under one of them than it holds, once it has made edits of its own under it, are refused before anything is applied (`Error::Twin`), and it stops editing as that node, so what it does next adds nothing to the clash. The store keeps the new node ID when it saves, so the next run doesn't load the old and clash again.
 	- A replica that has made nothing of its own under the node just takes the changes: it crashed after sending edits it hadn't yet saved, and is being sent its own history back.
 	- **What it can't see.** It is the replica that is *behind* that finds the other, since only it sees changes that carry more than it has. A twin that has made as many edits, or more, is not told, and with equal counts neither is. Then each keeps its own edits and says it has the other's. Counts are all there is to compare: nothing in a change says what it said.
-	- **What it costs.** A replica that crashed after sending edits, and then edited before it reconnected, has made edits of its own under the node that the device that kept the old ones does not have, and is refused. It cannot take that device's history, and has to start again from a snapshot as an evicted device does, with what it made since offered for re-applying. Neither is built. [[Compaction]]
+	- **What it costs.** A replica that crashed after sending edits, and then edited before it reconnected, has made edits of its own under the node that the device that kept the old ones does not have, and is refused. It cannot take that device's history, and has to start again from a snapshot as an [evicted device]([[Compaction]]) does, with what it made since offered for re-applying. Neither is built.
 	- A person is not yet told. A warning is logged, and the connection ends in an error that says so.
 - Not covered
-	- Someone who copies the device key with the graph is the same device, to this design, and nothing tells them apart. The key is the thing to keep safe. [[Identity]]
+	- Someone who copies the [[device key]] with the graph is the same device, to this design, and nothing tells them apart. The key is the thing to keep safe.
 	- Two processes that load one graph and both edit, as the node and the app on one directory. They would lose each other's edits whatever their node ID, and as one node would also be twins, so a command that edits shouldn't be run beside `serve`.
-	- The headless [[quiddity-node]] has the same files and the same rules. Its table is in its own configuration directory.
+	- The headless quiddity-node has the same files and the same rules. Its table is in its own configuration directory.

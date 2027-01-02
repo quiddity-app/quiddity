@@ -1,4 +1,4 @@
-- The page graph draws the main entity and what is near it, in the right pane. The More menu's Show Page Graph opens it and Hide Page Graph, or the pane's ✕, closes it. [[Menus]] [[The UI]]
+- The page graph draws the main entity and what is near it, in the right pane. The [More menu]([[Menus]])'s Show Page Graph opens it and Hide Page Graph, or the pane's ✕, closes it.
 	- What is drawn
 		- The entity itself, picked out in amber.
 		- Every entity it is linked to or from: its neighbours.

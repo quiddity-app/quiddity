@@ -6,7 +6,7 @@ favourite:: true
 	- [[Architecture]]: the app, the headless node and the crates.
 	- [[Running the app]], [[Testing]], [[CI builds]], [[Linting and formatting]], [[Releases]] and [[Updates]].
 	- [[Renovate]]: how dependency updates arrive, and what holds them up.
-	- [[Claude Code]]: the agent that is woken when the weekly mutation run is not clean.
+	- Claude Code: the agent that is woken when the weekly mutation run is not clean.
 	- [[Performance]]: what costs time in a large graph, and what is still to do.
 	- [[Optimistic rendering]]: planned, giving up the page's own replica and asking the shell.
 	- [[Benchmarks]]: the operations that are timed on every pull request from this repository (a fork's are not), and how to run them.
@@ -15,7 +15,7 @@ favourite:: true
 	- [[First run]]: how a device with no graph begins, and joins one.
 	- [[Background]]: what happens when the app is put away and comes back, and what is not built.
 - The parts
-	- Crates: what each does is in [[Architecture]], and they are listed under [[Crate]].
+	- Crates: what each does is in Architecture, and they are listed under [[Crate]].
 	- Apps: [[The UI]] and [[The shell]]. How they look: the [[Design language]].
 	- What they are built on is listed under [[Library]], and what they are built with under [[Tool]]. [[Licences]] says how the licences of all of it are collected and shipped.
 - Other systems
@@ -43,7 +43,7 @@ favourite:: true
 	- [[Storage]]: the graph's file, and what is derived.
 	- [[Versioning]]: changing the format without breaking stored graphs.
 	- [[Binaries]]: files in the graph, partly built.
-	- [[PDFs]]: why [[pdf.js]] draws them everywhere, and what it is allowed to do.
+	- [[PDFs]]: why pdf.js draws them everywhere, and what it is allowed to do.
 - This site
 	- [[Publishing]]: how CI builds it, and [[Static build]], what that asks of the UI. [[Page names]] are how its pages are linked.
 	- Each day's work has a [[Journal]] entry, written in commit messages: [[Journal entries]].

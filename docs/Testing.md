@@ -1,28 +1,30 @@
-- Tests should be useful, not numerous: each behaviour is checked once, at the layer that owns it. [[Compaction]]
+alias:: [Claude Code, proptest]
+
+- Tests should be useful, not numerous: each behaviour is checked once, at the layer that owns it.
 - Each layer is tested on its own.
 	- `cargo mutants` ([[cargo-mutants]]) runs each mutant against its own crate's tests only, so a crate cannot lean on another crate's tests.
 	- CI runs it over the lines each pull request changes, and nothing may be missed. A pull request that changes no Rust file skips it, since there is nothing to mutate.
 - Property tests come first.
 	- Generators are weighted towards the inputs that matter, such as the characters a parser treats specially, so a few dozen cases find the edges.
 	- A handful of named examples cover what a generator is unlikely to hit.
-	- Failures that [[proptest]] finds are kept in `*.proptest-regressions` files and replayed.
+	- Failures that [proptest](https://github.com/proptest-rs/proptest) finds are kept in `*.proptest-regressions` files and replayed.
 - Whole systems are simulated.
-	- Sync runs sessions over a network that connects, disconnects and delivers in a scrambled order. [[Presence]]
+	- Sync runs sessions over a network that connects, disconnects and delivers in a scrambled order.
 	- Each simulation caught a real design flaw before it shipped: compacting before catching up, a creator missing from the device list, gossip that forgot records.
-- Fuzzing covers arbitrary input: nothing panics, and formatting reaches a fixed point. [[cargo-fuzz]]
+- Fuzzing covers arbitrary input: nothing panics, and formatting reaches a fixed point.
 	- Targets are `block`, `outline`, `peer` and `query`. A crash becomes a seed and a regression test in the crate it is about.
 	- CI fuzzes a target for a minute on pull requests and on `main`, but only when something it depends on changed: its own source or seeds, a crate it reaches (found from its `use` lines and `fuzz/Cargo.lock` by `scripts/fuzz-targets.mjs`), or what all targets share, such as the lockfile, the toolchain and the CI configuration. Each run starts from the committed seeds, so fuzzing unchanged code again would find nothing new.
-	- [[mbx]] can't cache cargo-fuzz's builds, so they use [[rust-cache]]. One job builds every changed target and the matrix runs the binaries. [[CI builds]]
+	- [[mbx]] can't cache [[cargo-fuzz]]'s builds, so they use rust-cache. One job builds every changed target and the matrix runs the binaries.
 - Coverage and static analysis are reported, not required.
 	- [[cargo-llvm-cov]] measures Rust coverage under nextest, and [[SonarCloud]] shows it with its own analysis. Neither can fail a pull request on its own: mutation testing is the measure of whether tests are any good.
-- The UI is tested in a browser.
-	- [[Playwright]] runs against the static export, and a few tests against `next dev`, which renders on a server as development does and shows React warnings that a production build hides. [[The UI]]
+- [[The UI]] is tested in a browser.
+	- [[Playwright]] runs against the static export, and a few tests against `next dev`, which renders on a server as development does and shows React warnings that a production build hides.
 	- Each test starts from the same made-up graph, and fails if the page logs an error.
 	- The editing, the queries and the rest of what a UI does live in `crates/view`, and are tested natively. The browser tests check what only a browser can: that it is drawn, focused and navigated.
 	- A test that counts something on a page must wait for the graph to load first, because it only exists in the browser. Counting rows straight after `goto` counts zero.
-- Scores are tested as numbers, not only as orderings. [[Text search]]
+- [Scores]([[Text search]]) are tested as numbers, not only as orderings.
 	- A mutant that swaps `/` for `*` in a ranking formula still ranks the same way, so only a test of the value notices.
-	- Where the weights are constants, the tests build the expected value from them by name, so retuning doesn't break the tests. [[Title matching]]
+	- Where the [weights]([[Title matching]]) are constants, the tests build the expected value from them by name, so retuning doesn't break the tests.
 - When a mutant survives
 	- If it changes behaviour, add the test that notices. Usually that is a stronger property or a better-weighted generator, not one more example.
 	- If it cannot change behaviour, the code is redundant: simplify it. A guard that the next check already implies went this way.
@@ -34,13 +36,13 @@
 	- A mutant can send a parser into a loop that allocates for ever, which took whole runners, and their shards' results, with it. Each shard runs under a memory limit (`scripts/limit-memory.sh`), so the kernel kills the runaway test instead and the mutant is caught.
 	- `scripts/mutants-report.mjs` judges it. It is clean only if every shard finished and nothing survived: a shard that is missing, cut short or failed its baseline counts as a failure. Timeouts are listed but don't fail it.
 	- While a run is not clean there is one open issue, "Full mutation run is not clean", listing survivors by file and line. It is closed by the next clean run.
-	- A run that is not clean also starts a [[Claude Code]] scheduled task through its API trigger (`scripts/wake-claude.sh`), which looks into it and opens a pull request. The repository needs two Actions secrets from that trigger, `CLAUDE_FIRE_URL` and `CLAUDE_FIRE_TOKEN`; without them the job fails and says so. Running the workflow with `test-webhook` ticked checks them without running any mutants.
+	- A run that is not clean also starts a Claude Code scheduled task through its API trigger (`scripts/wake-claude.sh`), which looks into it and opens a pull request. The repository needs two Actions secrets from that trigger, `CLAUDE_FIRE_URL` and `CLAUDE_FIRE_TOKEN`; without them the job fails and says so. Running the workflow with `test-webhook` ticked checks them without running any mutants.
 	- GitHub turns scheduled workflows off after 60 days with no activity in a public repository, and nothing here would report a run that never started.
 - Check that a new test fails without the fix before trusting it.
-- CI builds the documentation site as Pages does (the `site` job) and runs `scripts/check-export.mjs` over it: every named page must have its own heading and title in its HTML, so a change that leaves the export a shell fails before it is merged. `mise run docs` and the Pages workflow run the same check. [[Publishing]]
-- CI builds the Android app in the `android` job, for one ABI as a debug build, which compiles the Kotlin plugins and links the JNI calls into the library, and then runs the plugins' tests (Robolectric, on the JVM, with a fake in place of the library, or of the system's contacts: [[Android contacts]]) and writes their JaCoCo coverage reports for SonarCloud. There is no emulator, so what a plugin does with the real library is not tested. Gradle's downloads and build cache are kept by `setup-gradle`, saved only from `main`, so that a pull request can restore them but never plant an entry; the release's Android build restores only the downloaded dependencies, read-only, and none of the rest ([[Releases]]). Robolectric's own downloader isn't covered by that, and Maven Central rate-limits it, so the plugins fetch the `android-all` jars it needs through Gradle instead (`plugins/robolectric.gradle.kts`: a configuration for each SDK a test asks for and for the newest one Robolectric has, which every test loads whatever its own SDK, one sync task, and `robolectric.dependency.dir` for the tests), where they are cached with the rest. That cache is often evicted, the repository's caches being more than GitHub keeps, and Maven Central rate-limits CI's runners however they ask, so the jars come from Google's copy of Central, with Central behind it. A test for an SDK the script doesn't list fails with `Path is not a file`, naming the jar; the instrumentation suffix (`-i7`) comes from `DefaultSdkProvider` in the Robolectric jar and changes with it. [[Background sync]] [[Background]]
+- CI builds the [documentation site]([[Publishing]]) as Pages does (the `site` job) and runs `scripts/check-export.mjs` over it: every named page must have its own heading and title in its HTML, so a change that leaves the export a shell fails before it is merged. `mise run docs` and the Pages workflow run the same check.
+- CI builds the Android app in the `android` job, for one ABI as a debug build, which compiles the Kotlin plugins and links the JNI calls into the library, and then runs the plugins' tests (Robolectric, on the JVM, with a fake in place of the library, or of the system's contacts: [[Android contacts]]) and writes their JaCoCo coverage reports for SonarCloud. There is no emulator, so what a plugin does with the real library is not tested. Gradle's downloads and build cache are kept by `setup-gradle`, saved only from `main`, so that a pull request can restore them but never plant an entry; the release's Android build restores only the downloaded dependencies, read-only, and none of the rest ([[Releases]]). Robolectric's own downloader isn't covered by that, and Maven Central rate-limits it, so the plugins fetch the `android-all` jars it needs through Gradle instead (`plugins/robolectric.gradle.kts`: a configuration for each SDK a test asks for and for the newest one Robolectric has, which every test loads whatever its own SDK, one sync task, and `robolectric.dependency.dir` for the tests), where they are cached with the rest. That cache is often evicted, the repository's caches being more than GitHub keeps, and Maven Central rate-limits CI's runners however they ask, so the jars come from Google's copy of Central, with Central behind it. A test for an SDK the script doesn't list fails with `Path is not a file`, naming the jar; the instrumentation suffix (`-i7`) comes from `DefaultSdkProvider` in the Robolectric jar and changes with it.
 - The jobs that install system packages cache apt's downloads with [[actions-cache]].
-- CI compiles each target once and passes the builds to the jobs that run them, on AArch64 where it can. [[CI builds]]
+- CI compiles each target once and passes the builds to the jobs that run them, on AArch64 where it can.
 - `cargo nextest run` is the suite. It has profiles for CI and for mutants, where the first failing test ends the run.
 - CI has one check to require, `lint, build, test`, which passes when every other job succeeded or was skipped on purpose. Branch protection names only that, so adding, splitting or renaming a job means adding it to the gate's `needs` in `.github/workflows/ci.yml` and nothing else.
 - The merge queue doesn't repeat work the pull request has already done on the same files.

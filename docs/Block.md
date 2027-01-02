@@ -1,15 +1,15 @@
-- The unit of everything: each bullet in the outline is a block. [[Editing]]
+- The unit of everything: each bullet in the outline is a block.
 - A block has
-	- Text, written in Markdown. It merges character by character, so two devices typing in one block both keep what they typed. [[Rendering]]
+	- Text, written in [Markdown]([[Rendering]]). It merges character by character, so two devices typing in one block both keep what they typed.
 	- A parent, or none if it is the root of an [[Entity]].
 	- A place among its siblings. Blocks can be indented, outdented and moved, and moves made on two devices at once can't make a loop.
-	- An ID, which is stable and unique but internal to the graph. To refer to a block from elsewhere, give it an `##id(…)` line. [[Block references]]
+	- An ID, which is stable and unique but internal to the graph. To [refer to a block]([[Block references]]) from elsewhere, give it an `##id(…)` line.
 - Blocks can be nested as deep as you like, and a page shows the first hundred levels. The last of those says that there is more under it, and outdenting it brings the rest into view.
 	- A page is worked through a level at a time, each taking some of the engine's stack, and about a thousand levels used to stop the page altogether. Nobody writes that, but an import or another device could deliver it.
 - Everything else about a block is read from its text.
 	- [[Properties]]: `key:: value` lines, and `#tag`s in the text.
 	- [[Links]] to entities, `[[Name]]`, and references to blocks, `((id))`.
-	- So the text exports and imports with nothing lost. [[Export and import]]
-- A property line says something about an entity, not about a paragraph, so properties are read only from an entity's first child, the properties block. A `key:: value` line in any other block is still drawn but is flagged as having no effect. Tags are fine anywhere, and so is `##id(…)`. [[Entity]]
-- Undoing a deletion brings the block back with its old ID (Loro 1.21 onwards; earlier versions made a new block). [[Undo]]
+	- So the text [exports and imports]([[Export and import]]) with nothing lost.
+- A property line says something about an entity, not about a paragraph, so properties are read only from an entity's first child, the properties block. A `key:: value` line in any other block is still drawn but is flagged as having no effect. Tags are fine anywhere, and so is `##id(…)`.
+- [Undoing]([[Undo]]) a deletion brings the block back with its old ID (Loro 1.21 onwards; earlier versions made a new block).
 - The full syntax is in [[Syntax]].

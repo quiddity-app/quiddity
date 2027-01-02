@@ -1,16 +1,18 @@
-- A block that is not being edited is drawn from its Markdown: CommonMark with GFM, so tables, task lists and strikethrough. [[Editing]]
-- Properties are text, as in Logseq. [[Properties]]
+alias:: react-markdown
+
+- A block that is [not being edited]([[Editing]]) is drawn from its Markdown: CommonMark with GFM, so tables, task lists and strikethrough.
+- [[Properties]] are text, as in Logseq.
 	- `key:: value` lines come out of the text and are drawn below it, one to a line. The `key::` is bold and links to the entity that defines the property; the value is plain text, unless it is a link, which is a live link. A list is a comma-separated run.
-	- Meta-property lines are drawn as `##key` with the parameter as written. A line whose property doesn't fit its schema is ringed, and says why when hovered over. [[Built-in properties]]
+	- [[Meta-property]] lines are drawn as `##key` with the parameter as written. A line whose property doesn't fit its schema is ringed, and says why when hovered over.
 	- Inline `#tag`s are ordinary links where they were written, with the `#` in the link text. One with a value is still drawn as a pill.
 	- A block of nothing but properties has its bullet hidden. The bullet keeps its place so the lines line up with the text around them, and comes back while the block is edited.
 	- A faint track, half as strong as the bullets, runs down the bullets' column from each block to its next sibling, alongside any children, stopping short of both dots. The last sibling has no next dot, so its track ends at the baseline of the last line in the block, which is its last descendant's if it has any. A block of a single line has no track. The descent below the baseline is a constant in em, so the track follows the font size, but a last line in a larger or smaller type than its surroundings (a heading, say) ends a little off. The properties block, drawn as a tinted panel, has none. It is the `--track` colour.
 - The view reports where each property is written, in UTF-16 units, so the UI never parses block text itself.
 - How it is drawn
-	- `react-markdown` makes React elements rather than HTML strings, and a small plugin turns `[[links]]`, `((refs))` and the property placeholders into elements of our own, in prose only and never in code.
-	- A link to an entity is a link. One that goes nowhere is a button. [[Links to nowhere]]
-	- `[text](destination)` is drawn the same way with `text` in place of the name, whether the destination is `[[an entity]]`, `((a block))` or an app page such as `/graph/`. The plugin finds those with a space in the name itself, since Markdown does not, and reads the rest from the parsed link, so formatting in the text survives. [[Links]]
-- A link shows its name and nothing else. Qualifiers such as `#type(library)` only pick the target, so `[[Loro#type(library)]]` reads as "Loro" and the qualifiers appear on hover. [[Links to nowhere]]
+	- [react-markdown](https://github.com/remarkjs/react-markdown) makes React elements rather than HTML strings, and a small plugin turns `[[links]]`, `((refs))` and the property placeholders into elements of our own, in prose only and never in code.
+	- A link to an entity is a link. One that [goes nowhere]([[Links to nowhere]]) is a button.
+	- `[text](destination)` is drawn the same way with `text` in place of the name, whether the destination is `[[an entity]]`, `((a block))` or an app page such as `/graph/`. The plugin finds those with a space in the name itself, since Markdown does not, and reads the rest from the parsed link, so formatting in the text survives.
+- A link shows its name and nothing else. Qualifiers such as `#type(library)` only pick the target, so `[[Loro#type(library)]]` reads as "Loro" and the qualifiers appear on hover.
 	- The view reports each link's name and qualifiers with where it goes, so the UI never parses link text itself.
 	- On a link to nowhere the tooltip also says that opening it makes the entity, with the qualifiers it will have. On an ambiguous link it says which qualifiers several entities match, and the link goes to its [[Disambiguation]] page.
 - Block text comes from other devices, so it is untrusted.

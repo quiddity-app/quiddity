@@ -1,18 +1,18 @@
 alias:: [vouching, eviction]
 
-- Live edits go to online peers in full detail, but the stored history is compacted: each device keeps only the [[Loro]] op log some device might still need. [[Sync]] That is not all the history there is: a coarser record of the graph's past, the commits of [[History]], is kept in the document and the blob store, outside the op log, and survives compaction. Compaction waits for a commit's content to be written before it drops the changes that made it (on a phone, written by a device that keeps all of it: [[Blob transfer]]), and tidying folds commits together but never deletes the states left. The [[Audit log]] lists the commits kept, including those whose changes have been dropped. Reading an old state back for a person to see is not built yet.
+- Live edits go to online [peers]([[Sync]]) in full detail, but the stored history is compacted: each device keeps only the [[Loro]] op log some device might still need. That is not all the history there is: a coarser record of the graph's past, the commits of [[History]], is kept in the document and the blob store, outside the op log, and survives compaction. Compaction waits for a commit's content to be written before it drops the changes that made it (on a phone, written by a device that keeps all of it: [[Blob transfer]]), and tidying folds commits together but never deletes the states left. The [[Audit log]] lists the commits kept, including those whose changes have been dropped. Reading an old state back for a person to see is not built yet.
 - Every device follows the same rule; none is special, the headless node included.
-	- Each device records in the graph what it has durably stored. That is the device list.
+	- Each device records in the graph what it has durably stored. That is the [[device list]].
 	- A device compacts at what every device it still waits for has stored, once it holds everything any of them has stored.
 	- The device that creates a graph records itself from the start, and a device vouches for each newcomer it gives the graph to.
 - Why it is safe
-	- Each device writes only its own entry, when saving, so entries never conflict. The entry says what the file held *before* that save, so it is never ahead of what the device has even if the write fails; the save still compacts as if the entry were up to date. [[Storage]] The entries are sync metadata, kept beside the blocks rather than in them, and left out of what is published and of the Markdown export.
+	- Each device writes only its own entry, when [saving]([[Storage]]), so entries never conflict. The entry says what the file held *before* that save, so it is never ahead of what the device has even if the write fails; the save still compacts as if the entry were up to date. The entries are sync metadata, kept beside the blocks rather than in them, and left out of what is published and of the Markdown export.
 	- A device handing the graph to one it hasn't heard of records the newcomer at the newcomer's own version, until the newcomer records itself. That includes a device that was blank itself when the newcomer connected and has been given the graph by another since: it records the newcomer just before it first sends it anything. So any device that might compact past a newcomer's history has heard of it: records made before the vouch are in what the newcomer received, and later ones arrive with it.
 	- An edit can be made on history a device has dropped only if it was made before its author recorded storing it, and by then the compacting device has it.
-	- Compacting replaces the stored document with a [[Loro]] shallow snapshot taken at that point.
+	- Compacting replaces the stored document with a Loro shallow snapshot taken at that point.
 - It is implemented in layers.
 	- `crates/core`: shallow snapshots, `Graph::compaction_point`, and refusing what a compacted replica cannot do.
-	- `crates/sync`: the hello says where history starts, and a blank peer is sent a snapshot. A side behind the other's history is told so. [[Presence]]
+	- `crates/sync`: the hello says where history starts, and a blank peer is sent a snapshot. A side behind the other's history is told so.
 	- `crates/node`: saving records the device and writes a compacted snapshot. `quiddity-node devices` lists the devices.
 - Things Loro does that the code has to work around
 	- Updates whose causes are missing are held, silently. Exporting from a version the receiver does not have appears to import nothing.
@@ -21,9 +21,9 @@ alias:: [vouching, eviction]
 	- A compacted replica refuses edits made on the history it dropped.
 - Eviction: a device that is more than `evict_beyond` of the changes the compacting replica has short of what it has stored, measured from the horizon the saving device recorded for it or, where there is none or it can't be placed, from its stored version (the nearer counts), stops holding compaction back, however long ago it was last heard of. A quiet graph evicts nobody. The budget is `evict_beyond` in [[Graph settings]], and 50,000 (`EVICT_BEYOND`, a first guess) where the graph sets none.
 	- The horizon is a record of what a device has seen, not of what it has stored, so a device that keeps syncing but whose saves fail stays within the budget by its horizon, and can hold history back by more than the budget while it does. The stored version still decides the point compaction reaches. Bounding that is not built.
-	- If it returns, edits it made on history the others have dropped cannot be applied. It has to start again from their graph, which can make those edits again. [[Rejoin]]
-	- [[History]] describes where this is going. Eviction by changes behind is built, and the 30 days of silence that used to count as well are gone; measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none or it can't be placed (the nearer counts). The tidier and the writer wait for the same devices (`Graph::waited_for`). One that comes back can rebase its edits onto the others' latest when a person asks it to; sync doing that by itself is not built.
-- Planned: undo will bound it further, never compacting past the start of the local undo stack. [[Undo]]
+	- If it returns, edits it made on history the others have dropped cannot be applied. It has to [start again]([[Rejoin]]) from their graph, which can make those edits again.
+	- History describes where this is going. Eviction by changes behind is built, and the 30 days of silence that used to count as well are gone; measured, on a save, from the horizon the saving device recorded for each device, or from what it has stored where there is none or it can't be placed (the nearer counts). The tidier and the writer wait for the same devices (`Graph::waited_for`). One that comes back can rebase its edits onto the others' latest when a person asks it to; sync doing that by itself is not built.
+- Planned: [[undo]] will bound it further, never compacting past the start of the local undo stack.
 - Devices
-	- The same list says who may connect. Authorising a device is a graph edit. [[Device list]]
-- The same point decides when a file nothing refers to any more may be deleted: it waits until every device compaction waits for has stored a version from after the last reference went. [[Binaries]]
+	- The same list says who may connect. Authorising a device is a graph edit.
+- The same point decides when [a file]([[Binaries]]) nothing refers to any more may be deleted: it waits until every device compaction waits for has stored a version from after the last reference went.
