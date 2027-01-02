@@ -12,7 +12,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   resolves against the lowest `rust-version` in the workspace, which is why
   there is one, in the root `Cargo.toml`, and the app and `quiddity-node`
   inherit it.
-- **Thirty-four commands.** `load_graph` returns a snapshot and `push_updates`
+- **Thirty-seven commands.** `load_graph` returns a snapshot and `push_updates`
   takes Loro updates as the request body, imports them, saves and sends them
   to other devices, both as raw bytes rather than JSON arrays. **Android can't send a binary body** (`WebResourceRequest` doesn't expose it, so Tauri's custom-protocol IPC is unavailable there: [tauri#10573](https://github.com/tauri-apps/tauri/issues/10573), closed as a limitation), so a command gets `InvokeBody::Json` and refused it with `NotBytes`. `body_bytes` in `lib.rs` accepts that too, for `push_updates` and `put_blob`. The JSON is an object keyed by index in #10573 (2024) and a number array in [plugins-workspace#3731](https://github.com/tauri-apps/plugins-workspace/issues/3731), so both are read; which one Tauri 2.12 sends is unchecked. A number array is slow to build in the webview for a large body (#3731 measured about 4 s for 16 MiB), which would matter for a big `put_blob` on Android. Not run on a device. Updates that
   arrive out of order are held by Loro until their causes do.
@@ -44,7 +44,9 @@ holds its own replica and answers its own queries (see `apps/ui` and
   another device in (see `docs/App sync.md`); the Devices page calls them.
   `list_graphs`, `switch_graph` and `create_graph` are for the UI's graph picker
   (below); `list_graphs` also says how each running graph stands with the other
-  devices, which the picker shows. `set_entity_open` says whether the UI has an entity open, for the macOS
+  devices, which the picker shows. `remove_graph`, `restore_graph` and
+  `delete_removed_graph` take a graph off the list, put it back and delete it
+  for good (`docs/Several graphs.md`). `set_entity_open` says whether the UI has an entity open, for the macOS
   menu (below). `contacts_status`, `contacts_enable` and `contacts_disable` are
   for the phone's contacts (below). `flushed` is the UI's answer to the `flush` event the shell sends
   when the window or app is asked to close (`leaving.rs`): the shell holds the

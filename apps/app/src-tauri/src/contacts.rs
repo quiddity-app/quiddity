@@ -196,6 +196,11 @@ impl<P: Phone> Contacts<P> {
         self.library.listed_as(session.store().dir())
     }
 
+    /// Whether the phone's contacts are those of the graph called `name`.
+    pub fn is_of(&self, name: &str) -> bool {
+        self.phone.graph().as_deref() == Some(name)
+    }
+
     /// Where they stand, while `session` is the graph shown.
     pub async fn view(&self, session: &Session) -> Result<View, Error> {
         let mut status = self.phone.status().await?;

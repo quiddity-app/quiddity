@@ -75,14 +75,12 @@ impl Running {
         tasks.endpoint = kept.endpoint;
     }
 
-    /// Stops the session's tasks, and waits for the network to close.
+    /// Stops the session's tasks, and waits for them to end, so that none
+    /// still holds the session, and for the network to close.
     pub async fn stop(&self) {
         let tasks = std::mem::take(&mut *self.tasks());
-        for task in [&tasks.updates, &tasks.status, &tasks.picked]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
+        for task in [tasks.updates, tasks.status, tasks.picked] {
+            stop(task).await;
         }
         close(tasks.stop, tasks.network).await;
     }

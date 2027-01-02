@@ -40,6 +40,7 @@ mod phone;
 mod private_file;
 mod process;
 mod rejoining;
+mod removing;
 mod round_trip;
 mod running;
 mod session;
@@ -709,6 +710,63 @@ async fn switch_graph(
     replace_session(&state, &running, &library, &companions, &name, next).await
 }
 
+/// Takes the graph called `name` off this device's list, keeping its files
+/// until they are deleted for good (`delete_removed_graph`). It goes off the
+/// network first. If it is the graph shown, another is shown in its place, and
+/// the page must start over.
+#[tauri::command]
+async fn remove_graph(
+    app: tauri::AppHandle,
+    state: Shared<'_>,
+    running: State<'_, Running>,
+    library: State<'_, Library>,
+    companions: State<'_, Companions>,
+    contacts: State<'_, Arc<PhoneContacts>>,
+    name: String,
+) -> Result<(), Error> {
+    // Held to the end: nothing opens the graph, or gives it the phone's
+    // contacts, while it goes.
+    let _opening = process::opening().await;
+    library.removable(&name)?;
+    if contacts.is_of(&name) {
+        return Err(Error::HasContacts);
+    }
+    let dir = library.dir(&name);
+    let shown = state.lock().clone();
+    if shown.store().dir() == dir {
+        // What is kept must have the last of what was typed.
+        shown.save().await?;
+        drop(shown);
+        let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
+        let (next_name, next) = removing::another(&library, &name, &keys).await?;
+        let next = match next {
+            removing::Another::Kept(live) => Next::Resume(live),
+            removing::Another::Opened(session) => Next::Open(session),
+        };
+        replace_session(&state, &running, &library, &companions, &next_name, next).await?;
+    }
+    if let Some(live) = process::unshelve(&dir) {
+        removing::close(live).await;
+    }
+    library.remove(&name, jiff::Timestamp::now())
+}
+
+/// Puts a removed graph back on the list, and says what it is called there.
+/// It is opened, and syncs again, when it is chosen or the app next starts.
+#[tauri::command]
+async fn restore_graph(library: State<'_, Library>, id: String) -> Result<String, Error> {
+    let _opening = process::opening().await;
+    library.restore(&id)
+}
+
+/// Deletes a removed graph for good.
+#[tauri::command]
+async fn delete_removed_graph(library: State<'_, Library>, id: String) -> Result<(), Error> {
+    let library = library.inner().clone();
+    // Its files can be large.
+    tauri::async_runtime::spawn_blocking(move || library.delete_removed(&id)).await?
+}
+
 /// Makes a graph and opens it: empty and of its own, or (`sync`) blank, to be
 /// filled by syncing with another device that has the graph.
 #[tauri::command]
@@ -1072,6 +1130,9 @@ pub fn run() {
             list_graphs,
             switch_graph,
             create_graph,
+            remove_graph,
+            restore_graph,
+            delete_removed_graph,
             rejoin_graph,
             first_run,
             start_graph,

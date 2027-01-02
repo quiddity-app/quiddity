@@ -169,6 +169,15 @@ export interface Backend {
    * be filled from another device that has the graph. Rejects with the reason
    * if the name won't do. */
   createGraph?(name: string, sync: boolean): Promise<void>;
+  /** Takes a graph off this device's list, keeping its files until they are
+   * deleted for good. If it is the one shown, another is shown in its place,
+   * so the page must start over afterwards, as for `switchGraph`. Rejects with
+   * the reason: it is the only graph, or has the phone's contacts. */
+  removeGraph?(name: string): Promise<void>;
+  /** Puts a removed graph back on the list, and resolves to its name there. */
+  restoreGraph?(id: string): Promise<string>;
+  /** Deletes a removed graph from this device for good. */
+  deleteRemovedGraph?(id: string): Promise<void>;
   /** Starts again from the graph `device` holds, keeping what was changed here
    * that the others never received (`rejoin`). The page must start over
    * afterwards, as for `switchGraph`. Rejects with the reason, having changed

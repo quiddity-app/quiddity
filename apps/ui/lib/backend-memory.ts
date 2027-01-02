@@ -487,6 +487,44 @@ export const memoryBackend: Backend = {
     remote().graphRequests.push(`switch:${name}`);
     keepLibrary({ ...graphs, current: name });
   },
+  async removeGraph(name) {
+    const graphs = library();
+    const all = graphs?.all.filter((n) => n !== name) ?? [];
+    const [next] = all;
+    if (!graphs || next === undefined) {
+      throw new Error('this is the only graph on this device');
+    }
+    remote().graphRequests.push(`remove:${name}`);
+    const removed = [
+      { id: String(Date.now()), name },
+      ...(graphs.removed ?? []),
+    ];
+    const current = graphs.current === name ? next : graphs.current;
+    keepLibrary({ ...graphs, current, all, removed });
+  },
+  async restoreGraph(id) {
+    const graphs = library();
+    const found = graphs?.removed?.find((r) => r.id === id);
+    if (!graphs || !found) {
+      throw new Error('there is no removed graph like that');
+    }
+    remote().graphRequests.push(`restore:${found.name}`);
+    keepLibrary({
+      ...graphs,
+      all: [...graphs.all, found.name].sort((a, b) => a.localeCompare(b)),
+      removed: graphs.removed?.filter((r) => r.id !== id),
+    });
+    return found.name;
+  },
+  async deleteRemovedGraph(id) {
+    const graphs = library();
+    if (graphs) {
+      keepLibrary({
+        ...graphs,
+        removed: graphs.removed?.filter((r) => r.id !== id),
+      });
+    }
+  },
   async createGraph(name, sync) {
     const graphs = library();
     const made = name.trim();

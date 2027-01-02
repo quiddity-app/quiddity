@@ -147,3 +147,85 @@ test('a graph named like an object member is listed without a state', async ({
   await corner.first().click();
   await expect(page.getByRole('menuitemradio')).toHaveCount(2);
 });
+
+/** Starts with two graphs, showing the new one, `name`. */
+async function second(page: import('@playwright/test').Page, name: string) {
+  await page.goto('/?graphs');
+  await page.getByRole('button', { name: 'Graph: Quiddity' }).first().click();
+  await page.getByRole('menuitem', { name: 'New empty graph…' }).click();
+  await page.getByLabel('Name').fill(name);
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page
+    .getByRole('button', { name: `Graph: ${name}` })
+    .first()
+    .click();
+}
+
+test('the only graph is not offered for removal', async ({ page }) => {
+  await page.goto('/?graphs');
+  await page.getByRole('button', { name: 'Graph: Quiddity' }).first().click();
+  await expect(page.getByRole('menu', { name: 'Graphs' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Remove/ })).toHaveCount(0);
+});
+
+test('removing a graph asks first, then shows another, and it can be put back', async ({
+  page,
+}) => {
+  await second(page, 'Spare');
+  await page.getByRole('menuitem', { name: 'Remove “Spare”…' }).click();
+  const asked = page.getByRole('dialog', { name: 'Remove “Spare”?' });
+  await expect(asked).toContainText('removed from this device only');
+  await expect(asked).toContainText('may be the only copy');
+  await asked
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .last()
+    .click();
+  await expect(asked).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Graph: Spare' }).first().click();
+  await page.getByRole('menuitem', { name: 'Remove “Spare”…' }).click();
+  await asked.getByRole('button', { name: 'Remove' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Graph: Quiddity' }).first(),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Graph: Quiddity' }).first().click();
+  await expect(page.getByRole('menuitemradio')).toHaveText(['Quiddity']);
+  await page.getByRole('menuitem', { name: 'Removed graphs…' }).click();
+  await page.getByRole('button', { name: 'Put back Spare' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Graph: Spare' }).first(),
+  ).toBeVisible();
+});
+
+test('a removed graph is deleted for good only once asked again', async ({
+  page,
+}) => {
+  await second(page, 'Spare');
+  await page.getByRole('menuitem', { name: 'Remove “Spare”…' }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('button', { name: 'Graph: Quiddity' }).first().click();
+  await page.getByRole('menuitem', { name: 'Removed graphs…' }).click();
+  await page.getByRole('button', { name: 'Delete Spare for good' }).click();
+  await page.getByRole('button', { name: 'Delete for good' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Removed graphs' }),
+  ).toContainText('Nothing here.');
+});
+
+test('a graph made to sync by mistake can be removed from its waiting screen', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      'quiddity-test-graphs',
+      JSON.stringify({ current: 'Spare', all: ['Quiddity', 'Spare'] }),
+    );
+  });
+  await page.goto('/?joining&blank');
+  const waiting = page.getByRole('dialog', { name: 'Waiting for a graph' });
+  await waiting.getByRole('button', { name: 'Remove “Spare”…' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Remove “Spare”?' }),
+  ).toBeVisible();
+});
