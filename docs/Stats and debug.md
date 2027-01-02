@@ -12,6 +12,8 @@
 	- Numbers, each with a hint when the label is hovered: blocks, entities (a merged duplicate is not one), journal pages, merged duplicates, files, links to entities, [[links to nowhere]], blocks with an [[ambiguous link]], orphans and virtual entities.
 	- An orphan is an entity that nothing links to and that links to nothing, apart from journal pages, which would swamp the count. A link to nowhere counts as a link out, so a page whose only link is to a name nobody has made is not an orphan.
 	- A link is counted once each, so a block that links to the same page twice counts twice. An ambiguous link, one that matches several entities, is counted once for its block.
+- A graph that fails to load
+	- The app stays up around the error: the More menu, Settings, the Sync page with its network log and the round trip can still be reached. The pages of the graph say what went wrong, as does a notice at the foot, which can be put away to read what is under it. A graph the app can't open at all shows the recovery screen, which can be put aside for Settings and debugging, leaving a bar that says what is wrong and goes back to it. What needs the graph, such as the network log, isn't there then.
 - Sync
 	- It can be opened while the graph is still loading, which is when it may be wanted: the state and the [[network log]] come from the app's shell. The list of devices expected follows once the graph is there.
 	- How this device stands with the others, in words: the state ([[Sync status]]), what it means, and what it rests on: the devices connected, how many the graph lists, typing held back, and devices with a block open. The published site can't sync, so it says so instead.

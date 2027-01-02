@@ -1,5 +1,3 @@
-import { Suspense } from 'react';
-
 import type { Metadata, Viewport } from 'next';
 
 import '@fontsource/ibm-plex-sans/latin-400.css';
@@ -7,7 +5,7 @@ import '@fontsource/ibm-plex-sans/latin-400-italic.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import './globals.css';
-import { Skeleton } from '@/components/boundary';
+import { Skeleton, Spare } from '@/components/boundary';
 import { AskAtLaunch } from '@/components/launch-ask';
 import { ClientOnly } from '@/components/client-only';
 import { DocumentTitle } from '@/components/document-title';
@@ -70,43 +68,55 @@ export default function RootLayout({
         <ClientOnly>
           <Recovery />
           <Welcome />
-          <Joining />
+          <Spare>
+            <Joining />
+          </Spare>
           <StartupStatus />
-          <Suspense fallback={null}>
+          {/* Each stands alone, as below: these read the graph, and one that
+              can't mustn't take the others with it. */}
+          <Spare>
             <DocumentTitle />
-            <TitlebarOverlay />
+          </Spare>
+          <TitlebarOverlay />
+          <Spare>
             <UndoKeys />
+          </Spare>
+          <Spare>
             <HistoryKeys />
+          </Spare>
+          <Spare>
             <ScrollRestore />
+          </Spare>
+          <Spare>
             <AskAtLaunch />
-          </Suspense>
+          </Spare>
         </ClientOnly>
         <Shell
           title={
             <ClientOnly fallback="Quiddity">
-              <Suspense fallback="Quiddity">
+              <Spare fallback="Quiddity">
                 <GraphSwitcher />
-              </Suspense>
+              </Spare>
             </ClientOnly>
           }
           actions={
             <>
               <ClientOnly>
                 {/* Each waits alone: search takes Ctrl-K before the graph has loaded. */}
-                <Suspense fallback={null}>
+                <Spare>
                   <StepNotice />
-                </Suspense>
+                </Spare>
                 <UpdateNotice />
-                <Suspense fallback={null}>
+                <Spare>
                   <UnsavedNotice />
-                </Suspense>
+                </Spare>
                 <JournalButton />
-                <Suspense fallback={null}>
+                <Spare>
                   <SyncIndicator />
-                </Suspense>
-                <Suspense fallback={null}>
+                </Spare>
+                <Spare>
                   <Search />
-                </Suspense>
+                </Spare>
               </ClientOnly>
               {/* Last, so what arrives later doesn't move it, and in the
                   exported page, so the strip has its height from the start. */}
@@ -120,16 +130,16 @@ export default function RootLayout({
           }
           left={
             <ClientOnly fallback={<Skeleton className="m-4 h-4 w-3/4" />}>
-              <Suspense fallback={<Skeleton className="m-4 h-4 w-3/4" />}>
+              <Spare fallback={<Skeleton className="m-4 h-4 w-3/4" />}>
                 <LeftSidebar />
-              </Suspense>
+              </Spare>
             </ClientOnly>
           }
           right={
             <ClientOnly>
-              <Suspense fallback={null}>
+              <Spare>
                 <RightPane />
-              </Suspense>
+              </Spare>
             </ClientOnly>
           }
         >
@@ -140,9 +150,9 @@ export default function RootLayout({
         </Shell>
         <LinkStatus />
         <ClientOnly>
-          <Suspense fallback={null}>
+          <Spare>
             <LostTypingNotice />
-          </Suspense>
+          </Spare>
         </ClientOnly>
       </body>
     </html>

@@ -8,6 +8,7 @@
 	- **The damaged files are kept**, as one file beside the new one, `graph.quiddity.damaged-<time>`, for anyone who can still use them. What was picked in the graph goes with it, as `graph.quiddity.damaged-<time>.picks`. The device's key is carried into the new file if the old one can still give it up, so this is the same device afterwards, and if not it is a new one. A graph from before 0.1.0 is set aside the same way, as `graph.loro.damaged-<time>` and the like for what is beside it, though opening it with 0.1.0 instead gets it back.
 - How it works
 	- [[The shell]]'s `setup` no longer fails when the graph won't open: it records the problem (`Startup`) and carries on without a graph. The UI asks `startup_problem` before anything else, and covers the page with the `Recovery` component if there is one.
+	- The screen can be put aside for the [[Settings page]] and the debugging pages, which leaves a bar at the foot with the problem and a way back. The shell has no graph to answer for then, so the network log, MCP activity and the pages about the graph have nothing to show.
 	- `recover` takes `retry`, `blank` or `fresh`, and only acts while there is a problem: starting again sets the files aside, and a graph that opened must never be treated so. It opens the graph as `setup` would have, then the UI reloads.
 	- `Store::set_aside` does the moving, and renames rather than deleting.
 	- Not built: choosing a backup by hand from more than one, and saying how much of the damaged file could still be read.

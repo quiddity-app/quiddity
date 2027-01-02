@@ -13,7 +13,12 @@ import {
 /** A start this quick needs no word about it. */
 const SHOW_AFTER_MS = 1500;
 
-const server: BootProgress = { waiting: [], failed: null, since: 0 };
+const server: BootProgress = {
+  waiting: [],
+  failed: null,
+  since: 0,
+  unopened: false,
+};
 
 /**
  * Says what the page is waiting for once it has waited a moment, and what went
@@ -22,7 +27,7 @@ const server: BootProgress = { waiting: [], failed: null, since: 0 };
  * never arrives.
  */
 export function StartupStatus() {
-  const { waiting, failed, since } = useSyncExternalStore(
+  const { waiting, failed, since, unopened } = useSyncExternalStore(
     subscribeBootProgress,
     bootProgress,
     () => server,
@@ -40,8 +45,14 @@ export function StartupStatus() {
     };
   }, [waiting.length]);
 
+  // A failure can be put away, to read what is under it (the network log, say).
+  const [dismissed, setDismissed] = useState(false);
+
   const elapsed = now - since;
-  if (!failed && (waiting.length === 0 || elapsed < SHOW_AFTER_MS)) {
+  const quiet = failed
+    ? dismissed
+    : waiting.length === 0 || elapsed < SHOW_AFTER_MS;
+  if (unopened || quiet) {
     return null;
   }
   return (
@@ -56,14 +67,22 @@ export function StartupStatus() {
             {failed.what} failed:{' '}
             <span className="font-mono break-words">{failed.message}</span>
           </p>
-          <Button
-            className="mt-3"
-            onClick={() => {
-              window.location.reload();
-            }}
-          >
-            Try again
-          </Button>
+          <p className="mt-3 flex gap-3">
+            <Button
+              onClick={() => {
+                window.location.reload();
+              }}
+            >
+              Try again
+            </Button>
+            <Button
+              onClick={() => {
+                setDismissed(true);
+              }}
+            >
+              Dismiss
+            </Button>
+          </p>
         </>
       ) : (
         <>

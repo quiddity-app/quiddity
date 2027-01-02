@@ -18,6 +18,7 @@ import {
 
 import type { Check, Outcome } from '@/lib/model';
 
+import { bootProgress, subscribeBootProgress } from '@/lib/boot-progress';
 import { subscribeSyncStatus, syncStatus } from '@/lib/sync-status';
 import { useGraph, useRead } from '@/lib/use-graph';
 
@@ -172,6 +173,11 @@ function Sync() {
     syncStatus,
     () => undefined,
   );
+  const { unopened } = useSyncExternalStore(
+    subscribeBootProgress,
+    bootProgress,
+    bootProgress,
+  );
   return (
     <section aria-labelledby="sync" className="mb-8">
       <h2 id="sync" className={sectionTitle}>
@@ -179,7 +185,9 @@ function Sync() {
       </h2>
       {details === undefined ? (
         <p className="text-ink-secondary">
-          Waiting to hear how this device stands.
+          {unopened
+            ? 'The graph couldn’t be opened, so nothing is syncing and there is no network log.'
+            : 'Waiting to hear how this device stands.'}
         </p>
       ) : null}
       {details === null ? (

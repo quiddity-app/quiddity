@@ -10,9 +10,17 @@ export interface BootProgress {
   readonly failed: { readonly what: string; readonly message: string } | null;
   /** When the page began waiting, in `performance.now()` milliseconds. */
   readonly since: number;
+  /** Whether the shell couldn't open the graph at all, which the recovery
+   * screen says for itself, so nothing else need. */
+  readonly unopened: boolean;
 }
 
-let progress: BootProgress = { waiting: [], failed: null, since: 0 };
+let progress: BootProgress = {
+  waiting: [],
+  failed: null,
+  since: 0,
+  unopened: false,
+};
 const listeners = new Set<() => void>();
 
 function set(next: Partial<BootProgress>) {
@@ -31,6 +39,10 @@ export function subscribeBootProgress(listener: () => void): () => void {
 
 export function bootProgress(): BootProgress {
   return progress;
+}
+
+export function noteUnopened() {
+  set({ unopened: true });
 }
 
 /**
