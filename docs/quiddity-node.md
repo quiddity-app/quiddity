@@ -6,6 +6,8 @@ alias:: headless node
 - The headless node is `quiddity-node serve`, left running: a full peer owned by the user, not a relay, and no different from any other device. Being always on, it lets devices that are never online together sync. It keeps every blob.
 - Commands
 	- `init` makes a graph, or with `--blank` an empty replica to sync an existing one into. `id` prints this device's ID (its key is in the device's configuration directory, which `--config-dir` or `QUIDDITY_CONFIG_DIR` changes), and `identify` prints the graph's, giving a graph from before graphs had IDs one first. `snapshot FILE` writes the graph's snapshot alone, for publishing.
+	- A command with `--dry-run` only reads: it saves nothing, and works while something else has the graph open.
+	- **On a graph the desktop app made**, give the app's configuration directory as `--config-dir`: the app keeps its [[device key]] there, and `quiddity-node` looks elsewhere by default. With another key the graph looks like a copy from another device, so a command that edits it says so and gives it a new [[node ID]]. On a Mac the directory is `~/Library/Application Support/uk.co.aylett.quiddity`. Quit the app first.
 	- [`import` and `export`]([[Export and import]]) read and write Markdown, and the files in `assets/` beside it.
 	- `gc` deletes the files nothing refers to any more, once it is safe to, and `gc --dry-run` says what it would do. The node must not be serving.
 	- `allow` lists a device in the graph, so it may connect, and `devices` lists the devices holding the graph with when each last saved.

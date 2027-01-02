@@ -21,7 +21,7 @@ type:: prior art
 		- A block whose first line is only the link becomes the file. The link's text is its name, if it reads as one, and otherwise its caption.
 		- A link among other words becomes a [link to a block]([[Block references]]), `[the cat](((id)))`, and the file is put under the block it is in. The same file linked to from several places is one block.
 		- The size Logseq writes after a picture, `{:height 100, :width 200}`, is dropped.
-	- **For a graph imported before this**, `quiddity-node -g ~/graph import-files ~/logseq` brings in the files and changes the links, and leaves the pages alone otherwise. `--dry-run` lists what it would bring. Doing it again does only what is left. The node must not be serving while it runs, and do it on one device: two would each make a block for every file.
+	- **For a graph imported before this**, `quiddity-node -g ~/graph import-files ~/logseq` brings in the files and changes the links, and leaves the pages alone otherwise. `--dry-run` lists what it would bring. For a graph the app holds, see [what `--config-dir` is for]([[quiddity-node]]). Doing it again does only what is left. The node must not be serving while it runs, and do it on one device: two would each make a block for every file.
 	- Both name what they left: a link with no file, a file nothing links to, and one too large to keep (about a gigabyte).
 	- Not read: a link in a page's properties or in code, and the other ways Logseq has to show a file, such as `{{video ../assets/cat.mp4}}` and HTML. A file only linked to like that is among those left.
 	- Only an import without `quiddity.json` does this.
