@@ -15,6 +15,7 @@ alias:: [query, query language]
 	  | `(a)` | `a`, to group |
 	- Prefix `~` binds tightest, then `&` and `~` between two queries, left to right, then `\|`. So `a | b & ~c` is `a | (b & (~c))`. The operators and their order are [[jj]]'s, from its revsets.
 	- Spaces around operators don't matter.
+- A query can nest `(…)`, `#key(…)` and `~` 128 deep, and have 256 operators. One past either is malformed, and stays as written.
 - Names
 	- A bare name runs until an operator, a parenthesis, `#` or `[`, and may have spaces in it: `#parent(New York)`. It is compared as names are, ignoring case and repeated whitespace.
 	- A name containing any of those is quoted, `"Fish & chips"`, or linked, `[[Fish & chips]]`. Backslash escapes are as in the rest of the [[Syntax]], with `\&`, `\|` and `\~` as well.

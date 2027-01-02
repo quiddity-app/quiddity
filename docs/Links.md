@@ -9,6 +9,7 @@ alias:: [link, qualifier, backlinks, references]
 	- Hovering a link names its destination in a [toast]([[Link hints]]) in the corner, and an entity with a properties block also shows it in a tooltip.
 	- Inside a link, `#` followed by a key starts a qualifier. Write `\#` for a literal one; `[[C# notes]]` is fine as it is.
 - [Writing a link]([[Editing]]): `[` pairs, and the page's title is completed as you type, with the qualifiers added when the title is shared.
+- Links nest at most 32 deep, inside one another's qualifiers. A `[[` any deeper is ordinary text, kept as written: nobody writes so many, and reading them without limit could crash the app on text that arrived by [[Sync]] or import.
 - Links are resolved when they are followed, not when they are written.
 	- Exactly one match: it goes there. Click opens it in the middle, shift-click at the side.
 	- [No match]([[Links to nowhere]]): the link makes the entity, with the properties its qualifiers name.
