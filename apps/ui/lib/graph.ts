@@ -983,6 +983,12 @@ export class Graph {
   ): T {
     this.touched = true;
     this.stepped = stepped;
+    if (!this.taking) {
+      // Not one from the queue, so no outline has drawn it: numbered, for
+      // them to tell whether an answer includes it.
+      this.numbered += 1;
+      this.direct = this.numbered;
+    }
     return this.changed(result, typing, entitiesKept);
   }
 
@@ -1058,12 +1064,15 @@ export class Graph {
     this.confirm();
   }
 
-  /** Gives the store all that is queued, in order. */
+  /** Gives the store all that is queued, in order. Typing alone redraws no
+   * outline here: like every view, they catch up after a pause in it. */
   private confirm() {
     const outer = this.taking;
     this.taking = true;
     let step: Queued | undefined;
+    let structure = false;
     while ((step = this.queue.shift())) {
+      structure ||= step.kind !== 'typing';
       try {
         this.take(step);
         this.keepUnseen(step);
@@ -1072,7 +1081,9 @@ export class Graph {
       }
     }
     this.taking = outer;
-    this.drawOutlines();
+    if (structure) {
+      this.drawOutlines();
+    }
   }
 
   /** The watched outlines, each with the edits its last answer includes. */
@@ -1081,13 +1092,18 @@ export class Graph {
   /** Whether the queue is going to the store, and the outlines are between
    * the two. */
   private taking = false;
+  /** The number of the last edit that went straight to the store. */
+  private direct = 0;
 
   /**
    * Watches an entity's outline: its answers, each with the edits it doesn't
    * include yet drawn over it, so that an edit drawn once stays drawn. It is
-   * told again when the page edits, without waiting for the store. Only the
-   * page's queued edits are numbered, so anything else that changes the
-   * outline waits for the answer.
+   * told again when the page edits, without waiting for the store.
+   *
+   * An edit that went straight to the store, such as adding a block, pasting
+   * or undo, isn't drawn that way. Until an answer includes it the outline is
+   * read at once, which only the replica in the page can do: each needs a
+   * drawing of its own, or to be waited for, before the replica goes.
    */
   watchOutline(
     id: EntityId,
@@ -1108,7 +1124,18 @@ export class Graph {
           }
           return;
         }
-        const value = this.drawOver(answer.value, answer.edits);
+        let value: Entity;
+        try {
+          value =
+            answer.edits < this.direct
+              ? this.entity(id)
+              : this.drawOver(answer.value, answer.edits);
+        } catch (error) {
+          // It has gone. The answer that says so is on its way, and a
+          // listener of the graph's changes mustn't be what finds out.
+          console.warn("Couldn't draw an outline", error);
+          return;
+        }
         if (told !== value) {
           told = value;
           listener({ ...answer, value });

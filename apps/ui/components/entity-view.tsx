@@ -9,7 +9,7 @@ import { RenderedBlock, splitBlock } from './rendered-block';
 
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useRead, useOutline } from '@/lib/use-graph';
 
 /** How many blocks down the chain of last children goes from `block`. */
 function lastChain(block: Block): number {
@@ -195,7 +195,7 @@ export function Outline({
 
 /** An entity's blocks, editable in place. Throws if there is no such entity. */
 export function EntityBody({ id }: Readonly<{ id: EntityId }>) {
-  const entity = useRead((g) => g.entity(id));
+  const entity = useOutline(id);
   return (
     <EditableOutline
       entityId={id}
