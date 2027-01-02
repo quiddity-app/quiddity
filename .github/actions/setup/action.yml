@@ -9,11 +9,14 @@ inputs:
     description: The Cargo workspace whose target directory the cache keeps.
     default: .
   mbx:
-    description: Whether to cache cargo's builds with mbx ("true" or "false"). Builds that mbx bypasses, such as cargo-fuzz's, gain nothing from it.
+    description: Whether to cache cargo's builds with mbx ("true" or "false"). A job that compiles nothing has no use for it.
     default: "true"
   cache:
     description: Whose build cache to keep. Each job has its own by default, since each builds different things; a job that builds what another does can name that job to share its cache.
     default: ${{ github.job }}
+  toolchain:
+    description: The Rust toolchain the job names on cargo's command line, if not mise's, so that the cache key follows it. It must be installed before this action runs.
+    default: ""
 
   mbx-remote:
     description: Whether to use the shared remote cache on the tailnet ("true" or "false"). Off by default, since it was slower than building (see docs/mbx.md). The workflows pass the MBX_REMOTE_CACHE repository variable.
@@ -86,6 +89,7 @@ runs:
     with:
       working-directory: ${{ inputs.cargo-workspace }}
       cache-generation: v1-${{ inputs.cache }}
+      toolchain: ${{ inputs.toolchain }}
       # Off because rustc's incremental state is saved afresh on every push to
       # main, gigabytes at a time, which pushes the other caches out of the
       # 10 GB that GitHub keeps for the repository.
