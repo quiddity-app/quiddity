@@ -9,6 +9,7 @@ import { RenderedBlock, splitBlock } from './rendered-block';
 
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
 
+import { startsNumbered } from '@/lib/remark-quiddity';
 import { useRead, useOutline } from '@/lib/use-graph';
 
 /** How many blocks down the chain of last children goes from `block`. */
@@ -84,6 +85,9 @@ function BlockRow({
   // A file has its bullet like any block: it is not only properties.
   const propsOnly =
     !isEditing && !block.blob && prose.trim() === '' && lineProps.length > 0;
+  // A number of the block's own does the bullet's work. It is drawn where it is
+  // typed, so nothing moves when editing starts.
+  const numbered = !block.blob && startsNumbered(prose);
   return (
     <li
       // The track joining this block's bullet to its next sibling's runs down
@@ -132,7 +136,7 @@ function BlockRow({
           block.blob
             ? 'mt-3.25 self-start'
             : 'relative bottom-[calc(0.5ex-3px)]'
-        } ${propsOnly ? 'invisible' : ''}`}
+        } ${propsOnly || numbered ? 'invisible' : ''}`}
       />
       <div className="min-w-0 flex-1 py-0.5">
         {isEditing ? (

@@ -29,8 +29,29 @@ const custom = (
   data: { hName: name, hProperties: properties },
 });
 
+/** A numbered item's number as written, with its `.` or `)`. */
+const MARKER = /^\s*(\d{1,9}[.)])/;
+
+/** Whether a block's text opens with a numbered item, whose number then stands
+ * where the block's bullet would. */
+export const startsNumbered = (text: string): boolean =>
+  /^ {0,3}\d{1,9}[.)](?:\s|$)/.test(text);
+
 export function remarkQuiddity() {
-  return (tree: Root) => {
+  return (tree: Root, file: { value: unknown }) => {
+    // Markdown counts on from a list's first number; each item keeps the one it
+    // was written with.
+    const source = String(file.value);
+    visit(tree, 'listItem', (node) => {
+      const start = node.position?.start.offset;
+      const marker =
+        start === undefined
+          ? undefined
+          : MARKER.exec(source.slice(start, start + 16))?.[1];
+      if (marker) {
+        node.data = { hProperties: { dataMarker: marker } };
+      }
+    });
     // Markdown links whose destination is an entity or a block, such as
     // `[text]([[Name]])`, keep their formatted children.
     visit(tree, 'link', (node) => {
