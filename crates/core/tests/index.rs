@@ -750,3 +750,25 @@ fn qualifier_uses_follow_the_links_that_resolve() {
     assert_eq!(index.qualifier_uses(a, "kind"), 0);
     assert_eq!(index.key_qualifier_uses("kind"), 1);
 }
+
+/// A qualifier that isn't a list is satisfied by any one item of a list. The
+/// generator above rarely asks for an entity that way.
+#[test]
+fn a_list_value_satisfies_a_qualifier_by_any_of_its_items() {
+    let graph = Graph::new();
+    let both = Value::List(vec![Value::Text("a".into()), Value::Text("b".into())]);
+    let jane = graph
+        .create_entity("Jane", &[("kind", Some(both))])
+        .unwrap();
+    graph.commit();
+
+    let link = Link {
+        name: "Jane".into(),
+        qualifiers: vec![Qualifier {
+            key: "kind".into(),
+            value: Some(Value::Text("b".into())),
+        }],
+    };
+    let index = Index::build(&graph).unwrap();
+    assert_eq!(index.resolve(&link), Resolution::Unique(jane));
+}
