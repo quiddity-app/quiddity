@@ -111,6 +111,13 @@ run = "cargo fmt --all --check"
 description = "Run clippy over the workspace and the shell"
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 
+[tasks."lock:check"]
+description = "Check that Cargo.lock and fuzz/Cargo.lock match the manifests"
+run = [
+  "cargo metadata --locked --format-version 1 > /dev/null",
+  "cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null",
+]
+
 [tasks.typecheck]
 description = "Typecheck the UI"
 depends = ["setup", "doctor"]
@@ -150,4 +157,4 @@ run = "node --test scripts/*.test.mjs"
 
 [tasks.check]
 description = "Everything CI checks, apart from fuzzing and mutation testing"
-depends = ["fmt:check", "lint", "lint:ui", "test", "test:scripts", "typecheck", "e2e"]
+depends = ["lock:check", "fmt:check", "lint", "lint:ui", "test", "test:scripts", "typecheck", "e2e"]

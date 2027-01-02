@@ -192,6 +192,15 @@ jobs:
         tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
         tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
         mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
+    # Without `--locked` cargo updates a lockfile that is behind its manifests
+    # and carries on, so this is where that fails, for every other cargo call
+    # CI makes, including the ones that take no such flag (`cargo fuzz`). The
+    # diff catches an update made before this step.
+    - name: Check the lockfiles match the manifests
+      run: |
+        cargo metadata --locked --format-version 1 > /dev/null
+        cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+        git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
     - run: mkdir -p apps/ui/out
     - run: cargo fmt --all --check
     - run: cargo clippy --workspace --all-targets --locked -- -D warnings
