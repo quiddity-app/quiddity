@@ -83,7 +83,12 @@ export async function openEntity(page: Page, name: string) {
     .first()
     .click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+  await drawn(page);
 }
+
+/** Waits for the outlines on the page, which come after their titles. */
+export const drawn = (page: Page) =>
+  expect(page.getByRole('status', { name: 'Loading' })).toHaveCount(0);
 
 /** The block editor that has the focus. */
 export const editor = (page: Page): Locator => page.locator('.cm-content');

@@ -96,14 +96,10 @@ export function useWatch<Q extends Query>(query: Q): Value<Q> | undefined {
 
 /**
  * An entity's outline, with the page's edits drawn as they are made
- * (`Graph.watchOutline`). Not a transition, since what is typed and done in it
- * must be drawn at once.
- *
- * Until the first answer it is read at once, which only the replica in the
- * page can do: a page just made from a name must not lose its editor while the
- * answer comes.
+ * (`Graph.watchOutline`), or undefined until the store first answers. Not a
+ * transition, since what is typed and done in it must be drawn at once.
  */
-export function useOutline(id: EntityId): Entity {
+export function useOutline(id: EntityId): Entity | undefined {
   const graph = useGraph();
   const [last, setLast] = useState<{ id: EntityId; answer: Answer<Entity> }>();
   useEffect(
@@ -113,15 +109,13 @@ export function useOutline(id: EntityId): Entity {
       }),
     [graph, id],
   );
-  const answer = last?.id === id ? last.answer : undefined;
-  const first = useRead((g) => (answer ? undefined : g.entity(id)));
-  if (answer === undefined) {
-    return first!;
+  if (last?.id !== id) {
+    return undefined;
   }
-  if ('error' in answer) {
-    throw answer.error;
+  if ('error' in last.answer) {
+    throw last.answer.error;
   }
-  return answer.value;
+  return last.answer.value;
 }
 
 /** Whether there is nothing new to draw, whatever the answers rest on. */
