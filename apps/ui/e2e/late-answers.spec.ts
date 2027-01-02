@@ -327,3 +327,52 @@ test('what was typed is taken before the block is split', async ({ page }) => {
   await expect(outline).toContainText('brain. and patient');
   await expect(outline).toContainText('Next');
 });
+
+/** Copies a block and its child, and pastes them with the answers held. */
+async function pasteHeld(page: Page) {
+  const outline = page.locator('main article > ul');
+  const copies = outline.getByText('Open questions', { exact: true });
+  await copies.click();
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Control+a');
+  }
+  await page.keyboard.press('Control+c');
+  const drawn = () =>
+    outline
+      .locator('[data-block-id]')
+      .evaluateAll((rows) =>
+        rows.map((row) => (row as HTMLElement).dataset.blockId),
+      );
+  const before = await drawn();
+
+  await hold(page);
+  await page.keyboard.press('Control+v');
+  const said = page.locator('main [role=status][aria-live=polite]').first();
+  await expect(said).toHaveText('2 blocks pasted');
+  return { copies, said, drawn, before };
+}
+
+test('what was just pasted can be deleted before it is drawn', async ({
+  page,
+}) => {
+  const { copies, said, drawn, before } = await pasteHeld(page);
+  await page.keyboard.press('Backspace');
+  await expect(said).toHaveText('2 blocks deleted');
+
+  await release(page);
+  await expect(copies).toHaveCount(1);
+  expect(await drawn()).toEqual(before);
+});
+
+test('a paste undone before it is drawn is no longer selected', async ({
+  page,
+}) => {
+  const { copies, said, drawn, before } = await pasteHeld(page);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Backspace');
+
+  await release(page);
+  await expect(copies).toHaveCount(1);
+  await expect(said).not.toHaveText('2 blocks deleted');
+  expect(await drawn()).toEqual(before);
+});
