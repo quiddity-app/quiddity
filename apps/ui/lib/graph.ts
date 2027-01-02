@@ -12,6 +12,7 @@ import { guessMerge, mergeOutline, type Merge } from './outline-merge';
 import { moveOutline, pruneOutline, type Move } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
+import { retype, Unseen, type Drawing } from './unseen';
 import { Watches, type Answer, type Query } from './watch';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
@@ -473,6 +474,12 @@ export class Graph {
 
   private asked(query: Query) {
     switch (query.read) {
+      case 'entity': {
+        // As the store has it, without what is queued: the stamp says so.
+        return this.read<Entity>(`e:${query.id}`, () =>
+          this.replica.entity(query.id),
+        );
+      }
       case 'entities': {
         return this.entities();
       }
@@ -852,10 +859,6 @@ export class Graph {
   }
 
   private drawStep(blocks: Block[], step: Queued): Block[] {
-    const is = (id: string) => {
-      const wanted = this.resolve(id);
-      return (block: Block) => this.resolve(block.id) === wanted;
-    };
     // A block that a later step merges away has no text, and is about to go.
     const now = (id: string) => this.queuedText(id) ?? '';
     switch (step.kind) {
@@ -863,13 +866,13 @@ export class Graph {
         return splitOutline(
           blocks,
           { ...step, head: now(step.id), tail: now(step.name) },
-          is(step.id),
+          this.isBlock(step.id),
         );
       }
       case 'merge': {
         return mergeOutline(blocks, step, now(step.into), {
-          gone: is(step.id),
-          into: is(step.into),
+          gone: this.isBlock(step.id),
+          into: this.isBlock(step.into),
         });
       }
       case 'move': {
@@ -1041,14 +1044,146 @@ export class Graph {
 
   /** Gives the store all that is queued, in order. */
   private confirm() {
+    const outer = this.taking;
+    this.taking = true;
     let step: Queued | undefined;
     while ((step = this.queue.shift())) {
       try {
         this.take(step);
+        this.keepUnseen(step);
       } catch (error) {
         console.warn("Couldn't apply an edit to the graph", error);
       }
     }
+    this.taking = outer;
+    this.drawOutlines();
+  }
+
+  /** The watched outlines, each with the edits its last answer includes. */
+  private readonly outlines = new Set<{ edits: number; draw: () => void }>();
+  private readonly unseen = new Unseen();
+  /** Whether the queue is going to the store, and the outlines are between
+   * the two. */
+  private taking = false;
+
+  /**
+   * Watches an entity's outline: its answers, each with the edits it doesn't
+   * include yet drawn over it, so that an edit drawn once stays drawn. It is
+   * told again when the page edits, without waiting for the store. Only the
+   * page's queued edits are numbered, so anything else that changes the
+   * outline waits for the answer.
+   */
+  watchOutline(
+    id: EntityId,
+    listener: (answer: Answer<Entity>) => void,
+  ): () => void {
+    let answer: Answer<Entity> | undefined;
+    let told: Entity | Answer<Entity> | undefined;
+    const outline = {
+      edits: 0,
+      draw: () => {
+        if (answer === undefined || this.taking) {
+          return;
+        }
+        if ('error' in answer) {
+          if (told !== answer) {
+            told = answer;
+            listener(answer);
+          }
+          return;
+        }
+        const value = this.drawOver(answer.value, answer.edits);
+        if (told !== value) {
+          told = value;
+          listener({ ...answer, value });
+        }
+      },
+    };
+    this.outlines.add(outline);
+    const unwatch = this.watch({ read: 'entity', id }, (next) => {
+      answer = next;
+      outline.edits = next.edits;
+      this.unseen.forget(
+        Math.min(...[...this.outlines].map(({ edits }) => edits)),
+      );
+      outline.draw();
+    });
+    const unsubscribe = this.subscribe(outline.draw);
+    return () => {
+      unwatch();
+      unsubscribe();
+      this.outlines.delete(outline);
+      if (this.outlines.size === 0) {
+        this.unseen.forget(this.numbered);
+      }
+    };
+  }
+
+  private drawOutlines() {
+    for (const { draw } of this.outlines) {
+      draw();
+    }
+  }
+
+  /** `entity`, from an answer including the edits up to `edits`, with what the
+   * store has taken since and what is queued drawn over it. */
+  private drawOver(entity: Entity, edits: number): Entity {
+    let blocks = this.unseen.over(entity.blocks, edits);
+    for (const step of this.queue) {
+      blocks =
+        step.kind === 'typing'
+          ? retype(blocks, this.isBlock(step.id), step.typing.text)
+          : this.drawStep(blocks, step);
+    }
+    return blocks === entity.blocks ? entity : { ...entity, blocks };
+  }
+
+  /** Keeps what the store has just taken for any outline that was answered
+   * before it did. */
+  private keepUnseen(step: Queued) {
+    if (this.outlines.size > 0 && step.kind !== 'then') {
+      this.unseen.add(this.numbered, this.taken(step));
+    }
+  }
+
+  /** How to draw a step the store has taken, with the text it left: the queue
+   * that said what that was has gone on. */
+  private taken(step: Exclude<Queued, { kind: 'then' }>): Drawing {
+    const text = (id: string) => {
+      try {
+        return this.replica.blockText(this.resolve(id));
+      } catch {
+        // A later step takes the block away.
+        return '';
+      }
+    };
+    switch (step.kind) {
+      case 'split': {
+        const split = { ...step, head: text(step.id), tail: text(step.name) };
+        return (blocks) => splitOutline(blocks, split, this.isBlock(step.id));
+      }
+      case 'merge': {
+        const merged = text(step.into);
+        return (blocks) =>
+          mergeOutline(blocks, step, merged, {
+            gone: this.isBlock(step.id),
+            into: this.isBlock(step.into),
+          });
+      }
+      case 'typing': {
+        const typed = text(step.id);
+        return (blocks) => retype(blocks, this.isBlock(step.id), typed);
+      }
+      case 'move':
+      case 'delete': {
+        return (blocks) => this.drawStep(blocks, step);
+      }
+    }
+  }
+
+  /** Whether a block is the one `id` names. */
+  private isBlock(id: string) {
+    return (block: Block) => this.resolve(block.id) === this.resolve(id);
   }
 
   private take(step: Queued) {

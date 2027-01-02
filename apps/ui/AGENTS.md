@@ -62,7 +62,9 @@ the current entity in the middle, open secondaries on the right.
   the shell will be asked (`docs/Optimistic rendering.md`), so a new read that
   can lag an edit is a new `Query`, not a callback. Each answer carries a
   `Stamp`: the store's `revision`, and `edits`, the last of the page's queued
-  edits it includes. A new kind of queued step needs a number (`numbered`).
+  edits it includes. A new kind of queued step needs a number (`numbered`),
+  and a way to draw it once the store has taken it (`taken`), since
+  `watchOutline` draws over an answer what it doesn't include yet.
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. Most screens

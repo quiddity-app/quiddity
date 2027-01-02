@@ -2,12 +2,14 @@
 // answers them for now and the shell will, so a question is plain data and an
 // answer says what it rests on (`docs/Optimistic rendering.md`).
 
-import type { EntityId, EntityRef, Reference, Use } from './model';
+import type { Entity, EntityId, EntityRef, Reference, Use } from './model';
 
 /** What can be watched. It must survive `JSON.stringify`, which is how it will
  * cross to the shell and how two askers of one thing share it. */
 export type Query =
   | { read: 'entities' }
+  /** An entity as the store has it: `Graph.watchOutline` draws over it. */
+  | { read: 'entity'; id: EntityId }
   | { read: 'favourites' }
   | { read: 'references'; id: EntityId }
   | { read: 'unlinkedReferences'; id: EntityId }
@@ -15,6 +17,7 @@ export type Query =
 
 interface Values {
   entities: EntityRef[];
+  entity: Entity;
   favourites: EntityRef[];
   references: Reference[];
   unlinkedReferences: Reference[];
