@@ -105,31 +105,13 @@ impl Cached {
 }
 
 impl ReadCache {
-    /// `read_block` for `text`, from an earlier build if it was read from the
-    /// same text in the same place.
-    fn read(&mut self, block: BlockId, text: &str, first_child: bool) -> &Read {
-        let build = self.build;
-        match self.reads.entry(block) {
-            Entry::Occupied(entry) => {
-                let cached = entry.into_mut();
-                if cached.first_child != first_child || cached.text != text {
-                    *cached = Cached::new(text, first_child, build);
-                }
-                cached.build = build;
-                &cached.read
-            }
-            Entry::Vacant(entry) => &entry.insert(Cached::new(text, first_child, build)).read,
-        }
-    }
-
-    fn start(&mut self) {
+    /// What each of `blocks` reads as, parsing in parallel whatever hasn't
+    /// been read from the same text in the same place before, and forgetting
+    /// the blocks that aren't among them. The reads are in the order of
+    /// `blocks`, with none for an entity, which isn't parsed. Also returns
+    /// how many had to be parsed.
+    fn fill(&mut self, blocks: &[Scanned]) -> (Vec<Option<&Read>>, usize) {
         self.build += 1;
-    }
-
-    /// Parses, in parallel, whatever of `blocks` a build will ask for and
-    /// hasn't been parsed already, so that it then finds everything here.
-    /// Returns how many it parsed.
-    fn fill(&mut self, blocks: &[Scanned]) -> usize {
         let build = self.build;
         let reads = &self.reads;
         let parsed: Vec<_> = blocks
@@ -151,13 +133,17 @@ impl ReadCache {
             .collect();
         let count = parsed.len();
         self.reads.extend(parsed);
-        count
-    }
-
-    /// Forgets the blocks the build that has just finished didn't read.
-    fn finish(&mut self) {
-        let build = self.build;
+        for block in blocks {
+            if let Some(cached) = self.reads.get_mut(&block.id) {
+                cached.build = build;
+            }
+        }
         self.reads.retain(|_, cached| cached.build == build);
+        let reads = blocks
+            .iter()
+            .map(|block| self.reads.get(&block.id).map(|cached| &cached.read))
+            .collect();
+        (reads, count)
     }
 }
 
@@ -427,10 +413,9 @@ impl Index {
     /// [`Index::from_scan_cached`], read as `reading` says.
     #[must_use]
     pub fn from_scan_with(blocks: &[Scanned], cache: &mut ReadCache, reading: &Reading) -> Self {
-        cache.start();
-        cache.fill(blocks);
+        let (reads, _) = cache.fill(blocks);
         let mut index = Self::default();
-        index.read_entities(blocks, cache);
+        index.read_entities(blocks, &reads);
         index.merge_duplicates();
         index.index_names();
 
@@ -444,9 +429,9 @@ impl Index {
         // Properties blocks and their entities, for the days that recur.
         let mut owners = Vec::new();
         for (at, scanned) in blocks.iter().enumerate() {
-            if scanned.parent.is_none() {
+            let Some(read) = reads[at] else {
                 continue;
-            }
+            };
             let block = scanned.id;
             // An entity's first child comes straight after it, and if it is a
             // properties block only its own lines are read.
@@ -455,8 +440,6 @@ impl Index {
                 .and_then(|before| blocks.get(before))
                 .filter(|before| before.parent.is_none())
                 .map(|before| before.id);
-            let first_child = owner.is_some();
-            let read = cache.read(block, &scanned.text, first_child);
             if read.properties_block {
                 index.properties_blocks.insert(block);
             }
@@ -500,13 +483,12 @@ impl Index {
             })
             .collect();
         index.add_backlinks(references, annual);
-        cache.finish();
         index
     }
 
     /// Reads each root block as an entity, and notes which entity every
     /// block belongs to.
-    fn read_entities(&mut self, blocks: &[Scanned], cache: &mut ReadCache) {
+    fn read_entities(&mut self, blocks: &[Scanned], reads: &[Option<&Read>]) {
         let mut root = None;
         for (at, block) in blocks.iter().enumerate() {
             let entity = *root.get_or_insert(block.id);
@@ -518,7 +500,7 @@ impl Index {
                 let found = blocks
                     .get(at + 1)
                     .filter(|next| next.parent == Some(entity))
-                    .map(|next| cache.read(next.id, &next.text, true))
+                    .and_then(|_| reads[at + 1])
                     .filter(|read| read.properties_block);
                 let info = EntityInfo {
                     id: entity,
@@ -1290,15 +1272,15 @@ mod tests {
         let mut cache = ReadCache::default();
         let blocks = graph.scan().unwrap();
 
-        assert_eq!(cache.fill(&blocks), 2, "every block but the entity");
-        assert_eq!(cache.fill(&blocks), 0);
+        assert_eq!(cache.fill(&blocks).1, 2, "every block but the entity");
+        assert_eq!(cache.fill(&blocks).1, 0);
 
         graph.set_text(second, "changed").unwrap();
-        assert_eq!(cache.fill(&graph.scan().unwrap()), 1);
+        assert_eq!(cache.fill(&graph.scan().unwrap()).1, 1);
 
         // The same text is read differently as the first child.
         graph.move_block(second, Some(page), Some(0)).unwrap();
-        assert_eq!(cache.fill(&graph.scan().unwrap()), 2);
+        assert_eq!(cache.fill(&graph.scan().unwrap()).1, 2);
     }
 
     #[test]
