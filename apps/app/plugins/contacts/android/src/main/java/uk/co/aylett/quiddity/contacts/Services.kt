@@ -75,8 +75,8 @@ class AuthenticatorService : Service() {
 /**
  * Does nothing, because the app keeps the contacts in step itself while it
  * is running, which is the only time it can: the graph is in the app's own
- * process. Without a sync adapter the contacts app wouldn't let this
- * account's contacts be edited.
+ * process. Without a sync adapter, and the schema declared with it, the
+ * contacts app wouldn't let this account's contacts be edited.
  */
 class SyncAdapter(context: Context) : AbstractThreadedSyncAdapter(context, true) {
     override fun onPerformSync(
