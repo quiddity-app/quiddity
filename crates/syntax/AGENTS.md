@@ -30,6 +30,13 @@ The reference parser and formatter for block text: `key:: value` lines,
 - **Keys and link names are single lines.** They're titles, written with
   whitespace collapsed (`normalise_name`); the generators exclude `\n` and
   `\r` for that reason.
+- **A failed link must not be read twice.** `[[` inside a value inside
+  `[[` nests, and each level that fails is scanned again by the one around it,
+  so `parse_link` remembers what it found, and a value's scan remembers where
+  it ran off the end. Both are keyed by where the text ends too: a value that
+  is a link is read from text cut off at the value's end, which can read
+  differently from the same place in the whole (`[[a#k([[#t(]])]]`).
+  Recursion itself isn't bounded yet.
 - **References come from structure.** Links and block refs in a value count
   at the top level or in a list, but not inside quoted text or qualifiers.
   `Refs` collects them for line values and `##key:: value` lines, whose text it reads again when the value isn't exactly a list, quote, link or reference.

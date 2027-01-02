@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::query::query_escapable;
@@ -580,9 +581,10 @@ pub(crate) fn is_escapable(c: char) -> bool {
 pub(crate) fn parse_key(sc: &mut Scanner<'_>) -> Option<String> {
     let start = sc.pos;
     if let Some(inner) = sc.rest().strip_prefix("[[") {
-        let end = inner.find("]]")?;
+        // A key holds no brackets, so the first one has to close it.
+        let end = inner.find(['[', ']'])?;
         let key = inner[..end].trim();
-        if key.is_empty() || key.contains(['[', ']']) {
+        if key.is_empty() || !inner[end..].starts_with("]]") {
             return None;
         }
         sc.pos += 2 + end + 2;
@@ -683,11 +685,14 @@ fn parse_scalar(
     let start = sc.pos;
     let mut text = String::new();
     let mut depth = 0usize;
+    // Where this scan tried a link, to remember if it comes to nothing.
+    let mut tried = Vec::new();
     loop {
         let Some(c) = sc.peek() else {
             if terms.is_empty() {
                 break;
             }
+            sc.note_dead_end(&tried);
             return None;
         };
         if depth == 0 && terms.contains(&c) {
@@ -699,6 +704,14 @@ fn parse_scalar(
         }
         let at = sc.pos;
         if sc.rest().starts_with("[[") {
+            // A link's value only. A line's is read once, from its start.
+            if within == Within::Link {
+                if sc.is_dead_end(at, terms, depth) {
+                    sc.note_dead_end(&tried);
+                    return None;
+                }
+                tried.push((at, terms.len(), depth));
+            }
             if let Some(link) = parse_link(sc) {
                 text.push_str(&sc.src[at..sc.pos]);
                 refs.links.push(link);
@@ -724,16 +737,18 @@ fn parse_scalar(
         text.push(c);
         sc.bump();
     }
-    let raw = sc.src[start..sc.pos].trim();
+    let untrimmed = &sc.src[start..sc.pos];
+    let raw = untrimmed.trim();
     if raw.is_empty() {
         return Some(None);
     }
-    let mut whole = Scanner::new(raw);
     if raw.starts_with("[[")
-        && let Some(link) = parse_link(&mut whole).filter(|_| whole.at_end())
+        && let from = start + (untrimmed.len() - untrimmed.trim_start().len())
+        && let Some(link) = sc.whole_link(from, from + raw.len())
     {
         return Some(Some(Value::Link(link)));
     }
+    let mut whole = Scanner::new(raw);
     if raw.starts_with("((")
         && let Some(id) = parse_block_ref(&mut whole).filter(|_| whole.at_end())
     {
@@ -869,23 +884,78 @@ fn parse_block_ref(sc: &mut Scanner<'_>) -> Option<String> {
 /// its own, or a qualifier's value that isn't well-formed: those are mistakes,
 /// or another app's nested links, and nobody means them as a name.
 pub(crate) fn parse_link(sc: &mut Scanner<'_>) -> Option<Link> {
+    let key = (sc.pos, sc.src.len());
+    // Nearly every link is on its own, with nothing to look up.
+    if let Some(known) = sc.memo.as_ref().and_then(|memo| memo.links.get(&key)) {
+        let found = known.clone();
+        sc.pos = found.stop;
+        if found.watched_in_quote {
+            sc.watched_in_quote = true;
+        }
+        // Only reading around a failure asks for a link twice, so don't count
+        // on whatever holds it being self-contained.
+        sc.strayed = true;
+        return found.link;
+    }
+    let quoted_before = std::mem::take(&mut sc.watched_in_quote);
+    let strayed_before = std::mem::take(&mut sc.strayed);
+    let inside_link = std::mem::replace(&mut sc.inside_link, true);
+    let (link, reading) = read_link(sc);
+    sc.inside_link = inside_link;
+    sc.strayed |= reading == Reading::Other;
+    // Only a link inside another is asked for again: by each link around it
+    // that fails, and by the value that it is the whole of. Not remembering
+    // the others saves copying most links.
+    if inside_link {
+        let found = Found {
+            link: link.clone(),
+            stop: sc.pos,
+            watched_in_quote: sc.watched_in_quote,
+            self_contained: !sc.strayed,
+        };
+        sc.memo.get_or_insert_default().links.insert(key, found);
+    }
+    if quoted_before {
+        sc.watched_in_quote = true;
+    }
+    sc.strayed |= strayed_before;
+    link
+}
+
+/// How [`read_link`] got its answer.
+#[derive(Debug, PartialEq)]
+enum Reading {
+    /// A name, any qualifiers and the `]]` that closes them.
+    Structured,
+    /// No link, or one that is everything up to a `]]`.
+    Other,
+}
+
+/// [`parse_link`], without remembering what was found.
+fn read_link(sc: &mut Scanner<'_>) -> (Option<Link>, Reading) {
     let start = sc.pos;
     let watched_in_quote = sc.watched_in_quote;
     if let Some(link) = parse_structured_link(sc) {
-        return Some(link);
+        return (Some(link), Reading::Structured);
     }
     // It stops at a value it can't read.
-    if sc.peek() == Some('(') {
-        sc.pos = start;
-        sc.watched_in_quote = watched_in_quote;
-        return None;
-    }
+    let at_value = sc.peek() == Some('(');
     sc.pos = start;
     sc.watched_in_quote = watched_in_quote;
+    let link = if at_value { None } else { plain_link(sc) };
+    (link, Reading::Other)
+}
+
+/// A link whose name is everything up to the first `]]`.
+fn plain_link(sc: &mut Scanner<'_>) -> Option<Link> {
     let inner = sc.rest().strip_prefix("[[")?;
-    let end = inner.find("]]")?;
+    // Stop at another `[[`, rather than look for a `]]` past it.
+    let end = inner
+        .as_bytes()
+        .windows(2)
+        .position(|w| w == b"]]" || w == b"[[")?;
     let name = inner[..end].trim();
-    if name.is_empty() || name.contains("[[") {
+    if name.is_empty() || !inner[end..].starts_with("]]") {
         return None;
     }
     sc.pos += 2 + end + 2;
@@ -926,6 +996,20 @@ fn parse_structured_link(sc: &mut Scanner<'_>) -> Option<Link> {
     })
 }
 
+/// What [`parse_link`] found somewhere, to save finding it again.
+#[derive(Debug, Clone)]
+struct Found {
+    link: Option<Link>,
+    /// Where it left the scanner.
+    stop: usize,
+    /// Whether it read the watched byte in quotes.
+    watched_in_quote: bool,
+    /// Whether it and every link in it were structured, so that reading it
+    /// looked at nothing past `stop` that mattered, and it would read the
+    /// same from text that stopped there.
+    self_contained: bool,
+}
+
 pub(crate) struct Scanner<'a> {
     pub(crate) src: &'a str,
     pub(crate) pos: usize,
@@ -935,6 +1019,30 @@ pub(crate) struct Scanner<'a> {
     watch: usize,
     /// Whether a quoted value read so far holds the watched byte.
     watched_in_quote: bool,
+    /// Whether a link is being read, so that any read now is inside it.
+    inside_link: bool,
+    /// Whether a link has failed, or wasn't structured, since this was last
+    /// cleared.
+    strayed: bool,
+    /// Made when first there is something to remember, which for most text
+    /// is never.
+    memo: Option<Box<Memo>>,
+}
+
+/// What a scanner has learnt by going over nested links. Without it, a link
+/// is read again by every one around it that fails, and each level of nesting
+/// multiplies the work.
+#[derive(Default)]
+struct Memo {
+    /// What [`parse_link`] has found, by where it started and where the text
+    /// ended, which [`Scanner::whole_link`] brings forward.
+    links: HashMap<(usize, usize), Found>,
+    /// Places a qualifier's value reached and never ended, so neither will
+    /// another that reaches one with as many brackets open, or more. Keyed by
+    /// position, by where the text ended, and by how many characters would
+    /// have ended the value, which tells a list's item from a value on its
+    /// own; holds the fewest brackets.
+    dead_ends: HashMap<(usize, usize, usize), usize>,
 }
 
 impl<'a> Scanner<'a> {
@@ -944,6 +1052,48 @@ impl<'a> Scanner<'a> {
             pos: 0,
             watch: usize::MAX,
             watched_in_quote: false,
+            inside_link: false,
+            strayed: false,
+            memo: None,
+        }
+    }
+
+    /// The link that is all of the text from `start` to `end`, read as though
+    /// the text stopped there.
+    fn whole_link(&mut self, start: usize, end: usize) -> Option<Link> {
+        let (src, pos) = (self.src, self.pos);
+        // Nothing reads the watched byte of a value's own link.
+        let watched_in_quote = self.watched_in_quote;
+        let key = (start, src.len());
+        let link = match self.memo.as_ref().and_then(|memo| memo.links.get(&key)) {
+            Some(found) if found.self_contained && found.stop == end => found.link.clone(),
+            _ => {
+                self.src = &src[..end];
+                self.pos = start;
+                let link = parse_link(self).filter(|_| self.at_end());
+                self.src = src;
+                link
+            }
+        };
+        self.pos = pos;
+        self.watched_in_quote = watched_in_quote;
+        link
+    }
+
+    fn is_dead_end(&self, at: usize, terms: &[char], depth: usize) -> bool {
+        let key = (at, self.src.len(), terms.len());
+        self.memo
+            .as_ref()
+            .and_then(|memo| memo.dead_ends.get(&key))
+            .is_some_and(|&fewest| depth >= fewest)
+    }
+
+    fn note_dead_end(&mut self, tried: &[(usize, usize, usize)]) {
+        for &(at, terms, depth) in tried {
+            let key = (at, self.src.len(), terms);
+            let memo = self.memo.get_or_insert_default();
+            let fewest = memo.dead_ends.entry(key).or_insert(depth);
+            *fewest = depth.min(*fewest);
         }
     }
 
@@ -952,6 +1102,8 @@ impl<'a> Scanner<'a> {
     }
 
     pub(crate) fn peek(&self) -> Option<char> {
+        #[cfg(test)]
+        tests::count_step();
         self.rest().chars().next()
     }
 
@@ -1002,7 +1154,83 @@ impl<'a> Scanner<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// How many more characters this thread's parsers may look at.
+        static STEPS_LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+    }
+
+    pub(super) fn count_step() {
+        STEPS_LEFT.set(
+            STEPS_LEFT
+                .get()
+                .checked_sub(1)
+                .expect("the parser is reading the same text over and over"),
+        );
+    }
+
+    // Work is counted rather than timed, and stops the test when it is spent:
+    // a parser that reads each level of nesting again for the one around it
+    // would take for ever over these.
+    #[test]
+    fn nesting_doesnt_multiply_the_work() {
+        let unclosed = |unit: &str, n| unit.repeat(n);
+        let closed = |open: &str, close: &str, n| open.repeat(n) + &close.repeat(n);
+        let n = 64;
+        for (text, per_byte) in [
+            (unclosed("[[#t(", n), 20),
+            (unclosed("[[#t([ ", n), 20),
+            (unclosed("[[a#t(", n) + "]]", 20),
+            (closed("[[a#t(", ")]]", n), 20),
+            (closed("[[a#t([ ", "])]]", n), 20),
+        ] {
+            for parse in [
+                |text: &str| drop(crate::parse_query(text)),
+                |text: &str| drop(parse_block(text)),
+            ] {
+                STEPS_LEFT.set(per_byte * text.len());
+                parse(&text);
+            }
+        }
+        STEPS_LEFT.set(usize::MAX);
+    }
+
+    // A link that failed somewhere inside may read differently from less text,
+    // so it isn't taken for the value it makes up without reading that again.
+    #[test]
+    fn a_link_with_a_failure_inside_is_read_again_as_a_value() {
+        let block = parse_block("[[a#k([,[[a#k([[#t((((]])]]])]]");
+        assert_eq!(
+            block.links[0].qualifiers[0].value,
+            Some(Value::List(vec![text(""), text("[[a#k([[#t((((]])]]")]))
+        );
+    }
+
+    // A form feed or a newline isn't skipped before a value, only trimmed off
+    // it.
+    #[test]
+    fn a_value_that_is_a_link_can_have_space_about_it() {
+        let block = parse_block("[[a#k(\u{c}[[b]] )]]");
+        assert_eq!(
+            block.links[0].qualifiers[0].value,
+            Some(Value::Link(link("b")))
+        );
+    }
+
+    // A value that is a link is read from the text up to where the value ends.
+    // The `[[#t(` in this one is no link there, though it is one, by its first
+    // `]]`, where the text goes on.
+    #[test]
+    fn a_value_is_read_as_far_as_it_goes() {
+        let block = parse_block("[[a#k([[#t(]])]]");
+        assert_eq!(
+            block.links[0].qualifiers[0].value,
+            Some(Value::Text("[[#t(]]".to_owned()))
+        );
+    }
 
     fn text(s: &str) -> Value {
         Value::Text(s.to_owned())
