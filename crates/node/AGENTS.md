@@ -198,6 +198,13 @@ Sync over iroh (`Peer`), the on-disk `Store`, and the `quiddity-node` CLI.
   its hello still backs off. **A device that has refused, or been refused, is
   left for `REDIAL_MAX` at once** (`Peer::refusal`): a twin connects before it
   is found out, which would otherwise start the waits again every time.
+  **Except one that says we aren't listed** (close code `NOT_LISTED`,
+  `Refusal::NotListed`), whose wait only doubles up to `UNLISTED_MAX`, or
+  `JOINING_MAX` for a blank replica. **`retry_now` doesn't dial a refused
+  device**: it is called for every change of address, and a phone has many,
+  some in pairs (`network_change` and then the address watcher), which is what
+  made an unlisted phone dial several times a minute. `retry_refused` is for a
+  person looking.
 - **Dialling is by `AvailabilityTier`** (`tiers.rs`, `docs/Availability tiers.md`).
   `dial_listed` works out the tier each wanted device is dialled as
   (`tier_dialled`: no tier recorded counts as `Always`, and tiers below this

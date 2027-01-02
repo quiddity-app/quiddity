@@ -5,7 +5,7 @@ import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { Region, Skeleton } from './boundary';
 import { AddAndFind, ThisDevice } from './devices';
 import { NetworkLog } from './network-log';
-import { states } from './sync-indicator';
+import { describe } from './sync-indicator';
 import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
 
 import type { GraphOffer } from '@/lib/model';
@@ -25,7 +25,7 @@ function Progress() {
   if (details === undefined) {
     return null;
   }
-  const { label, dot } = states[details.state];
+  const { label, dot } = describe(details);
   return (
     <section aria-labelledby="joining-progress" className="mb-6">
       <h2 id="joining-progress" className={sectionTitle}>

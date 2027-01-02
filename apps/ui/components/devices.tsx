@@ -685,6 +685,12 @@ export function AddAndFind() {
 }
 
 export function Devices() {
+  const graph = useGraph();
+  // Opening this page is a good sign that someone has just added this device
+  // on another, or is about to.
+  useEffect(() => {
+    graph.retryRefused();
+  }, [graph]);
   return (
     <Page width="form">
       <h1 className={pageTitle}>Devices</h1>

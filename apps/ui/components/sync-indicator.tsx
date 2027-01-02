@@ -73,8 +73,31 @@ export const states: Record<
   },
 };
 
+/** [states] for these details: a refusal that is only a matter of not having
+ * been let in yet says so. */
+export function describe({
+  state,
+  refused,
+}: Pick<SyncDetails, 'state' | 'refused'>) {
+  if (
+    state === 'refused' &&
+    refused.length > 0 &&
+    refused.every(({ reason }) => reason === 'not-listed')
+  ) {
+    return {
+      label: 'Waiting to be let in',
+      dot: states.connecting.dot,
+      about:
+        'No device is connected, and one that this device has tried does not have its ID yet. It asks again now and then.',
+    };
+  }
+  return states[state];
+}
+
 /** What each refusal means for the person, and what to do about it. */
 export const refusals: Record<RefusalReason, string> = {
+  'not-listed':
+    "That device hasn't let this one in yet. On it, add this device's ID on the Devices page. This device asks again now and then, and at once when you open the Devices page here.",
   behind:
     "This device is behind the history the others have kept, usually because it was away while they tidied up, or was restored from an older copy. It can't catch up as it is, and has to start again from another device's graph.",
   'peer-behind':
@@ -305,7 +328,7 @@ export function SyncIndicator() {
           'The graph could not be written to disk, so changes may be lost if the app closes. Other devices may still receive them while it is open.',
       };
     }
-    return states[state];
+    return describe(details);
   })();
   return (
     <div className="relative">

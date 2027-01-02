@@ -102,6 +102,10 @@ test('a hidden page has no block open, and has it again when shown', async ({
   await setHidden(false);
   await expect.poll(focus).toBe(1);
   await expect.poll(networkChanges).toBe(1);
+  // And someone is looking, who may have just let this device in elsewhere.
+  await expect
+    .poll(() => page.evaluate(() => window.__quiddityRemote?.refusedRetries))
+    .toBe(1);
 });
 
 test('the browser saying it is online tells the network it may have changed', async ({
@@ -116,6 +120,10 @@ test('the browser saying it is online tells the network it may have changed', as
   // the app is open: the page was never hidden, so only this says so.
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect.poll(networkChanges).toBe(1);
+  // A change of network mends no refusal.
+  expect(
+    await page.evaluate(() => window.__quiddityRemote?.refusedRetries),
+  ).toBe(0);
 });
 
 test('leaving a block that was only typed in is still told as typing', async ({

@@ -56,6 +56,14 @@ pub async fn network_changed() {
     }
 }
 
+/// Has every live session try again the devices that have refused it:
+/// [`quiddity_node::Peer::retry_refused`].
+pub fn retry_refused() {
+    for live in everyone() {
+        live.session.peer().retry_refused();
+    }
+}
+
 /// A graph that is live without being the one shown.
 struct Other {
     live: Live,
@@ -404,6 +412,7 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), network_changed())
             .await
             .expect("sessions whose network isn't up, shown or kept");
+        retry_refused();
         forget();
     }
 }

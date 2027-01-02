@@ -6,6 +6,7 @@
 		- Version 0.1.0 shows [its ID]([[Identity]]) without the `qdi_`, which is taken too, but it doesn't take one that has it: update both devices before adding one to the other.
 	- **This graph** shows the graph's ID, for checking that a device that is joining is about to get this one.
 	- Do both on both devices: each lets the other in. The order does not matter.
+	- Until the other device has this one's ID, the cloud says [Waiting to be let in]([[Sync status]]).
 - Then they connect by themselves whenever both are online, and what you write on one appears on the other as you write it.
 	- They reach each other over the internet, so they need not be on the same network.
 	- **Devices in this graph** lists each device and when it last saved. A device shows up once it has saved, or been let in.

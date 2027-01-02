@@ -90,6 +90,16 @@ pub const ALPN: &[u8] = b"quiddity/sync/3";
 const REDIAL_MIN: Duration = Duration::from_secs(10);
 const REDIAL_MAX: Duration = Duration::from_hours(24);
 
+/// The longest wait before dialling a device that says it hasn't let this one
+/// in. Someone may list it at any moment, so this is far shorter than
+/// [`REDIAL_MAX`], and far longer than [`REDIAL_MIN`], which an unlisted device
+/// would otherwise go on being refused at.
+const UNLISTED_MAX: Duration = Duration::from_mins(5);
+
+/// The longest such wait on a device with no graph yet, which only dials one
+/// that somebody has just told it of, and is waiting to be let in by.
+const JOINING_MAX: Duration = Duration::from_secs(30);
+
 /// How long to wait for a connection to be made, before giving up and, for a
 /// dialler, trying again. Waiting out a dead address takes much longer.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -105,6 +115,10 @@ const BLOB_RETRY: Duration = Duration::from_secs(30);
 
 /// How long after the last keystroke an edit nobody is watching is sent.
 const EDIT_IDLE: Duration = Duration::from_secs(2);
+
+/// The code a device closes a connection with when it doesn't let the peer in:
+/// it is neither listed in the graph nor let in for now.
+const NOT_LISTED: u32 = 1;
 
 /// The code a device closes a connection with when the peer is behind its
 /// history, so the peer can say why rather than that the connection went.
@@ -176,6 +190,8 @@ pub enum Error {
     Removed,
     #[error("the peer has been removed from the graph: `allow` it to let it in again")]
     PeerRemoved,
+    #[error("the peer hasn't let this device in: it needs to add this device's ID")]
+    NotListed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -370,6 +386,8 @@ struct Inner {
     link_changes: watch::Sender<u64>,
     /// Bumped by [`Peer::retry_now`], so every dialler starts its waits again.
     redial_resets: watch::Sender<u64>,
+    /// Bumped by [`Peer::retry_refused`].
+    refused_retries: watch::Sender<u64>,
     /// Bumped when the gate's deadline moves, so connections re-read it.
     gate_changes: watch::Sender<u64>,
     presence: Mutex<PresenceState>,
@@ -453,6 +471,8 @@ const NEARBY_GRACE: Duration = Duration::from_secs(2);
 struct Dialling {
     min: Duration,
     max: Duration,
+    unlisted_max: Duration,
+    joining_max: Duration,
     handshake: Duration,
     stalled: Duration,
     grace: Duration,
@@ -538,6 +558,8 @@ impl Peer {
                 dialling: Mutex::new(Dialling {
                     min: REDIAL_MIN,
                     max: REDIAL_MAX,
+                    unlisted_max: UNLISTED_MAX,
+                    joining_max: JOINING_MAX,
                     handshake: HANDSHAKE,
                     stalled: STALLED,
                     grace: NEARBY_GRACE,
@@ -547,6 +569,7 @@ impl Peer {
                 nearby_changes: watch::Sender::new(0),
                 delay_resets: watch::Sender::new(0),
                 redial_resets: watch::Sender::new(0),
+                refused_retries: watch::Sender::new(0),
                 gate_changes: watch::Sender::new(0),
                 publish: watch::Sender::new(0),
                 device,
@@ -657,12 +680,53 @@ impl Peer {
     }
 
     /// How long to wait before dialling a device again, at first and at
-    /// most. One that has refused to sync, or been refused, is left for the
-    /// longest wait at once.
+    /// most. One that has refused to sync, or been refused, in a way that only
+    /// a person can mend is left for the longest wait at once (see
+    /// [`Peer::set_unlisted_redial`] for the exception).
     pub fn set_redial(&self, min: Duration, max: Duration) {
         let mut dialling = self.dialling();
         dialling.min = min;
         dialling.max = max;
+    }
+
+    /// The longest wait before dialling a device that hasn't let this one in:
+    /// `listing` on a device that has a graph, and `joining` on one that has
+    /// none yet.
+    pub fn set_unlisted_redial(&self, listing: Duration, joining: Duration) {
+        let mut dialling = self.dialling();
+        dialling.unlisted_max = listing;
+        dialling.joining_max = joining;
+    }
+
+    /// The wait before dialling `device` again, given that it would be `delay`
+    /// had it not refused. Trying again soon won't change a refusal, only a
+    /// person can. It is still tried now and then, since what they do may be
+    /// done on the other device, and more often if all it takes is for them to
+    /// list this one there.
+    fn wait_after(&self, device: &str, delay: Duration) -> Duration {
+        let Some(refusal) = self.refusal(device) else {
+            return delay;
+        };
+        let blank = self.graph().version() == Version::default();
+        let Dialling {
+            max,
+            unlisted_max,
+            joining_max,
+            ..
+        } = *self.dialling();
+        match refusal {
+            Refusal::NotListed if blank => delay.min(joining_max),
+            Refusal::NotListed => delay.min(unlisted_max),
+            _ => max,
+        }
+    }
+
+    /// Dials at once every device that has refused to sync, or been refused,
+    /// and starts its waits again. For when a person is looking, and may have
+    /// just mended it on the other device: [`Peer::retry_now`] leaves these
+    /// alone, since a change of network mends nothing and a phone reports many.
+    pub fn retry_refused(&self) {
+        bump(&self.inner.refused_retries);
     }
 
     /// How long to wait for a connection to be made.
@@ -685,6 +749,9 @@ impl Peer {
     ///
     /// It starts the tiers again too (see [`Peer::set_tier`]): every device
     /// is tried afresh from the highest tier down.
+    ///
+    /// Not a device that has refused, or been refused: see
+    /// [`Peer::retry_refused`].
     pub fn retry_now(&self) {
         self.listen_again();
         self.tiering().unreachable.clear();
@@ -1193,6 +1260,7 @@ impl Peer {
         let Dialling { min, max, .. } = *self.dialling();
         let mut delay = min;
         let mut resets = self.inner.redial_resets.subscribe();
+        let mut refused_retries = self.inner.refused_retries.subscribe();
         let mut delay_resets = self.inner.delay_resets.subscribe();
         let mut tiering_changes = self.inner.tiering_changes.subscribe();
         let mut link_changes = self.inner.link_changes.subscribe();
@@ -1231,6 +1299,8 @@ impl Peer {
                 };
                 self.record(Level::Info, Some(device), how.to_owned());
                 let before = epoch();
+                // This dial answers anything asked before it.
+                refused_retries.mark_unchanged();
                 let result = self.connect(endpoint, address(id), None).await;
                 // The device was linked while this was awaited, so the worker
                 // saw nothing of it: look again, so that a device still live
@@ -1263,12 +1333,7 @@ impl Peer {
                     seen = epoch();
                     delay = min;
                 }
-                // Trying again soon won't change its mind, only the person
-                // can. Still tried now and then, since what they do may be
-                // done on the other device.
-                if self.refusal(device).is_some() {
-                    delay = max;
-                }
+                delay = self.wait_after(device, delay);
                 let linked = self.presence().links.contains_key(device);
                 let deadline = (!linked).then(|| tokio::time::Instant::now() + delay);
                 wait_again = false;
@@ -1283,14 +1348,24 @@ impl Peer {
                             delay = (delay * 2).min(max);
                             break;
                         }
+                        // A change of network mends no refusal, so it
+                        // doesn't cut short the wait after one.
                         _ = resets.changed() => {
-                            delay = min;
-                            break;
+                            if self.refusal(device).is_none() {
+                                delay = min;
+                                break;
+                            }
                         }
                         _ = delay_resets.changed() => {
                             delay = min;
                             wait_again = true;
                             break;
+                        }
+                        _ = refused_retries.changed() => {
+                            if self.refusal(device).is_some() {
+                                delay = min;
+                                break;
+                            }
                         }
                         _ = link_changes.changed() => {
                             // Some other device's, perhaps: keep waiting.
@@ -1305,9 +1380,11 @@ impl Peer {
                             let heard = self.is_nearby(device);
                             let came = heard && !nearby;
                             nearby = heard;
+                            // A device that hasn't let this one in may have
+                            // by now: it has just started, or just arrived.
                             if came
                                 && !self.presence().links.contains_key(device)
-                                && self.refusal(device).is_none()
+                                && matches!(self.refusal(device), None | Some(Refusal::NotListed))
                             {
                                 delay = min;
                                 break;
@@ -2668,6 +2745,8 @@ pub enum Refusal {
     Twin,
     /// This device has been removed from the graph.
     Removed,
+    /// The other device doesn't list this one, or hasn't yet.
+    NotListed,
 }
 
 impl Refusal {
@@ -2678,6 +2757,7 @@ impl Refusal {
             Error::PeerBehind => Some(Self::PeerBehind),
             Error::OtherGraph => Some(Self::OtherGraph),
             Error::Removed => Some(Self::Removed),
+            Error::NotListed => Some(Self::NotListed),
             Error::Twin
             | Error::Sync(quiddity_sync::Error::Graph(quiddity_core::Error::Twin(_))) => {
                 Some(Self::Twin)
@@ -2695,6 +2775,7 @@ impl Refusal {
             Self::OtherGraph => "other-graph",
             Self::Twin => "twin",
             Self::Removed => "removed",
+            Self::NotListed => "not-listed",
         }
     }
 }
@@ -2909,6 +2990,7 @@ fn read_error(e: ReadError) -> Error {
 /// is chance.
 fn told_why(e: Error) -> Error {
     let known = [
+        (NOT_LISTED, Error::NotListed),
         (BEHIND, Error::Behind),
         (OTHER_GRAPH, Error::OtherGraph),
         (TWIN, Error::Twin),
@@ -3330,7 +3412,7 @@ impl ProtocolHandler for Peer {
                     "refused a connection{from}: the device isn't listed in the graph or let in"
                 ),
             );
-            connection.close(1u32.into(), b"not allowed");
+            connection.close(NOT_LISTED.into(), b"not allowed");
             return Ok(());
         }
         self.record(
@@ -4248,6 +4330,7 @@ mod tests {
             (twin, Refusal::Twin, "twin"),
             (Error::Twin, Refusal::Twin, "twin"),
             (Error::Removed, Refusal::Removed, "removed"),
+            (Error::NotListed, Refusal::NotListed, "not-listed"),
         ] {
             assert_eq!(Refusal::of(&error), Some(refusal), "{error}");
             assert_eq!(refusal.as_str(), word);

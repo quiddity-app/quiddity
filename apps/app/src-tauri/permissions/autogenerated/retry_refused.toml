@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retry-refused"
+description = "Enables the retry_refused command without any pre-configured scope."
+commands.allow = ["retry_refused"]
+
+[[permission]]
+identifier = "deny-retry-refused"
+description = "Denies the retry_refused command without any pre-configured scope."
+commands.deny = ["retry_refused"]

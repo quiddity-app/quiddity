@@ -966,7 +966,7 @@ fn a_device_allowed_one_graph_is_refused_the_others() {
 
     assert!(!refused.status.success(), "{refused:?}");
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("not allowed"),
+        String::from_utf8_lossy(&refused.stderr).contains("hasn't let this device in"),
         "{}",
         String::from_utf8_lossy(&refused.stderr)
     );
