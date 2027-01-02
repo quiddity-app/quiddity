@@ -287,8 +287,28 @@ test('an offered properties block that is left empty is not kept', async ({
   expect(await mainBlocks(page)).toEqual(before);
 
   // Undo takes the deletion back and then the block itself.
+  // The outline shows an undo once the store has answered.
   await page.keyboard.press('Control+z');
-  expect(await mainBlocks(page)).toEqual(['', ...before]);
+  await expect.poll(() => mainBlocks(page)).toEqual(['', ...before]);
   await page.keyboard.press('Control+z');
-  expect(await mainBlocks(page)).toEqual(before);
+  await expect.poll(() => mainBlocks(page)).toEqual(before);
+});
+
+test('a block still drawn after an undo has taken it can be clicked', async ({
+  page,
+}) => {
+  await page
+    .locator('main')
+    .getByRole('button', { name: '+ Add a block' })
+    .click();
+  await page.keyboard.type('Soon gone');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__quiddityRemote!.holdAnswers());
+  // The typing and then the block.
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await editBlock(page, 'Soon gone');
+  await page.evaluate(() => window.__quiddityRemote!.releaseAnswers());
+  await expect.poll(() => mainBlocks(page)).toEqual([DDIA, NOTES]);
+  await expect(editor(page)).toHaveCount(0);
 });

@@ -228,6 +228,11 @@ export function EditableOutline({
       announce,
       edit: (block, caret) => {
         const id = graph.nameOf(block);
+        // A block can be drawn for a moment after it has gone, until the store
+        // answers: there is then nothing to edit.
+        if (graph.blockTextIfThere(id) === undefined) {
+          return;
+        }
         graph.settle();
         for (const key of [...opened.current.keys()].filter(
           (other) => other !== id,

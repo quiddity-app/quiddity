@@ -29,14 +29,17 @@ async function watched(...texts: string[]) {
     new Set(),
   );
   const told: string[] = [];
+  let drawn: string[] = [];
   const stop = graph.watchOutline(entity, (answer) => {
     if ('value' in answer) {
       told.push(shown(answer.value.blocks));
+      drawn = answer.value.blocks.map((block) => block.id);
     }
   });
   await expect.poll(() => told.length).toBeGreaterThan(0);
   const stored = () => shown((replica.entity(entity) as Entity).blocks);
-  return { graph, ids, told, stored, stop };
+  const drawnIds = () => drawn;
+  return { graph, ids, drawnIds, told, stored, stop };
 }
 
 /** The outline's texts, without the empty block a new entity starts with. */
@@ -82,14 +85,25 @@ test('a merge, a move and a delete stay drawn', async () => {
   page.stop();
 });
 
-test('an edit made straight to the store is drawn at once', async () => {
+test('an added block is drawn at once, and stays', async () => {
+  const page = await watched('a');
+  const entity = page.graph.entities()[0]!.id;
+  const before = page.told.length;
+  const id = page.graph.createBlock(entity, 0, '');
+  // Told before the store has been asked again.
+  expect(page.told).toHaveLength(before + 1);
+  expect(page.drawnIds()[0]).toBe(id);
+  await new Promise((done) => setTimeout(done, 50));
+  expect(page.drawnIds().filter((drawn) => drawn === id)).toHaveLength(1);
+  page.stop();
+});
+
+test('a paste is drawn with the next answer', async () => {
   const page = await watched('a');
   const before = page.told.length;
   page.graph.pasteBlocks(page.ids[0]!, '- b');
-  // Told before the store has been asked again.
-  expect(page.told.length).toBe(before + 1);
-  expect(page.told.at(-1)).toBe('a|b');
-  expect(page.stored()).toBe('a|b');
+  expect(page.told).toHaveLength(before);
+  await expect.poll(() => page.told.at(-1)).toBe('a|b');
   page.stop();
 });
 
@@ -98,7 +112,7 @@ test('typing is drawn when it pauses, not at each keystroke', async () => {
   const before = page.told.length;
   page.graph.spliceText(page.ids[0]!, 1, 0, 'bc');
   await expect.poll(page.stored).toBe('abc|b');
-  expect(page.told.length).toBe(before);
+  expect(page.told).toHaveLength(before);
   await expect.poll(() => page.told.at(-1)).toBe('abc|b');
   expect([...new Set(page.told.slice(before))]).toEqual(['abc|b']);
   page.stop();

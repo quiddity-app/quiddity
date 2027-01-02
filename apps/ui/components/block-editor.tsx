@@ -290,7 +290,12 @@ export function BlockEditor({
   }, []);
 
   useEffect(() => {
-    const doc = graph.blockText(id);
+    // It may have gone since it was drawn, an undo say: the row goes with the
+    // store's next answer, and until then there is nothing to edit.
+    const doc = graph.blockTextIfThere(id);
+    if (doc === undefined) {
+      return;
+    }
     let anchor = 0;
     if (caret === 'end') {
       anchor = doc.length;

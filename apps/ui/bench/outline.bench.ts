@@ -142,9 +142,11 @@ async function fill(page: Page, size: number) {
       (_, i) => `- Block ${i} of some text, [[Reading list]]`,
     ).join('\n'),
   );
-  await expect
-    .poll(() => blocks(page).count())
-    .toBeGreaterThanOrEqual(size - 1);
+  // The editor moves to the last block pasted once the store has answered. Any
+  // earlier and Escape would leave an editor that is about to be replaced.
+  await expect(page.locator('.cm-content')).toContainText(
+    `Block ${size - had - 1} of some text`,
+  );
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(page.locator('.cm-content')).toHaveCount(0);
