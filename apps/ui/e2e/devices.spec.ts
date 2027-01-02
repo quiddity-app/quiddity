@@ -92,7 +92,7 @@ test('each other device says whether it is connected', async ({ page }) => {
       window.__quiddityRemote!.listDevice(phone!, 'Phone');
       window.__quiddityRemote!.setStatus('behind', {
         listed: 2,
-        connected: [{ device: laptop, ahead: true }],
+        connected: [{ device: laptop!, ahead: true }],
       });
     },
     [laptop, phone],

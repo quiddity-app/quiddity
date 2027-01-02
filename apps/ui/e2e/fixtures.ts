@@ -5,7 +5,7 @@ import {
   type Page,
 } from '@playwright/test';
 
-import type { Rejoined } from '../lib/model';
+import type { Remote } from '../lib/backend-memory';
 
 /**
  * A test that fails if the page logs an error, which the UI shouldn't.
@@ -33,69 +33,9 @@ export const test = base.extend<{ page: Page; allowedErrors: RegExp[] }>({
   },
 });
 
-/** What the memory backend lets a test see and do as the shell and as other devices. */
 declare global {
   interface Window {
-    __quiddityRemote?: {
-      createEntity(name: string): void;
-      /** Another device makes an entity, and the page never hears of it. */
-      createUnsent(name: string): void;
-      createFromStrangers(count: number): void;
-      /** Another device deletes the block with this text from a page. */
-      deleteBlock(page: string, text: string): void;
-      /** Another device types `typed` before the first `before` in the block
-       * with this text, as it has it. */
-      typeBefore(
-        page: string,
-        text: string,
-        before: string,
-        typed: string,
-      ): void;
-      /** A file another device has added to a page, whose bytes this one doesn't have. */
-      createBlob(
-        page: string,
-        name: string,
-        hash: string,
-        mime: string,
-        size: number,
-      ): void;
-      /** Another device lets a third in, and may name it. */
-      listDevice(id: string, name?: string): void;
-      /** Keeps searches and completion waiting, as a store that takes its time
-       * would, until `releaseAnswers`. */
-      holdAnswers(): void;
-      releaseAnswers(): void;
-      /** The hashes of the files the page has kept. */
-      kept: string[];
-      /** The blocks the page last said it was editing. */
-      focus: string[];
-      /** What each push said it was typing in. */
-      typed: string[][];
-      /** Makes every push fail with this message; null lets them through. */
-      pushFailure: string | null;
-      /** How many times the page said the network may have changed. */
-      networkChanges: number;
-      /** Plays the app closing; says whether the page sent everything. */
-      close(): Promise<boolean>;
-      /** The devices the page asked to let in. */
-      allowed: string[];
-      /** How the page asked to go on from a graph that wouldn't open. */
-      recovered: string[];
-      /** What the page asked of the shell about graphs. */
-      graphRequests: string[];
-      /** What starting again from another device does: what came of it, or why
-       * it couldn't be done. */
-      rejoin: Rejoined | string;
-      /** How the page asked to begin, on a device with no graph. */
-      started: string[];
-      /** Plays the shell telling the page how this device stands. */
-      setStatus(status: string, details?: object): void;
-      /** What the page asked of the phone's contacts, in order. */
-      contacts: string[];
-      /** Plays the user removing the account in the system's settings. */
-      removeContacts(): void;
-      arriveContact(name: string): void;
-    };
+    __quiddityRemote?: Remote;
   }
 }
 
