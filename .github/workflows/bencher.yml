@@ -209,7 +209,7 @@ jobs:
           --error-on-alert \
           --github-actions "$GITHUB_TOKEN" \
           --adapter json_v1 \
-          --file apps/ui/bench-results/graph.json \
+          --file apps/ui/bench-results/bench.json \
           --threshold-measure latency \
           --threshold-metric median \
           --threshold-test t_test \
@@ -247,7 +247,7 @@ jobs:
           --error-on-alert \
           --github-actions "$GITHUB_TOKEN" \
           --adapter json_v1 \
-          --file apps/ui/bench-results/graph.json \
+          --file apps/ui/bench-results/bench.json \
           "pnpm ui bench"
 
   archive:
