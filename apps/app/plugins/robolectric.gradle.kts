@@ -9,6 +9,11 @@
 // (`robolectric.dependency.dir`; it then never downloads, and a jar that isn't
 // there fails the test with "Path is not a file").
 //
+// They come from Google's copy of Maven Central, with Central itself behind it
+// for a jar the copy hasn't got yet. CI's runners share addresses that Central
+// answers with "429 Too Many Requests", and Gradle's cache can't be relied on
+// to spare the download: the repository's other caches push it out.
+//
 // Applied by each plugin's `build.gradle.kts`:
 //
 //     apply(from = "../../robolectric.gradle.kts")
@@ -23,6 +28,19 @@ val androidAllBySdk = mapOf(
     34 to "14-robolectric-10818077-i7", // nearly every test
     28 to "9-robolectric-4913185-2-i7", // the test of Android 9 without a service type
 )
+
+// Exclusive, so that the repositories the generated project declares are never
+// asked for these, whatever order they come in.
+repositories.exclusiveContent {
+    forRepositories(
+        repositories.maven {
+            name = "googleMavenCentralMirror"
+            url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+        },
+        repositories.mavenCentral(),
+    )
+    filter { includeModule("org.robolectric", "android-all-instrumented") }
+}
 
 // Each in a configuration of its own: they are versions of one module, so
 // resolved together Gradle would keep the newest and drop the rest.

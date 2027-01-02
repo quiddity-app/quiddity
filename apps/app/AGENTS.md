@@ -196,7 +196,9 @@ holds its own replica and answers its own queries (see `apps/ui` and
   Sonar's rule that asks for locking is switched off.
   **Robolectric's `android-all` jars are fetched by Gradle, not by Robolectric**
   (`plugins/robolectric.gradle.kts`, applied by each plugin), because its own
-  downloader is rate-limited by Maven Central and isn't cached. Add the SDK to
+  downloader is rate-limited by Maven Central and isn't cached. Gradle takes
+  them from Google's copy of Central, since Central rate-limits CI's runners
+  too and Gradle's cache of them is often evicted. Add the SDK to
   the script's list when a test asks for another one (and the newest one
   Robolectric has, which every test loads, when Robolectric moves on), and take the version
   suffix from `DefaultSdkProvider` when Robolectric moves on (it is `i7` for
