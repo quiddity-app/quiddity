@@ -16,8 +16,8 @@
 	- A day is the UTC date a commit was committed, which on `main` is the day it landed. A day is never written again once it has a file.
 	- The roll-up's own commits, subject `Roll up journal entries`, are left out.
 - Where it runs
-	- The Pages workflow runs it before importing `docs/`, so the site shows entries as soon as a change lands, today's included. [[Publishing]]
-	- The Journals workflow (`.github/workflows/journals.yml`) runs just after midnight UTC and opens a pull request, set to merge itself, with the days before today. Today's is left, since more may land. `main` can't be pushed to, so it is a pull request; a new night replaces the branch of one that hasn't merged. [[GitHub Pages]]
+	- The Pages workflow runs it before importing `docs/`, so [the site shows entries]([[Publishing]]) as soon as a change lands, today's included.
+	- The Journals workflow (`.github/workflows/journals.yml`) runs just after midnight UTC and opens a pull request, set to merge itself, with the days before today. Today's is left, since more may land. `main` can't be pushed to, so it is a pull request; a new night replaces the branch of one that hasn't merged.
 	- The pull request is made with the workflow's own token, which needs "Allow GitHub Actions to create and approve pull requests" turned on. Checks on a pull request made that way wait for someone with write access to select "Approve workflows to run", so it merges only once they have. Setting the `ROLLUP_TOKEN` secret to a GitHub App's or personal access token makes the checks start by themselves.
 	- `mise run docs` runs it too, so a local build shows them. Without `GH_TOKEN` entries link to commits rather than pull requests.
 - Not built: a check that a pull request's block parses. It would show only in the next day's page if it didn't.

@@ -1,6 +1,6 @@
 - Which operations are timed, how, and where the results go. Why they matter, and what has been done about them, is in [[Performance]].
 - What is measured
-	- A made-up graph the size of the [[Logseq]] import that [[Performance]] began with: 3,150 pages, 38,000 blocks and a 3.7 MB snapshot. The generator is `quiddity_bench::graph`. [[quiddity-bench]]
+	- A [made-up graph]([[quiddity-bench]]) the size of the [[Logseq]] import that Performance began with: 3,150 pages, 38,000 blocks and a 3.7 MB snapshot. The generator is `quiddity_bench::graph`.
 	- The `scale` benchmarks time what a person waits for, on that graph, with [[Criterion]]:
 		- | Benchmark | What it is |
 		  |---|---|
@@ -12,7 +12,7 @@
 		  | `queries/summaries after typing` | what [[All entities]] asks for after each edit |
 		  | `queries/search text` and `queries/search titles` | [[Text search]] and [[Title matching]] over the whole graph |
 		  | `sync/import an update` | a device that is behind taking what another did in a minute of work. [[Sync]] |
-	- The `hot` benchmarks count instructions with [[Gungraun]]: parsing one block and one outline, a page as a file read and written (twenty blocks with a child each, which is what an import reads, and what an export writes), and one keystroke in a small graph (100 pages). [[Syntax]] [[Export and import]] They are for the paths that take microseconds, where a shared runner's noise is bigger than the change worth noticing. Their setup runs under [[Valgrind]] too, so the graph can't be large; what they show is that typing costs the same in a graph of any size.
+	- The `hot` benchmarks count instructions with [[Gungraun]]: [parsing]([[Syntax]]) one block and one outline, a page as a file read and written (twenty blocks with a child each, which is what [an import reads]([[Export and import]]), and what an export writes), and one keystroke in a small graph (100 pages). They are for the paths that take microseconds, where a shared runner's noise is bigger than the change worth noticing. Their setup runs under Valgrind too, so the graph can't be large; what they show is that typing costs the same in a graph of any size.
 - Why two tools
 	- Time is what a person feels, but a shared CI runner's clock is noisy, so [[Bencher]] compares it with a statistical threshold, a t-test over the last 64 runs with a 99% upper boundary, which waits for 8 runs before it judges a benchmark: with fewer, the spread it measures is mostly chance. It catches a change of tens of percent, not of a few: the timings vary by a quarter or more between runs on `main`, in step across benchmarks, which points at the runner's speed rather than the code, so the limits sit 35% to 60% above the baseline.
 	- An instruction count is the same on every run and every machine, so a percentage threshold can be tight: 1% on `instructions`, which move by about 0.3% between commits. It measures instructions, not time, so it can miss a change that costs memory traffic rather than work; `estimated-cycles` weighs the cache's hits and misses into one number, so it is checked too, at 2% since it moves by about 0.5%.
@@ -48,7 +48,7 @@
 	- Keep a benchmark's state the same size however often it runs, as the typing ones do by deleting what they typed. Otherwise Criterion's later iterations measure a different graph from its first.
 	- Renaming one starts a new series on Bencher: the old name stops being compared.
 - The graph view
-	- `apps/ui/bench/graph.bench.ts` times how smoothly the [[Graph view]] pans, zooms and answers the pointer. It is a [[Playwright]] test of its own, apart from `test:e2e` (its config is `playwright.bench.config.ts`): `pnpm ui build`, then `pnpm ui bench`. `BENCH_PAGES=500,2000` picks the sizes (1,000 and 3,000 pages to begin with).
+	- `apps/ui/bench/graph.bench.ts` times how smoothly the Graph view pans, zooms and answers the pointer. It is a [[Playwright]] test of its own, apart from `test:e2e` (its config is `playwright.bench.config.ts`): `pnpm ui build`, then `pnpm ui bench`. `BENCH_PAGES=500,2000` picks the sizes (1,000 and 3,000 pages to begin with).
 	- The graph is made by the in-memory backend with `?crowded=<n>`: `n` pages, each linking to one to three earlier ones, picked by how many links a page already has, so a few become hubs and most stay leaves. The same graph every time.
 	- Each of pan, zoom and hover runs for three seconds, driven from inside the page one event a frame, so that Playwright's round trips aren't what is timed. It runs zoomed out (framed, where a person starts) and zoomed in (at 3, with a small part of the graph on screen).
 	- **What a frame costs is from its start to the canvas being drawn on.** A canvas is rasterised after the page has finished, so timing the page alone says it is quick however much there is to draw; reading a pixel back waits for the drawing. It reports the median, 95th percentile and worst of those, the share over 16 ms, and the time in tasks over 50 ms. It also says how long the graph took to settle from the page starting, which includes loading the page, starting the WASM and building the graph as well as the layout.

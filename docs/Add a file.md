@@ -1,13 +1,13 @@
-- Keep a file in your graph: an image, a PDF, anything. It is stored on every device you share the graph with. [[Binaries]]
+- Keep a file in your graph: an image, a PDF, anything. It is [stored on every device]([[Binaries]]) you share the graph with.
 - Adding one
-	- Drop a file onto a page, or paste one. It is added at the end of the page, as a block that shows the file. Several at once each get a block. It makes no page of its own.
+	- Drop a file onto a page, or paste one. It is added at the end of the page, as a [[block]] that shows the file. Several at once each get a block. It makes no page of its own.
 	- A file can be up to 100 MB, as it is held whole in memory to be stored and shown. One that is larger, or can't be read, is named above the page with the reason, and the others dropped with it are still added.
-	- It is one step to undo. [[Undo]]
+	- It is one step to [[undo]].
 	- Only the app keeps files. The published site and the made-up graph in a browser say so rather than pretending.
 - Looking at one
-	- An image is shown in its block, and a PDF has a button that opens it there. [[PDFs]] Every file has a download link, with its size and type beside it. The type shown is the graph's, but the bytes keep it only if it is one the app can handle cleanly and safely: PNG, JPEG, GIF, WebP, AVIF and PDF. Anything else is served as opaque bytes, SVG and HTML included, since a type from a synced graph can't be trusted and those could run script as the app. Click the block's edge to edit it: what you type after the first line is the file's caption.
-	- A file you have been told of by another device may not have arrived yet. The page says so, and Try again looks for it once more; it comes by itself when a device that has it is reachable. **Missing files**, in Settings, lists every one still to come and the device each was added on. [[Blob transfer]] [[Stats and debug]]
+	- An image is shown in its block, and [a PDF]([[PDFs]]) has a button that opens it there. Every file has a download link, with its size and type beside it. The type shown is the graph's, but the bytes keep it only if it is one the app can handle cleanly and safely: PNG, JPEG, GIF, WebP, AVIF and PDF. Anything else is served as opaque bytes, SVG and HTML included, since a type from a synced graph can't be trusted and those could run script as the app. Click the block's edge to edit it: what you type after the first line is the file's caption.
+	- A file you have been told of by another device [may not have arrived yet]([[Blob transfer]]). The page says so, and Try again looks for it once more; it comes by itself when a device that has it is reachable. **[Missing files]([[Stats and debug]])**, in Settings, lists every one still to come and the device each was added on.
 - What is in the graph
-	- The block's first line is `##blob(hash, type, size, name)`: the file's hash, type, size and name. It isn't for typing, and the block shows the file in its place. [[Built-in properties]]
-	- A file is a block of the page, not an entity: it has no page, isn't in All entities and can't be linked to by name. It can have children, like any block. [[Block]]
-- Removing a file's bytes when nothing refers to them any more is done by `quiddity-node gc`, on a node; the app never does it. [[Binaries]]
+	- The block's first line is a [meta-property]([[Built-in properties]]), `##blob(hash, type, size, name)`: the file's hash, type, size and name. It isn't for typing, and the block shows the file in its place.
+	- A file is a block of the page, not an entity: it has no page, isn't in All entities and can't be linked to by name. It can have children, like any block.
+- Removing a file's bytes when nothing refers to them any more is done by `quiddity-node gc`, on a node; the app never does it.

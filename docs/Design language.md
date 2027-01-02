@@ -1,4 +1,6 @@
-- How the app looks, and the rules that keep it looking the same. The UI is [[The UI]]; the pieces are built with [[Tailwind CSS]].
+alias:: [IBM Plex Sans, JetBrains Mono, Tailwind CSS, App icon]
+
+- How the app looks, and the rules that keep it looking the same. The pieces of [[The UI]] are built with [Tailwind CSS](https://tailwindcss.com), a utility-first CSS framework (version 4, through its PostCSS plugin).
 - Colours have names for what they are for, not what they are
 	- `apps/ui/app/globals.css` declares each as a CSS variable with a light and a dark value, and exposes it to Tailwind: `bg-surface`, `text-ink-muted`, `border-border`. A component never writes a palette colour (`slate-500`) or a `dark:` pair, so changing a theme is changing one value.
 	- Light is the default and dark follows the system's setting. There is no switch.
@@ -8,9 +10,9 @@
 - Three levels of text
 	- `ink` for content, `ink-secondary` for secondary text and icons on any ground, `ink-muted` for hints, and only on `surface`: on the other grounds it is under 4.5:1 for contrast. What can be drawn on more than one ground, such as a chip or a link in a properties block, takes `ink-secondary`. A browser test looks for muted text on any other ground.
 - Colour is rare
-	- `link`, `danger`, `flag-text` and `flag-ring`, and the five `sync-*` dots, which are always paired with a label so that colour is never the only signal. [[Sync status]]
+	- `link`, `danger`, `flag-text` and `flag-ring`, and the five `sync-*` [dots]([[Sync status]]), which are always paired with a label so that colour is never the only signal.
 	- `surface-added` and `surface-removed` are the grounds of text that came and went, in the [[Audit log]], where it is also underlined, struck through or said to be so.
-	- `paper` is white in both themes, for the page of a PDF, which is drawn to be on white. [[PDFs]]
+	- `paper` is white in both themes, for the page of [a PDF]([[PDFs]]), which is drawn to be on white.
 - Borders, not shadows
 	- `border` is the hairline between panes, cards and rows. `border-control` is the edge of a control that needs one.
 - The shared pieces are in `apps/ui/components/ui.tsx`
@@ -22,17 +24,31 @@
 - Focus, touch and motion
 	- Every control shows where the keyboard is with one 2px ring in the link colour (`focus-ring`), drawn by a base rule in `globals.css`. A field that draws its own focus, such as the search box and the editor, says so with its own outline.
 	- On a touch screen (`coarse`, a Tailwind variant for `pointer: coarse`) buttons, fields, sidebar rows and search hits are at least 44px tall; with a mouse, controls are at least 32px.
-	- Nothing is only there on hover. `no-hover` is the variant for a device that can't hover, and it is why the "+ Add a block" row is simply shown on a touch screen. [[Editing]]
+	- Nothing is only there on hover. `no-hover` is the variant for a device that can't hover, and it is why the "+ Add a block" row is simply shown on a touch screen.
 	- A person who has asked for less motion gets none: the drawer doesn't slide, the placeholders don't pulse and the graph doesn't glide to its frame.
 	- What is out of sight is out of the tab order. On a narrow screen the closed drawer is hidden, not only moved off the edge. Opening it moves the focus into it and makes the page it covers `inert`; Escape, the dim layer, following a link or a Ctrl or Cmd shortcut closes it, and the focus goes back to its button.
 - Type and widths
-	- Text is [[IBM Plex Sans]] and code is [[JetBrains Mono]] in its no-ligatures build.
+	- Text is [IBM Plex Sans](https://www.ibm.com/plex/) and code is [JetBrains Mono](https://www.jetbrains.com/lp/mono/) in its no-ligatures build.
+		- Plex Sans sets all the interface and reading text, loaded from `@fontsource/ibm-plex-sans` in the weights 400, 500 and 600.
+		- All monospace text is in JetBrains Mono NL (regular and bold, as `woff2` in `apps/ui/app/fonts`), so `==` and `->` read as typed. The upstream release ships that build only as TTF, so the files are converted from it; the licence (SIL Open Font Licence 1.1) is beside them.
 	- The entity page reads at a fluid size, at least 20px, and sizes what is inside it (its title at 1.5 times, chips smaller) in `em`. Every other page reads at 16px and chrome at 14px. A page's title is 24px with one space under it, a section within a page 18px, and a heading inside a section 16px; all are semibold.
 	- A page's text is one of three widths: reading (50rem), a form (56rem) or a table (72rem), named `max-w-measure-text`, `-form` and `-table`.
 - The window and what is outside the page
 	- The page tells the browser, or the system around a webview, its own ground in each scheme (`theme-color`), so a tab strip or a status bar doesn't end the page at an edge. The app's window paints the same ground behind the page and follows the system's theme as it changes. Tests hold both to `--surface`, the one in the stylesheet.
-	- On macOS the window draws its title bar over the page, so the page's ground is behind it and the shell keeps the top of itself clear, as it does under a mobile status bar (`--inset-top`). Elsewhere the title bar is the system's. Either way it says which page is open. [[Window title]] A mobile status bar is set by the project that `tauri android init` generates, which isn't committed, so it is not set here.
-- The icon is a Q whose ring is centred. [[App icon]]
+	- On macOS the window draws its [[title bar]] over the page, so the page's ground is behind it and the shell keeps the top of itself clear, as it does under a mobile status bar (`--inset-top`). Elsewhere the title bar is the system's. Either way it says which page is open. A mobile status bar is set by the project that `tauri android init` generates, which isn't committed, so it is not set here.
+- The app's icon is a capital Q in the page's own colours, a light ring and a straight tail on the dark ground.
+	- Made from SVGs, not edited as pictures
+		- `apps/app/src-tauri/icons/source` holds the master (`icon.svg`, 1024 square, with no rounded corners, because iOS rounds them itself) and, for Android's adaptive icon, a foreground, a background and a monochrome layer. `mise run icons` makes every size from them with Tauri's icon command, and the generated files are committed.
+		- The favicon is a copy of the master, `apps/ui/app/icon.svg`.
+	- macOS has its rounded square built in
+		- macOS draws an `.icns` as it is and never rounds it, so the icon would show as a hard-cornered square beside every other app's. `icons/source/icon-macos.svg` is the master scaled to Apple's template, an 824px squircle centred on the 1024px canvas with a soft shadow, and `mise run icons` makes `icon.icns` from it. The squircle is a superellipse, close to Apple's continuous corner but not its exact curve.
+	- The ring is centred, not the whole Q
+		- The tail makes the glyph heavier towards a corner, so centring the glyph's box puts the ring off to one side, which shows on a circular base. The ring is at the exact middle of the square, in the master and in the Android foreground, which is scaled down about the ring's centre to keep the tail inside the part of an adaptive icon every launcher shows.
+		- Tauri composes the older Android launcher icons, square and round, from the layers itself, and moves the ring. So the script takes those from the master alone. Tests measure the sources and every generated launcher icon.
+	- Android gets the icons after the project is generated
+		- `tauri android init` makes the project with Tauri's placeholder launcher icons and doesn't read ours, and `tauri icon` writes into the project only if it already exists. So `mise run android` and the release run `tauri icon` on the layered manifest after the init, which writes the icons into the generated project. The older launcher icons it makes there have the ring off to one side (`scripts/icons.sh` fixes only the committed ones), which shows on Android 7 alone.
+	- What is not set
+		- A mobile project's status bar or splash is part of the generated Android and iOS projects, which aren't committed.
 - Layers that float
 	- The search panel, the link list in the editor and the right pane when it overlays all look the same: the page's ground, a hairline border, a rounded corner and one shadow (`shadow-overlay`). Where something blocks the page there is a dim layer under it. What covers what is four named levels: the overlaid pane, the dim layer, the drawer and whatever floats over everything (`--z-pane`, `--z-scrim`, `--z-drawer`, `--z-overlay`).
 	- The page is drawn edge to edge (`viewportFit: 'cover'`), so under a status bar, a notch or a gesture bar the shell pads itself by the safe-area insets (`env(safe-area-inset-*)`), and so do the drawer, the overlaid pane, the link list and the recovery screen, which sit outside it. The Android WebView only reports insets from a recent Chromium.

@@ -1,7 +1,9 @@
-- How the code is kept tidy: the Rust has `cargo fmt` and clippy, and `apps/ui`'s TypeScript has ESLint. [[The UI]]
+alias:: Clippy
+
+- How the code is kept tidy: the Rust has `cargo fmt` and [Clippy](https://github.com/rust-lang/rust-clippy), and [`apps/ui`]([[The UI]])'s TypeScript has [[ESLint]].
 	- `mise run lint:ui` checks it and `mise run fmt:ui` fixes what it can. `pnpm ui lint` and `pnpm ui format` are what they run.
-- One tool: [[ESLint]]
-	- [[Prettier]] runs inside it, so a formatting difference is a lint error and `--fix` mends it. There is no separate formatter to keep in step.
+- One tool:
+	- Prettier runs inside it, so a formatting difference is a lint error and `--fix` mends it. There is no separate formatter to keep in step.
 	- The rules are `eslint-config-andrewaylett`, the same set as aylett.co.uk: `typescript-eslint` with type information, `unicorn`, `import`, `react` and its hooks, and the Next.js plugin. `apps/ui/eslint.config.mjs` adds Quiddity's own choices.
 	- Prettier's settings are in `apps/ui/.prettierrc`: semicolons, single quotes and trailing commas everywhere.
 - Where it runs

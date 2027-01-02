@@ -1,4 +1,4 @@
-- A block shows rendered Markdown, and becomes a CodeMirror 6 editor when you click it. [[Rendering]]
+- A block shows [rendered Markdown]([[Rendering]]), and becomes a CodeMirror 6 editor when you click it.
 - What is typed goes into the replica as the splice that was typed.
 	- Offsets are in UTF-16 units, which is what CodeMirror and JavaScript count in. Rust's byte offsets never leave the crate.
 	- Changes are applied last to first so earlier offsets stay valid, and concurrent edits merge as the typists meant.
@@ -6,7 +6,7 @@
 	- The editor reconciles against the graph's text, never against props, which can be a keystroke behind.
 - The platform's spell checker is on in an open block, so misspellings are underlined and corrected as in any text field. CodeMirror turns it off unless asked.
 - Keys
-	- Enter splits the block at the caret. The tail becomes the next sibling, or the first child if there are children. The block keeps its `##id` line, even if that was in the tail. [[id]]
+	- Enter splits the block at the caret. The tail becomes the next sibling, or the first child if there are children. The block keeps its [`##id` line]([[id]]), even if that was in the tail.
 	- Enter at the very start of a block with text adds an empty block before it instead, so the text, its children and the caret stay where they are.
 	- Enter in an empty block outdents it instead, unless it is already at the top level, where it splits as usual.
 	- Shift-Enter inserts a newline.
@@ -59,19 +59,19 @@
 		- What is selected is shaded, and is not otherwise marked up: a block in a list has no state a screen reader would read as selected.
 	- Code: `lib/block-selection.ts` for the steps, and `selectionHandlers` in `components/editing.tsx` for the keys and the drag.
 - Links
-	- `[` makes `[]` with the caret inside, so `[[` makes `[[]]`, and `(` makes `()` in the same way. With a selection, the brackets go round it. `]` or `)` steps over a closer rather than doubling it, and Backspace in an empty pair removes both. A `[` or `(` before a word is left alone. A link's qualifier may hold brackets and parentheses, even another link, so `[[Mercury #class([[planet]])]]` is one link: the list is offered for the whole name, not cut short at the first `]]`.
-	- Typing in a `[[link]]`, or making a new one, offers the pages whose titles match, by the same matching as search. [[Title matching]]
+	- `[` makes `[]` with the caret inside, so `[[` makes `[[]]`, and `(` makes `()` in the same way. With a selection, the brackets go round it. `]` or `)` steps over a closer rather than doubling it, and Backspace in an empty pair removes both. A `[` or `(` before a word is left alone. A link's [[qualifier]] may hold brackets and parentheses, even another link, so `[[Mercury #class([[planet]])]]` is one link: the list is offered for the whole name, not cut short at the first `]]`.
+	- Typing in a `[[link]]`, or making a new one, offers the pages whose [titles match]([[Title matching]]), by the same matching as search.
 	- The search is not part of the keystroke. The character is drawn first and the search runs after, once a frame at most and for what is typed by then, so quick typing searches for where it has got to and not for each step. The list keeps its last answer until the new one arrives. Down and Up search first if it hasn't yet, so they never choose from an answer to text that has since changed. The link being typed is not offered as a page: by the time the search runs it is in the graph as a link to nowhere, and matches itself.
-	- Each entry shows the page's properties. When several pages share the title, the link written also carries the qualifiers that tell them apart: `Mercury#type(planet)`. [[Links]]
+	- Each entry shows the page's properties. When several pages share the title, the link written also carries the qualifiers that tell them apart: `Mercury#type(planet)`.
 	- The list is offered when the link's name is typed in or the link is new, not when the caret merely arrives. A link already written is left alone until it is edited.
 	- Down and Up, or a click, move into the list and write the entry into the link, so the text is what was chosen. Past either end is back to what was typed, and Escape with an entry chosen puts that back too.
-	- Enter accepts what is written, chosen or not, and moves the caret past the brackets. Enter in a link whose list was never offered since the caret came in follows the link instead, making the page if it goes nowhere. An ambiguous link opens its [[Disambiguation]] page. [[Links to nowhere]]
+	- Enter accepts what is written, chosen or not, and moves the caret past the brackets. Enter in a link whose list was never offered since the caret came in follows the link instead, making the page [if it goes nowhere]([[Links to nowhere]]). An ambiguous link opens its [[Disambiguation]] page.
 	- Code: `lib/completion.ts` and `lib/auto-brackets.ts`.
 - Properties
 	- In an entity's properties block the same list offers the keys the graph already uses, a key's existing values, and for a reference property the pages for the item after the last comma, written as links. The first entry is marked, arrows and Page Up and Page Down move the mark, Enter writes it, and Ctrl-Space asks for a list before anything is typed. With nothing offered Enter adds a line, and Escape closes a list that is showing.
 	- Code: `lib/completion.ts`, with `lib/property-completion.ts` saying what is being completed.
-- Every edit other than typing is a step of its own. [[Undo]]
+- Every edit other than typing is a step of its own.
 - Leaving a block saves it.
-	- The outline remembers each block's text from when editing began, and when editing moves on it tells the graph. That is when a new `[[link]]` gets an entity. [[Links to nowhere]]
+	- The outline remembers each block's text from when editing began, and when editing moves on it tells the graph. That is when a new `[[link]]` gets an entity.
 - The edits live in `crates/view`, so they are tested natively, in Rust, with the same code the browser runs.
 	- Edits that cannot apply change nothing. A split checks the offset is between characters before touching the text, and a merge says so when there is nothing to merge into.

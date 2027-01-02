@@ -1,4 +1,4 @@
-- Finding a block by the words in it. [[Search]]
+- Finding a block by the words in it, in the [search panel]([[Search]]).
 - The rules
 	- Words are runs of letters, digits and combining marks, compared by [[Unicode normalisation]]: ignoring case and Unicode form, so `Cafe\u0301` finds `Café` and `STRASSE` finds `Straße`. Punctuation and emoji separate words.
 	- Chinese, Japanese, Thai, Lao, Burmese and Khmer are written without spaces between words, and it takes a dictionary to say where one ends. So a query in them finds the same characters next to each other in the same order, anywhere: `京都` finds `東京都`, though that is another place. Characters in one query with a space between them can be apart.
@@ -11,14 +11,14 @@
 	- Equal scores come out in block order, so the answer doesn't depend on how the graph happens to be traversed.
 - The answer is the block's text, the entity it is on and the matched words as UTF-16 runs. The UI shows the stretch of the block around the first match, so a long block is shown where it matches and not from its start.
 - Cost
-	- Every query tokenises every block, from the text the view keeps rather than from the graph: about 60 ms at 38,000 blocks, natively. [[Performance]]
+	- Every query tokenises every block, from the text the view keeps rather than from the graph: about [60 ms]([[Performance]]) at 38,000 blocks, natively.
 	- The next step, if it is slow, is an inverted index kept beside the `Index` in `quiddity-view` and rebuilt with it.
 - Limits
-	- [[Quiddity]] doesn't know the words of a language written without spaces, only its characters, so a query can match across the end of one word and the start of the next.
+	- Quiddity doesn't know the words of a language written without spaces, only its characters, so a query can match across the end of one word and the start of the next.
 	- No stemming, so `link` doesn't find `linking`.
 	- Other property lines are searched like any other text.
 	- Results land on the page, not the block.
 - Code: `View::search_text` in `crates/view/src/fts.rs`, and `apps/ui/lib/search/text.ts`.
-- Testing [[Testing]]
+- [Testing]([[Testing]])
 	- Properties: tokens cover their words with correct UTF-16 offsets; a block is found exactly when each query word matches one of its words; the ranges mark matching words; a run of Chinese or Japanese is found exactly where the block has it.
 	- The BM25 formulas are checked against values worked by hand, and a whole corpus score against the same formulas. That is what killed the mutants in the arithmetic, where a test that only compared orderings let them live.

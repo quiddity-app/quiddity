@@ -2,28 +2,28 @@ alias:: [link, qualifier, backlinks, references]
 
 - `[[Name]]` links to the [[Entity]] called Name. Names are compared by [[Unicode normalisation]]: ignoring case, repeated whitespace and differences of Unicode form, so a composed and a decomposed `Café` are the same name.
 - Qualifiers
-	- Names are not unique, so a link can say which properties its target has: `[[Jane#type(person)#born(1970-01-01)]]`. [[Properties]]
-	- A qualifier `#key(value)` matches an entity with an instance of `key` whose value is equal to `value`, or contains it, for a list. A bare `#key` matches an entity with any instance of `key`, a tag included: `[[Mercury#planet]]` is the Mercury tagged `planet`. [[tags]]
-		- A qualifier is matched by what an entity inherits as well as what it writes, as a query is ([[Queries]]): with `class:: Persons` on Persons and `parent` inheriting, `[[Job#class(Persons)]]` finds the Job whose parent is a kind of person. The exception is a link that is itself a value in a reference property: effective properties are made from those links, so they are matched against written properties only. [[Built-in properties]]
-	- A link shows only its name. The qualifiers pick the target, and appear when you hover over it. [[Rendering]]
-	- Hovering a link names its destination in a toast in the corner, and an entity with a properties block also shows it in a tooltip. [[Link hints]]
+	- Names are not unique, so a link can say which [[properties]] its target has: `[[Jane#type(person)#born(1970-01-01)]]`.
+	- A qualifier `#key(value)` matches an entity with an instance of `key` whose value is equal to `value`, or contains it, for a list. A bare `#key` matches an entity with any instance of `key`, a tag included: `[[Mercury#planet]]` is the Mercury [tagged]([[tags]]) `planet`.
+		- A qualifier is matched by what an entity [inherits]([[Built-in properties]]) as well as what it writes, as a query is ([[Queries]]): with `class:: Persons` on Persons and `parent` inheriting, `[[Job#class(Persons)]]` finds the Job whose parent is a kind of person. The exception is a link that is itself a value in a reference property: effective properties are made from those links, so they are matched against written properties only.
+	- A link shows only its name. The qualifiers pick the target, and appear when you hover over it.
+	- Hovering a link names its destination in a [toast]([[Link hints]]) in the corner, and an entity with a properties block also shows it in a tooltip.
 	- Inside a link, `#` followed by a key starts a qualifier. Write `\#` for a literal one; `[[C# notes]]` is fine as it is.
-- Writing a link: `[` pairs, and the page's title is completed as you type, with the qualifiers added when the title is shared. [[Editing]]
+- [Writing a link]([[Editing]]): `[` pairs, and the page's title is completed as you type, with the qualifiers added when the title is shared.
 - Links are resolved when they are followed, not when they are written.
-	- Exactly one match: it goes there. Click opens it in the middle, shift-click at the side. [[The UI]]
-	- No match: the link makes the entity, with the properties its qualifiers name. [[Links to nowhere]]
+	- Exactly one match: it goes there. Click opens it in the middle, shift-click at the side.
+	- [No match]([[Links to nowhere]]): the link makes the entity, with the properties its qualifiers name.
 	- Several matches: the link is ambiguous. Following it opens a [[Disambiguation]] page listing the entities it matches, each with its properties block, and its tooltip says which qualifiers several entities match.
-	- A renamed entity keeps its old name as an [[alias]], so links to the old name still resolve. [[Renaming]]
+	- A [renamed entity]([[Renaming]]) keeps its old name as an [[alias]], so links to the old name still resolve.
 - References
-	- The foot of every page lists the blocks that link to it, grouped by the entity they are in. Each is shown with its children and under the blocks it is nested in, but not their other children: those have no side bar beside them, since it would say the children shown are all there are. Entities with a day, a journal or one a `##date-for` gives a day to, come first and newest first, with their day beside them, then the rest by name. [[Built-in properties]]
+	- The foot of every page lists the blocks that link to it, grouped by the entity they are in. Each is shown with its children and under the blocks it is nested in, but not their other children: those have no side bar beside them, since it would say the children shown are all there are. Entities with a day, a journal or one a `##date-for` gives a day to, come first and newest first, with their day beside them, then the rest by name.
 	- The text of the blocks shown is edited in place, as on their own page. Their structure isn't: Enter ends the edit rather than splitting the block, and indenting, moving, deleting and selecting blocks are left to the page they are in, since what is shown is only part of it. A block that stops linking here (its link removed) leaves the list.
 	- Unlinked references, found on request, are mentions of the entity's name or an alias as a whole word in prose: not inside a link, not in a properties block, and not in a journal's own date. Finding them means reading every block.
-- A link with words of its own is Markdown, `[text](destination)`, and the destination says where it goes. [[Rendering]]
+- A link with words of its own is Markdown, `[text](destination)`, and the destination says where it goes.
 	- `[the library]([[Loro]])` is a link to an entity, with the same name matching and qualifiers as `[[Loro]]`. It counts as a link to that entity, so backlinks and the graph see it, and it shows "the library".
-	- `[that point](((id)))` is a link to a block. It opens the entity that holds the block, since a block cannot be shown on its own yet. [[Block references]]
+	- `[that point](((id)))` is a link to a block. It opens the entity that holds the block, since a block cannot be shown on its own yet.
 	- `[the graph](/graph/)` goes to a page of the app: `/graph/`, `/all/`, `/journals/`, `/settings/`, `/trash/`, `/devices/`, `/stats/`, `/virtual-entities/`, `/sync/`, `/files/` or `/check/`. It works wherever the app is served from.
 	- `[the source](https://example.com)` goes to the web or mail, in the system's browser.
 	- Any other destination is shown as plain text.
-- Property values can be links too: `author:: [[Jane]]`, or bare `type:: person` for a property whose values are references. [[type]]
+- Property values can be links too: `author:: [[Jane]]`, or bare `type:: person` for a property whose values are references.
 - A property's value links its entity to each entity it names, and there is a weaker link from each end to the entity that defines the property. The weak links are in the [[Graph view]] and not in references; the property's own page lists its uses instead, grouped by entity.
-- Block references, `((id))`, point at a block rather than an entity. [[Block references]]
+- [[Block references]], `((id))`, point at a block rather than an entity.

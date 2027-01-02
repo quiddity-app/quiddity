@@ -70,12 +70,16 @@ Pages as the UI showing its own documentation (see
   Quiddity needs, and [Developer guide](docs/Developer%20guide.md) is how it
   is built. A page that serves both puts what the user sees first and how it
   works after. Link a new page from the hub it belongs to.
-- **Proper nouns and project terms are entities.** A crate, library, tool or
-  inspiration gets a short page with `type:: crate`, `library`, `tool` or
-  `prior art`, saying what it is and what Quiddity uses it for. A term with a
-  meaning of its own here gets a page, or an `alias::` on the page that
-  explains it. Each built-in property has a page with `type:: property`. Link
-  the first mention on a page.
+- **A name gets its own page when more than one page needs it.** Otherwise
+  say what it is on the page that uses it, and add it there as an `alias::`, so
+  that links to it still arrive. Pages for our own crates have
+  `type:: crate`; other people's code is `type:: library` or `type:: tool`,
+  and inspirations are `type:: prior art`. Each built-in property has a page
+  with `type:: property`.
+- **A link has to add value where it is.** Link words in the running text,
+  once per page for each target, not a list of links after the sentence. If a
+  block really needs a link that no words in it can carry, and no other block
+  on the page links there, tag it `#Name`.
 - **Add a journal entry in the commit message**, not in `docs/journals/`:
   those files are made from commit messages by `scripts/journals.mjs`, and a
   scheduled job saves them, so that changes don't conflict over the day's

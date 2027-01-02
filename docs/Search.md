@@ -1,29 +1,29 @@
-- Search is a panel opened by the Search button in the action strip above the main pane, or by Cmd/Ctrl-K. [[Title matching]] [[Text search]]
+- Search is a panel opened by the Search button in the action strip above the main pane, or by Cmd/Ctrl-K.
 	- Arrows move, Enter opens the page in the main pane, Shift-Enter opens it at the side, Escape closes. This is how a click and a shift-click work everywhere else.
 	- The shortcut is captured before the page sees it, so it works while a block is being edited.
 - Each section starts with its eight best results. **Load more…** at its end, shown when there are more, adds twenty at a time.
 	- It is chosen as a result is, with a click or Enter, and the first of the new results is then highlighted. A new query starts short again.
 - **Create entity** is the last line whatever was found, and makes an [[Entity]] called what was typed, then opens it (Shift-Enter at the side).
-	- It is for an entity distinct from those found. Names aren't unique, so it is offered, with a note, when one already has the name. Links written as the bare name then match both, and following one asks which. [[Disambiguation]]
-	- What tells namesakes apart is their properties, so give the new one some. The results show, under a name that several entities share, the qualifiers that pick each one out. [[Links]]
+	- It is for an entity distinct from those found. Names aren't unique, so it is offered, with a note, when one already has the name. [[Links]] written as the bare name then match both, and following one [asks which]([[Disambiguation]]).
+	- What tells namesakes apart is their properties, so give the new one some. The results show, under a name that several entities share, the qualifiers that pick each one out.
 	- It is never highlighted until you move to it, so Enter pressed before the results arrive, or when nothing is found, makes nothing.
 	- It isn't offered for a day such as `2026-12-25`, whose page is its [[Journal]].
-	- Undo takes the new entity away again. [[Undo]]
+	- [[Undo]] takes the new entity away again.
 - The panel remembers what was searched for, and **▾** at the end of the box drops the list down, newest first, to be searched for again. Alt-Down opens it too, as does Down while the box is empty.
 	- A search is remembered when the panel closes, however it closes, so choosing a result doesn't lose it. The last twenty different ones are kept, and **Clear previous searches** at the foot of the list forgets them.
 	- They are kept on the device, as Recents are, and not in the [[Graph]], so they aren't synced. Unlike Recents, they are one list that every graph on the device shares, as the words mean the same in any of them.
-- A search can be opened at the side: **⇥** at the end of the box, or Cmd/Ctrl-Enter. It stays there in the right pane while its results are opened one after another. [[The UI]]
+- A search can be opened at the side: **⇥** at the end of the box, or Cmd/Ctrl-Enter. It stays there in the right pane while its results are opened one after another.
 	- It is the same search, with the same keys: a click or Enter opens a result in the main pane, with Shift at the side, and it can be edited there. ✕ closes it.
 	- There is one at a time, so opening another takes its place. It is part of the address, like the entities open at the side.
 - A panel is a list of facets, one section each.
-	- A facet is a function from the query to hits, best first. It may be asynchronous. Pages and Text are the two so far.
+	- A facet is a function from the query to hits, best first. It may be asynchronous. [Pages]([[Title matching]]) and [Text]([[Text search]]) are the two so far.
 	- Each facet runs on its own and its section fills in when it finishes, so a slow one (embeddings, say) never holds up a fast one. An old answer stays on screen until its replacement arrives, so sections don't flicker.
-	- What is typed goes into the box at once, and the searching is for the deferred query (`useDeferredValue`): React gets to it once the keystroke has been drawn, and drops it for a newer query if more has been typed. Each facet then runs in a task of its own, so a fast one is drawn before a slow one starts, and a query that has been replaced by then never starts the slow ones. The matching is still in the page's thread, so what this saves is the work not done. [[Performance]]
+	- What is typed goes into the box at once, and the searching is for the deferred query (`useDeferredValue`): React gets to it once the keystroke has been drawn, and drops it for a newer query if more has been typed. Each facet then runs in a task of its own, so a fast one is drawn before a slow one starts, and a query that has been replaced by then never starts the slow ones. The matching is still in the page's thread, so what this saves is the [work not done]([[Performance]]).
 	- A hit is data: a label, the runs to highlight, a score and a target, either an entity to open or something to run. It is not a callback, so hits can be ranked and logged later.
 	- A facet is asked for a number of hits: one more than the section shows, so that the panel knows whether there are more. A larger number gives the same hits and then more, so results already shown stay where they are.
 	- New facets are built from old ones with `when(applies, facet)`, for a prefix that selects a facet, such as `>` for actions.
 - Where things live
-	- The matching is in `quiddity-view`, so it is property-tested and mutation-tested natively, and reaches the UI through `quiddity-wasm`. The facets in `apps/ui/lib/search` only turn its answers into hits.
+	- The matching is in `quiddity-view`, so it is property-tested and mutation-tested natively, and reaches [[the UI]] through `quiddity-wasm`. The facets in `apps/ui/lib/search` only turn its answers into hits.
 	- Nothing is cached: a query is rarely asked twice, and the panel asks on every keystroke.
 - Not built yet
 	- An actions facet, which needs a registry of commands.

@@ -1,4 +1,4 @@
-- How `.github/workflows/ci.yml` compiles Rust: once for each target and profile, in one job, which hands what it built to the jobs that use it. Recompiling the same crates in several jobs, and caching each job's copy, was the cost this removes. [[Testing]]
+- How `.github/workflows/ci.yml` compiles Rust: once for each target and profile, in one job, which hands what it built to the jobs that use it. Recompiling the same crates in several jobs, and caching each job's copy, was the cost this removes.
 - The compiles, and where each is
 	- | What | Job | Passed on as |
 		| --- | --- | --- |
@@ -14,8 +14,8 @@
 - The jobs that use them compile nothing
 	- `test` and `app` unpack the archive into a directory of their own under `RUNNER_TEMP` and run it with `cargo nextest run --archive-file`, remapped to the checkout. `test` then writes the coverage report with `cargo llvm-cov report --profile ci`, which finds the binaries where they were built ([[cargo-llvm-cov]]). `app` runs the shell's tests, which need the system's WebKit libraries to run as `build` needed them to link.
 	- `site` runs the node binary that `build` linked for its own tests, instead of compiling a plain one. It is instrumented, so it writes profiles that nothing reads.
-	- `typecheck`, `ui` and `site` unpack `wasm`. `QUIDDITY_WASM_PREBUILT` makes `apps/ui/scripts/build-wasm.sh`, which every `pnpm ui` step that needs the replica runs first, only check that it is there. [[Static build]]
-	- `fuzz` runs a fuzz binary directly: libFuzzer's binaries take the corpus directories and options themselves, so the matrix has no toolchain to install and no cache of its own. [[cargo-fuzz]]
+	- `typecheck`, `ui` and [`site`]([[Static build]]) unpack `wasm`. `QUIDDITY_WASM_PREBUILT` makes `apps/ui/scripts/build-wasm.sh`, which every `pnpm ui` step that needs the replica runs first, only check that it is there.
+	- `fuzz` runs a [fuzz binary]([[cargo-fuzz]]) directly: libFuzzer's binaries take the corpus directories and options themselves, so the matrix has no toolchain to install and no cache of its own.
 - Doctests are the exception to one compile
 	- Nextest can't archive them, and rustdoc can't link them against instrumented libraries, so `build` also runs them uninstrumented, in a target directory of their own. The workspace's own crates compile twice there; the dependencies come from [[mbx]], which can't cache the instrumented build beside it, so this step is also what fills `build`'s cache (`mutants` restores it).
 - AArch64 where it is reasonable

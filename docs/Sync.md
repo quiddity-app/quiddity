@@ -1,22 +1,22 @@
 - How devices exchange a [[Graph]]'s changes, peer to peer. It is built in [[quiddity-sync]], which knows nothing of the network, and [[quiddity-node]], which runs it over [[iroh]].
 - Transport
-	- Each device is an iroh endpoint, identified by its endpoint ID, an Ed25519 public key. `quiddity-node id` prints it, as a `qdi_` token. [[Identity]]
+	- Each device is an iroh endpoint, identified by its endpoint ID, an Ed25519 public key. `quiddity-node id` prints it, as a `qdi_` token.
 	- Devices find each other by ID through n0's address lookup servers, and by [[iroh-mdns-address-lookup]] on the local network, so two devices on one wifi connect with no relay or internet. `--local` and `QUIDDITY_LOCAL` turn both off. On Android the app holds a multicast lock while its endpoint is listening, or the wifi chip would drop the packets ([[Background]]).
 	- Connections are authenticated QUIC. They use hole punching where they can and fall back to a relay. Quiddity could run its own relays.
 	- The protocol is `quiddity/sync/3`, by ALPN, and a change to the hello's encoding is a new name, so that a device on the old protocol is refused at connecting and not misread: [[Loro]] versions and updates, with [[Presence]] and [[Habits]] on the same stream.
 	- Which devices may connect is the [[Device list]].
 - The protocol
-	- On connecting, each side sends a hello: its graph's schema version (none, for a blank replica), the graph's ID (none, for a blank replica or a graph from before graphs had them), its device ID, where its history starts, and its Loro version vector.
-	- A side whose peer says it is a device other than the one its connection proves it to be stops there. [[Device list]]
-	- A side that can't read the other's schema stops there, so a device that is behind never imports data it doesn't understand. [[Versioning]]
-	- So does a side whose graph has an ID that differs from the other's. Nothing is exchanged and no device is vouched for, since merging two graphs would also merge their device lists, and make each one's devices trusted by the other. A side that has no ID is not refused: a blank replica is joining, and a graph from before graphs had IDs may be the one that has since been given one. [[Identity]]
-	- So does a side that is behind where the other's history starts. [[Compaction]]
+	- On connecting, each side sends a hello: its graph's schema version (none, for a blank replica), the graph's ID (none, for a blank replica or a graph from before graphs had them), its [[device ID]], where its history starts, and its Loro version vector.
+	- A side whose peer says it is a device other than the one its connection proves it to be stops there.
+	- A side that can't read the other's [schema]([[Versioning]]) stops there, so a device that is behind never imports data it doesn't understand.
+	- So does a side whose graph has an ID that differs from the other's. Nothing is exchanged and no device is vouched for, since [[merging]] two graphs would also merge their device lists, and make each one's devices trusted by the other. A side that has no ID is not refused: a blank replica is joining, and a graph from before graphs had IDs may be the one that has since been given one.
+	- So does a side that is behind where the other's [history starts]([[Compaction]]).
 	- Otherwise it vouches for the other if it hasn't heard of it (or, for a side that was blank at the hello, when it first has something to send a peer that has nothing), and sends the updates the other is missing, or a snapshot to a blank peer it can't bring up to date with updates.
 	- From then on each side sends new updates whenever its graph changes, whether by local edits or by updates from another peer. So live editing syncs character by character, and a device in the middle relays.
 		- Each session tracks what its peer has, including what the peer sent, so nothing is sent twice or echoed back.
-		- Typing that nobody else can see is held back until the edit is over. [[Publish gate]]
+		- Typing that nobody else can see is [held back]([[Publish gate]]) until the edit is over.
 	- Messages are length-prefixed frames on one QUIC stream. One may be up to 1 GiB, and a longer one is an error where it would be sent. A first sync sends the whole graph in one, and the most that can be saved is a little less than that, so a graph that can be saved can be sent. 0.1.0 takes up to 256 MiB, and says so if it is sent more. Unknown message types are ignored, so newer versions can add messages.
-	- Acknowledgements aren't messages. Each device records what it has stored in the graph itself, which syncs like any edit. [[Compaction]]
-- After every sync, duplicate journals are merged. [[Duplicates]]
-- Using it: `quiddity-node serve` keeps a graph online, and `quiddity-node sync <id>` syncs with one device until neither has anything more to send. [[quiddity-node]]
-- Tested over a simulated network that connects, disconnects and scrambles delivery, and over real iroh connections on localhost. [[Testing]]
+	- Acknowledgements aren't messages. Each device records what it has stored in the graph itself, which syncs like any edit.
+- After every sync, duplicate journals are merged.
+- Using it: `quiddity-node serve` keeps a graph online, and `quiddity-node sync <id>` syncs with one device until neither has anything more to send.
+- [Tested]([[Testing]]) over a simulated network that connects, disconnects and scrambles delivery, and over real iroh connections on localhost.

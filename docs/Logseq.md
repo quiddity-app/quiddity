@@ -1,25 +1,25 @@
 type:: prior art
 
 - An open-source outliner that keeps its pages as Markdown files. https://logseq.com
-- Quiddity's closest relative, from which it takes: the outliner, journals as home, `key:: value` properties with a page's own in its first block, block references (written with a `##id(…)` line here, not `id::`), and the shape of the Markdown files. [[Properties]] [[Export and import]]
+- Quiddity's closest relative, from which it takes: the outliner, journals as home, `key:: value` [[properties]] with a page's own in its first block, block references (written with a `##id(…)` line here, not `id::`), and the shape of the [Markdown files]([[Export and import]]).
 - A Logseq graph can be imported: its `journals/` become journals, and `logseq/` is skipped.
 	- Logseq links to a day by its own name for it, `[[Oct 25th, 2026]]`, where a [[Journal]] here is named `2026-10-25`. So that such links don't point nowhere, the import gives the journal that name as an `alias`, for every day that something links to that way, in a link, a tag or a property value.
 		- The format is the graph's own, `:journal/page-title-format` in its `logseq/config.edn`, or Logseq's default, `MMM do, yyyy`, if it doesn't say. `do MMMM yyyy` (`25th October 2026`) is read as well, whatever it says. A format with a part that a journal title can't have here, such as a two-digit year, isn't read, and a warning in the log names it.
 		- The name has to be exactly the day's (`11st` isn't a day), but the case doesn't matter.
-		- To write new links that way too, add the format to "Other formats links may use" in the settings. [[Journal]]
-	- Logseq only makes a day's file once something is written on it, so a day that is linked to and has no file is made as a journal, with the alias. A day nothing links to by name gets no alias.
+		- To write new links that way too, add the format to "Other formats links may use" in the settings.
+	- Logseq only makes a day's file once something is written on it, so a day that is linked to and has no file is made as a journal, with the [[alias]]. A day nothing links to by name gets no alias.
 	- Only an import without `quiddity.json` does this.
 - Some of what Logseq writes means something else here, and an import doesn't change it.
-	- A `#` in a link, `[[Learning #rust]]`, narrows it to the entity that has that tag. Write `[[Learning \#rust]]` for a name with a `#` in it. [[Links]]
-	- A link in a link, `[[a [[b]] c]]`, is only the inner one. [[Syntax]]
+	- A `#` in a link, `[[Learning #rust]]`, narrows it to the entity that has that tag. Write `[[Learning \#rust]]` for a name with a `#` in it.
+	- A link in a link, `[[a [[b]] c]]`, is only the [inner one]([[Syntax]]).
 - Several values
-	- Logseq separates the values of `alias` and `tags` with commas, which mean nothing on a property line here. So the import writes a page's `alias:: Mine, Other` as `alias:: [Mine, Other]`, and its `tags:: a, #b` as `##tag:: [a, b]`, since that is what a page's tags are here. [[alias]] [[tags]]
+	- Logseq separates the values of `alias` and `tags` with commas, which mean nothing on a property line here. So the import writes a page's `alias:: Mine, Other` as `alias:: [Mine, Other]`, and its `tags:: a, #b` as `##tag:: [a, b]`, since that is what a page's [[tags]] are here.
 	- A comma in a link or in quotes separates nothing, and a value whose brackets don't balance is left as written. So is every other property: `place:: Leith, Edinburgh` is one value. Several links, as in `type:: [[person]], [[employee]]`, are read as links without being rewritten.
 	- Only an import without `quiddity.json` does this.
 - Files
-	- Logseq keeps pictures and documents in `assets/`, and shows one with a link to its path, `![cat.png](../assets/cat.png)`. A file is a [[Block]] here, so the import keeps the files that are linked to and changes the links. [[Binaries]]
+	- Logseq keeps pictures and documents in `assets/`, and shows one with a link to its path, `![cat.png](../assets/cat.png)`. A file is a [[Block]] here, so the import keeps the [files]([[Binaries]]) that are linked to and changes the links.
 		- A block whose first line is only the link becomes the file. The link's text is its name, if it reads as one, and otherwise its caption.
-		- A link among other words becomes a link to a block, `[the cat](((id)))`, and the file is put under the block it is in. The same file linked to from several places is one block. [[Block references]]
+		- A link among other words becomes a [link to a block]([[Block references]]), `[the cat](((id)))`, and the file is put under the block it is in. The same file linked to from several places is one block.
 		- The size Logseq writes after a picture, `{:height 100, :width 200}`, is dropped.
 	- **For a graph imported before this**, `quiddity-node -g ~/graph import-files ~/logseq` brings in the files and changes the links, and leaves the pages alone otherwise. `--dry-run` lists what it would bring. Doing it again does only what is left. The node must not be serving while it runs, and do it on one device: two would each make a block for every file.
 	- Both name what they left: a link with no file, a file nothing links to, and one too large to keep (about a gigabyte).
@@ -28,11 +28,11 @@ type:: prior art
 - Namespaces
 	- Logseq makes `Places/Scotland` a child of `Places`, and writes the slash as `___` in the file name (`Places___Scotland.md`) unless the file has a `title::`. The import reads `___` back as `/`.
 	- Each namespaced page gets a `parent` property naming the page above it, so `Places/Scotland/Edinburgh` has `parent:: [[Places/Scotland]]`. A namespace with no page of its own is made, as Logseq does. A page that already writes a `parent` keeps it.
-	- If the graph doesn't define `parent`, the import does, as a property with `##inverse(children)`, so each page lists its children. [[Built-in properties]]
+	- If the graph doesn't define `parent`, the import does, as a property with [`##inverse(children)`]([[Built-in properties]]), so each page lists its children.
 	- Only an import without `quiddity.json` does this: Quiddity's own exports keep a `/` in a name as it is.
 - Percent-encoded file names
 	- Logseq writes the characters a file name can't hold as `%XX`, so a page called `What?` is in `What%3F.md`. Without a `title::` the import decodes the file name, after reading `___` as `/`, so that `%5F%5F%5F` stays three underscores.
 	- A name that wouldn't be UTF-8 once decoded, or would hold a control character or nothing but space, is left as written: it wasn't encoded by Logseq. A `%` with no two hex digits after it is a `%`.
 	- A graph imported before this has the encoded names. `quiddity-node decode-names` renames them, once. `--dry-run` lists what it would do. The old name isn't kept as an `alias`, since only the import wrote links to it: any `parent` that names a renamed page is changed to the new name, on whichever page it is.
 	- A `%2F` is a `/` in the new name, so the page is now in a namespace, and it is given the `parent` the import would have given it, with the pages above it made if they have none (and `parent` defined if the graph doesn't). A `parent` the import wrote for the shorter name is moved down to the new one. A `parent` that is a list, or names some other page, is left alone, as is a namespaced page that has none.
-	- An entity whose decoded name is another's is left and reported, and journals are never touched. The node must not be serving while it runs. [[Export and import]]
+	- An entity whose decoded name is another's is left and reported, and journals are never touched. The node must not be serving while it runs.
