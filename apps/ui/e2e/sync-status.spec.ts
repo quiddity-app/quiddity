@@ -211,7 +211,7 @@ test('the details lead with device names, and say who is expected but not connec
       window.__quiddityRemote!.listDevice(phone!, 'Phone');
       window.__quiddityRemote!.setStatus('synced', {
         listed: 2,
-        connected: [{ device: laptop, ahead: false }],
+        connected: [{ device: laptop!, ahead: false }],
       });
     },
     [laptop, phone],

@@ -171,9 +171,9 @@ let started: Uint8Array | undefined;
 /** The other device's replica, once the page listens to it. */
 let otherDevice: Replica | undefined;
 
-/** For tests: what another device could do, reaching the page the way the
- * shell's updates do. */
-interface Remote {
+/** For tests: what a test can see and do as the shell and as other devices,
+ * reaching the page the way the shell's updates do. */
+export interface Remote {
   createEntity(name: string): void;
   /** Another device makes an entity, and the page never hears of it. */
   createUnsent(name: string): void;
@@ -212,6 +212,8 @@ interface Remote {
   /** Plays the app closing: what the page saves with, and whether all of it
    * was sent. */
   close(): Promise<boolean>;
+  /** How many times the page asked to be allowed the local network. */
+  localNetworkRequests: number;
   /** The devices the page asked to let in. */
   allowed: string[];
   /** How the page asked to go on from a graph that wouldn't open. */
@@ -314,9 +316,15 @@ function startingReplica(): Replica {
   );
   // A link can name any size, so there is a limit: it is a way to look at a
   // big graph, not to hang the page.
-  return Number.isSafeInteger(count) && count > 0 && count <= MAX_CROWDED
-    ? crowded(count)
-    : seeded();
+  const replica =
+    Number.isSafeInteger(count) && count > 0 && count <= MAX_CROWDED
+      ? crowded(count)
+      : seeded();
+  // `?paired` is a graph that another device is already in.
+  if (new URLSearchParams(window.location.search).has('paired')) {
+    replica.listDevice('ab12'.repeat(16), Date.now());
+  }
+  return replica;
 }
 
 /** What `?firstrun` said, once the page has been asked. */
@@ -562,6 +570,7 @@ export const memoryBackend: Backend = {
     return localNetworkStands();
   },
   async allowLocalNetwork() {
+    remote().localNetworkRequests += 1;
     if (localNetworkStands() === 'askable') {
       localNetworkNow = 'allowed';
     }
@@ -787,6 +796,7 @@ function remote(): Remote {
       copy: '/home/someone/copies/Quiddity 2026-12-24 220509',
     },
     started: [],
+    localNetworkRequests: 0,
     setStatus() {},
     contacts: [],
     removeContacts() {},

@@ -8,6 +8,7 @@ import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-600.css';
 import './globals.css';
 import { Skeleton } from '@/components/boundary';
+import { AskAtLaunch } from '@/components/launch-ask';
 import { ClientOnly } from '@/components/client-only';
 import { DocumentTitle } from '@/components/document-title';
 import { GraphSwitcher } from '@/components/graph-switcher';
@@ -77,6 +78,7 @@ export default function RootLayout({
             <UndoKeys />
             <HistoryKeys />
             <ScrollRestore />
+            <AskAtLaunch />
           </Suspense>
         </ClientOnly>
         <Shell
