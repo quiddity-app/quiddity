@@ -101,6 +101,8 @@ test('each other device says whether it is connected', async ({ page }) => {
     page.getByRole('listitem').filter({ hasText: name });
   await expect(row('Laptop')).toContainText('connected, has more than this');
   await expect(row('Phone')).toContainText('not connected');
+  // The start of the ID as Iroh's log lines write it.
+  await expect(row('Phone')).toContainText('In Iroh’s own logs: b2b2b2b2b2');
 
   await page.evaluate(() => {
     window.__quiddityRemote!.setStatus('offline', { listed: 2 });

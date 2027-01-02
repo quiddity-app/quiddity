@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 jiff.workspace = true
 quiddity-core.workspace = true
+quiddity-identity.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

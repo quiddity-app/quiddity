@@ -135,6 +135,7 @@ test('the Sync section says how this device stands with the others', async ({
 
 test('the Sync section shows this device and what the network has lately done', async ({
   page,
+  context,
 }) => {
   await page.goto('/');
   await openFromSettings(page, 'Sync');
@@ -168,4 +169,21 @@ test('the Sync section shows this device and what the network has lately done', 
     'Problem: qdi_mYzVP9hj… the peer holds another graph',
   );
   await expect(entries.last()).toContainText('qdi_mYzVP9hj… dialling');
+
+  // A device the graph has named is called by it too.
+  await page.evaluate((device) => {
+    window.__quiddityRemote!.listDevice(device, 'Old phone');
+  }, refused);
+  await expect(entries.last()).toContainText(
+    'Old phone qdi_mYzVP9hj… dialling',
+  );
+
+  // What is copied says which device as a person reads its ID, and leaves the
+  // name, which is from the graph, behind.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await sync.getByRole('button', { name: 'Copy log' }).click();
+  await expect(sync.getByRole('button', { name: 'Copied' })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/ info qdi_mYzVP9hj\w{41}: dialling/);
+  expect(copied).not.toContain('Old phone');
 });

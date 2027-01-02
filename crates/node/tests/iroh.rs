@@ -15,6 +15,7 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use jiff::Timestamp;
 use quiddity_core::{AvailabilityTier, BlockId, Graph, Index, Version, ensure_journal};
+use quiddity_identity::DeviceId;
 use quiddity_node::events::Level;
 use quiddity_node::keyring::Keyring;
 use quiddity_node::picks::{Choice, Picks};
@@ -421,7 +422,7 @@ async fn a_device_that_says_it_is_another_is_refused() {
     assert!(dialling.is_err());
     eventually("both refusals to be recorded", || {
         let refused = |e: &quiddity_node::events::Event| {
-            e.device == Some(id("phone")) && e.message.contains(&id("laptop"))
+            e.device == Some(id("phone")) && e.message.contains(&DeviceId::written(&id("laptop")))
         };
         home.events().iter().filter(|e| refused(e)).count() == 2
     })
@@ -528,7 +529,8 @@ async fn unlisted_devices_are_refused() {
         node.events().iter().any(|e| {
             e.level == Level::Problem
                 && e.device.as_deref() == Some(stranger_id.as_str())
-                && e.message.starts_with("refused")
+                // With where they called from, the only other clue to who.
+                && e.message.starts_with("refused a connection from 127.0.0.1:")
         })
     })
     .await;

@@ -1,12 +1,14 @@
 - The network log is what a device has lately done on the network, kept in memory so that [[Stats and debug]] can show it. A phone's app log is only readable over `adb logcat -s Quiddity`, and what stops two devices [syncing]([[Sync]]) is mostly not an error, so it is not logged at the default level either.
 	- What it records, each with the device it was about
 		- Dialling a device, and a connection that could not be made, with the reason (timed out, unreachable).
-		- A connection accepted, and one **refused** because the device is neither [listed in the graph]([[Device list]]) nor let in for now.
+		- A connection accepted, and one **refused** because the device is neither [listed in the graph]([[Device list]]) nor let in for now, with the address it called from, or the relay it came through: often the only clue to which machine an unknown ID is.
 		- **Another graph**: the two devices hold graphs that were never one, so nothing is exchanged. The side that reads the other's hello first says both graphs' IDs; the other is told by the close and says only that.
 		- A connection that ended, and why: the other device closed it on purpose (with its reason), the connection was lost (a phone that slept or left the network), or something went wrong in what was said.
 		- A device starting and stopping syncing, and, from the app, whether it joined the network and as which ID.
 		- **A save that failed**, whether the saver's (`saving failed: …`) or the page's changes being refused or not kept (`couldn't save the page's changes: …`). These say nothing of a connection: the cloud can be green while nothing is being saved, and the page's own console is not somewhere a phone's owner can read.
-	- It holds device IDs and the reasons connections ended, and nothing from the graph. The oldest events are dropped after two hundred, and it is gone when the app closes.
+	- Devices are written as `qdi_…` IDs, as everywhere a person sees one, so that a line can be matched with the device list. The page also puts a device's name beside its ID where the graph has one. **Copy log** leaves names out, being from the graph.
+	- [[Iroh]]'s own log lines write the same key in hex, cut to its first ten characters. The Devices page shows that under each listed device.
+	- It holds device IDs, refused callers' addresses and the reasons connections ended, and nothing from the graph. The oldest events are dropped after two hundred, and it is gone when the app closes.
 	- Reading it
 		- Two devices that never connect, with a *refused* on one side: the refusing device does not list the other. Both must [add each other's ID]([[Add a device]]).
 		- *Another graph* on either side: one device made its own graph when it first ran, instead of joining the other's. They will not merge. The second device should have [chosen Join]([[First run]]) when it first started.

@@ -227,6 +227,11 @@ function DeviceRow({
       <div>
         <Id id={device.id} />
       </div>
+      {/* Iroh, which carries the connections, logs the ID in hex. */}
+      <div className="text-sm text-ink-muted">
+        In Iroh’s own logs:{' '}
+        <code className="font-mono">{device.id.slice(0, 10)}</code>
+      </div>
       {controls}
     </li>
   );

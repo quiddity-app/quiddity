@@ -2,16 +2,22 @@
 
 import { useState, useSyncExternalStore } from 'react';
 
+import { Region } from './boundary';
 import { Button, subsectionTitle } from './ui';
 
-import type { SyncDetails } from '@/lib/model';
+import type { Device, SyncDetails } from '@/lib/model';
 
 import { shortId, writtenId } from '@/lib/device-id';
+import { useRead } from '@/lib/use-graph';
 import { isWasmReady, subscribeWasm } from '@/lib/wasm-ready';
 
-/** A log line as plain text, for copying into a bug report. */
-function logLine({ at, level, device, message }: SyncDetails['log'][number]) {
-  const who = device === null ? '' : ` ${device}`;
+/** A log line as plain text, for copying into a bug report, with the device's
+ * ID as `written` writes it. Names are left out: they are from the graph. */
+function logLine(
+  { at, level, device, message }: SyncDetails['log'][number],
+  written: (id: string) => string,
+) {
+  const who = device === null ? '' : ` ${written(device)}`;
   return `${new Date(at).toISOString()} ${level}${who}: ${message}`;
 }
 
@@ -19,7 +25,8 @@ function logLine({ at, level, device, message }: SyncDetails['log'][number]) {
  * What the network has lately done, newest first: who was dialled, who
  * dialled, who was refused and why a connection ended. It is how to tell, say,
  * two devices that hold different graphs from two that can't reach each other.
- * It holds device IDs and reasons, and nothing from the graph.
+ * It holds device IDs and reasons; the names shown beside the IDs are looked up
+ * here, and are not copied.
  */
 export function NetworkLog({
   details,
@@ -53,7 +60,9 @@ export function NetworkLog({
               compact
               onClick={() => {
                 void navigator.clipboard
-                  .writeText(log.map((event) => logLine(event)).join('\n'))
+                  .writeText(
+                    log.map((event) => logLine(event, written)).join('\n'),
+                  )
                   .then(() => {
                     setCopied(true);
                   })
@@ -65,35 +74,73 @@ export function NetworkLog({
               {copied ? 'Copied' : 'Copy log'}
             </Button>
           </p>
-          <ul aria-label="Network log" className="space-y-1 text-sm">
-            {newest.map((event, i) => (
-              <li
-                key={`${event.at}-${i}`}
-                data-level={event.level}
-                className="grid grid-cols-[auto_1fr] gap-x-3"
-              >
-                <time
-                  dateTime={new Date(event.at).toISOString()}
-                  className="tabular-nums text-ink-secondary"
-                >
-                  {new Date(event.at).toLocaleTimeString()}
-                </time>
-                <span
-                  className={event.level === 'problem' ? 'text-danger' : ''}
-                >
-                  {event.level === 'problem' ? 'Problem: ' : ''}
-                  {event.device === null ? null : (
-                    <code title={written(event.device)} className="font-mono">
-                      {short(event.device)}
-                    </code>
-                  )}{' '}
-                  {event.message}
-                </span>
-              </li>
-            ))}
-          </ul>
+          {/* Names come from the graph, which may not be loaded, and the
+              log doesn't wait for it. */}
+          <Region
+            pending={<Entries events={newest} devices={[]} short={short} />}
+            failed={() => (
+              <Entries events={newest} devices={[]} short={short} />
+            )}
+          >
+            <NamedEntries events={newest} short={short} />
+          </Region>
         </>
       )}
     </div>
+  );
+}
+
+type EntriesProps = Readonly<{
+  events: SyncDetails['log'];
+  short: (id: string) => string;
+}>;
+
+/** The log, with each device the graph has named called by that name too. */
+function NamedEntries(props: EntriesProps) {
+  const devices = useRead((g) => g.devices());
+  return <Entries {...props} devices={devices} />;
+}
+
+function Entries({
+  events,
+  devices,
+  short,
+}: EntriesProps & Readonly<{ devices: readonly Device[] }>) {
+  const ready = useSyncExternalStore(subscribeWasm, isWasmReady, () => false);
+  return (
+    <ul aria-label="Network log" className="space-y-1 text-sm">
+      {events.map((event, i) => {
+        const name = devices.find((d) => d.id === event.device)?.name;
+        return (
+          <li
+            key={`${event.at}-${i}`}
+            data-level={event.level}
+            className="grid grid-cols-[auto_1fr] gap-x-3"
+          >
+            <time
+              dateTime={new Date(event.at).toISOString()}
+              className="tabular-nums text-ink-secondary"
+            >
+              {new Date(event.at).toLocaleTimeString()}
+            </time>
+            <span className={event.level === 'problem' ? 'text-danger' : ''}>
+              {event.level === 'problem' ? 'Problem: ' : ''}
+              {event.device === null ? null : (
+                <>
+                  {name ? <span className="font-medium">{name} </span> : null}
+                  <code
+                    title={ready ? writtenId(event.device) : event.device}
+                    className="font-mono"
+                  >
+                    {short(event.device)}
+                  </code>
+                </>
+              )}{' '}
+              {event.message}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
