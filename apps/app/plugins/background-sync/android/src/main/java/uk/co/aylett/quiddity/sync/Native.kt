@@ -21,11 +21,19 @@ object Native {
     /**
      * Syncs the graph once and returns how it went, one of [Outcome]. Blocks
      * until it is done or [timeoutSecs] have passed. [blobs] is whether to
-     * fetch files too. Never makes a graph: a device with none has to be told
+     * fetch files too, and
+     * [localNetwork] whether the system lets the app look for devices on the
+     * local network. Never makes a graph: a device with none has to be told
      * how to begin, by the app.
      */
     @JvmStatic
-    external fun syncOnce(dataDir: String, identifier: String, timeoutSecs: Int, blobs: Boolean): Int
+    external fun syncOnce(
+        dataDir: String,
+        identifier: String,
+        timeoutSecs: Int,
+        blobs: Boolean,
+        localNetwork: Boolean,
+    ): Int
 
     /** Whether a sync the user shouldn't interrupt is under way in this process. */
     @JvmStatic
@@ -34,7 +42,13 @@ object Native {
 
 /** What the plugin asks of the library, so that tests can stand in for it. */
 interface SyncBackend {
-    fun syncOnce(dataDir: String, identifier: String, timeoutSecs: Int, blobs: Boolean): Int
+    fun syncOnce(
+        dataDir: String,
+        identifier: String,
+        timeoutSecs: Int,
+        blobs: Boolean,
+        localNetwork: Boolean,
+    ): Int
 
     fun outstanding(): Boolean
 }
@@ -46,7 +60,8 @@ class NativeBackend : SyncBackend {
         identifier: String,
         timeoutSecs: Int,
         blobs: Boolean,
-    ): Int = Native.syncOnce(dataDir, identifier, timeoutSecs, blobs)
+        localNetwork: Boolean,
+    ): Int = Native.syncOnce(dataDir, identifier, timeoutSecs, blobs, localNetwork)
 
     override fun outstanding(): Boolean = Native.outstanding()
 }

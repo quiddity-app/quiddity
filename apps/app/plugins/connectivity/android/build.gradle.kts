@@ -83,6 +83,7 @@ apply(from = "../../robolectric.gradle.kts")
 val junitVersion = "4.13.2"
 val robolectricVersion = "4.18.1"
 val androidxTestVersion = "1.7.0"
+val jacksonVersion = "2.23.1"
 
 dependencies {
     implementation(project(":tauri-android"))
@@ -90,4 +91,5 @@ dependencies {
     testImplementation("junit:junit:$junitVersion")
     testImplementation("org.robolectric:robolectric:$robolectricVersion")
     testImplementation("androidx.test:core:$androidxTestVersion")
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:$jacksonVersion")
 }

@@ -7,4 +7,8 @@
         screen is off or the chip is saving power. Also normal: granted on
         installing. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- To find and connect to devices on the same network, which Android 17
+        allows only once the user has said so ("Nearby devices"). Older
+        systems don't know the name and ignore it. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 </manifest>

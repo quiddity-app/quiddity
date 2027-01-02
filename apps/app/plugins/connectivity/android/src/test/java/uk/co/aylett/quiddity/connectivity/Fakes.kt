@@ -12,6 +12,11 @@ import org.junit.runner.Description
 class FakeBackend(var failure: Throwable? = null) : ConnectivityBackend {
     var told = 0
     var attached = 0
+    var local: Boolean? = null
+
+    override fun localNetwork(allowed: Boolean) {
+        local = allowed
+    }
 
     override fun attach() {
         attached += 1

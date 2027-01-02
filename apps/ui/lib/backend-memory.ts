@@ -4,6 +4,7 @@ import { wasmReady } from './wasm-ready';
 import type {
   ContactArrival,
   ContactsStatus,
+  LocalNetwork,
   Picked,
   Rejoined,
   SyncDetails,
@@ -321,6 +322,19 @@ function startingReplica(): Replica {
 /** What `?firstrun` said, once the page has been asked. */
 let firstRun: string | false | undefined;
 
+/** How the made-up phone's local network stands, once it has been asked
+ * after. */
+let localNetworkNow: LocalNetwork | undefined;
+
+/** `?localNetwork=askable` or `=refused` is a phone that has to be asked. */
+function localNetworkStands(): LocalNetwork {
+  localNetworkNow ??=
+    (new URLSearchParams(window.location.search).get(
+      'localNetwork',
+    ) as LocalNetwork | null) ?? 'unneeded';
+  return localNetworkNow;
+}
+
 /** What `?contacts` said when it was first asked for: the phone is the same one
  * once the page has moved on from the address that said so. */
 let contactsAsked: string | null | undefined;
@@ -544,6 +558,15 @@ export const memoryBackend: Backend = {
   // `?contacts=elsewhere` one that has another graph's, and
   // `?contacts=revoked` one whose user has stopped allowing it, and
   // `?contacts=silent` one that doesn't answer.
+  async localNetwork() {
+    return localNetworkStands();
+  },
+  async allowLocalNetwork() {
+    if (localNetworkStands() === 'askable') {
+      localNetworkNow = 'allowed';
+    }
+    return localNetworkStands();
+  },
   async contactsStatus() {
     remote().arriveContact = (name) => {
       contactsWaiting.push({

@@ -6,7 +6,7 @@ import { Region, Skeleton } from './boundary';
 import { Button, ErrorLine, Input, Page, pageTitle, sectionTitle } from './ui';
 
 import type { Graph } from '@/lib/graph';
-import type { ContactsStatus, Device } from '@/lib/model';
+import type { ContactsStatus, Device, LocalNetwork } from '@/lib/model';
 
 import { writtenId } from '@/lib/device-id';
 import { useGraph, useRead, useSyncDetails } from '@/lib/use-graph';
@@ -264,7 +264,78 @@ function Listed() {
 type Outcome =
   { kind: 'added'; id: string } | { kind: 'failed'; message: string } | null;
 
-export function Add() {
+/**
+ * How the local network stands, asked again whenever the page is come back to,
+ * as it can be allowed in the system's settings; and how to ask for it. A shell
+ * that doesn't answer leaves it unknown, since pairing works without.
+ */
+function useLocalNetwork() {
+  const graph = useGraph();
+  const [state, setState] = useState<LocalNetwork | null>(null);
+  useEffect(() => {
+    const ask = () => {
+      if (document.visibilityState !== 'hidden') {
+        graph
+          .localNetwork()
+          .then(setState)
+          .catch(() => {
+            setState(null);
+          });
+      }
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => {
+      document.removeEventListener('visibilitychange', ask);
+    };
+  }, [graph]);
+  const allow = () => {
+    graph
+      .allowLocalNetwork()
+      .then(setState)
+      .catch(() => {
+        setState(null);
+      });
+  };
+  return { state, allow };
+}
+
+/** Says why the local network is wanted, before the system asks for it. */
+function LocalNetworkAccess({
+  state,
+  allow,
+}: Readonly<{ state: LocalNetwork | null; allow: () => void }>) {
+  if (state === null || state === 'unneeded') {
+    return null;
+  }
+  return (
+    <section aria-labelledby="local-network" className="mb-8">
+      <h2 id="local-network" className={sectionTitle}>
+        Local network
+      </h2>
+      <p className="mb-2">
+        With access to devices nearby, Quiddity finds your other devices on the
+        same network and syncs with them directly. Without it they are still
+        reached over the internet.
+      </p>
+      {state === 'refused' ? (
+        <p className="mb-2">
+          To allow it, open this phone’s settings for Quiddity and allow “Nearby
+          devices” under Permissions.
+        </p>
+      ) : null}
+      <p className="flex flex-wrap items-center gap-3">
+        {state === 'askable' ? <Button onClick={allow}>Allow</Button> : null}
+        <span role="status">
+          {state === 'allowed' ? 'Allowed' : 'Not allowed'}
+        </span>
+      </p>
+    </section>
+  );
+}
+
+/** [added] is told once a device has been. */
+function Add({ added }: Readonly<{ added?: () => void }>) {
   const graph = useGraph();
   const [id, setId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -292,6 +363,7 @@ export function Add() {
             .then(() => {
               setOutcome({ kind: 'added', id: device });
               setId('');
+              added?.();
             })
             .catch((error: Error) => {
               setOutcome({ kind: 'failed', message: error.message });
@@ -583,8 +655,26 @@ function Pairing() {
   return (
     <>
       <ThisDevice />
-      <Add />
+      <AddAndFind />
       <ThisGraph />
+    </>
+  );
+}
+
+/** Adding a device is when being able to find it matters, so the system is
+ * asked then, if it still will be. */
+export function AddAndFind() {
+  const { state, allow } = useLocalNetwork();
+  return (
+    <>
+      <Add
+        added={() => {
+          if (state === 'askable') {
+            allow();
+          }
+        }}
+      />
+      <LocalNetworkAccess state={state} allow={allow} />
     </>
   );
 }

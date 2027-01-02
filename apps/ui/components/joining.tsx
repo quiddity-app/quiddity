@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Region, Skeleton } from './boundary';
-import { Add, ThisDevice } from './devices';
+import { AddAndFind, ThisDevice } from './devices';
 import { NetworkLog } from './network-log';
 import { states } from './sync-indicator';
 import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
@@ -150,7 +150,7 @@ function Waiting() {
         >
           <Offers />
           <ThisDevice />
-          <Add />
+          <AddAndFind />
           <Progress />
         </Region>
       </div>

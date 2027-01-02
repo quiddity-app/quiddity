@@ -30,7 +30,7 @@ use jni::{EnvUnowned, JavaVM, jni_sig, jni_str};
 use tauri::Manager;
 
 use crate::multicast::{self, Multicast};
-use crate::{background, process};
+use crate::{background, local_network, process};
 
 /// Warns if Tauri keeps the app's data and configuration anywhere but where a
 /// background run, which has no Tauri to ask, looks (`background::android_dir`):
@@ -77,6 +77,7 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_syncOnce<'local>(
     identifier: JString<'local>,
     timeout_secs: jint,
     blobs: jboolean,
+    local: jboolean,
 ) -> jint {
     let strings = env
         .with_env_no_catch(|env| -> jni::errors::Result<_> {
@@ -90,7 +91,11 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_sync_Native_syncOnce<'local>(
     let timeout = Duration::from_secs(u64::try_from(timeout_secs).unwrap_or(0));
     // A panic must not unwind into the JVM.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        tauri::async_runtime::block_on(background::sync_in(&dir, &dir, timeout, blobs))
+        tauri::async_runtime::block_on(async {
+            // No plugin is there to have said, if this process has no window.
+            local_network::set(local_network::Access::from(local));
+            background::sync_in(&dir, &dir, timeout, blobs).await
+        })
     }));
     match outcome {
         Ok(Ok(outcome)) => outcome.code(),
@@ -124,6 +129,27 @@ pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_networkCha
     // A panic must not unwind into the JVM.
     drop(catch_unwind(|| {
         tauri::async_runtime::spawn(process::network_changed());
+    }));
+}
+
+/// The system now lets the app use the local network, or doesn't
+/// (`local_network::set`): the connectivity plugin says so when it loads and
+/// whenever it is asked after.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_uk_co_aylett_quiddity_connectivity_Native_localNetwork<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    allowed: jboolean,
+) {
+    // A panic must not unwind into the JVM.
+    drop(catch_unwind(|| {
+        // Lookup starts tasks, so it needs the runtime this thread isn't on.
+        tauri::async_runtime::spawn(async move {
+            if local_network::set(local_network::Access::from(allowed)) {
+                // Dial again: there are paths now that there weren't.
+                process::network_changed().await;
+            }
+        });
     }));
 }
 

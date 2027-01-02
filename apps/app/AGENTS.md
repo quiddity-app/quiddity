@@ -12,7 +12,7 @@ holds its own replica and answers its own queries (see `apps/ui` and
   resolves against the lowest `rust-version` in the workspace, which is why
   there is one, in the root `Cargo.toml`, and the app and `quiddity-node`
   inherit it.
-- **Thirty-two commands.** `load_graph` returns a snapshot and `push_updates`
+- **Thirty-four commands.** `load_graph` returns a snapshot and `push_updates`
   takes Loro updates as the request body, imports them, saves and sends them
   to other devices, both as raw bytes rather than JSON arrays. **Android can't send a binary body** (`WebResourceRequest` doesn't expose it, so Tauri's custom-protocol IPC is unavailable there: [tauri#10573](https://github.com/tauri-apps/tauri/issues/10573), closed as a limitation), so a command gets `InvokeBody::Json` and refused it with `NotBytes`. `body_bytes` in `lib.rs` accepts that too, for `push_updates` and `put_blob`. The JSON is an object keyed by index in #10573 (2024) and a number array in [plugins-workspace#3731](https://github.com/tauri-apps/plugins-workspace/issues/3731), so both are read; which one Tauri 2.12 sends is unchecked. A number array is slow to build in the webview for a large body (#3731 measured about 4 s for 16 MiB), which would matter for a big `put_blob` on Android. Not run on a device. Updates that
   arrive out of order are held by Loro until their causes do.
@@ -38,6 +38,8 @@ holds its own replica and answers its own queries (see `apps/ui` and
   dialler tries what it was waiting out at once (there is no session until a
   graph is chosen, so it asks with `try_state`). The endpoint is nothing with the
   network off.
+  `local_network` and `allow_local_network` say whether Android lets the app use
+  the local network and ask the user to (below).
   `device_id` and `allow_device` are for letting
   another device in (see `docs/App sync.md`); the Devices page calls them.
   `list_graphs`, `switch_graph` and `create_graph` are for the UI's graph picker
@@ -223,8 +225,14 @@ holds its own replica and answers its own queries (see `apps/ui` and
   its plain values, and a test calls the callback by hand. The same rules as the
   other plugin apply: the Kotlin never calls `Native` except through
   `Connectivity.backend`, and the plugin's dependencies are not locked (above).
-  **The multicast lock follows the endpoint**: `start_network` calls
-  `multicast::up` and `down` when an endpoint comes up and goes, counting them (two
+  **Android 17 refuses the local network until the user allows it**, so
+  `local_network.rs` has `start_network` bind without mDNS (`LocalLookup::Left`)
+  and adds it to the endpoints that are up when the plugin, or `SyncWorker`
+  through `syncOnce`, says they may. The plugin's `localNetwork` command tells
+  the library as it answers, which is how a change made in the system's settings
+  is heard (`network_changed` asks it). Tauri's `denied` means it won't ask again.
+  **The multicast lock follows mDNS**: `local_network.rs` calls
+  `multicast::up` and `down` as an endpoint starts looking and goes, counting them (two
   can overlap while a graph is switched, and the lock goes with the last), which on Android calls
   `Native.setMulticast` through JNI (`android::set_multicast`) and so
   `Connectivity.setMulticast`. A thread the library made can't look a class up

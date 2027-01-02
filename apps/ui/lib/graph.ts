@@ -33,6 +33,7 @@ import type {
   Connections,
   ContactsStatus,
   Device,
+  LocalNetwork,
   SyncDetails,
   Entity,
   EntityId,
@@ -107,6 +108,10 @@ export interface Backend {
   /** Takes the graph `device` has offered this device, which has none, or
    * turns it down and stops letting that device in (`pairing`). */
   answerOffer?(device: string, answer: 'accept' | 'decline'): Promise<void>;
+  /** Whether the app may find devices on the local network (`pairing`). */
+  localNetwork?(): Promise<LocalNetwork>;
+  /** Asks the user to allow it (`pairing`). */
+  allowLocalNetwork?(): Promise<LocalNetwork>;
   /** Where the phone's contacts stand (`contacts`). */
   contactsStatus?(): Promise<ContactsStatus>;
   /** Makes the phone's contacts `graph`'s, the one shown, turning them on if
@@ -643,6 +648,17 @@ export class Graph {
 
   /** This device's ID. Asked for once: a promise to `use`. */
   deviceId = () => (this.id ??= this.backend.deviceId!());
+
+  /** Whether the app may find devices on the local network. Asked each time,
+   * as the user can change it in the system's settings. */
+  async localNetwork(): Promise<LocalNetwork> {
+    return await this.backend.localNetwork!();
+  }
+
+  /** Asks the user to allow it, and says how it stands once they have. */
+  async allowLocalNetwork(): Promise<LocalNetwork> {
+    return await this.backend.allowLocalNetwork!();
+  }
 
   /** Where the phone's contacts stand now. Not a promise to `use`: they change
    * without the page, so it is asked for each time. Rejects with a message the

@@ -511,7 +511,8 @@ impl Session {
         local: Option<SocketAddr>,
         copy: PathBuf,
     ) -> Result<(Self, Rejoined), Error> {
-        let endpoint = quiddity_node::bind(self.store.key()?, local)
+        let lookup = crate::local_network::lookup();
+        let endpoint = quiddity_node::bind_with(self.store.key()?, local, lookup)
             .await
             .map_err(|e| Error::Network(e.to_string()))?;
         let result =

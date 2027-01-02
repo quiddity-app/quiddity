@@ -9,6 +9,7 @@ import type { Backend } from './graph';
 import type {
   CommitChanges,
   ContactsStatus,
+  LocalNetwork,
   Picked,
   Rejoined,
   SyncDetails,
@@ -90,6 +91,12 @@ export const tauriBackend: Backend = {
   },
   async allowDevice(device) {
     await invoke('allow_device', { device });
+  },
+  async localNetwork() {
+    return await invoke<LocalNetwork>('local_network');
+  },
+  async allowLocalNetwork() {
+    return await invoke<LocalNetwork>('allow_local_network');
   },
   async contactsStatus() {
     return await invoke<ContactsStatus>('contacts_status');

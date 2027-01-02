@@ -117,6 +117,13 @@ export interface ConnectedDevice {
   ahead: boolean;
 }
 
+/**
+ * Whether the system lets the app find devices on the local network:
+ * `unneeded` where it doesn't ask, `askable` while it will still put the
+ * question, and `refused` once only its settings can change the answer.
+ */
+export type LocalNetwork = 'unneeded' | 'allowed' | 'askable' | 'refused';
+
 /** Where the phone's contacts stand: the graph's contacts, kept in the system's. */
 export interface ContactsStatus {
   /** Whether the app may use them: `granted`, `denied`, or `prompt` (not asked yet). */

@@ -1,7 +1,9 @@
 package uk.co.aylett.quiddity.sync
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.util.Log
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -25,6 +27,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
                 context.packageName,
                 SyncPolicy.TIMEOUT_SECS,
                 !metered,
+                localNetworkAllowed(context),
             )
         } catch (e: UnsatisfiedLinkError) {
             Log.e(TAG, "the library has no sync call: ${e.message}")
@@ -38,6 +41,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, p
             Verdict.DONE -> Result.success()
         }
     }
+
+    /** Only what the user has allowed in the app, since a run with no window can't ask. */
+    private fun localNetworkAllowed(context: Context): Boolean =
+        SyncPolicy.localNetwork(Build.VERSION.SDK_INT) {
+            context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
+                PackageManager.PERMISSION_GRANTED
+        }
 
     /**
      * Android's wifi chip drops multicast packets unless an app holds this, and
