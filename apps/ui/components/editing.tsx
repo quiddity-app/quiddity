@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { EditorView } from '@codemirror/view';
@@ -103,20 +104,36 @@ export function EditableOutline({
   // Blocks that have gone (an undo, another device) stop counting, and a
   // selection with none left is no selection. One selected before the store
   // had made it is found by the name the page gave it, which it keeps.
+  // An undo can take an awaited paste away without the outline ever changing,
+  // so while one is awaited every edit is looked at.
+  const watched = () => (chosen?.awaited ? graph.getRevision() : 0);
+  const revision = useSyncExternalStore(graph.subscribe, watched, watched);
+  // One just pasted counts before the outline has drawn it, so that a key
+  // pressed straight after the paste acts on it.
   const selection = useMemo<BlockSelection>(() => {
     if (!chosen) {
       return null;
     }
     const here = new Map(order.map((id) => [graph.nameOf(id), id]));
-    const now = (id: string) => here.get(graph.nameOf(id));
+    const now = (id: string) =>
+      here.get(graph.nameOf(id)) ??
+      (chosen.awaited && graph.blockTextIfThere(id) !== undefined
+        ? id
+        : undefined);
     return {
       anchor: now(chosen.anchor) ?? chosen.anchor,
       ids: new Set(
         [...chosen.ids].map((id) => now(id)).filter((id) => id !== undefined),
       ),
     };
-  }, [chosen, order, graph]);
+    // `revision` stands for what `blockTextIfThere` reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen, order, graph, revision]);
   const selected = selection?.ids ?? NOTHING;
+  // Once drawn it is like any other, and goes when its blocks do.
+  if (chosen?.awaited && order.some((id) => chosen.ids.has(id))) {
+    setSelection({ anchor: chosen.anchor, ids: chosen.ids });
+  }
   // What a screen reader is told. The same words said twice have to differ to
   // be said again, so a count goes with them.
   const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
@@ -351,7 +368,12 @@ function blockAtHeight(scope: string, y: number): string | null {
   return rows[found]?.dataset.blockId ?? null;
 }
 
-type BlockSelection = { anchor: string; ids: ReadonlySet<string> } | null;
+type BlockSelection = {
+  anchor: string;
+  ids: ReadonlySet<string>;
+  /** Selected before the outline has drawn any of it. */
+  awaited?: true;
+} | null;
 
 /** What the handlers read when they run: the latest of everything, not what it was when they were attached. */
 interface Live {
@@ -624,7 +646,7 @@ function pasteBlocks(
   const made = editing.graph.pasteBlocks(after, text);
   const [first] = made;
   if (first !== undefined) {
-    setSelection({ anchor: first, ids: new Set(made) });
+    setSelection({ anchor: first, ids: new Set(made), awaited: true });
   }
   editing.announce(
     made.length > 0 ? `${plural(made.length)} pasted` : 'Nothing to paste',
