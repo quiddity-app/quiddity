@@ -81,6 +81,10 @@ export interface Backend {
    * background, so the network may have changed under it. Backends with no
    * network don't have it. */
   networkChanged?(): Promise<void>;
+  /** Someone is looking, and may have just let this device in on another:
+   * tries again the devices that refused it. Backends with no network don't
+   * have it. */
+  retryRefused?(): Promise<void>;
   /** Calls `onUpdates` with what other devices change, for as long as the
    * page lives or until it is called again. `have` is the version the page is
    * at, and what it lacks is sent first. Backends with no other devices don't
@@ -1708,7 +1712,16 @@ export class Graph {
     void this.report();
     if (!hidden) {
       this.networkMayHaveChanged();
+      this.retryRefused();
     }
+  }
+
+  /** Tries again the devices that refused this one, which a change of
+   * network leaves alone: for when a person has just come to look. */
+  retryRefused() {
+    this.backend
+      .retryRefused?.()
+      .catch((error) => console.error("Couldn't try again", error));
   }
 
   /** Tells the shell the network may have changed: the page was shown again,

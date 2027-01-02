@@ -82,6 +82,29 @@ test('a refusal says which device and what to do about it', async ({
   await expect(details).toContainText('start again from another device');
 });
 
+test('a device that has not been let in says it is waiting, and asks again from the Devices page', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const indicator = page.getByRole('button', { name: /^Sync:/ });
+  await expect(indicator).toBeVisible();
+  await page.evaluate(() => {
+    window.__quiddityRemote!.setStatus('refused', {
+      refused: [{ device: 'a-desktop-device-id', reason: 'not-listed' }],
+    });
+  });
+  await expect(indicator).toHaveAccessibleName('Sync: Waiting to be let in');
+  await indicator.click();
+  const details = page.getByRole('dialog', { name: 'Sync details' });
+  await expect(details).toContainText("hasn't let this one in yet");
+
+  const retries = () =>
+    page.evaluate(() => window.__quiddityRemote?.refusedRetries);
+  expect(await retries()).toBe(0);
+  await details.getByRole('link', { name: /Devices/ }).click();
+  await expect.poll(retries).toBeGreaterThan(0);
+});
+
 test('a device left behind can start again from the other, and is told what came of it', async ({
   page,
 }) => {

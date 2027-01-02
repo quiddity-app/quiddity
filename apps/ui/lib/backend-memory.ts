@@ -209,6 +209,8 @@ export interface Remote {
   pushFailure: string | null;
   /** How many times the page said the network may have changed. */
   networkChanges: number;
+  /** How many times the page asked for refused devices to be tried again. */
+  refusedRetries: number;
   /** Plays the app closing: what the page saves with, and whether all of it
    * was sent. */
   close(): Promise<boolean>;
@@ -580,6 +582,9 @@ export const memoryBackend: Backend = {
   async networkChanged() {
     remote().networkChanges += 1;
   },
+  async retryRefused() {
+    remote().refusedRetries += 1;
+  },
   // A made-up device, and somewhere for the ones let in to go, so the screen
   // can be tried and tested outside the app.
   async rejoin(device) {
@@ -822,6 +827,7 @@ function remote(): Remote {
     typed: [],
     pushFailure: null,
     networkChanges: 0,
+    refusedRetries: 0,
     close: () => Promise.resolve(false),
     allowed: [],
     recovered: [],

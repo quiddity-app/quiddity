@@ -11,7 +11,7 @@
 	- That is what drives the [[publish gate]]: typing in a block nobody else has open is held back, and goes when the user moves on.
 	- It also makes this device [visible to the others]([[Presence]]), who can know it is in a block.
 - A phone that was asleep reconnects when it is woken.
-	- The screen going off [suspends the app]([[Background]]), and its sockets and relay connection with it. iroh can detect a network change by itself on many systems, but not on Android, so the UI says so when the page is shown again, and when the browser fires `online` (`network_changed`) and the shell tells the endpoint, which rebinds and finds its relay again. It also starts the dialler's waits again (`Peer::retry_now`), so a device that was out of reach is dialled now and not when its delay, which grows to a day, is over. Calling it when nothing changed does no harm.
+	- The screen going off [suspends the app]([[Background]]), and its sockets and relay connection with it. iroh can detect a network change by itself on many systems, but not on Android, so the UI says so when the page is shown again, and when the browser fires `online` (`network_changed`) and the shell tells the endpoint, which rebinds and finds its relay again. It also starts the dialler's waits again (`Peer::retry_now`), so a device that was out of reach is dialled now and not when its delay, which grows to a day, is over. Calling it when nothing changed does no harm. It leaves alone a [device that has refused]([[Sync status]]), which only a person can mend.
 	- What the page does as it hides is the other half: it lets go of its block so held typing is sent first.
 - Not yet
 	- Which block another device has open is not drawn. The shell knows it, and the UI shows only that someone is here.

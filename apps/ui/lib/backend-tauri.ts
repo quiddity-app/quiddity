@@ -90,6 +90,9 @@ export const tauriBackend: Backend = {
   async networkChanged() {
     await invoke('network_changed');
   },
+  async retryRefused() {
+    await invoke('retry_refused');
+  },
   async deviceId() {
     return await invoke<string>('device_id');
   },

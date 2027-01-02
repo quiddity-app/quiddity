@@ -864,7 +864,13 @@ async fn listed_devices_may_connect_and_others_may_not() {
     let (guest, guest_router, _) = member(Graph::blank()).await;
 
     let refused = dial(&guest, &guest_router, &home_addr).await;
-    assert!(refused.is_err(), "nobody has listed the guest");
+    assert!(
+        matches!(refused, Err(quiddity_node::Error::NotListed)),
+        "nobody has listed the guest: {refused:?}"
+    );
+    let details = guest.sync_details();
+    assert_eq!(details.state, SyncState::Refused);
+    assert_eq!(details.refused[0].reason.as_str(), "not-listed");
     assert!(guest.graph().roots().is_empty());
 
     home.allow(&guest_router.endpoint().id().to_string())
@@ -1225,6 +1231,9 @@ async fn retrying_dials_a_device_that_was_being_left_alone() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(b.graph().roots().is_empty(), "not dialled before the retry");
 
+    home.retry_refused();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(b.graph().roots().is_empty(), "it never refused anything");
     home.retry_now();
     converged(&[&home, &b]).await;
     // Connecting clears the failure, so a later disconnection starts as
@@ -1410,6 +1419,71 @@ async fn a_listed_device_that_refuses_is_retried_with_backoff() {
     dialler.abort();
     home_router.shutdown().await.unwrap();
     router.shutdown().await.unwrap();
+}
+
+/// How many connections `peer` has turned away.
+fn turned_away(peer: &Peer) -> usize {
+    peer.events()
+        .iter()
+        .filter(|e| e.message.starts_with("refused a connection"))
+        .count()
+}
+
+/// A device that hasn't been listed is tried again far sooner than one that
+/// can't be reached, and sooner still by a device with no graph, whose owner is
+/// waiting for it to arrive.
+#[tokio::test]
+async fn a_device_that_hasnt_let_us_in_is_asked_again() {
+    let short = Duration::from_millis(100);
+    let long = Duration::from_hours(1);
+    for (graph, listing, joining) in [(Graph::new(), short, long), (Graph::blank(), long, short)] {
+        let (home, home_router, home_addr) = member(Graph::new()).await;
+        let (guest, guest_router, _) = member(graph).await;
+        guest.set_redial(long, long);
+        guest.set_unlisted_redial(listing, joining);
+        guest.trust(home_router.endpoint().id());
+        let dialler = dialler(&guest, &guest_router, Arc::new(Mutex::new(vec![home_addr])));
+
+        eventually("asking again", || turned_away(&home) >= 3).await;
+
+        dialler.abort();
+        home_router.shutdown().await.unwrap();
+        guest_router.shutdown().await.unwrap();
+    }
+}
+
+/// A change of network doesn't hurry the next attempt on a device that has
+/// refused, but a person looking does, and so does hearing the device.
+#[tokio::test]
+async fn only_a_person_or_the_device_itself_cuts_a_refusal_short() {
+    let (home, home_router, home_addr) = member(Graph::new()).await;
+    edit(&home, "from home");
+    let (guest, guest_router, _) = member(Graph::blank()).await;
+    let long = Duration::from_hours(1);
+    guest.set_redial(long, long);
+    guest.set_unlisted_redial(long, long);
+    guest.trust(home_router.endpoint().id());
+    let dialler = dialler(&guest, &guest_router, Arc::new(Mutex::new(vec![home_addr])));
+    becomes(&guest, SyncState::Refused).await;
+
+    guest.retry_now();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(turned_away(&home), 1);
+
+    guest.retry_refused();
+    eventually("asked again", || turned_away(&home) == 2).await;
+
+    guest.found_nearby(home_router.endpoint().id());
+    eventually("asked when heard", || turned_away(&home) == 3).await;
+
+    home.allow(&guest_router.endpoint().id().to_string())
+        .unwrap();
+    guest.retry_refused();
+    converged(&[&home, &guest]).await;
+
+    dialler.abort();
+    home_router.shutdown().await.unwrap();
+    guest_router.shutdown().await.unwrap();
 }
 
 /// A device removed from the list is no longer dialled, though its task was

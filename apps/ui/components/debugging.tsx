@@ -5,7 +5,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { Region, Skeleton } from './boundary';
 import { EntityLink } from './entity-link';
 import { NetworkLog } from './network-log';
-import { states, SyncFacts } from './sync-indicator';
+import { describe, SyncFacts } from './sync-indicator';
 import {
   Button,
   ErrorLine,
@@ -200,16 +200,14 @@ function Sync() {
           <p className="mb-2 flex items-center gap-2">
             <span
               aria-hidden="true"
-              className={`h-2.5 w-2.5 rounded-full ${states[details.state].dot}`}
+              className={`h-2.5 w-2.5 rounded-full ${describe(details).dot}`}
             />
             <span data-state={details.state}>
               <span className="capitalize">{details.state}</span>:{' '}
-              {states[details.state].label}
+              {describe(details).label}
             </span>
           </p>
-          <p className="mb-3 text-ink-secondary">
-            {states[details.state].about}
-          </p>
+          <p className="mb-3 text-ink-secondary">{describe(details).about}</p>
           {/* It names the graph's devices, so it waits for the graph; the
               log below doesn't. */}
           <Region

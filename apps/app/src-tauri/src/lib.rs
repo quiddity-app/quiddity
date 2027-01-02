@@ -312,6 +312,13 @@ async fn network_changed(app: tauri::AppHandle) -> Result<(), Error> {
     Ok(())
 }
 
+/// A person is looking, and may have just let this device in on another: see
+/// `process::retry_refused`.
+#[tauri::command]
+async fn retry_refused() {
+    process::retry_refused();
+}
+
 /// Whether the system lets the app find devices on the local network.
 #[tauri::command]
 async fn local_network(app: tauri::AppHandle) -> Result<LocalNetwork, Error> {
@@ -702,6 +709,7 @@ async fn switch_graph(
     let _opening = process::opening().await;
     // A graph shown before is still running, and has its file and its endpoint.
     let next = if let Some(live) = process::unshelve(&dir) {
+        live.session.peer().retry_refused();
         Next::Resume(live)
     } else {
         let keys = keyring(&app).map_err(|e| Error::Keys(e.to_string()))?;
@@ -1145,6 +1153,7 @@ pub fn run() {
             subscribe_picked,
             pick,
             network_changed,
+            retry_refused,
             local_network,
             allow_local_network,
             device_id,

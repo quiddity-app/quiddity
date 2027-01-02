@@ -32,6 +32,7 @@
     "allow-subscribe-picked",
     "allow-pick",
     "allow-network-changed",
+    "allow-retry-refused",
     "allow-local-network",
     "allow-allow-local-network",
     "allow-device-id",
