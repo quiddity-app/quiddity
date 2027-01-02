@@ -85,6 +85,12 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 const CURRENT: i64 = 1;
 const PREVIOUS: i64 = 2;
 
+/// Said when a graph's node ID was sealed with another device key than ours.
+const FOREIGN_KEY: &str = "this graph was last edited with a different device key from the one in \
+    `keys`, so it is now edited under a new node ID. That is expected of a graph copied from \
+    another device. If this is the app's graph on this device, run the command again with \
+    --config-dir set to the app's configuration directory";
+
 const APPLICATION_ID: i32 = 0x5144_4459;
 /// `SQLite`'s `user_version`: the layout of the tables below.
 ///
@@ -1008,7 +1014,8 @@ impl Store {
         )?;
         tx.commit()?;
         if stored.is_some() {
-            warn!("this graph's node ID was made on another device: this replica has a new one");
+            let keys = self.keyring.dir().display();
+            warn!(%keys, "{FOREIGN_KEY}");
         } else {
             info!("making this replica's node ID");
         }

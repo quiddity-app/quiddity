@@ -1191,3 +1191,49 @@ fn import_restores_what_a_graph_has_lost() {
     );
     assert!(more.join("entities/Lost.md").is_file());
 }
+
+/// A dry run only reads. Run with another device's key, as when the command
+/// line is pointed at the app's graph without `--config-dir`, loading the graph
+/// to edit it would give it a new node ID and save that.
+#[test]
+fn a_dry_run_writes_nothing_to_another_devices_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [graph, logseq] = ["graph", "logseq"].map(|d| tmp.path().join(d));
+    fs::create_dir_all(logseq.join("pages")).unwrap();
+    fs::create_dir_all(logseq.join("assets")).unwrap();
+    fs::write(
+        logseq.join("pages/Cats.md"),
+        "- ![cat](../assets/cat.png)\n",
+    )
+    .unwrap();
+    fs::write(logseq.join("assets/cat.png"), "a picture").unwrap();
+    run(node(&graph).arg("init"));
+    let file = graph.join("graph.quiddity");
+    let before = fs::read(&file).unwrap();
+
+    let logseq = logseq.to_str().unwrap();
+    for command in [
+        &["import", "--dry-run", logseq][..],
+        &["import-files", "--dry-run", logseq],
+        &["decode-names", "--dry-run"],
+        &["gc", "--dry-run"],
+    ] {
+        run(node(&graph)
+            .env("QUIDDITY_CONFIG_DIR", tmp.path().join("other.config"))
+            .args(command));
+        assert!(
+            fs::read(&file).unwrap() == before,
+            "{command:?} changed the graph's file"
+        );
+    }
+
+    // A command that edits does take a new node ID, and says what to pass.
+    let edit = node(&graph)
+        .env("QUIDDITY_CONFIG_DIR", tmp.path().join("other.config"))
+        .arg("decode-names")
+        .output()
+        .unwrap();
+    assert!(edit.status.success());
+    let stderr = String::from_utf8_lossy(&edit.stderr);
+    assert!(stderr.contains("--config-dir"), "{stderr}");
+}

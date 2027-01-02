@@ -28,7 +28,9 @@ use quiddity_node::mcp::{self, Access};
 use quiddity_node::picks::Picks;
 use quiddity_node::rejoin;
 use quiddity_node::store::Store;
-use quiddity_node::{Allowed, NetError, Peer, allow_device, read_device, written_device};
+use quiddity_node::{
+    Allowed, NetError, Peer, StoreError, allow_device, read_device, written_device,
+};
 use tracing::{debug, error, info, warn};
 
 #[derive(Parser, Debug)]
@@ -763,6 +765,16 @@ impl Mode {
     }
 }
 
+/// The graph for a command that has a `--dry-run`. A preview only reads:
+/// loading a graph to edit it takes the lock, and gives it a new node ID if
+/// another device's key made the one it has.
+async fn load_for(store: &Store, mode: &Mode) -> Result<Graph, StoreError> {
+    match mode {
+        Mode::Preview => store.load_to_read().await,
+        Mode::Apply => store.load().await,
+    }
+}
+
 /// Reads the file `--times` names: see [`Command::Import`].
 fn read_times(file: &Path) -> anyhow::Result<HashMap<PathBuf, PageTimes>> {
     let text = std::fs::read_to_string(file)
@@ -804,7 +816,7 @@ async fn import(
     times: &HashMap<PathBuf, PageTimes>,
     mode: Mode,
 ) -> anyhow::Result<()> {
-    let graph = Arc::new(store.load().await?);
+    let graph = Arc::new(load_for(store, &mode).await?);
     if graph.version() == quiddity_core::Version::default() {
         // Edits made before joining rest on nothing a compacted
         // device could apply.
@@ -812,7 +824,7 @@ async fn import(
     }
     let imported = import_dir_dated(&graph, dir, times)?;
     if mode == Mode::Preview {
-        // The graph here is a copy, and isn't saved.
+        // The graph here was only read, and isn't saved.
         for &entity in &imported.entities {
             println!("would add {}", graph.entity_name(entity)?);
         }
@@ -875,7 +887,7 @@ async fn import_files(store: &Store, dir: &Path, mode: Mode) -> anyhow::Result<(
             dir.display()
         );
     }
-    let graph = Arc::new(store.load().await?);
+    let graph = Arc::new(load_for(store, &mode).await?);
     if mode == Mode::Preview {
         return preview_files(&graph, dir);
     }
@@ -937,7 +949,7 @@ fn say_what_was_left(imported: &ImportedDir) {
 
 /// Renames the entities whose names are percent-encoded.
 async fn decode_names(store: &Store, mode: Mode) -> anyhow::Result<()> {
-    let graph = Arc::new(store.load().await?);
+    let graph = Arc::new(load_for(store, &mode).await?);
     if graph.version() == quiddity_core::Version::default() {
         anyhow::bail!("this is a blank replica: sync it before renaming in it");
     }
@@ -1008,7 +1020,7 @@ async fn names(store: &Store, file: &Path) -> anyhow::Result<()> {
 
 /// Deletes the files no entity refers to, once they are old enough.
 async fn collect_files(store: &Store, mode: Mode, grace_days: u32) -> anyhow::Result<()> {
-    let graph = Arc::new(store.load().await?);
+    let graph = Arc::new(load_for(store, &mode).await?);
     if graph.version() == quiddity_core::Version::default() {
         anyhow::bail!("this is a blank replica: sync it before collecting its files");
     }
