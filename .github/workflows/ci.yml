@@ -457,7 +457,6 @@ jobs:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    environment: ${{ vars.MBX_REMOTE_CACHE == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'cache-writer' || '' }}
     timeout-minutes: 40
     env:
       # mbx's C compiler shims hide the NDK compiler's name, which is where
@@ -482,18 +481,12 @@ jobs:
     # Only main writes it; a pull request restores and never saves, so it
     # can't plant an entry that a later run trusts.
     - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-    # Tauri runs cargo from Gradle, which inherits PATH from this step, so
-    # mbx's cargo shim is what it finds. The cache is the job's own: the
-    # aarch64 build shares no compilations with the host builds of `test` or
-    # `app` (and the host-side build scripts and proc macros are built without
-    # `-D warnings` under `--target`, so they differ too), and two jobs saving
-    # one key would only keep whichever finished first.
+    # No mbx cache, unlike the other jobs that compile: this one's was the
+    # largest, and with it the repository's caches didn't fit in what GitHub
+    # keeps. mise still runs cargo through mbx, hence `MBX_CC` above.
     - uses: $/.github/actions/setup
       with:
-        mbx-remote: ${{ vars.MBX_REMOTE_CACHE }}
-        tailscale-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-        tailscale-secret: ${{ secrets.TS_OAUTH_SECRET }}
-        mbx-cache-token: ${{ secrets.MBX_CACHE_TOKEN }}
+        mbx: "false"
         node: true
     - run: rustup target add aarch64-linux-android
     - run: pnpm install --frozen-lockfile --filter @quiddity/app...
