@@ -1,7 +1,8 @@
 'use client';
 
-import { Suspense, useId, useState, useSyncExternalStore } from 'react';
+import { useId, useState, useSyncExternalStore } from 'react';
 
+import { Spare } from './boundary';
 import { sectionTitle } from './ui';
 
 import {
@@ -57,9 +58,9 @@ export function DayFormat() {
         back to {DEFAULT_DAY_FORMAT}.
       </p>
       {inBrowser && (
-        <Suspense fallback={<Aliases />}>
+        <Spare fallback={<Aliases />}>
           <JournalAliases />
-        </Suspense>
+        </Spare>
       )}
     </section>
   );

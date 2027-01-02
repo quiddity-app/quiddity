@@ -7,7 +7,7 @@ import init, {
 import { commitContents } from './commit-changes';
 import { debounce } from './debounce';
 import { Handed } from './share';
-import { trackBoot } from './boot-progress';
+import { noteUnopened, trackBoot } from './boot-progress';
 import { guessMerge, mergeOutline, type Merge } from './outline-merge';
 import { moveOutline, pruneOutline, type Move } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
@@ -1758,6 +1758,32 @@ async function bootForExport(): Promise<Graph> {
 }
 
 /**
+ * `load`, unless the shell says it couldn't open the graph, which fails at
+ * once: it will never have one to give, and waiting for it to start (as
+ * `load` does) would only end in a refusal that says nothing useful.
+ */
+function unlessUnopened(
+  backend: Backend,
+  load: Promise<Uint8Array>,
+): Promise<Uint8Array> {
+  const refused = new Promise<never>((_, reject) => {
+    backend.startupProblem?.().then(
+      (problem) => {
+        if (problem) {
+          // Before the load fails, or the startup notice would say so too,
+          // under the recovery screen and with a Try again of its own.
+          noteUnopened();
+          reject(new Error(`The graph couldn’t be opened: ${problem.message}`));
+        }
+      },
+      // Not being able to ask leaves it to the load.
+      () => {},
+    );
+  });
+  return Promise.race([load, refused]);
+}
+
+/**
  * Loads the replica from wherever the graph lives. Once per page, or, when a
  * published site is exported, once per build: that is the one place it is
  * loaded outside a browser, to render the pages it can on the server.
@@ -1781,7 +1807,7 @@ export function bootGraph(): Promise<Graph> {
       'Reading the graph',
       chooseBackend().then(async (chosen) => ({
         backend: chosen,
-        snapshot: await chosen.load(),
+        snapshot: await unlessUnopened(chosen, chosen.load()),
       })),
     );
     const [, { backend, snapshot }, capabilities] = await Promise.all([

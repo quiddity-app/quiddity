@@ -1,8 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { BlockChanges } from './block-changes';
+import { Spare } from './boundary';
 import { Button, ErrorLine, Page, pageTitle } from './ui';
 
 import { useCapabilities } from '@/lib/capabilities';
@@ -50,9 +51,9 @@ function Changes({ call }: Readonly<{ call: McpCall }>) {
   }
   // It links to entities, which wait for the graph: the calls don't.
   return (
-    <Suspense fallback={null}>
+    <Spare>
       <BlockChanges contents={contents} />
-    </Suspense>
+    </Spare>
   );
 }
 

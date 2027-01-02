@@ -76,3 +76,34 @@ test('the consistency check says what it is before it can run', async ({
   release();
   await expect(run).toBeEnabled();
 });
+
+test.describe('a graph that fails to load', () => {
+  // The failure is what is being tested, and React reports what is caught.
+  test.use({ allowedErrors: [/./] });
+
+  test('leaves Settings and the debug pages to be read', async ({ page }) => {
+    await page.route('**/*.wasm', (route) => route.abort());
+    await page.goto('/');
+    await expect(page.getByText('Quiddity didn’t start')).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Something went wrong' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss' }).click();
+
+    await openSettings(page);
+    await expect(
+      page.getByRole('heading', { name: 'Settings', level: 1 }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Sync', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Network log' }),
+    ).toBeVisible();
+
+    await openSettings(page);
+    await page.getByRole('link', { name: 'Consistency check' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Consistency check', level: 1 }),
+    ).toBeVisible();
+    await expect(more(page)).toBeVisible();
+  });
+});

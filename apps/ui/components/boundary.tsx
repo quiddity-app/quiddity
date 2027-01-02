@@ -37,6 +37,23 @@ export function Region({
   );
 }
 
+/**
+ * For what the page can do without: `fallback` stands in while it loads, and
+ * for good if it fails. Anything around the page that reads the graph needs
+ * one of these, or a graph that won't load takes down the whole page, and
+ * Settings with it. It takes no function, so a server component can use it.
+ */
+export function Spare({
+  fallback = null,
+  children,
+}: Readonly<{ fallback?: ReactNode; children: ReactNode }>) {
+  return (
+    <Region pending={fallback} failed={() => fallback}>
+      {children}
+    </Region>
+  );
+}
+
 export function Skeleton({ className = '' }: Readonly<{ className?: string }>) {
   return (
     <div
