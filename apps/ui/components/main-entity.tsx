@@ -12,14 +12,18 @@ import { ErrorLine, Page, pageTitle } from './ui';
 
 import type { EntityId } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useRead, useWatch } from '@/lib/use-graph';
 import { recordVisit } from '@/lib/recents';
 
 function Visit({ id }: Readonly<{ id: EntityId }>) {
-  const { id: canonical, title } = useRead((g) => g.entity(id));
+  const entity = useWatch({ read: 'entity', id });
   const graph = useRead((g) => g.graphId());
+  const canonical = entity?.id;
+  const title = entity?.title;
   useEffect(() => {
-    recordVisit(graph, { id: canonical, title });
+    if (canonical !== undefined && title !== undefined) {
+      recordVisit(graph, { id: canonical, title });
+    }
   }, [graph, canonical, title]);
   return null;
 }

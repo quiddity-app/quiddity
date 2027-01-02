@@ -6,11 +6,11 @@ import { linkClass, sectionHeading, textLinkClass } from './ui';
 
 import type { Entity, EntityId, InverseNode } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useWatch } from '@/lib/use-graph';
 
 /** What doesn't fit a schema and has no chip of its own to show on. */
 export function EntityFlags({ id }: Readonly<{ id: EntityId }>) {
-  const { flags } = useRead((g) => g.entity(id));
+  const flags = useWatch({ read: 'entity', id })?.flags ?? [];
   if (flags.length === 0) {
     return null;
   }
@@ -133,7 +133,10 @@ function Inverses({ entity }: Readonly<{ entity: Entity }>) {
 
 /** What meta-properties add below an entity's body. */
 export function MetaSections({ id }: Readonly<{ id: EntityId }>) {
-  const entity = useRead((g) => g.entity(id));
+  const entity = useWatch({ read: 'entity', id });
+  if (!entity) {
+    return null;
+  }
   return (
     <>
       <InheritedValues entity={entity} />

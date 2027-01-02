@@ -8,21 +8,7 @@ import { useView } from './use-view';
 
 import { appPageName, windowTitle } from '@/lib/page-title';
 import { keepDocumentTitle, setWindowTitle } from '@/lib/window-title';
-import { useRead } from '@/lib/use-graph';
-
-/** The main entity's title, or nothing if it has gone (a deleted one's link, mid-navigation). */
-function useEntityTitle(id: string | null): string | undefined {
-  return useRead((g) => {
-    if (!id) {
-      return undefined;
-    }
-    try {
-      return g.entity(id).title;
-    } catch {
-      return undefined;
-    }
-  });
-}
+import { useWatch } from '@/lib/use-graph';
 
 /**
  * Keeps the tab's and the window's title at the page being shown, so the title
@@ -33,8 +19,23 @@ function useEntityTitle(id: string | null): string | undefined {
 export function DocumentTitle() {
   const { main } = useView();
   const pathname = usePathname();
-  const entity = useEntityTitle(main);
-  const title = windowTitle(main ? entity : appPageName(pathname));
+  return main ? (
+    <EntityPageTitle id={main} />
+  ) : (
+    <Titled name={appPageName(pathname)} />
+  );
+}
+
+/** The main entity's title, or none once it has gone (a deleted one's link,
+ * mid-navigation). */
+function EntityPageTitle({ id }: Readonly<{ id: string }>) {
+  const entity = useWatch({ read: 'title', id });
+  // Until the store says, the title stays as it was.
+  return entity === undefined ? null : <Titled name={entity ?? undefined} />;
+}
+
+function Titled({ name }: Readonly<{ name: string | undefined }>) {
+  const title = windowTitle(name);
   useEffect(() => {
     setWindowTitle(title);
     return keepDocumentTitle(title);
