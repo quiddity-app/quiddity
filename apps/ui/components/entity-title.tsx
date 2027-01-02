@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
+import { Skeleton } from './boundary';
 import { useMenu } from './use-menu';
 
 import type { EntityId } from '@/lib/model';
 
 import { useDisplayTitle } from '@/lib/day-format';
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useGraph, useWatch } from '@/lib/use-graph';
 
 const itemClass =
   'block w-full truncate rounded px-3 py-1.5 text-left text-sm hover:bg-surface-hover focus:bg-surface-hover coarse:py-3';
@@ -24,7 +25,8 @@ const itemClass =
  */
 export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
   const graph = useGraph();
-  const { title, renamable } = useRead((g) => g.entity(id));
+  const entity = useWatch({ read: 'entity', id });
+  const title = entity?.title ?? '';
   const shown = useDisplayTitle(title);
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -49,7 +51,10 @@ export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
       field.current?.focus();
     }
   }, [editing]);
-  if (!renamable) {
+  if (!entity) {
+    return <Skeleton className="h-8 w-1/3" />;
+  }
+  if (!entity.renamable) {
     // A day drawn in a format still says which day it is, for what reads the
     // page without running it: the published site's check among them.
     return shown === title ? (
@@ -85,7 +90,11 @@ export function EditableTitle({ id }: Readonly<{ id: EntityId }>) {
           if (e.key === 'Enter' && e.altKey) {
             // Not the click Enter makes of a button: that renames by typing.
             e.preventDefault();
-            setAliases(aliases === null ? graph.aliasNames(id) : null);
+            if (aliases === null) {
+              void graph.answer(() => graph.aliasNames(id)).then(setAliases);
+            } else {
+              closeMenu();
+            }
           }
         }}
       >

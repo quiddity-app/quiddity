@@ -10,6 +10,8 @@ export type Query =
   | { read: 'entities' }
   /** An entity as the store has it: `Graph.watchOutline` draws over it. */
   | { read: 'entity'; id: EntityId }
+  /** An entity's title alone, or null where it has gone. */
+  | { read: 'title'; id: EntityId }
   | { read: 'favourites' }
   | { read: 'references'; id: EntityId }
   | { read: 'unlinkedReferences'; id: EntityId }
@@ -18,6 +20,7 @@ export type Query =
 interface Values {
   entities: EntityRef[];
   entity: Entity;
+  title: string | null;
   favourites: EntityRef[];
   references: Reference[];
   unlinkedReferences: Reference[];

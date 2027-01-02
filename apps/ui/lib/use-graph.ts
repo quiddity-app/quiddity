@@ -15,6 +15,11 @@ import { bootGraph, type Graph } from './graph';
 import type { Entity, EntityId, SyncDetails } from './model';
 import type { Answer, Query, Value } from './watch';
 
+/** In a published site, whose pages are drawn when it is built. The first
+ * answer is read at once there, in the export and again as the browser takes
+ * the page over, so that the two draw the same. */
+const exported = Boolean(process.env.NEXT_PUBLIC_QUIDDITY_STATIC_GRAPH);
+
 /** The graph; suspends until it has loaded. */
 export function useGraph(): Graph {
   return use(bootGraph());
@@ -86,7 +91,7 @@ export function useWatch<Q extends Query>(query: Q): Value<Q> | undefined {
     [graph, key],
   );
   if (last?.key !== key) {
-    return undefined;
+    return exported ? graph.now(query) : undefined;
   }
   if ('error' in last.answer) {
     throw last.answer.error;
@@ -110,7 +115,7 @@ export function useOutline(id: EntityId): Entity | undefined {
     [graph, id],
   );
   if (last?.id !== id) {
-    return undefined;
+    return exported ? graph.now({ read: 'entity', id }) : undefined;
   }
   if ('error' in last.answer) {
     throw last.answer.error;

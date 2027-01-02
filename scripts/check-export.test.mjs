@@ -42,6 +42,13 @@ test("a shell with no heading fails: that is the page before this check", () => 
   assert.match(problems[0], /Loro: the page's own heading/);
 });
 
+test("a page headed but with its outline still pending fails", () => {
+  const html = drawn("Loro").replace("<p>Text</p>", "<div data-outline-pending></div>");
+  assert.deepEqual(checkExport(site({ Loro: html }), ["Loro"]), [
+    "Loro: the page's outline is not in its HTML",
+  ]);
+});
+
 test("another page's heading, or title, fails", () => {
   const html = drawn("Other").replace("Other – Quiddity", "Quiddity");
   assert.equal(checkExport(site({ Loro: html }), ["Loro"]).length, 2);

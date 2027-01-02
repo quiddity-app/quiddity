@@ -53,6 +53,10 @@ export function checkExport(out, names) {
     if (!heading || !says(heading[1])) {
       problems.push(`${name}: the page's own heading is not in its HTML`);
     }
+    // The skeleton an outline shows while it waits for its first answer.
+    if (html.includes("data-outline-pending")) {
+      problems.push(`${name}: the page's outline is not in its HTML`);
+    }
     const title = /<title>([\s\S]*?)<\/title>/.exec(html);
     if (!title || text(title[1]) !== `${name} – Quiddity`) {
       problems.push(`${name}: the title is not the page's name`);

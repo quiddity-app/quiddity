@@ -13,7 +13,7 @@ import { moveOutline, pruneOutline, type Move } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
 import { added, retype, Unseen, type Drawing } from './unseen';
-import { Watches, type Answer, type Query } from './watch';
+import { Watches, type Answer, type Query, type Value } from './watch';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
 import { subscribeSyncStatus, syncStatus } from './sync-status';
@@ -479,6 +479,12 @@ export class Graph {
   watch: Watches['watch'] = (query, listener) =>
     this.watches.watch(query, listener);
 
+  /** The answer to `query` as things stand, for a published site's export,
+   * which draws each page at build time and can't wait for an answer. */
+  now<Q extends Query>(query: Q): Value<Q> {
+    return this.asked(query) as Value<Q>;
+  }
+
   private answerTo(query: Query): Promise<Answer<unknown>> {
     return this.answer(() => {
       const stamp = { revision: this.revision, edits: this.editsTaken() };
@@ -497,6 +503,13 @@ export class Graph {
         return this.read<Entity>(`e:${query.id}`, () =>
           this.replica.entity(query.id),
         );
+      }
+      case 'title': {
+        try {
+          return this.entity(query.id).title;
+        } catch {
+          return null;
+        }
       }
       case 'entities': {
         return this.entities();

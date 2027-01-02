@@ -8,11 +8,14 @@ import { linkClass, Page, pageTitle } from './ui';
 
 import type { EntityId } from '@/lib/model';
 
-import { useRead } from '@/lib/use-graph';
+import { useRead, useWatch } from '@/lib/use-graph';
 
 /** One entity the link might mean: its title, and its properties block, which is what tells it apart. */
 function Candidate({ id }: Readonly<{ id: EntityId }>) {
-  const entity = useRead((g) => g.entity(id));
+  const entity = useWatch({ read: 'entity', id });
+  if (!entity) {
+    return null;
+  }
   const properties = entity.blocks.filter((b) => b.propertiesBlock);
   return (
     <li data-candidate className="py-3">

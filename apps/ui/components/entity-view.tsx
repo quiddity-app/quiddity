@@ -11,7 +11,7 @@ import { RenderedBlock, splitBlock } from './rendered-block';
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
 
 import { startsNumbered } from '@/lib/remark-quiddity';
-import { useRead, useOutline } from '@/lib/use-graph';
+import { useOutline, useWatch } from '@/lib/use-graph';
 
 /** How many blocks down the chain of last children goes from `block`. */
 function lastChain(block: Block): number {
@@ -204,7 +204,12 @@ export function EntityBody({ id }: Readonly<{ id: EntityId }>) {
   if (entity === undefined) {
     // Not "empty", which nothing says yet.
     return (
-      <div className="space-y-3" role="status" aria-label="Loading">
+      <div
+        className="space-y-3"
+        role="status"
+        aria-label="Loading"
+        data-outline-pending
+      >
         <Skeleton className="h-4 w-full" />
         <Skeleton className="h-4 w-2/3" />
       </div>
@@ -221,5 +226,5 @@ export function EntityBody({ id }: Readonly<{ id: EntityId }>) {
 }
 
 export function EntityTitle({ id }: Readonly<{ id: EntityId }>) {
-  return <>{useRead((g) => g.entity(id)).title}</>;
+  return <>{useWatch({ read: 'entity', id })?.title}</>;
 }

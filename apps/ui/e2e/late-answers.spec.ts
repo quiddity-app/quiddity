@@ -161,8 +161,8 @@ test('references to the page before are not shown on the next', async ({
     .getByRole('link', { name: 'iroh' })
     .click();
   await expect(
-    page.getByRole('heading', { name: 'iroh', level: 1 }),
-  ).toBeVisible();
+    page.getByRole('heading', { name: 'Quiddity', level: 1 }),
+  ).toHaveCount(0);
   await expect(linked).toHaveCount(0);
 
   await release(page);
@@ -326,4 +326,38 @@ test('what was typed is taken before the block is split', async ({ page }) => {
   const outline = page.locator('main article > ul');
   await expect(outline).toContainText('brain. and patient');
   await expect(outline).toContainText('Next');
+});
+
+test('a page is headed and titled once the store has named it', async ({
+  page,
+}) => {
+  await expect(page).toHaveTitle(/^Quiddity/);
+  await hold(page);
+  await page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'Loro' })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\?/);
+  const heading = page.locator('main h1');
+  await expect(heading).toHaveText('');
+  await release(page);
+  await expect(heading).toHaveText('Loro');
+  await expect(page).toHaveTitle(/^Loro/);
+});
+
+test('a link left before it has been named is not announced', async ({
+  page,
+}) => {
+  const link = page
+    .locator('main article > ul')
+    .getByRole('link', { name: 'Loro' })
+    .first();
+  await hold(page);
+  await link.hover();
+  await page.mouse.move(0, 0);
+  await release(page);
+  // The answer comes as it is let go, well before a preview would be shown.
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(page.locator('[data-link-status]')).toHaveCount(0);
 });

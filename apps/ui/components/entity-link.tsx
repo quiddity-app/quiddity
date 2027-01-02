@@ -12,7 +12,7 @@ import { useView } from './use-view';
 import type { EntityId } from '@/lib/model';
 
 import { linkHint } from '@/lib/link-hint';
-import { useGraph, useRead } from '@/lib/use-graph';
+import { useGraph, useWatch } from '@/lib/use-graph';
 
 /** How long the pointer rests on a link before its preview appears. */
 const PREVIEW_DELAY_MS = 300;
@@ -39,7 +39,10 @@ function Preview({
   anchor,
   tooltipId,
 }: Readonly<{ id: EntityId; anchor: DOMRect; tooltipId: string }>) {
-  const entity = useRead((g) => g.entity(id));
+  const entity = useWatch({ read: 'entity', id });
+  if (!entity) {
+    return null;
+  }
   const properties = entity.blocks.filter((b) => b.propertiesBlock);
   return (
     <div
@@ -82,7 +85,10 @@ export function EntityLink({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const named = useRef<string | null>(null);
 
+  // Which visit to the link an answer is about: leaving it starts another.
+  const visit = useRef(0);
   const hide = () => {
+    visit.current += 1;
     clearTimeout(timer.current);
     setAnchor(null);
     if (named.current !== null && linkHint.get() === named.current) {
@@ -93,6 +99,7 @@ export function EntityLink({
   // A link removed while the pointer is on it.
   useEffect(
     () => () => {
+      visit.current += 1;
       clearTimeout(timer.current);
       if (named.current !== null && linkHint.get() === named.current) {
         linkHint.hide();
@@ -117,22 +124,29 @@ export function EntityLink({
   }, [anchor]);
 
   const show = (e: React.SyntheticEvent<HTMLAnchorElement>) => {
-    let entity;
-    try {
-      entity = graph.entity(id);
-    } catch {
-      // Deleted since it was drawn: nothing to name.
-      return;
-    }
-    named.current = entity.title;
-    linkHint.show(entity.title);
-    if (entity.blocks.some((b) => b.propertiesBlock)) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        setAnchor(rect);
-      }, PREVIEW_DELAY_MS);
-    }
+    const link = e.currentTarget;
+    visit.current += 1;
+    const asked = visit.current;
+    void graph
+      .answer(() => graph.entity(id))
+      .then(
+        (entity) => {
+          if (asked !== visit.current) {
+            return;
+          }
+          named.current = entity.title;
+          linkHint.show(entity.title);
+          if (entity.blocks.some((b) => b.propertiesBlock)) {
+            const rect = link.getBoundingClientRect();
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => {
+              setAnchor(rect);
+            }, PREVIEW_DELAY_MS);
+          }
+        },
+        // Deleted since it was drawn: nothing to name.
+        () => undefined,
+      );
   };
 
   return (
