@@ -9,6 +9,10 @@ contacts in the system's. See `docs/Android contacts.md` for the design.
   The account needs an authenticator and a sync adapter to be listed and
   editable, so both are declared (`Services.kt`) and do nothing: the app
   reconciles itself, while it runs.
+- **Without `res/xml/contacts_structure.xml` the account is view-only**, as the
+  first phone showed. Add a kind there only when `readContact` reads it. The
+  contacts app rejects the whole file, back to view-only, if `name` or `photo`
+  is missing or a tag is wrong, and no test here parses it as it does.
 - **`SYNC1` is the contact as it was handed over**, as JSON. Without it an
   edit can't be told from what was already there, and `apply` can't merge.
   Don't use `SYNC1` for anything else, and don't drop it on an update.
@@ -26,7 +30,7 @@ contacts in the system's. See `docs/Android contacts.md` for the design.
   made again. The next reconcile takes the edit in.
 - **No cursor is a failure, not an empty answer** (`query`): read as empty, it
   would be the user having deleted everything.
-- **The library has never run on a device.** Its tests run on Robolectric, in
+- **The library has had little use on a device.** Its tests run on Robolectric, in
   CI's `android` job, as the other plugins' do. Robolectric has no contacts
   provider, which is an app of Android's own, so they run against
   `SystemContacts` (`Fakes.kt`), which has only the rules `PhoneBook` relies on:

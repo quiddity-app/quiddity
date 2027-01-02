@@ -8,8 +8,9 @@
     <application>
         <!-- An account type is how an app keeps contacts of its own in the
           system's: the contacts app lists the account, and lets its
-          contacts be edited, only if there is an authenticator and a sync
-          adapter for it. Neither does any work: the app reconciles the
+          contacts be edited, only if there is an authenticator, a sync
+          adapter and a description of what can be edited. Neither of the
+          first two does any work: the app reconciles the
           contacts itself, while it runs. -->
         <service
             android:name=".AuthenticatorService"
@@ -30,6 +31,11 @@
             <meta-data
                 android:name="android.content.SyncAdapter"
                 android:resource="@xml/syncadapter" />
+            <!-- The contacts app looks for this on the sync adapter's
+              service. -->
+            <meta-data
+                android:name="android.provider.CONTACTS_STRUCTURE"
+                android:resource="@xml/contacts_structure" />
         </service>
     </application>
 </manifest>
