@@ -553,8 +553,8 @@ test('an outline pasted into an editor becomes blocks after it, and editing carr
   // One step to undo the lot.
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
-  await expect.poll(() => shape(page)).toContain(`1:${LEAF}`);
-  expect(await shape(page)).not.toContain('1:first');
+  await expect.poll(() => shape(page)).not.toContain('1:first');
+  expect(await shape(page)).toContain(`1:${LEAF}`);
 });
 
 test('an outline pasted into an empty block takes its place', async ({

@@ -12,7 +12,7 @@ import { guessMerge, mergeOutline, type Merge } from './outline-merge';
 import { moveOutline, pruneOutline, type Move } from './outline-move';
 import { guessSplit, splitAt, splitOutline, type Split } from './outline-split';
 import { Unconfirmed } from './unconfirmed';
-import { retype, Unseen, type Drawing } from './unseen';
+import { added, retype, Unseen, type Drawing } from './unseen';
 import { Watches, type Answer, type Query } from './watch';
 import { withTimeout } from './timeout';
 import { wasmReady } from './wasm-ready';
@@ -829,6 +829,16 @@ export class Graph {
     return text;
   };
 
+  /** `blockText`, or undefined for a block that has gone: an outline can draw
+   * one for a moment after it has, until the store answers. */
+  blockTextIfThere = (id: string): string | undefined => {
+    try {
+      return this.queuedText(id);
+    } catch {
+      return undefined;
+    }
+  };
+
   /** `blockText`, or undefined for a block that a queued merge takes away. */
   private queuedText(id: string): string | undefined {
     const block = this.resolve(id);
@@ -980,14 +990,17 @@ export class Graph {
     typing = false,
     entitiesKept = false,
     stepped: Stepped | null = null,
+    drawing?: Drawing,
   ): T {
     this.touched = true;
     this.stepped = stepped;
     if (!this.taking) {
-      // Not one from the queue, so no outline has drawn it: numbered, for
-      // them to tell whether an answer includes it.
+      // Not one from the queue: numbered, for outlines to tell whether an
+      // answer includes it.
       this.numbered += 1;
-      this.direct = this.numbered;
+      if (drawing && this.outlines.size > 0) {
+        this.unseen.add(this.numbered, drawing);
+      }
     }
     return this.changed(result, typing, entitiesKept);
   }
@@ -1092,18 +1105,15 @@ export class Graph {
   /** Whether the queue is going to the store, and the outlines are between
    * the two. */
   private taking = false;
-  /** The number of the last edit that went straight to the store. */
-  private direct = 0;
 
   /**
    * Watches an entity's outline: its answers, each with the edits it doesn't
    * include yet drawn over it, so that an edit drawn once stays drawn. It is
    * told again when the page edits, without waiting for the store.
    *
-   * An edit that went straight to the store, such as adding a block, pasting
-   * or undo, isn't drawn that way. Until an answer includes it the outline is
-   * read at once, which only the replica in the page can do: each needs a
-   * drawing of its own, or to be waited for, before the replica goes.
+   * What is typed, Enter, moving and deleting, and adding an empty block are
+   * drawn by the page. Anything else that goes straight to the store, such as
+   * pasting or undo, is seen when the store next answers.
    */
   watchOutline(
     id: EntityId,
@@ -1124,18 +1134,7 @@ export class Graph {
           }
           return;
         }
-        let value: Entity;
-        try {
-          value =
-            answer.edits < this.direct
-              ? this.entity(id)
-              : this.drawOver(answer.value, answer.edits);
-        } catch (error) {
-          // It has gone. The answer that says so is on its way, and a
-          // listener of the graph's changes mustn't be what finds out.
-          console.warn("Couldn't draw an outline", error);
-          return;
-        }
+        const value = this.drawOver(answer.value, answer.edits);
         if (told !== value) {
           told = value;
           listener({ ...answer, value });
@@ -1171,7 +1170,7 @@ export class Graph {
   /** `entity`, from an answer including the edits up to `edits`, with what the
    * store has taken since and what is queued drawn over it. */
   private drawOver(entity: Entity, edits: number): Entity {
-    let blocks = this.unseen.over(entity.blocks, edits);
+    let blocks = this.unseen.over(entity.blocks, entity.id, edits);
     for (const step of this.queue) {
       blocks =
         step.kind === 'typing'
@@ -1379,7 +1378,10 @@ export class Graph {
   }
 
   createBlock(parent: string, index: number | undefined, text: string) {
-    return this.edited(this.store.createBlock(parent, index, text));
+    const id = this.store.createBlock(parent, index, text);
+    // An empty block is drawn without waiting: what is typed next is for it.
+    const drawing = text === '' ? added(parent, id, index) : undefined;
+    return this.edited(id, false, false, null, drawing);
   }
 
   createEntity(name: string) {

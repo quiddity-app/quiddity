@@ -2,10 +2,10 @@
 // answer is from before it did (`docs/Optimistic rendering.md`). The answer
 // says which edits it includes, and the rest are drawn over it.
 
-import type { Block } from './model';
+import type { Block, EntityId } from './model';
 
-/** A change made to an outline as drawn. */
-export type Drawing = (blocks: Block[]) => Block[];
+/** A change made to the outline of `entity` as drawn. */
+export type Drawing = (blocks: Block[], entity: EntityId) => Block[];
 
 export class Unseen {
   private taken: { upto: number; draw: Drawing }[] = [];
@@ -16,13 +16,13 @@ export class Unseen {
     this.taken.push({ upto, draw });
   }
 
-  /** `blocks`, from an answer including the edits up to `edits`, with what it
-   * lacks drawn over it. */
-  over(blocks: Block[], edits: number): Block[] {
+  /** `blocks` of `entity`, from an answer including the edits up to `edits`,
+   * with what it lacks drawn over it. */
+  over(blocks: Block[], entity: EntityId, edits: number): Block[] {
     let drawn = blocks;
     for (const { upto, draw } of this.taken) {
       if (upto > edits) {
-        drawn = draw(drawn);
+        drawn = draw(drawn, entity);
       }
     }
     return drawn;
@@ -32,6 +32,28 @@ export class Unseen {
   forget(edits: number) {
     this.taken = this.taken.filter(({ upto }) => upto > edits);
   }
+}
+
+/** A new empty block among `parent`'s own, at `index` or else last. */
+export function added(
+  parent: EntityId,
+  id: string,
+  index: number | undefined,
+): Drawing {
+  const made: Block = {
+    id,
+    text: '',
+    properties: [],
+    blob: null,
+    propertiesBlock: false,
+    partial: false,
+    cut: false,
+    children: [],
+  };
+  return (blocks, entity) =>
+    entity !== parent || blocks.some((block) => block.id === id)
+      ? blocks
+      : blocks.toSpliced(index ?? blocks.length, 0, made);
 }
 
 /**

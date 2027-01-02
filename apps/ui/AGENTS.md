@@ -66,7 +66,7 @@ the current entity in the middle, open secondaries on the right.
   and a way to draw it once the store has taken it (`taken`), since
   `watchOutline` draws over an answer what it doesn't include yet. The
   outline views read through it (`useOutline`); an edit that goes straight to
-  the store is read at once until an answer includes it.
+  the store waits for the answer unless it is typing or adds an empty block.
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. Most screens
