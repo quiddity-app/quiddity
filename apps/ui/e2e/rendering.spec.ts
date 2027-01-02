@@ -367,3 +367,20 @@ test('the properties block has no track', async ({ page }) => {
     ),
   ).toBe('none');
 });
+
+test('numbered items keep their own numbers and stand in for the bullet', async ({
+  page,
+}) => {
+  const block = await write(page, '3. Third\n3. Again\n10) Tenth');
+  await expect(block.locator('li > span')).toHaveText(['3.', '3.', '10)']);
+  const row = page.locator('main article > ul > li').first();
+  await expect(row.locator('> [data-bullet]')).toBeHidden();
+});
+
+test('a number that is only part of the text keeps the bullet', async ({
+  page,
+}) => {
+  await write(page, '3.5 miles');
+  const row = page.locator('main article > ul > li').first();
+  await expect(row.locator('> [data-bullet]')).toBeVisible();
+});

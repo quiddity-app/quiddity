@@ -1,6 +1,8 @@
 alias:: react-markdown
 
 - A block that is [not being edited]([[Editing]]) is drawn from its Markdown: CommonMark with GFM, so tables, task lists and strikethrough.
+- A numbered item keeps the number it was written with, with its `.` or `)`. Markdown would count on from a list's first number, and in an outline each block is a list of its own, so they would all read `1.`.
+	- A block that opens with a number has its bullet hidden: the number does the bullet's work. It is drawn where it is typed, so nothing moves when [[Editing]] starts.
 - [[Properties]] are text, as in Logseq.
 	- `key:: value` lines come out of the text and are drawn below it, one to a line. The `key::` is bold and links to the entity that defines the property; the value is plain text, unless it is a link, which is a live link. A list is a comma-separated run.
 	- [[Meta-property]] lines are drawn as `##key` with the parameter as written. A line whose property doesn't fit its schema is ringed, and says why when hovered over.

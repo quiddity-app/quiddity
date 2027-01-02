@@ -102,20 +102,33 @@ function components(
     h5: styled('h5', 'font-semibold'),
     h6: styled('h6', 'font-semibold'),
     ul: styled('ul', 'list-disc pl-5'),
-    ol: styled('ol', 'list-decimal pl-5'),
+    // A numbered item draws its own number, so that it starts where it does in
+    // the editor and is never wider than the room for it.
+    ol: styled('ol', 'list-none'),
     // A task's checkbox is its marker.
     li: ({
       className,
       children,
-    }: Readonly<{ className?: string; children?: ReactNode }>) => (
-      <li
-        className={
-          className?.includes('task-list-item') ? 'list-none' : undefined
-        }
-      >
-        {children}
-      </li>
-    ),
+      'data-marker': marker,
+    }: Readonly<{
+      className?: string;
+      children?: ReactNode;
+      'data-marker'?: string;
+    }>) =>
+      marker === undefined ? (
+        <li
+          className={
+            className?.includes('task-list-item') ? 'list-none' : undefined
+          }
+        >
+          {children}
+        </li>
+      ) : (
+        <li className="flex items-baseline">
+          <span className="shrink-0 whitespace-pre">{`${marker} `}</span>
+          <div className="min-w-0 flex-1">{children}</div>
+        </li>
+      ),
     blockquote: styled(
       'blockquote',
       'border-l-2 border-control pl-3 text-ink-secondary',
