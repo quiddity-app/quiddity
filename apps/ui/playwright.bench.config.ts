@@ -8,6 +8,7 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: 'bench',
   testMatch: '*.bench.ts',
+  globalSetup: './bench/results.ts',
   workers: 1,
   reporter: 'list',
   timeout: 600_000,

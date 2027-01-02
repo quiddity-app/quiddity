@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-
 import { expect, test, type Page } from '@playwright/test';
+
+import { report, type Results } from './results';
 
 // How smoothly the graph view pans, zooms and answers the pointer, on a graph
 // of `?crowded=<n>` pages, zoomed out far enough to see all of it and zoomed in
@@ -23,22 +23,11 @@ for (const size of sizes) {
   }
 }
 
-/**
- * Bencher's JSON format (BMF version 1): a benchmark's name, then a list of its
- * variants (there is one), each with its measures and the metrics of each.
- * Metrics have the names Criterion's results do (`median`) or Bencher's own
- * (`p95`, and `value` for a single number that isn't a statistic).
- */
-type Results = Record<
-  string,
-  { measures: { latency: Record<string, number> } }[]
->;
 const results: Results = {};
 const NANOSECONDS = 1e6;
 
 test.afterAll(() => {
-  mkdirSync('bench-results', { recursive: true });
-  writeFileSync('bench-results/graph.json', JSON.stringify(results, null, 2));
+  report(results);
 });
 
 /** How long each interaction runs, in milliseconds. */
