@@ -4,10 +4,12 @@ import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Region, Skeleton } from './boundary';
 import { AddAndFind, ThisDevice } from './devices';
+import { RemoveGraph } from './graph-removal';
 import { NetworkLog } from './network-log';
 import { states } from './sync-indicator';
 import { Button, ErrorLine, pageTitle, sectionTitle } from './ui';
 
+import type { Backend } from '@/lib/graph';
 import type { GraphOffer } from '@/lib/model';
 
 import { chooseBackend } from '@/lib/backend';
@@ -122,6 +124,56 @@ function Offers() {
   );
 }
 
+/** The way out for a graph made to sync by mistake: the screen covers the
+ * graph menu, so it offers the removal itself, where there is another graph. */
+function Unwanted() {
+  const [found, setFound] = useState<{
+    backend: Backend;
+    name: string;
+  } | null>(null);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void (async () => {
+      try {
+        const backend = await chooseBackend();
+        const graphs = await backend.graphs?.();
+        if (current && graphs?.switchable && graphs.all.length > 1) {
+          setFound({ backend, name: graphs.current });
+        }
+      } catch (error) {
+        console.info("Couldn't list the graphs", error);
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, []);
+  if (!found) {
+    return null;
+  }
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setAsking(true);
+        }}
+      >
+        Remove “{found.name}”…
+      </Button>
+      {asking && (
+        <RemoveGraph
+          backend={found.backend}
+          name={found.name}
+          onCancel={() => {
+            setAsking(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** The screen itself, which goes when a graph arrives. */
 function Waiting() {
   const blank = useRead((g) => g.isBlank());
@@ -152,6 +204,7 @@ function Waiting() {
           <ThisDevice />
           <AddAndFind />
           <Progress />
+          <Unwanted />
         </Region>
       </div>
     </div>

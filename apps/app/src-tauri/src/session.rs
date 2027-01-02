@@ -155,12 +155,22 @@ pub enum Error {
     NotItsGraph,
     #[error("this app was told which graph to open, so it has only that one")]
     OneGraph,
+    #[error("this is the only graph on this device: make another before removing it")]
+    LastGraph,
+    #[error("there is no removed graph like that")]
+    NotRemoved,
+    #[error(
+        "the phone's contacts are of this graph: turn them off in Settings, or move them to another graph, first"
+    )]
+    HasContacts,
     #[error("{0}")]
     Rejoin(#[from] quiddity_node::rejoin::Error),
     #[error("couldn't use the network: {0}")]
     Network(String),
     #[error("{0}")]
     NotADevice(String),
+    #[error("the work didn't finish: {0}")]
+    Unfinished(#[from] tauri::Error),
     #[error("contacts: {0}")]
     Contacts(String),
 }
@@ -457,6 +467,16 @@ impl Session {
         let store = Store::new(dir, keys);
         let graph = store.init(blank).await?;
         Self::from_graph(store, graph)
+    }
+
+    /// Lets go of the graph's files, once nothing else holds this session and
+    /// its network is off, so that its directory can be moved.
+    pub async fn close(self) {
+        if let Some(blobs) = self.peer.blobs()
+            && let Err(e) = blobs.shutdown().await
+        {
+            warn!(error = %e, "couldn't close the graph's binaries");
+        }
     }
 
     /// Writes the graph out now, rather than a moment after it last changed.

@@ -8,9 +8,10 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
 
-import { useBack } from './use-back';
+import { changeGraph } from './change-graph';
+import { RemoveGraph, RemovedGraphs } from './graph-removal';
+import { Modal } from './modal';
 import { useMenu } from './use-menu';
 import { states } from './sync-indicator';
 import { Button, ErrorLine, Input } from './ui';
@@ -20,7 +21,6 @@ import type { GraphList } from '@/lib/recovery';
 import type { Backend } from '@/lib/graph';
 
 import { chooseBackend } from '@/lib/backend';
-import { forgetPlace } from '@/lib/last-place';
 import { useGraph } from '@/lib/use-graph';
 
 const itemClass =
@@ -92,6 +92,7 @@ export function GraphSwitcher() {
   const [graphs, setGraphs] = useState<GraphList | null>(null);
   const [open, setOpen] = useState(false);
   const [making, setMaking] = useState<Making | null>(null);
+  const [removing, setRemoving] = useState<'this' | 'removed' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -123,6 +124,9 @@ export function GraphSwitcher() {
   const stopMaking = useCallback(() => {
     setMaking(null);
   }, []);
+  const stopRemoving = useCallback(() => {
+    setRemoving(null);
+  }, []);
   useMenu({
     open,
     close,
@@ -136,21 +140,8 @@ export function GraphSwitcher() {
     return <span className="px-2">Quiddity</span>;
   }
 
-  /** Saves what has been typed, asks the shell, and starts the page over.
-   * Returns the reason if the shell said no. */
-  const change = async (ask: () => Promise<void> | undefined) => {
-    try {
-      await graph.flush();
-      await ask();
-    } catch (error) {
-      return String(error instanceof Error ? error.message : error);
-    }
-    // What this page holds is the old graph, and its address may name a page
-    // the new one lacks, nor is where it was a place to return to.
-    forgetPlace();
-    window.location.replace('/');
-    return null;
-  };
+  const change = (ask: () => Promise<unknown> | undefined) =>
+    changeGraph(graph, ask);
 
   const choose = (name: string) => {
     setOpen(false);
@@ -262,7 +253,51 @@ export function GraphSwitcher() {
           >
             New graph to sync…
           </button>
+          {(graphs.all.length > 1 || (graphs.removed?.length ?? 0) > 0) && (
+            <div role="separator" className="my-1 border-t border-border" />
+          )}
+          {graphs.all.length > 1 && (
+            <button
+              type="button"
+              role="menuitem"
+              className={itemClass}
+              onClick={() => {
+                setOpen(false);
+                setRemoving('this');
+              }}
+            >
+              Remove “{graphs.current}”…
+            </button>
+          )}
+          {(graphs.removed?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              role="menuitem"
+              className={itemClass}
+              onClick={() => {
+                setOpen(false);
+                setRemoving('removed');
+              }}
+            >
+              Removed graphs…
+            </button>
+          )}
         </div>
+      )}
+      {removing === 'this' && (
+        <RemoveGraph
+          backend={backend}
+          name={graphs.current}
+          onCancel={stopRemoving}
+        />
+      )}
+      {removing === 'removed' && (
+        <RemovedGraphs
+          backend={backend}
+          graphs={graphs}
+          onChange={setGraphs}
+          onCancel={stopRemoving}
+        />
       )}
       {making && (
         <NewGraph
@@ -295,23 +330,7 @@ function NewGraph({
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const heading = useId();
   const field = useId();
-
-  useBack(true, onCancel);
-  // The dialog is modal, so Escape is heard wherever the focus is in it.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [onCancel]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -325,27 +344,12 @@ function NewGraph({
     });
   };
 
-  // In the body: the left pane is transformed, which would make `fixed` mean
-  // that pane rather than the window.
-  return createPortal(
-    <div className="fixed inset-0 z-(--z-overlay) flex items-start justify-center p-4 pt-[12vh] font-normal">
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label="Cancel"
-        className="absolute inset-0 bg-scrim"
-        onClick={onCancel}
-      />
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={heading}
-        className="relative w-full max-w-md rounded-lg border border-border bg-surface p-4 text-base shadow-overlay"
-        onSubmit={submit}
-      >
-        <h2 id={heading} className="mb-2 font-semibold">
-          {sync ? 'New graph to sync' : 'New empty graph'}
-        </h2>
+  return (
+    <Modal
+      title={sync ? 'New graph to sync' : 'New empty graph'}
+      onCancel={onCancel}
+    >
+      <form onSubmit={submit}>
         <p className="mb-3 text-sm text-ink-muted">
           {sync
             ? 'It starts with nothing, and fills when this device syncs with another that has the graph. Let that device in from Devices.'
@@ -374,7 +378,6 @@ function NewGraph({
           </Button>
         </div>
       </form>
-    </div>,
-    document.body,
+    </Modal>
   );
 }

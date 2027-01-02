@@ -30,4 +30,13 @@ export interface GraphList {
    * that isn't running has no entry.
    */
   sync?: Record<string, SyncState>;
+  /** Graphs removed and not yet deleted, the latest removed first. */
+  removed?: RemovedGraph[];
+}
+
+/** A graph that has been removed from the list and is still on this device. */
+export interface RemovedGraph {
+  /** Which removal it was: when, in milliseconds since the Unix epoch. */
+  id: string;
+  name: string;
 }

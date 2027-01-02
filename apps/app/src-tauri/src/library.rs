@@ -25,6 +25,14 @@ const LEGACY: &str = "graph";
 /// Where a graph is written as Markdown before it is replaced, in the data
 /// directory.
 const COPIES: &str = "copies";
+/// Where graphs taken off this device's list wait to be put back or deleted
+/// for good, in the data directory: a directory for each removal, named for
+/// when it was, with the graph's own inside it. Nothing looks here for graphs
+/// to open, so a removed one is on no network.
+const REMOVED: &str = "removed";
+/// What a removed graph's directory is renamed with while it is deleted, so
+/// that one half deleted is never offered back.
+const DELETING: &str = "deleting";
 /// Which graph is open, by name, in the data directory.
 const CURRENT: &str = "current-graph";
 /// A name this long is a mistake, and a path with it in may be too long.
@@ -43,6 +51,17 @@ pub struct Graphs {
     /// as the UI names the states. A graph that isn't running (one that
     /// wouldn't open, or isn't yet) has none.
     pub sync: BTreeMap<String, &'static str>,
+    /// Graphs removed and not yet deleted, the latest removed first.
+    pub removed: Vec<Removed>,
+}
+
+/// A graph that has been removed from the list and is still on this device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Removed {
+    /// Which removal it was: when, in milliseconds since the Unix epoch.
+    pub id: String,
+    /// What the graph was called.
+    pub name: String,
 }
 
 #[derive(Debug, Clone)]
@@ -185,6 +204,7 @@ impl Library {
                 current,
                 switchable: false,
                 sync: BTreeMap::new(),
+                removed: Vec::new(),
             });
         }
         let mut all = self.names()?;
@@ -196,6 +216,7 @@ impl Library {
             all,
             switchable: true,
             sync: BTreeMap::new(),
+            removed: self.removed()?,
         })
     }
 
@@ -245,6 +266,106 @@ impl Library {
         Ok((name.to_owned(), self.dir(name)))
     }
 
+    /// Whether the graph called `name` can be removed: it is one of several,
+    /// since the app always has a graph to show.
+    pub fn removable(&self, name: &str) -> Result<(), Error> {
+        self.existing(name)?;
+        if self.others(name)?.is_empty() {
+            Err(Error::LastGraph)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Every graph but the one called `name`, in the picker's order.
+    pub fn others(&self, name: &str) -> Result<Vec<String>, Error> {
+        let mut names = self.names()?;
+        names.retain(|n| n != name);
+        Ok(names)
+    }
+
+    /// Takes the graph called `name` off the list, as removed `at`. A rename,
+    /// so it is whole or not done. Nothing may have the graph open.
+    pub fn remove(&self, name: &str, at: Timestamp) -> Result<(), Error> {
+        self.removable(name)?;
+        let removed = self.root.join(REMOVED);
+        fs::create_dir_all(&removed)?;
+        let mut id = at.as_millisecond();
+        // One directory to a removal, even for two in the same millisecond.
+        while let Err(e) = fs::create_dir(removed.join(id.to_string())) {
+            if e.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e.into());
+            }
+            id += 1;
+        }
+        let slot = removed.join(id.to_string());
+        fs::rename(self.dir(name), slot.join(name)).inspect_err(|_| {
+            // Empty, and not listed if it can't be taken away.
+            drop(fs::remove_dir(&slot));
+        })?;
+        Ok(())
+    }
+
+    /// The graphs removed and not yet deleted, the latest removed first.
+    fn removed(&self) -> Result<Vec<Removed>, Error> {
+        let entries = match fs::read_dir(self.root.join(REMOVED)) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut removed: Vec<(i64, Removed)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let id = entry.file_name().into_string().ok()?;
+                let at = id.parse().ok()?;
+                let name = graph_in(&entry.path())?;
+                Some((at, Removed { id, name }))
+            })
+            .collect();
+        removed.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        Ok(removed.into_iter().map(|(_, removed)| removed).collect())
+    }
+
+    /// Where the removal `id` is, and the name of the graph in it.
+    fn removal(&self, id: &str) -> Result<(PathBuf, String), Error> {
+        self.switchable()?;
+        let gone = || Error::NotRemoved;
+        // Only a number, so that it can't name a directory anywhere else.
+        id.parse::<i64>().map_err(|_| gone())?;
+        let slot = self.root.join(REMOVED).join(id);
+        let name = graph_in(&slot).ok_or_else(gone)?;
+        Ok((slot, name))
+    }
+
+    /// Puts the graph of the removal `id` back on the list, and returns what
+    /// it is called: its own name, or that with a number if another graph has
+    /// taken it since.
+    pub fn restore(&self, id: &str) -> Result<String, Error> {
+        let (slot, was) = self.removal(id)?;
+        let taken: Vec<String> = self.names()?.iter().map(|n| n.to_lowercase()).collect();
+        let mut name = was.clone();
+        let mut number = 1;
+        while taken.contains(&name.to_lowercase()) || self.dir(&name).exists() {
+            number += 1;
+            let suffix = format!(" {number}");
+            let kept: String = was.chars().take(LONGEST - suffix.len()).collect();
+            name = format!("{}{suffix}", kept.trim_end());
+        }
+        fs::create_dir_all(self.graphs())?;
+        fs::rename(slot.join(was), self.dir(&name))?;
+        drop(fs::remove_dir(slot));
+        Ok(name)
+    }
+
+    /// Deletes the graph of the removal `id` for good.
+    pub fn delete_removed(&self, id: &str) -> Result<(), Error> {
+        let (slot, _) = self.removal(id)?;
+        let doomed = slot.with_extension(DELETING);
+        fs::rename(slot, &doomed)?;
+        fs::remove_dir_all(doomed)?;
+        Ok(())
+    }
+
     fn switchable(&self) -> Result<(), Error> {
         if self.fixed.is_some() {
             Err(Error::OneGraph)
@@ -265,6 +386,14 @@ impl Library {
         fs::rename(staging, self.root.join(CURRENT))?;
         Ok(())
     }
+}
+
+/// The name of the graph kept in `slot`, if there is one.
+fn graph_in(slot: &Path) -> Option<String> {
+    let mut entries = fs::read_dir(slot).ok()?.filter_map(Result::ok);
+    let graph = entries.find(|e| e.path().is_dir())?;
+    let name = graph.file_name().into_string().ok()?;
+    valid(&name).is_ok().then_some(name)
 }
 
 /// Whether `name` can be a directory's name on any system, and is something
@@ -418,6 +547,103 @@ mod tests {
         assert!(library.existing("Missing").is_err());
         assert!(library.existing("../Work").is_err());
         assert!(library.existing("Work").is_ok());
+    }
+
+    #[test]
+    fn a_removed_graph_is_off_every_list_until_it_is_put_back() {
+        let (_root, library) = library();
+        for name in ["Home", "Work"] {
+            fs::create_dir_all(library.dir(name)).unwrap();
+            fs::write(library.dir(name).join("graph.quiddity"), name).unwrap();
+        }
+        library.choose("Work").unwrap();
+        let at = "2027-01-02T18:00:00Z".parse().unwrap();
+        library.remove("Work", at).unwrap();
+
+        // Not opened, not synced, not listed: it is only under what was removed.
+        assert_eq!(library.start().unwrap(), library.dir("Home"));
+        assert_eq!(library.all().unwrap(), [library.dir("Home")]);
+        let graphs = library.list(&library.dir("Home")).unwrap();
+        assert_eq!(graphs.all, ["Home"]);
+        let [removed] = graphs.removed.as_slice() else {
+            panic!("one removed: {:?}", graphs.removed);
+        };
+        assert_eq!(removed.name, "Work");
+
+        assert_eq!(library.restore(&removed.id).unwrap(), "Work");
+        let back = fs::read_to_string(library.dir("Work").join("graph.quiddity"));
+        assert_eq!(back.unwrap(), "Work");
+        assert!(
+            library
+                .list(&library.dir("Home"))
+                .unwrap()
+                .removed
+                .is_empty()
+        );
+        assert!(library.restore(&removed.id).is_err(), "it has gone");
+    }
+
+    #[test]
+    fn two_removed_at_once_are_kept_apart_and_put_back_under_free_names() {
+        let (_root, library) = library();
+        fs::create_dir_all(library.dir("Home")).unwrap();
+        let at = "2027-01-02T18:00:00Z".parse().unwrap();
+        for _ in 0..2 {
+            fs::create_dir_all(library.dir("Work")).unwrap();
+            library.remove("Work", at).unwrap();
+        }
+        fs::create_dir_all(library.dir("work")).unwrap();
+        let removed = library.list(&library.dir("Home")).unwrap().removed;
+        assert_eq!(removed.len(), 2);
+        assert!(removed[0].id > removed[1].id, "the latest first");
+        assert_eq!(library.restore(&removed[0].id).unwrap(), "Work 2");
+        assert_eq!(library.restore(&removed[1].id).unwrap(), "Work 3");
+
+        // As long a name as there can be still gets a number.
+        let long = "x".repeat(LONGEST);
+        fs::create_dir_all(library.dir(&long)).unwrap();
+        library.remove(&long, at).unwrap();
+        fs::create_dir_all(library.dir(&long)).unwrap();
+        let removed = library.list(&library.dir("Home")).unwrap().removed;
+        let name = library.restore(&removed[0].id).unwrap();
+        assert_eq!(name, format!("{} 2", "x".repeat(LONGEST - 2)));
+    }
+
+    #[test]
+    fn a_removed_graph_deleted_for_good_leaves_nothing() {
+        let (root, library) = library();
+        for name in ["Home", "Work"] {
+            fs::create_dir_all(library.dir(name)).unwrap();
+        }
+        library
+            .remove("Work", "2027-01-02T18:00:00Z".parse().unwrap())
+            .unwrap();
+        let removed = library.list(&library.dir("Home")).unwrap().removed;
+        for bad in ["..", "../graphs", "1", ""] {
+            assert!(library.delete_removed(bad).is_err(), "{bad:?}");
+        }
+        library.delete_removed(&removed[0].id).unwrap();
+        assert!(
+            library
+                .list(&library.dir("Home"))
+                .unwrap()
+                .removed
+                .is_empty()
+        );
+        assert_eq!(fs::read_dir(root.path().join(REMOVED)).unwrap().count(), 0);
+        assert!(library.dir("Home").is_dir());
+    }
+
+    #[test]
+    fn the_only_graph_and_a_named_one_cannot_be_removed() {
+        let (_root, library) = library();
+        fs::create_dir_all(library.dir("Home")).unwrap();
+        let at = Timestamp::UNIX_EPOCH;
+        assert!(matches!(library.remove("Home", at), Err(Error::LastGraph)));
+        assert!(library.remove("Missing", at).is_err());
+        assert!(library.dir("Home").is_dir());
+        let fixed = Library::new("/x".into(), Some("/somewhere/Notes".into()));
+        assert!(matches!(fixed.remove("Notes", at), Err(Error::OneGraph)));
     }
 
     #[test]

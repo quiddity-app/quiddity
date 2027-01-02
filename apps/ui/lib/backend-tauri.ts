@@ -54,6 +54,15 @@ export const tauriBackend: Backend = {
   async createGraph(name, sync) {
     await invoke('create_graph', { name, sync });
   },
+  async removeGraph(name) {
+    await invoke('remove_graph', { name });
+  },
+  async restoreGraph(id) {
+    return await invoke<string>('restore_graph', { id });
+  },
+  async deleteRemovedGraph(id) {
+    await invoke('delete_removed_graph', { id });
+  },
   async rejoin(device) {
     return await invoke<Rejoined>('rejoin_graph', { device });
   },
