@@ -17,13 +17,13 @@
 - Steps, each leaving the app working
 	- In the page, with WebAssembly still answering, but behind interfaces that allow an answer to arrive later. Tests delay the answers, which is how this is checked before there is any IPC.
 		- Done: searches and completion are answered with a promise, even while the replica has the answer at once, and await it, so nothing comes to lean on a synchronous answer. A list that is behind what is typed keeps its last rows, and nothing is chosen from it.
-			- A key pressed before a completion list appears is the text's: ArrowDown moves the caret, and Enter in a properties block starts a line. Holding the key until the answer is the alternative, to look at again once a round trip over IPC has been measured, particularly on Android, where the window will be longest.
+			- A key pressed before a completion list appears is the text's: ArrowDown moves the caret, and Enter in a properties block starts a line. Holding the key until the answer is the alternative, worth another look now that the round trip over IPC is known to be short, on Android too (below).
 		- Done for the reads that already lag an edit, the sidebar and the references under a page: `useDeferredRead` shows the last answer about the same thing while the next is fetched.
 		- Done for most screens with no editor in them: all entities, graph counts, virtual entities, the trash, the audit log, an entity's history, missing files and both graphs. Each draws nothing about what is there until it is told, so that it never claims there is nothing.
 		- Done for the sidebar and the references under a page: the page watches a question (`lib/watch.ts`) and is told the answer again when there is news. A question is plain data, so that it can cross to the shell. The page doesn't work out what a change affects: every watched question is asked again, with no more than one out for each, and an answer that hasn't changed isn't passed on. Each answer says the store's revision and the last of the page's queued edits that it includes, which is how the page will know when to stop drawing an edit itself. The other screens follow.
 		- Done for keeping an edit drawn over an outline's answer: `Graph.watchOutline` draws over each answer the edits its stamp doesn't include, whether the store has taken them since or they are still queued (`lib/unseen.ts`). The outline views read through it (`useOutline`).
-			- Typing, Enter, moving, deleting and adding an empty block are drawn by the page. Pasting, undo and a move the page can't guess wait for the store to answer, which is allowed since none of them is typing; [[Benchmarks]] times them. Still read at once: the outline until its first answer.
-		- A block just made by Enter isn't in the last answer, so it can't take the next keystroke until the page draws it for itself. Titles, links, journals, devices and the question before a deletion still read at once too, and follow with it.
+			- Typing, Enter, moving, deleting and adding an empty block are drawn by the page. Pasting, undo and a move the page can't guess wait for the store to answer, which is allowed since none of them is typing; [[Benchmarks]] times them. The outline waits for its first answer too, showing a skeleton until then.
+		- Titles, links, journals, devices and the question before a deletion still read at once, and follow with the outline.
 		- The search panel's offer to create a page must wait for the answer, since until it comes nothing says the page is already there.
 		- Done for typing: the store takes it asynchronously, the replica included, and until it has, the page keeps the block's text as the store last had it and what was typed since (`lib/unconfirmed.ts`), and moves that over whatever the store says next. Anything else that edits waits its turn behind it.
 		- Done for a block deleted elsewhere before the store has what was typed in it: the page keeps the block's text on screen, says why, and leaves it there until dismissed. With the replica in the page the gap is a moment long; across IPC it is a round trip.
@@ -33,7 +33,12 @@
 		- Done for indenting, outdenting, moving and deleting blocks (`lib/outline-move.ts`). A move is drawn where it is a run of siblings among others that are shown. Passing on into the next parent, or next to an entity's first block, which may be its properties block, asks the store and waits.
 		- Still to come: pasting blocks, which sends the queue through and waits for the answer. The page would have to read the outline in what was pasted to draw it first.
 	- In the shell
-		- Measure a round trip on an Android phone first: it decides how much may be asked per keystroke. The app has a button that does it, under Settings → Debugging ([[Stats and debug]]); it hasn't been run on a phone yet.
+		- Measured, with the button under Settings → Debugging ([[Stats and debug]]), on 2 January 2027:
+			- | Device | 100 B median | slowest | 100 kB median | slowest |
+			  |---|---|---|---|---|
+			  | Android phone | 0.8 ms | 8.1 ms | 1.9 ms | 4.2 ms |
+			  | laptop | 1.0 ms | 4.0 ms | 1.0 ms | 2.0 ms |
+			- The round trip is affordable, so the shell View doesn't wait on it. This times the crossing only, not the store's answer.
 		- The shell holds a `View` over the graph it syncs, and answers the same questions and takes the same edits. Undo, and settling a block's links when it is left, go with them.
 	- Then the app's page stops loading a replica, in one change.
 - What still needs WebAssembly

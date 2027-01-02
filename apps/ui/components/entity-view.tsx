@@ -5,6 +5,7 @@ import { useContext, type CSSProperties } from 'react';
 import { BlockEditor } from './block-editor';
 import { EditableOutline } from './editing';
 import { EditingContext, type Editing } from './editing-context';
+import { Skeleton } from './boundary';
 import { RenderedBlock, splitBlock } from './rendered-block';
 
 import type { Block, EntityId, ResolvedLink } from '@/lib/model';
@@ -200,6 +201,15 @@ export function Outline({
 /** An entity's blocks, editable in place. Throws if there is no such entity. */
 export function EntityBody({ id }: Readonly<{ id: EntityId }>) {
   const entity = useOutline(id);
+  if (entity === undefined) {
+    // Not "empty", which nothing says yet.
+    return (
+      <div className="space-y-3" role="status" aria-label="Loading">
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    );
+  }
   return (
     <EditableOutline
       entityId={id}

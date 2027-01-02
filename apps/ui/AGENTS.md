@@ -67,6 +67,8 @@ the current entity in the middle, open secondaries on the right.
   `watchOutline` draws over an answer what it doesn't include yet. The
   outline views read through it (`useOutline`); an edit that goes straight to
   the store waits for the answer unless it is typing or adds an empty block.
+  Until the first answer `useOutline` is undefined: draw a skeleton, and in a
+  test wait for it to go (`drawn`, which `openEntity` does).
 - **Reads that can lag an edit are deferred**: `useDeferredRead(read, deps)`
   (`lib/use-graph.ts`) reads in a deferred render, which React does after what
   the person did has been drawn and drops for what they do next. Most screens
